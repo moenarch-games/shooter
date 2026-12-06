@@ -887,6 +887,7 @@ pub fn frame(
             ..Fog::default()
         }),
         overlay: Vec::new(),
+        time: 0.0,
     }
 }
 
