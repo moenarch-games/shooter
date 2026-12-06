@@ -12,6 +12,11 @@ physics-engine.workspace = true
 libm.workspace = true
 rapier3d = { workspace = true, optional = true }
 
+# The robot catalog and blueprints (`content/*.json`) become Rust constants at build time (build.rs).
+[build-dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+
 [features]
 # Compiles the Rapier oracle backend for the A/B scenario (tests/physics_ab.rs).
 physics-ab = ["dep:rapier3d"]

@@ -791,11 +791,12 @@ fn the_root_chassis_batteries_tanks_and_generators_make_the_pools() {
     ]);
     let plant = BETA.budget(&BETA.validate(&build(plant)).unwrap());
     assert_eq!((plant.capacity, plant.fuel, plant.burn), (100, 2_000, 24));
-    // Every part type's own storage and generation: only the battery stores electricity, only
-    // the tank fuel and only the generator burns (the root chassis' baseline is the root's, not
-    // its type's).
+    // Every part type's own storage and generation: only the batteries store electricity (the
+    // cell half a battery's, shooter#181), only the tank fuel and only the generator burns (the
+    // root chassis' baseline is the root's, not its type's).
     for part in BETA.parts {
         let expected = match part.kind {
+            Kind::Battery if part.key == "robot.battery.cell" => (30, 0, 0),
             Kind::Battery => (60, 0, 0),
             Kind::FuelTank => (0, 1_000, 0),
             Kind::Generator => (0, 0, 12),
@@ -1936,5 +1937,70 @@ fn validation_refuses_a_neighbour_under_a_pitched_or_rolled_part() {
             (socket(front(0, 1)), PartId(1)),
             (socket(front(1, 1)), PartId(1))
         ]
+    );
+}
+
+/// Every blueprint of `content/blueprints.json` is a valid build through the one validation
+/// path (shooter#181); one marked over budget is valid but for its build points, and the presets
+/// are the named loadouts in the file's order.
+#[test]
+fn every_content_blueprint_validates() {
+    use shooter_sim::robot::BLUEPRINTS;
+    let unlimited = Catalog {
+        build_points: u16::MAX,
+        ..BETA
+    };
+    for blueprint in BLUEPRINTS {
+        let candidate = blueprint.build.candidate();
+        assert_eq!(
+            unlimited.validate(&candidate),
+            Ok(blueprint.build),
+            "{}",
+            blueprint.name
+        );
+        let budget = BETA.budget(&blueprint.build);
+        assert_eq!(
+            budget.points > budget.build_points,
+            blueprint.over_budget,
+            "{}: over budget only when marked",
+            blueprint.name
+        );
+    }
+    let presets: Vec<_> = BLUEPRINTS
+        .iter()
+        .filter(|b| b.preset)
+        .map(|b| (b.name, b.build))
+        .collect();
+    assert_eq!(presets, LOADOUTS.to_vec());
+}
+
+/// The battery cell is a variant added as catalog data only (shooter#181): a one-cell battery
+/// that validates, stores its 30 and is drawn with the battery's model.
+#[test]
+fn the_battery_cell_is_catalog_data() {
+    use shooter_sim::robot::Fit;
+    use shooter_sim::robot::parts::BATTERY_CELL;
+    assert_eq!(BETA.part_type(BATTERY_CELL.id), Some(&BATTERY_CELL));
+    assert_eq!(BATTERY_CELL.kind, Kind::Battery);
+    assert_eq!(BATTERY_CELL.asset.key, "robot.battery");
+    assert_eq!(BATTERY_CELL.asset.fit, Fit::HalfLength);
+    let mut candidate = STANDARD.candidate();
+    let socket = CHASSIS_S.socket(Face::NegX, 0, 0).unwrap();
+    candidate.parts.push(RawPart {
+        id: 11,
+        kind: BATTERY_CELL.id.0,
+        mount: Some(RawMount {
+            parent: 0,
+            socket: socket.0,
+            ..RawMount::default()
+        }),
+        modification: None,
+    });
+    let build = BETA
+        .validate(&candidate)
+        .expect("a cell on the back is valid");
+    assert_eq!(
+        BETA.budget(&build).capacity,
+        BETA.budget(&STANDARD).capacity + 30
     );
 }

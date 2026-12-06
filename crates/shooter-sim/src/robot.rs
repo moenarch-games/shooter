@@ -105,12 +105,6 @@
 
 use crate::energy::Resource;
 use crate::weapons::{Delivery, Instance, Weapon};
-use parts::{
-    ADAPTER, BATTERY, BEAM_LONG, CHASSIS_L, CHASSIS_M, CHASSIS_S, COMBUSTION_M, ENERGY_BLADE,
-    ENERGY_RIFLE, ENGINE, FLAMETHROWER, FUEL_TANK, GENERATOR, GRAPPLE, HINGE, LASER, LEG,
-    MOUNT_RAIL_LONG, MOUNT_RAIL_SHORT, RAIL_GUN, REPAIR_MODULE, ROCKET_LAUNCHER, SENSOR, SHOTGUN,
-    TRACK, WHEEL,
-};
 use std::fmt;
 
 /// The edge of one socket cell in millimetres (provisional, Atlas Q2.i70.2).
@@ -317,6 +311,8 @@ pub struct PartType {
     pub id: PartTypeId,
     /// Its stable data ID, shared with the robot or weapon kit's part ID.
     pub key: &'static str,
+    /// Its name in the builder and the HUD.
+    pub label: &'static str,
     pub kind: Kind,
     /// Its cuboid in cells (x, y, z of its own frame; its base is x × y).
     pub cells: [u8; 3],
@@ -336,6 +332,8 @@ pub struct PartType {
     pub points: u16,
     /// Its motors (joints and locomotion, [`crate::mechanics`]).
     pub drive: Drive,
+    /// How it is drawn.
+    pub asset: Asset,
 }
 
 impl PartType {
@@ -498,291 +496,29 @@ pub struct Catalog {
     pub build_points: u16,
 }
 
-/// The beta's part types (every one available from the start, D2.i46.5), as constants so builds
-/// can name sockets on them ([`PartType::socket`]). Provisional values (Q2.i70.1, Q2.i70.2).
-pub mod parts {
-    use super::{Drive, Faces, Joint, Kind, Locomotion, PartType, PartTypeId, Power};
-    use crate::weapons::Weapon;
-
-    const fn part(
-        id: u8,
-        key: &'static str,
-        kind: Kind,
-        cells: [u8; 3],
-        sockets: Faces,
-        [mass, capacity, fuel, points]: [u16; 4],
-    ) -> PartType {
-        PartType {
-            id: PartTypeId(id),
-            key,
-            kind,
-            cells,
-            sockets,
-            mass,
-            capacity,
-            fuel,
-            burn: 0,
-            health: 0,
-            points,
-            drive: Drive::NONE,
-        }
-    }
-
-    /// `part` with motors of `torque` N·m turning at most `rate` tenths of a radian a second and
-    /// drawing `draw` energy a second while commanded.
-    const fn driven(part: PartType, [torque, rate, draw]: [u16; 3]) -> PartType {
-        PartType {
-            drive: Drive { torque, rate, draw },
-            ..part
-        }
-    }
-
-    /// `part` burning at most `burn` fuel a second into electricity.
-    const fn generating(part: PartType, burn: u16) -> PartType {
-        PartType { burn, ..part }
-    }
-
-    /// `part` with `health` component health ([`crate::damage`]).
-    const fn tough(part: PartType, health: u16) -> PartType {
-        PartType { health, ..part }
-    }
-
-    /// A light weapon is 1 × 1 × 2 cells with 40 health, a heavy one (the rail gun, the
-    /// rockets) 1 × 2 × 2 with 60.
-    const fn weapon(
-        weapon: Weapon,
-        key: &'static str,
-        heavy: bool,
-        [mass, points]: [u16; 2],
-    ) -> PartType {
-        let (cells, health) = if heavy {
-            ([1, 2, 2], 60)
-        } else {
-            ([1, 1, 2], 40)
-        };
-        tough(
-            part(
-                60 + weapon.index(),
-                key,
-                Kind::Weapon(weapon),
-                cells,
-                Faces::NONE,
-                [mass, 0, 0, points],
-            ),
-            health,
-        )
-    }
-
-    // The rows of the table: code, key, kind, cells, socket faces, then mass, electricity
-    // stored, fuel stored, and points (weapons: mass and points; what an activation
-    // costs is the weapon's, `Weapon::energy`), and last the component health
-    // ([`crate::damage`]).
-    // A chassis' health is what a root chassis needs as the robot's vital part (D2.i89.1): within
-    // (255, 318], four unmodded rail hits (85) and three overcharged ones (106) kill from the
-    // front, as the chassis and then the control core took before (shooter#89). Provisional.
-    /// 20 × 40 × 80 cm: 28 sockets.
-    #[rustfmt::skip]
-    pub const CHASSIS_S: PartType = tough(part(1, "robot.chassis.20x40x80", Kind::Chassis(Power::Electric), [1, 2, 4], Faces::ALL, [60, 0, 0, 10]), 270);
-    /// 40 × 40 × 80 cm: 40 sockets.
-    #[rustfmt::skip]
-    pub const CHASSIS_M: PartType = tough(part(2, "robot.chassis.40x40x80", Kind::Chassis(Power::Electric), [2, 2, 4], Faces::ALL, [110, 0, 0, 20]), 290);
-    /// 40 × 60 × 80 cm: 52 sockets.
-    #[rustfmt::skip]
-    pub const CHASSIS_L: PartType = tough(part(3, "robot.chassis.40x60x80", Kind::Chassis(Power::Electric), [2, 3, 4], Faces::ALL, [150, 0, 0, 30]), 310);
-    /// The combustion chassis (D2.i123.3, shooter#130): the electric ones' cuboids, sockets,
-    /// mass, build points and health on a combustion powertrain ([`Power::Combustion`]): 20 × 40
-    /// × 80 cm.
-    #[rustfmt::skip]
-    pub const COMBUSTION_S: PartType = tough(part(4, "robot.chassis.combustion.20x40x80", Kind::Chassis(Power::Combustion), [1, 2, 4], Faces::ALL, [60, 0, 0, 10]), 270);
-    /// A combustion chassis, 40 × 40 × 80 cm.
-    #[rustfmt::skip]
-    pub const COMBUSTION_M: PartType = tough(part(5, "robot.chassis.combustion.40x40x80", Kind::Chassis(Power::Combustion), [2, 2, 4], Faces::ALL, [110, 0, 0, 20]), 290);
-    /// A combustion chassis, 40 × 60 × 80 cm.
-    #[rustfmt::skip]
-    pub const COMBUSTION_L: PartType = tough(part(6, "robot.chassis.combustion.40x60x80", Kind::Chassis(Power::Combustion), [2, 3, 4], Faces::ALL, [150, 0, 0, 30]), 310);
-    /// 20 × 20 × 40 cm.
-    #[rustfmt::skip]
-    pub const BEAM_SHORT: PartType = tough(part(10, "robot.beam.20x20x40", Kind::Beam, [1, 1, 2], Faces::ALL, [5, 0, 0, 2]), 50);
-    /// 20 × 20 × 80 cm.
-    #[rustfmt::skip]
-    pub const BEAM_LONG: PartType = tough(part(11, "robot.beam.20x20x80", Kind::Beam, [1, 1, 4], Faces::ALL, [10, 0, 0, 3]), 60);
-    // Mount rails and the adapter (shooter#126): ordinary parts on the socket tree whose sockets
-    // are further hardpoints. A rail lies flat (its footprint is its length) with sockets on its
-    // top only; the adapter is one cell with sockets on its five free faces.
-    /// A 20 × 40 cm mount rail, 20 cm high: two hardpoints in a row.
-    #[rustfmt::skip]
-    pub const MOUNT_RAIL_SHORT: PartType = tough(part(12, "robot.mount-rail.20x40", Kind::Rail, [1, 2, 1], Faces::TOP, [3, 0, 0, 1]), 45);
-    /// A 20 × 80 cm mount rail, 20 cm high: four hardpoints in a row (two heavy weapons, or four
-    /// light ones).
-    #[rustfmt::skip]
-    pub const MOUNT_RAIL_LONG: PartType = tough(part(13, "robot.mount-rail.20x80", Kind::Rail, [1, 4, 1], Faces::TOP, [6, 0, 0, 2]), 55);
-    /// A 20 cm adapter cube: five sockets, one on each face but its mount face.
-    #[rustfmt::skip]
-    pub const ADAPTER: PartType = tough(part(14, "robot.adapter", Kind::Adapter, [1, 1, 1], Faces::EXPOSED, [2, 0, 0, 1]), 40);
-    // Motorised parts end with their drive: torque (N·m), top rate (tenths of a radian a
-    // second) and the energy drawn a second while commanded.
-    /// A hinge servo: one socket, on its moving side. 150 N·m (shooter#170: at 40 a steered
-    /// wheel's tyre under the match's gravity turned it off its angle). Provisional (Q2.i70.1).
-    #[rustfmt::skip]
-    pub const HINGE: PartType = tough(driven(part(20, "robot.joint.hinge", Kind::Joint(Joint::Hinge), [1, 1, 1], Faces::TOP, [8, 0, 0, 5]), [150, 30, 1]), 40);
-    /// A continuous rotor (a turret's base): one socket, on its moving side.
-    #[rustfmt::skip]
-    pub const ROTOR: PartType = tough(driven(part(21, "robot.joint.rotor", Kind::Joint(Joint::Rotor), [1, 1, 1], Faces::TOP, [10, 0, 0, 6]), [60, 40, 2]), 40);
-    // Code 30 was the control core (`robot.core`), removed when the root chassis became the
-    // vital part (shooter#89); it stays retired, so an old build naming it is an unknown part.
-    /// A 20 × 40 × 20 cm battery: 60 more stored energy and nothing else (D2.i70.3), with 60
-    /// component health for per-part damage (shooter#56).
-    #[rustfmt::skip]
-    pub const BATTERY: PartType = tough(part(32, "robot.battery", Kind::Battery, [1, 2, 1], Faces::NONE, [20, 60, 0, 5]), 60);
-    /// A 20 × 20 × 20 cm fuel tank (shooter#128): 1000 fuel and nothing else, with 60 component
-    /// health like a battery and a socket on top (the named loadouts' generator sits there).
-    /// Light (1 kg) until mass and load are tuned (Q2.i123.2), so it leaves the shipped movement
-    /// as it was. Provisional (Q2.i70.1).
-    #[rustfmt::skip]
-    pub const FUEL_TANK: PartType = tough(part(34, "robot.fuel-tank", Kind::FuelTank, [1, 1, 1], Faces::TOP, [1, 0, 1000, 3]), 60);
-    /// A 20 × 20 × 20 cm generator (shooter#128): burns at most 12 fuel a second from the tanks
-    /// into 24 electricity a second (the root chassis' former regeneration), only while there is
-    /// room for it, with 50 component health. Light (1 kg) like the tank. Provisional (Q2.i70.1).
-    #[rustfmt::skip]
-    pub const GENERATOR: PartType = tough(generating(part(35, "robot.generator", Kind::Generator, [1, 1, 1], Faces::NONE, [1, 0, 0, 5]), 12), 50);
-    /// A 20 × 40 × 20 cm combustion engine (shooter#130): while it is connected, a combustion
-    /// chassis' locomotion burns fuel from the tanks for its work (as much fuel as an electric
-    /// drive would draw electricity), with 60 component health like a battery. Light (1 kg) like
-    /// the tank and the generator until mass and load are tuned (Q2.i123.2). Provisional
-    /// (Q2.i70.1).
-    #[rustfmt::skip]
-    pub const ENGINE: PartType = tough(part(36, "robot.engine", Kind::Engine, [1, 2, 1], Faces::NONE, [1, 0, 0, 5]), 60);
-    /// A 20 × 20 × 20 cm field repair module (D2.i70.9, shooter#61): it restores a chosen
-    /// damaged part within its radius ([`crate::repair`]), with 40 component health like a
-    /// light weapon.
-    #[rustfmt::skip]
-    pub const REPAIR_MODULE: PartType = tough(part(33, "robot.repair-module", Kind::Repair, [1, 1, 1], Faces::NONE, [12, 0, 0, 8]), 40);
-    #[rustfmt::skip]
-    pub const SENSOR: PartType = tough(part(31, "robot.sensor", Kind::Sensor, [1, 1, 1], Faces::NONE, [10, 0, 0, 5]), 30);
-    /// One self-contained leg, 80 cm long: a hip and a knee servo, each with this drive.
-    #[rustfmt::skip]
-    pub const LEG: PartType = tough(driven(part(40, "robot.leg", Kind::Locomotion(Locomotion::Leg), [1, 1, 4], Faces::NONE, [25, 0, 0, 7]), [300, 80, 4]), 70);
-    /// A 40 cm wheel, at most 20 rad/s (about 3.6 m/s; shooter#58) and 60 N·m, a track's
-    /// (shooter#174: enough for the armed car's 254 kg up the arena kit's 1:4 ramps under the
-    /// match's 18 m/s², where 30 N·m stalled half a metre up). Provisional (Q2.i70.1).
-    #[rustfmt::skip]
-    pub const WHEEL: PartType = tough(driven(part(41, "robot.wheel", Kind::Locomotion(Locomotion::Wheel), [2, 2, 1], Faces::NONE, [20, 0, 0, 6]), [60, 200, 2]), 50);
-    /// An 80 cm track: two road wheels, each with this drive (at most 25 rad/s, about 3.5 m/s;
-    /// shooter#58, provisional).
-    #[rustfmt::skip]
-    pub const TRACK: PartType = tough(driven(part(42, "robot.track", Kind::Locomotion(Locomotion::Track), [1, 4, 2], Faces::NONE, [45, 0, 0, 12]), [60, 250, 3]), 90);
-    /// A 40 × 40 cm plate.
-    #[rustfmt::skip]
-    pub const ARMOR_PLATE: PartType = tough(part(50, "robot.armor.plate", Kind::Armor, [2, 2, 1], Faces::NONE, [15, 0, 0, 4]), 120);
-
-    #[rustfmt::skip]
-    pub const ENERGY_RIFLE: PartType = weapon(Weapon::EnergyRifle, "weapon.energy-rifle", false, [12, 10]);
-    #[rustfmt::skip]
-    pub const RAIL_GUN: PartType = weapon(Weapon::RailGun, "weapon.rail-gun", true, [25, 20]);
-    #[rustfmt::skip]
-    pub const ROCKET_LAUNCHER: PartType = weapon(Weapon::RocketLauncher, "weapon.rocket-launcher", true, [30, 20]);
-    /// The grapple module (Atlas D2.i104.2, shooter#104): an optional component on any free
-    /// socket, mounted and lost like a weapon part (10 kg, 10 build points, 40 health), but
-    /// never a gun in the rotation: it hooks on its own key ([`crate::grapple`]). Its hook's
-    /// energy and interval are [`Weapon::energy`] and [`Weapon::refire_ticks`] of
-    /// [`Weapon::Grapple`], its reach [`crate::grapple::RANGE_UNITS`]: provisional tuning. The
-    /// weapons kit's `weapon.grapple-hook` model draws it.
-    #[rustfmt::skip]
-    pub const GRAPPLE: PartType = weapon(Weapon::Grapple, "weapon.grapple-hook", false, [10, 10]);
-    #[rustfmt::skip]
-    pub const ENERGY_BLADE: PartType = weapon(Weapon::EnergyBlade, "weapon.energy-blade", false, [8, 5]);
-    #[rustfmt::skip]
-    pub const SHOTGUN: PartType = weapon(Weapon::Shotgun, "weapon.shotgun", false, [15, 15]);
-    #[rustfmt::skip]
-    pub const LASER: PartType = weapon(Weapon::Laser, "weapon.laser", false, [14, 15]);
-    #[rustfmt::skip]
-    pub const FLAMETHROWER: PartType = weapon(Weapon::Flamethrower, "weapon.flamethrower", false, [18, 15]);
+/// How a part is drawn (shooter#181): the kit entry whose model draws it and how that model is
+/// fitted to the part's cuboid. Most parts are drawn with their own model; a part the kits have
+/// no model for yet names the nearest part that has one. The kits (asset-tooling) own the
+/// geometry; the catalog only says which entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Asset {
+    /// The kit entry key, a catalog part's key drawn with its own model.
+    pub key: &'static str,
+    pub fit: Fit,
 }
 
-const fn modification(
-    id: u8,
-    key: &'static str,
-    fits: &'static [Weapon],
-    heavy: bool,
-    [mass, points]: [u16; 2],
-    [
-        damage_percent,
-        refire_percent,
-        range_percent,
-        energy_percent,
-    ]: [u16; 4],
-) -> Mod {
-    Mod {
-        id: ModId(id),
-        key,
-        fits,
-        heavy,
-        mass,
-        points,
-        tuning: Tuning {
-            damage_percent,
-            refire_percent,
-            range_percent,
-            energy_percent,
-        },
-    }
+/// How a stand-in model is fitted to a part's cuboid.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Fit {
+    /// As it is: the model is the part's own, or one of the same cuboid.
+    Own,
+    /// A beam laid flat along the part's y (a mount rail).
+    LaidFlat,
+    /// At half its height (z): the short beam as the adapter cube.
+    HalfHeight,
+    /// At half its length (y): the battery as a one-cell part.
+    HalfLength,
 }
-
-/// The weapons the firing mods fit: the single-shot guns whose damage is worth tuning.
-const SINGLE_SHOT: &[Weapon] = &[Weapon::EnergyRifle, Weapon::RailGun, Weapon::Shotgun];
-/// The hitscan beams a longer barrel reaches further with.
-const BEAMS: &[Weapon] = &[Weapon::EnergyRifle, Weapon::RailGun, Weapon::Laser];
-/// The single-shot guns whose shots an efficiency coil charges more slowly.
-const SHOTS: &[Weapon] = &[
-    Weapon::EnergyRifle,
-    Weapon::RailGun,
-    Weapon::RocketLauncher,
-    Weapon::Shotgun,
-];
-
-pub const RAPID_CYCLER: ModId = ModId(1);
-pub const OVERCHARGER: ModId = ModId(2);
-pub const LONG_BARREL: ModId = ModId(3);
-// Code 4 was the heat sink (shooter#51), removed with heat (shooter#72); it stays retired, so an
-// old build naming it is an unknown mod.
-pub const EFFICIENCY_COIL: ModId = ModId(5);
-
-/// The beta's catalog: three chassis sizes, each electric or combustion, two beams, two mount
-/// rails and an adapter, two joints, a battery, a fuel tank, a generator, an engine, a sensor, a
-/// repair module, legs, wheels, tracks, an armor plate, the eight shipped weapons and the four
-/// weapon mods. Provisional values (Q2.i70.1, Q2.i70.2).
-#[rustfmt::skip]
-pub const BETA: Catalog = Catalog {
-    parts: &[
-        parts::CHASSIS_S, parts::CHASSIS_M, parts::CHASSIS_L,
-        parts::COMBUSTION_S, parts::COMBUSTION_M, parts::COMBUSTION_L,
-        parts::BEAM_SHORT, parts::BEAM_LONG,
-        parts::MOUNT_RAIL_SHORT, parts::MOUNT_RAIL_LONG, parts::ADAPTER,
-        parts::HINGE, parts::ROTOR,
-        parts::BATTERY, parts::FUEL_TANK, parts::GENERATOR, parts::ENGINE, parts::SENSOR,
-        parts::REPAIR_MODULE,
-        parts::LEG, parts::WHEEL, parts::TRACK,
-        parts::ARMOR_PLATE,
-        parts::ENERGY_RIFLE, parts::RAIL_GUN, parts::ROCKET_LAUNCHER, parts::GRAPPLE,
-        parts::ENERGY_BLADE, parts::SHOTGUN, parts::LASER, parts::FLAMETHROWER,
-    ],
-    mods: &[
-        //           code key                    fits         heavy  mass points  damage% refire% range% energy%
-        // Faster fire for less damage a shot: more damage a second, but each shot costs as much,
-        // so it drains the pool half again as fast.
-        modification(1, "mod.rapid-cycler",     SINGLE_SHOT, false, [4,  10], [75,  65,  100, 100]),
-        // More damage a shot for slower fire, at a higher energy cost a damage point.
-        modification(2, "mod.overcharger",      SINGLE_SHOT, false, [6,  10], [125, 130, 100, 150]),
-        // Half again the range, a little slower fire, and a heavy (two-cell) module.
-        modification(3, "mod.long-barrel",      BEAMS,       true,  [10, 5],  [100, 110, 150, 100]),
-        // Shots cost 60 % of the energy but charge a quarter slower: sustained fire on less.
-        modification(5, "mod.efficiency-coil",  SHOTS,       false, [6,  5],  [100, 125, 100, 60]),
-    ],
-    // 118: the 120 every build had less the 10 its mandatory control core took (shooter#89),
-    // plus the 8 the named loadouts' fuel tank and generator take (shooter#128), so a build's
-    // headroom stays what it was.
-    build_points: 118,
-};
 
 /// A part's orientation on its socket: binary angles (65 536 a turn), yaw about the socket's
 /// outward normal, then pitch, then roll (intrinsic Z-Y-X), always in canonical form
@@ -882,8 +618,10 @@ impl Part {
         }
     }
 
-    /// `kind` on `parent` (of type `on`) at cell `(u, v)` of its `face`, unturned.
-    const fn on(
+    /// `kind` on `parent` (of type `on`) at cell `(u, v)` of its `face`, unturned; a blueprint
+    /// naming a socket `on` lacks fails to compile with `missing` (its blueprint, part and socket).
+    #[allow(clippy::too_many_arguments)]
+    const fn at(
         id: u8,
         kind: &PartType,
         parent: u8,
@@ -891,9 +629,10 @@ impl Part {
         face: Face,
         u: u8,
         v: u8,
+        missing: &'static str,
     ) -> Self {
         let Some(socket) = on.socket(face, u, v) else {
-            panic!("no such socket");
+            panic!("{}", missing);
         };
         Self {
             id: PartId(id),
@@ -907,14 +646,14 @@ impl Part {
         }
     }
 
-    /// Turned `yaw` binary angles about its socket's normal.
-    const fn yawed(self, yaw: u16) -> Self {
+    /// Turned `yaw`, `pitch` and `roll` binary angles on its socket ([`Orientation::canonical`]).
+    const fn turned(self, yaw: u16, pitch: u16, roll: u16) -> Self {
         let Some(mount) = self.mount else {
             panic!("the root is not turned");
         };
         Self {
             mount: Some(Mount {
-                orientation: Orientation::canonical(yaw, 0, 0),
+                orientation: Orientation::canonical(yaw, pitch, roll),
                 ..mount
             }),
             ..self
@@ -985,384 +724,21 @@ const fn authored(parts: &[Part]) -> Assembly {
     assembly
 }
 
-/// The frame the named loadouts share, on chassis `torso` (the root, the vital part): the sensor
-/// on its top and two legs underneath (IDs 0, 2, 5 and 6). ID 1 was the retired control core's
-/// and IDs 3 and 4 the arm beams' (removed, shooter#91); they stay unused, so the other IDs keep
-/// theirs.
-const fn frame(torso: &PartType) -> [Part; 4] {
-    [
-        Part::root(0, torso),
-        Part::on(2, &SENSOR, 0, torso, Face::PosZ, 0, 0),
-        Part::on(5, &LEG, 0, torso, Face::NegZ, 0, 0),
-        Part::on(6, &LEG, 0, torso, Face::NegZ, 1, 0),
-    ]
+/// A blueprint of `content/blueprints.json`: a named build, either a preset a person picks
+/// from ([`LOADOUTS`]) or a fixture for scenarios and tests. Every one is a valid build of
+/// [`BETA`] (tested); one marked `over_budget` is valid but for its build points, so it is never
+/// a player's.
+#[derive(Clone, Copy, Debug)]
+pub struct Blueprint {
+    pub name: &'static str,
+    pub build: Assembly,
+    pub preset: bool,
+    pub over_budget: bool,
 }
 
-/// The power plant the named loadouts carry on the roof of chassis `torso` beside the sensor
-/// (shooter#128), clear of what the robot's feet, sides and back meet: a fuel tank (ID 20) and
-/// on it a generator (ID 21) that recharge its electricity; losing the tank takes the generator
-/// with it. Their IDs follow every other part's, so those keep their IDs and places.
-const fn plant(torso: &PartType) -> [Part; 2] {
-    [
-        Part::on(20, &FUEL_TANK, 0, torso, Face::PosZ, 0, 1),
-        Part::on(21, &GENERATOR, 20, &FUEL_TANK, Face::PosZ, 0, 0),
-    ]
-}
-
-/// A named loadout on `torso`: the [`frame`], the four weapons IDs 7 to 10, then `extra` (at
-/// most one more part) and the [`plant`].
-const fn with_weapons(torso: &PartType, weapons: [Part; 4], extra: Option<Part>) -> Assembly {
-    let mut parts = [Part::EMPTY; MAX_PARTS];
-    let mut len = 0;
-    let frame = frame(torso);
-    while len < frame.len() {
-        parts[len] = frame[len];
-        len += 1;
-    }
-    let mut index = 0;
-    while index < weapons.len() {
-        parts[len] = weapons[index];
-        len += 1;
-        index += 1;
-    }
-    if let Some(extra) = extra {
-        parts[len] = extra;
-        len += 1;
-    }
-    let plant = plant(torso);
-    parts[len] = plant[0];
-    parts[len + 1] = plant[1];
-    len += 2;
-    authored(parts.split_at(len).0)
-}
-
-/// `weapon` on the front (+X, the aim) of chassis `torso` at cell `(u, v)`, unturned: its mount
-/// face on the chassis and its muzzle, along its own +Z, pointing forward. On the front face `u`
-/// counts from the robot's right to its left and `v` from the bottom up; a heavy weapon (or a
-/// heavy mod) reserves the cell above too.
-const fn forward(id: u8, weapon: &PartType, torso: &PartType, u: u8, v: u8) -> Part {
-    Part::on(id, weapon, 0, torso, Face::PosX, u, v)
-}
-
-/// The build every fighter starts with (re-expressing the shipped standard build): the small
-/// chassis as the torso, every weapon on its front facing the aim: the energy rifle low on the
-/// left, the blade low on the right, the shotgun high on the left and the grapple high on the
-/// right. Valid in [`BETA`].
-pub const STANDARD: Assembly = with_weapons(
-    &CHASSIS_S,
-    [
-        forward(7, &ENERGY_RIFLE, &CHASSIS_S, 1, 2),
-        forward(8, &ENERGY_BLADE, &CHASSIS_S, 0, 2),
-        forward(9, &GRAPPLE, &CHASSIS_S, 0, 3),
-        forward(10, &SHOTGUN, &CHASSIS_S, 1, 3),
-    ],
-    None,
-);
-
-/// A heavy build: the medium chassis with, on its front facing the aim, the rail gun high on the
-/// left, the rocket launcher high on the right, the grapple below the rail gun and the blade
-/// below the rockets and, for the energy its rail shots and rockets take, a battery on its back
-/// (160 electricity, not 100). Valid in [`BETA`].
-pub const HEAVY: Assembly = with_weapons(
-    &CHASSIS_M,
-    [
-        forward(7, &RAIL_GUN, &CHASSIS_M, 1, 2),
-        forward(8, &ENERGY_BLADE, &CHASSIS_M, 0, 1),
-        forward(9, &ROCKET_LAUNCHER, &CHASSIS_M, 0, 2),
-        forward(10, &GRAPPLE, &CHASSIS_M, 1, 1),
-    ],
-    Some(Part::on(11, &BATTERY, 0, &CHASSIS_M, Face::NegX, 3, 0)),
-);
-
-/// A fast, light loadout on the standard frame and mounts: the rapid-cycler rifle (which drains
-/// the pool half again as fast as the shipped rifle), the blade, the grapple, and the shotgun
-/// with an efficiency coil (cheaper blasts, so the pool lasts). Valid in [`BETA`].
-pub const SKIRMISHER: Assembly = with_weapons(
-    &CHASSIS_S,
-    [
-        forward(7, &ENERGY_RIFLE, &CHASSIS_S, 1, 2).with(RAPID_CYCLER),
-        forward(8, &ENERGY_BLADE, &CHASSIS_S, 0, 2),
-        forward(9, &GRAPPLE, &CHASSIS_S, 0, 3),
-        forward(10, &SHOTGUN, &CHASSIS_S, 1, 3).with(EFFICIENCY_COIL),
-    ],
-    None,
-);
-
-/// A heavy, long-range loadout: the medium chassis with, on its front facing the aim, the
-/// long-barrel rifle (a two-cell module) high on the left, an overcharged rail gun (106 a hit
-/// instead of 85, for half again the energy a shot) high on the right, the grapple below the
-/// rifle and the blade below the rail gun; no battery, so it stores only the root chassis' 100.
-/// Valid in [`BETA`].
-pub const MARKSMAN: Assembly = with_weapons(
-    &CHASSIS_M,
-    [
-        forward(7, &ENERGY_RIFLE, &CHASSIS_M, 1, 2).with(LONG_BARREL),
-        forward(8, &ENERGY_BLADE, &CHASSIS_M, 0, 1),
-        forward(9, &RAIL_GUN, &CHASSIS_M, 0, 2).with(OVERCHARGER),
-        forward(10, &GRAPPLE, &CHASSIS_M, 1, 1),
-    ],
-    None,
-);
-
-/// A close- and mid-range loadout on the standard frame: on the small chassis' front facing the
-/// aim, the laser with a long barrel (a two-cell module: half again the beam's reach) high on
-/// the left, the flamethrower high on the right, the blade below it and the grapple below the
-/// laser; no battery, so it stores only the root chassis' 100. The one named loadout carrying the
-/// laser and the flamethrower (shooter#96). Valid in [`BETA`].
-pub const PYRO: Assembly = with_weapons(
-    &CHASSIS_S,
-    [
-        forward(7, &LASER, &CHASSIS_S, 1, 2).with(LONG_BARREL),
-        forward(8, &ENERGY_BLADE, &CHASSIS_S, 0, 2),
-        forward(9, &FLAMETHROWER, &CHASSIS_S, 0, 3),
-        forward(10, &GRAPPLE, &CHASSIS_S, 1, 1),
-    ],
-    None,
-);
-
-/// A field-repair loadout (shooter#61): the standard build with a repair module (ID 11) on the
-/// small chassis' back, its third cell up, whose radius reaches every other part, the roof's
-/// power plant too ([`crate::repair::RADIUS_UNITS`]). Valid in [`BETA`].
-pub const MECHANIC: Assembly = with_weapons(
-    &CHASSIS_S,
-    [
-        forward(7, &ENERGY_RIFLE, &CHASSIS_S, 1, 2),
-        forward(8, &ENERGY_BLADE, &CHASSIS_S, 0, 2),
-        forward(9, &GRAPPLE, &CHASSIS_S, 0, 3),
-        forward(10, &SHOTGUN, &CHASSIS_S, 1, 3),
-    ],
-    Some(Part::on(
-        11,
-        &REPAIR_MODULE,
-        0,
-        &CHASSIS_S,
-        Face::NegX,
-        2,
-        0,
-    )),
-);
-
-/// A combustion hybrid (shooter#130): the medium combustion chassis on the shared frame, its legs
-/// driven by the engine (ID 22) on its roof from the roof's fuel tank, with, on its front facing
-/// the aim, the flamethrower high on the left (fuel, from the same tank), the energy rifle high on
-/// the right, the grapple below the flamethrower and the blade below the rifle. Its electrical
-/// side is the hybrid's add-on: a battery (ID 11) on its back stores the electricity (a
-/// combustion root stores none) and the plant's generator recharges it at the combustion rate.
-/// Valid in [`BETA`].
-pub const STOKER: Assembly = authored(&[
-    Part::root(0, &COMBUSTION_M),
-    Part::on(2, &SENSOR, 0, &COMBUSTION_M, Face::PosZ, 0, 0),
-    Part::on(5, &LEG, 0, &COMBUSTION_M, Face::NegZ, 0, 0),
-    Part::on(6, &LEG, 0, &COMBUSTION_M, Face::NegZ, 1, 0),
-    forward(7, &FLAMETHROWER, &COMBUSTION_M, 1, 2),
-    forward(8, &ENERGY_BLADE, &COMBUSTION_M, 0, 1),
-    forward(9, &ENERGY_RIFLE, &COMBUSTION_M, 0, 2),
-    forward(10, &GRAPPLE, &COMBUSTION_M, 1, 1),
-    Part::on(11, &BATTERY, 0, &COMBUSTION_M, Face::NegX, 3, 0),
-    plant(&COMBUSTION_M)[0],
-    plant(&COMBUSTION_M)[1],
-    Part::on(22, &ENGINE, 0, &COMBUSTION_M, Face::PosZ, 1, 0),
-]);
-
-/// A fixture with two rail guns (shooter#125): the heavy frame with a rail gun high on either
-/// side of the medium chassis' front (IDs 7 and 9), the blade below the left one, the grapple
-/// below the right one and a battery on its back for the shots. Each copy is its own weapon: its
-/// own mount, mod, health and refire. Valid in [`BETA`].
-pub const TWIN_RAIL: Assembly = with_weapons(
-    &CHASSIS_M,
-    [
-        forward(7, &RAIL_GUN, &CHASSIS_M, 1, 2),
-        forward(8, &ENERGY_BLADE, &CHASSIS_M, 1, 1),
-        forward(9, &RAIL_GUN, &CHASSIS_M, 0, 2),
-        forward(10, &GRAPPLE, &CHASSIS_M, 0, 1),
-    ],
-    Some(Part::on(11, &BATTERY, 0, &CHASSIS_M, Face::NegX, 3, 0)),
-);
-
-/// A fixture with four rocket launchers (shooter#125) filling the small chassis' front, two low
-/// and two high (IDs 7 to 10), with the [`plant`] on its roof: 117 of the 118 build points. Its
-/// launchers share the rockets' salvo limit: never two rockets in one tick (shooter#127). Valid
-/// in [`BETA`].
-pub const ROCKET_POD: Assembly = with_weapons(
-    &CHASSIS_S,
-    [
-        forward(7, &ROCKET_LAUNCHER, &CHASSIS_S, 1, 0),
-        forward(8, &ROCKET_LAUNCHER, &CHASSIS_S, 0, 0),
-        forward(9, &ROCKET_LAUNCHER, &CHASSIS_S, 1, 2),
-        forward(10, &ROCKET_LAUNCHER, &CHASSIS_S, 0, 2),
-    ],
-    None,
-);
-
-/// The test ranges' build: every weapon, unmodded, on the front of the large chassis (the
-/// light ones in the bottom two rows, the rail gun and the rocket launcher above), on the shared
-/// frame with the [`plant`]. A fighter fires only what its build carries (shooter#92), so the
-/// scripted weapon scenarios and the weapon tests use it. It costs more build points than
-/// [`BETA`] allows, so it is never a player's: the host refuses it like any invalid build.
-pub const ARMORY: Assembly = authored(&[
-    Part::root(0, &CHASSIS_L),
-    Part::on(2, &SENSOR, 0, &CHASSIS_L, Face::PosZ, 0, 0),
-    Part::on(5, &LEG, 0, &CHASSIS_L, Face::NegZ, 0, 0),
-    Part::on(6, &LEG, 0, &CHASSIS_L, Face::NegZ, 1, 0),
-    forward(7, &ENERGY_RIFLE, &CHASSIS_L, 0, 0),
-    forward(8, &ENERGY_BLADE, &CHASSIS_L, 1, 0),
-    forward(9, &GRAPPLE, &CHASSIS_L, 2, 0),
-    forward(10, &SHOTGUN, &CHASSIS_L, 0, 1),
-    forward(11, &LASER, &CHASSIS_L, 1, 1),
-    forward(12, &FLAMETHROWER, &CHASSIS_L, 2, 1),
-    forward(13, &RAIL_GUN, &CHASSIS_L, 0, 2),
-    forward(14, &ROCKET_LAUNCHER, &CHASSIS_L, 1, 2),
-    plant(&CHASSIS_L)[0],
-    plant(&CHASSIS_L)[1],
-]);
-
-/// The rocket jump's build (shooter#132): the medium chassis on the shared frame with a hinge
-/// (ID 7) on its front, high on the right, carrying the rocket launcher (ID 8) on its top face,
-/// pointing forward at rest. A fixed gun keeps its mount's direction (Atlas D2.i123.8), so only
-/// a launcher a joint can turn toward the floor fires a rocket at the robot's feet: the hinge
-/// pitches about the robot's sideways axis, a quarter turn either way, when it tracks the aim
-/// ([`crate::bindings::Output::Track`]). A fixture, never a player's preset loadout.
-pub const ROCKET_JUMPER: Assembly = authored(&[
-    Part::root(0, &CHASSIS_M),
-    Part::on(2, &SENSOR, 0, &CHASSIS_M, Face::PosZ, 0, 0),
-    Part::on(5, &LEG, 0, &CHASSIS_M, Face::NegZ, 0, 0),
-    Part::on(6, &LEG, 0, &CHASSIS_M, Face::NegZ, 1, 0),
-    forward(7, &HINGE, &CHASSIS_M, 0, 2),
-    Part::on(8, &ROCKET_LAUNCHER, 7, &HINGE, Face::PosZ, 0, 0),
-]);
-
-/// A fixture on mount rails (shooter#126): the medium chassis on two legs (IDs 1, 2) with a long
-/// rail (ID 3) standing up the right column of its front and a short one (ID 8) at the foot of
-/// its left column. The long rail's four hardpoints carry, bottom to top and facing the aim, the
-/// energy rifle, the shotgun, the blade and the grapple (IDs 4 to 7); the short rail's two the
-/// laser and the flamethrower (IDs 9, 10): six weapons on two supports, 107 of the 118 build
-/// points. Its IDs are in the order a bench places its parts. Valid in [`BETA`].
-pub const RAIL_RACK: Assembly = authored(&[
-    Part::root(0, &CHASSIS_M),
-    Part::on(1, &LEG, 0, &CHASSIS_M, Face::NegZ, 0, 0),
-    Part::on(2, &LEG, 0, &CHASSIS_M, Face::NegZ, 1, 0),
-    forward(3, &MOUNT_RAIL_LONG, &CHASSIS_M, 0, 0),
-    Part::on(4, &ENERGY_RIFLE, 3, &MOUNT_RAIL_LONG, Face::PosZ, 0, 0),
-    Part::on(5, &SHOTGUN, 3, &MOUNT_RAIL_LONG, Face::PosZ, 0, 1),
-    Part::on(6, &ENERGY_BLADE, 3, &MOUNT_RAIL_LONG, Face::PosZ, 0, 2),
-    Part::on(7, &GRAPPLE, 3, &MOUNT_RAIL_LONG, Face::PosZ, 0, 3),
-    forward(8, &MOUNT_RAIL_SHORT, &CHASSIS_M, 1, 0),
-    Part::on(9, &LASER, 8, &MOUNT_RAIL_SHORT, Face::PosZ, 0, 0),
-    Part::on(10, &FLAMETHROWER, 8, &MOUNT_RAIL_SHORT, Face::PosZ, 0, 1),
-]);
-
-/// A fixture with a turned rail (shooter#126): the medium chassis on two legs with a long rail
-/// (ID 3) turned a quarter on the top left cell of its front, so it lies across the front's top
-/// row and overhangs the right side by two cells, carrying two rail guns side by side (IDs 4, 5)
-/// facing the aim; the grapple and the blade (IDs 6, 7) sit on the chassis' front at its foot
-/// and a battery (ID 8) on its back. Four weapons, two of them on the rail. Valid in [`BETA`].
-pub const CROSS_RAIL: Assembly = authored(&[
-    Part::root(0, &CHASSIS_M),
-    Part::on(1, &LEG, 0, &CHASSIS_M, Face::NegZ, 0, 0),
-    Part::on(2, &LEG, 0, &CHASSIS_M, Face::NegZ, 1, 0),
-    forward(3, &MOUNT_RAIL_LONG, &CHASSIS_M, 1, 3).yawed(Orientation::QUARTER),
-    Part::on(4, &RAIL_GUN, 3, &MOUNT_RAIL_LONG, Face::PosZ, 0, 0),
-    Part::on(5, &RAIL_GUN, 3, &MOUNT_RAIL_LONG, Face::PosZ, 0, 2),
-    forward(6, &GRAPPLE, &CHASSIS_M, 0, 0),
-    forward(7, &ENERGY_BLADE, &CHASSIS_M, 1, 0),
-    Part::on(8, &BATTERY, 0, &CHASSIS_M, Face::NegX, 3, 0),
-]);
-
-/// A fixture on an adapter (shooter#126): the small chassis on two legs with an adapter (ID 3)
-/// on its roof; on the adapter's front a short rail (ID 4) turned a quarter, lying across, with
-/// the energy rifle and the shotgun (IDs 5, 6) side by side facing the aim, and on the adapter's
-/// top the grapple (ID 7), pointing up. Three weapons. Valid in [`BETA`].
-pub const ADAPTER_MAST: Assembly = authored(&[
-    Part::root(0, &CHASSIS_S),
-    Part::on(1, &LEG, 0, &CHASSIS_S, Face::NegZ, 0, 0),
-    Part::on(2, &LEG, 0, &CHASSIS_S, Face::NegZ, 1, 0),
-    Part::on(3, &ADAPTER, 0, &CHASSIS_S, Face::PosZ, 0, 0),
-    Part::on(4, &MOUNT_RAIL_SHORT, 3, &ADAPTER, Face::PosX, 0, 0).yawed(Orientation::QUARTER),
-    Part::on(5, &ENERGY_RIFLE, 4, &MOUNT_RAIL_SHORT, Face::PosZ, 0, 0),
-    Part::on(6, &SHOTGUN, 4, &MOUNT_RAIL_SHORT, Face::PosZ, 0, 1),
-    Part::on(7, &GRAPPLE, 3, &ADAPTER, Face::PosZ, 0, 0),
-]);
-
-/// A four-wheel differential-drive rover, with the match-tested car's wheel geometry,
-/// a forward rifle and a roof-mounted power plant.
-pub const ROVER: Assembly = authored(&[
-    Part::root(0, &CHASSIS_L),
-    Part::on(1, &SENSOR, 0, &CHASSIS_L, Face::PosZ, 0, 0),
-    Part::on(2, &WHEEL, 0, &CHASSIS_L, Face::PosY, 0, 0).yawed(2 * Orientation::QUARTER),
-    Part::on(3, &WHEEL, 0, &CHASSIS_L, Face::PosY, 0, 1).yawed(Orientation::QUARTER),
-    Part::on(4, &WHEEL, 0, &CHASSIS_L, Face::NegY, 0, 0).yawed(2 * Orientation::QUARTER),
-    Part::on(5, &WHEEL, 0, &CHASSIS_L, Face::NegY, 1, 0).yawed(3 * Orientation::QUARTER),
-    forward(6, &ENERGY_RIFLE, &CHASSIS_L, 1, 2),
-    Part::on(7, &FUEL_TANK, 0, &CHASSIS_L, Face::PosZ, 1, 0),
-    Part::on(8, &GENERATOR, 7, &FUEL_TANK, Face::PosZ, 0, 0),
-]);
-
-/// The rover with its rear wheels on two hinge servos turning about the vertical (shooter#170):
-/// A and D turn the servos, W and S roll all four wheels. The rear wheels steer because on this
-/// chassis they trail their kingpins (10 cm behind, as a caster's): front wheels on the same
-/// servos would lead theirs and fold sideways in a turn, or, moved back, rub the rear wheels.
-pub const STEER_CAR: Assembly = authored(&[
-    Part::root(0, &CHASSIS_L),
-    Part::on(1, &SENSOR, 0, &CHASSIS_L, Face::PosZ, 0, 0),
-    Part::on(2, &WHEEL, 0, &CHASSIS_L, Face::PosY, 0, 1).yawed(Orientation::QUARTER),
-    Part::on(3, &HINGE, 0, &CHASSIS_L, Face::PosY, 0, 0),
-    Part::on(4, &WHEEL, 0, &CHASSIS_L, Face::NegY, 1, 0).yawed(3 * Orientation::QUARTER),
-    Part::on(5, &HINGE, 0, &CHASSIS_L, Face::NegY, 0, 0).yawed(Orientation::QUARTER),
-    forward(6, &ENERGY_RIFLE, &CHASSIS_L, 1, 2),
-    Part::on(7, &FUEL_TANK, 0, &CHASSIS_L, Face::PosZ, 1, 0),
-    Part::on(8, &GENERATOR, 7, &FUEL_TANK, Face::PosZ, 0, 0),
-    Part::on(9, &WHEEL, 3, &HINGE, Face::PosZ, 0, 0).yawed(2 * Orientation::QUARTER),
-    Part::on(10, &WHEEL, 5, &HINGE, Face::PosZ, 0, 0).yawed(Orientation::QUARTER),
-]);
-
-/// A four-legged robot with forelegs under two beams, a forward shotgun and a roof power
-/// plant. Its legs use the match's interim drive until physical gait balance is viable.
-pub const ROBO_DOG: Assembly = authored(&[
-    Part::root(0, &CHASSIS_L),
-    Part::on(2, &BEAM_LONG, 0, &CHASSIS_L, Face::PosX, 0, 0),
-    Part::on(3, &BEAM_LONG, 0, &CHASSIS_L, Face::PosX, 2, 0),
-    Part::on(4, &LEG, 0, &CHASSIS_L, Face::NegZ, 0, 0),
-    Part::on(5, &LEG, 0, &CHASSIS_L, Face::NegZ, 2, 0),
-    Part::on(6, &LEG, 2, &BEAM_LONG, Face::NegY, 0, 3),
-    Part::on(7, &LEG, 3, &BEAM_LONG, Face::NegY, 0, 3),
-    Part::on(8, &SENSOR, 0, &CHASSIS_L, Face::PosZ, 0, 0),
-    forward(9, &SHOTGUN, &CHASSIS_L, 1, 2),
-    Part::on(10, &FUEL_TANK, 0, &CHASSIS_L, Face::PosZ, 1, 0),
-    Part::on(11, &GENERATOR, 10, &FUEL_TANK, Face::PosZ, 0, 0),
-]);
-
-/// A mini-tank with the flat track fixture's ground clearance, a forward rail gun and
-/// its own power plant. Both tracks turn differentially through their own actuators.
-pub const MINI_TANK: Assembly = authored(&[
-    Part::root(0, &CHASSIS_L),
-    Part::on(1, &SENSOR, 0, &CHASSIS_L, Face::PosZ, 0, 0),
-    Part::on(2, &TRACK, 0, &CHASSIS_L, Face::PosY, 0, 0),
-    Part::on(3, &TRACK, 0, &CHASSIS_L, Face::NegY, 0, 0).yawed(3 * Orientation::QUARTER),
-    forward(4, &RAIL_GUN, &CHASSIS_L, 1, 2),
-    Part::on(5, &FUEL_TANK, 0, &CHASSIS_L, Face::PosZ, 1, 0),
-    Part::on(6, &GENERATOR, 5, &FUEL_TANK, Face::PosZ, 0, 0),
-]);
-
-/// The named loadouts a person picks from until the builder (shooter#57): the unmodified
-/// standard and heavy builds, the two contrasting modded ones and the pyro (the laser and the
-/// flamethrower, shooter#96), the mechanic (a field repair module, shooter#61), all electric,
-/// and the stoker (a combustion hybrid, shooter#130), plus three alternative locomotion
-/// builds. The builds with
-/// several copies of one weapon ([`TWIN_RAIL`], [`ROCKET_POD`]) are fixtures, not among them;
-/// the builder makes any such build.
-pub const LOADOUTS: [(&str, Assembly); 11] = [
-    ("standard", STANDARD),
-    ("heavy", HEAVY),
-    ("skirmisher", SKIRMISHER),
-    ("marksman", MARKSMAN),
-    ("pyro", PYRO),
-    ("mechanic", MECHANIC),
-    ("stoker", STOKER),
-    ("robo-dog", ROBO_DOG),
-    ("rover", ROVER),
-    ("mini-tank", MINI_TANK),
-    ("steer-car", STEER_CAR),
-];
+// The catalog's part types and mods ([`parts`], [`BETA`]) and the blueprints ([`LOADOUTS`],
+// [`BLUEPRINTS`] and a constant each), generated from `content/` by `build.rs` (shooter#181).
+include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
 /// The loadout called `name` in [`LOADOUTS`] (any case).
 #[must_use]
