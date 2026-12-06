@@ -156,13 +156,13 @@ fn the_pinned_kits_decode_within_their_bounds() {
     let bytes: usize = files.values().map(Vec::len).sum();
     assert!(bytes < MAX_TOTAL_BYTES, "{bytes}");
     let kit = kit();
-    // Eleven robot parts at full detail and the plate's damaged look, eight weapons and four
-    // mods, the wheel and the track and their damaged looks; a material and four textures for
-    // each kit.
-    assert_eq!(plans[0].entries.len(), 12);
+    // Twelve robot parts (the repair module since asset-tooling#932) at full detail and the
+    // plate's damaged look, eight weapons and four mods, the wheel and the track and their
+    // damaged looks; a material and four textures for each kit.
+    assert_eq!(plans[0].entries.len(), 13);
     assert_eq!(plans[1].entries.len(), 12);
     assert_eq!(plans[2].entries.len(), 4);
-    assert_eq!(kit.entries.len(), 28);
+    assert_eq!(kit.entries.len(), 29);
     // The pinned robot kit no longer ships the retired control core (shooter#89).
     let manifest =
         std::fs::read_to_string(load::directory(Bundle::Robot).join("manifest.json")).unwrap();
@@ -1268,7 +1268,7 @@ fn the_browser_reads_each_kit_from_its_pinned_tar() {
     let (_, on_disk) = plans_and_files();
     assert_eq!(files, on_disk);
     let kit = load::finish(&plans, &files).unwrap();
-    assert_eq!(kit.entries.len(), 28);
+    assert_eq!(kit.entries.len(), 29);
     // Anything but a plain archive of regular files is refused.
     assert!(load::untar(&[7; 1024]).is_err());
     let mut tar = std::fs::read(load::directory(Bundle::Weapons).join("kit.tar")).unwrap();
