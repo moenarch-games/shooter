@@ -98,6 +98,7 @@ fn burst_emitter(capacity: u32, seed: u32, init: Vec<InitModifier>) -> Emitter {
         fog: false,
         blend: ParticleBlend::Add,
         active: false,
+        cosmetic: false,
     }
 }
 

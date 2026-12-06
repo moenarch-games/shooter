@@ -223,6 +223,7 @@ impl EngineWorld {
             blend_shadow_alpha_cutoff: m.blend_shadow_alpha_cutoff,
             double_sided: m.double_sided,
             unlit: m.unlit,
+            wear: None,
         }
     }
 
@@ -240,6 +241,7 @@ impl EngineWorld {
             skin: instance
                 .skin
                 .map(|skin| *self.skins.get(skin.0).expect("instance of a removed skin")),
+            shadow: Default::default(),
         }
     }
 }
