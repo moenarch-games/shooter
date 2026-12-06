@@ -11,8 +11,8 @@
 //! `scripts/dev.sh` makes a development certificate and runs this with a native client.
 
 use game_server::{
-    BrowserOriginAllowlist, BrowserRoutePrefix, DEFAULT_RECONNECT_GRACE_TICKS,
-    MatchHostWebTransportConfig, serve_match_host_with_shutdown,
+    BrowserOriginAllowlist, BrowserRoutePrefix, DEFAULT_RECONNECT_GRACE_TICKS, MatchHostServer,
+    MatchHostWebTransportConfig,
 };
 use shooter_server::{MatchSpec, build_host};
 use std::env;
@@ -46,6 +46,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let host = build_host(&matches, DEFAULT_RECONNECT_GRACE_TICKS)?;
     let config = MatchHostWebTransportConfig {
         port,
+        bind_ip: None,
         certificate_pem: PathBuf::from(setting("SHOOTER_CERT_PEM", "cert.pem")),
         private_key_pem: PathBuf::from(setting("SHOOTER_KEY_PEM", "key.pem")),
         route_prefix: BrowserRoutePrefix::new(prefix.clone())?,
@@ -71,6 +72,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
             let _ = shutdown.send(()).await;
         }
     });
-    serve_match_host_with_shutdown(host, config, requests).await?;
+    MatchHostServer::new(host, config)
+        .shutdown(requests)
+        .serve()
+        .await?;
     Ok(())
 }

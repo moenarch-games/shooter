@@ -4,9 +4,7 @@
 //! connection.
 #![cfg(not(target_arch = "wasm32"))]
 
-use game_server::{
-    BrowserRoutePrefix, MatchHostWebTransportConfig, serve_match_host_with_shutdown,
-};
+use game_server::{BrowserRoutePrefix, MatchHostServer, MatchHostWebTransportConfig};
 use shooter_client::controls::Selection;
 use shooter_client::game::Game;
 use shooter_client::game::online::Online;
@@ -38,6 +36,7 @@ impl Host {
         let port = 4_600 + 2 * u16::try_from(std::process::id() % 400).unwrap() + lane;
         let config = MatchHostWebTransportConfig {
             port,
+            bind_ip: None,
             certificate_pem: cert.clone(),
             private_key_pem: key,
             route_prefix: BrowserRoutePrefix::new("/shooter").unwrap(),
@@ -51,7 +50,9 @@ impl Host {
                 // A 5 s reconnect grace, on the greybox fixture: this checks networking, not a map.
                 let host =
                     shooter_server::build_host(&["dm=greybox".parse().unwrap()], 300).unwrap();
-                serve_match_host_with_shutdown(host, config, requests)
+                MatchHostServer::new(host, config)
+                    .shutdown(requests)
+                    .serve()
                     .await
                     .unwrap();
             });
