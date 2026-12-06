@@ -706,6 +706,7 @@ pub struct Anchor {
     pub position: Vec3,
     /// The fire or mount direction.
     pub normal: Vec3,
+    /// Zero when the kit gives none (a point-and-direction anchor such as the repair emitter).
     pub up: Vec3,
 }
 
@@ -861,7 +862,13 @@ fn gear(descriptor: &[u8]) -> Result<HashMap<String, Gear>, String> {
                     node: anchor["node"].as_str().map(str::to_owned),
                     position: vec3(&anchor["position"])?,
                     normal: vec3(&anchor["normal"])?,
-                    up: vec3(&anchor["up"])?,
+                    // A point-and-direction anchor (the robot kit's repair emitter,
+                    // asset-tooling#932) has no up: zero, which a mod frame turns to +Z.
+                    up: if anchor["up"].is_null() {
+                        Vec3::ZERO
+                    } else {
+                        vec3(&anchor["up"])?
+                    },
                 })
             })
             .collect::<Option<Vec<_>>>()
