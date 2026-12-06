@@ -35,9 +35,8 @@ pub mod view;
 
 use shooter_sim::Weapon;
 use shooter_sim::robot::{
-    Assembly, AssemblyError, BETA, Budget, Candidate, Catalog, Joint, Kind, Locomotion, MAX_PARTS,
-    ModId, Mount, Orientation, Part, PartId, PartType, PartTypeId, Power, RawMount, RawPart,
-    SocketId,
+    Assembly, AssemblyError, BETA, Budget, Candidate, Catalog, Kind, MAX_PARTS, ModId, Mount,
+    Orientation, Part, PartId, PartType, PartTypeId, Power, RawMount, RawPart, SocketId,
 };
 use std::fmt;
 
@@ -634,38 +633,10 @@ pub fn with_power(kind: PartTypeId, power: Power) -> PartTypeId {
         .map_or(kind, |part| part.id)
 }
 
-/// A part type's name in the catalogue.
+/// A part type's name in the catalogue: its catalog label (`content/catalog.json`, shooter#181).
 #[must_use]
 pub fn part_name(kind: &PartType) -> String {
-    match kind.kind {
-        // A combustion chassis (shooter#130) is the fuel chassis, short enough for a row.
-        Kind::Chassis(power) => format!(
-            "{} {}x{}x{}",
-            match power {
-                Power::Electric => "Chassis",
-                Power::Combustion => "Fuel chassis",
-            },
-            u16::from(kind.cells[0]) * 20,
-            u16::from(kind.cells[1]) * 20,
-            u16::from(kind.cells[2]) * 20
-        ),
-        Kind::Beam => format!("Beam {} cm", u16::from(kind.cells[2]) * 20),
-        Kind::Rail => format!("Mount rail {} cm", u16::from(kind.cells[1]) * 20),
-        Kind::Adapter => "Adapter".to_owned(),
-        Kind::Joint(Joint::Hinge) => "Hinge".to_owned(),
-        Kind::Joint(Joint::Rotor) => "Rotor".to_owned(),
-        Kind::Battery => "Battery".to_owned(),
-        Kind::FuelTank => "Fuel tank".to_owned(),
-        Kind::Generator => "Generator".to_owned(),
-        Kind::Engine => "Engine".to_owned(),
-        Kind::Sensor => "Sensor".to_owned(),
-        Kind::Repair => "Repair module".to_owned(),
-        Kind::Locomotion(Locomotion::Leg) => "Leg".to_owned(),
-        Kind::Locomotion(Locomotion::Wheel) => "Wheel".to_owned(),
-        Kind::Locomotion(Locomotion::Track) => "Track".to_owned(),
-        Kind::Armor => "Armor plate".to_owned(),
-        Kind::Weapon(weapon) => crate::overlay::weapon_name(weapon).to_owned(),
-    }
+    kind.label.to_owned()
 }
 
 /// The weapon a part type is, if it is one.

@@ -20,13 +20,12 @@
 //! (`shooter_sim::robot::parts`, `BETA.mods`). Every kit key must be a catalog part or mod of
 //! that kit, and every catalog part and mod must be in a kit (the arena kit's keys are the
 //! simulation's arena modules, `shooter_sim::arena_kit::Module`); anything else fails the load
-//! loudly ([`complete`]). Some catalog parts have no model of their own yet: the repair module
-//! (`robot.repair-module`, shooter#61) is drawn as the robot kit's sensor until the robot kit
-//! ships one (moritzbrantner/asset-tooling#742), and the mount rails and the adapter
-//! (shooter#126) as its beams fitted to their cuboids (moritzbrantner/asset-tooling#743), the
-//! fuel tank, the generator and the engine as its battery and sensor (moritzbrantner/asset-tooling#837),
-//! and the combustion chassis as the chassis of their size (shooter#130): [`drawn_key`],
-//! [`stand_in`].
+//! loudly ([`complete`]). Some catalog parts have no model of their own yet: the catalog says
+//! which kit entry draws each part and how it is fitted to the part's cuboid (its `asset`,
+//! `content/catalog.json`, shooter#181): the generator as the sensor (moritzbrantner/asset-tooling#837),
+//! the fuel tank, the battery cell and the engine as the battery, and the combustion chassis as
+//! the chassis of their size: [`drawn_key`], [`stand_in`]. The repair module (asset-tooling#932),
+//! the mount rails and the adapter (#933) have their own models.
 
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::material::{Sampler, TextureData};
@@ -35,7 +34,7 @@ use render_engine::wgpu;
 use serde_json::Value as Json;
 use sha2::{Digest, Sha256};
 use shooter_sim::arena_kit::Module;
-use shooter_sim::robot::{BETA, Kind, Locomotion};
+use shooter_sim::robot::{BETA, Fit, Kind, Locomotion};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The most one bundle file may hold (the largest, the robot kit's normal atlas, is about
@@ -138,51 +137,31 @@ impl Bundle {
     }
 }
 
-/// The kit entry catalog part `key` is drawn with: its own, but for the parts the robot kit has
-/// no model for yet: the repair module draws as the sensor (the nearest small utility module,
-/// moritzbrantner/asset-tooling#742), the mount rails as the beams of their length and the
-/// adapter as the short beam (the nearest structural parts, moritzbrantner/asset-tooling#743),
-/// fitted to their cuboids by [`stand_in`]; until the kit models them (shooter#128) the fuel
-/// tank draws as the battery at half its length and the generator as the sensor (the same cube),
-/// and (shooter#130) the engine as the battery (the same cuboid) and each combustion chassis as
-/// the electric chassis of its size.
+/// The kit entry catalog part `key` is drawn with: the catalog's asset key for it
+/// (`content/catalog.json`, shooter#181), its own key for a part drawn with its own model or a
+/// key the catalog does not hold.
 #[must_use]
 pub fn drawn_key(key: &str) -> &str {
-    use shooter_sim::robot::parts::{
-        ADAPTER, BATTERY, BEAM_LONG, BEAM_SHORT, CHASSIS_L, CHASSIS_M, CHASSIS_S, COMBUSTION_L,
-        COMBUSTION_M, COMBUSTION_S, ENGINE, FUEL_TANK, GENERATOR, MOUNT_RAIL_LONG,
-        MOUNT_RAIL_SHORT, REPAIR_MODULE, SENSOR,
-    };
-    match key {
-        _ if key == REPAIR_MODULE.key || key == GENERATOR.key => SENSOR.key,
-        _ if key == FUEL_TANK.key || key == ENGINE.key => BATTERY.key,
-        _ if key == COMBUSTION_S.key => CHASSIS_S.key,
-        _ if key == COMBUSTION_M.key => CHASSIS_M.key,
-        _ if key == COMBUSTION_L.key => CHASSIS_L.key,
-        _ if key == MOUNT_RAIL_SHORT.key || key == ADAPTER.key => BEAM_SHORT.key,
-        _ if key == MOUNT_RAIL_LONG.key => BEAM_LONG.key,
-        _ => key,
-    }
+    BETA.parts
+        .iter()
+        .find(|part| part.key == key)
+        .map_or(key, |part| part.asset.key)
 }
 
 /// How catalog part `key`'s stand-in mesh ([`drawn_key`]) is fitted to the part's cuboid, in the
-/// part's frame (metres from its cuboid's minimum corner): a mount rail's beam laid flat along
-/// the rail's y (the beam's z turned onto it), the adapter's short beam and the fuel tank's
-/// battery at half their length; identity for a part drawn with its own model.
+/// part's frame (metres from its cuboid's minimum corner), by the catalog's asset fit: a one-cell
+/// part's battery at half its length; identity for a part drawn as it is.
 #[must_use]
 pub fn stand_in(key: &str) -> Mat4 {
-    use shooter_sim::robot::parts::{ADAPTER, FUEL_TANK, MOUNT_RAIL_LONG, MOUNT_RAIL_SHORT};
-    let cell = crate::robots::model::CELL;
-    if key == MOUNT_RAIL_SHORT.key || key == MOUNT_RAIL_LONG.key {
-        Mat4::from_translation(Vec3::new(0.0, 0.0, cell))
-            * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2)
-    } else if key == ADAPTER.key {
-        Mat4::from_scale(Vec3::new(1.0, 1.0, 0.5))
-    } else if key == FUEL_TANK.key {
-        // The battery is two cells along its y; the tank one.
-        Mat4::from_scale(Vec3::new(1.0, 0.5, 1.0))
-    } else {
-        Mat4::IDENTITY
+    let fit = BETA
+        .parts
+        .iter()
+        .find(|part| part.key == key)
+        .map_or(Fit::Own, |part| part.asset.fit);
+    match fit {
+        Fit::Own => Mat4::IDENTITY,
+        // The battery is two cells along its y; a one-cell part one.
+        Fit::HalfLength => Mat4::from_scale(Vec3::new(1.0, 0.5, 1.0)),
     }
 }
 
