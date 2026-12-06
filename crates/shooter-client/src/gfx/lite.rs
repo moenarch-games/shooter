@@ -1862,6 +1862,7 @@ mod tests {
                 fog: false,
                 blend: ParticleBlend::Add,
                 active: false,
+                cosmetic: false,
             },
             particles: Vec::new(),
             bursts: Vec::new(),
