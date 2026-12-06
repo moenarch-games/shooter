@@ -180,8 +180,6 @@ fn sockets(name: &str) -> Option<&'static str> {
 fn fit(name: &str) -> Option<&'static str> {
     Some(match name {
         "own" => "Fit::Own",
-        "laid-flat" => "Fit::LaidFlat",
-        "half-height" => "Fit::HalfHeight",
         "half-length" => "Fit::HalfLength",
         _ => return None,
     })

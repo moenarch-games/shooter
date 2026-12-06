@@ -893,9 +893,10 @@ others) and `scripts/build-web.sh` puts each kit's release tar in `web/dist`, wh
 fetches in one request a kit and reads in memory. Every file is checked against the bundles' pins
 and bounds (4 MiB a file, 8 MiB a load, 16 MiB and 30 s a tar in the browser), every kit key must
 be a catalog part or mod of that kit and every catalog part and mod must be in a kit; otherwise
-the load fails, the HUD says why and the fighters stay boxes. The robot kit has no mount rail or
-adapter models yet (moritzbrantner/asset-tooling#743): a rail is drawn as the beam of its length
-laid flat, the adapter as the short beam at half its length. Each part sits where the simulation
+the load fails, the HUD says why and the fighters stay boxes. The repair module, the mount rails and
+the adapter have their own models (asset-tooling#932, #933); the parts the kit does not model yet
+are drawn with the catalog's stand-in (its `asset`: the generator as the sensor, the fuel tank,
+battery cell and engine as the battery, the combustion chassis as the electric ones). Each part sits where the simulation
 places it (`mechanics::placements`), so loadouts look different, and each mod sits on its
 weapon's anchor from the weapons kit's descriptor. Wheels and tracks turn about the axles the
 locomotion kit's descriptor (`socket-grid-kit-descriptor-v3`) puts exactly where the simulation's

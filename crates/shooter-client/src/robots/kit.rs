@@ -22,10 +22,10 @@
 //! simulation's arena modules, `shooter_sim::arena_kit::Module`); anything else fails the load
 //! loudly ([`complete`]). Some catalog parts have no model of their own yet: the catalog says
 //! which kit entry draws each part and how it is fitted to the part's cuboid (its `asset`,
-//! `content/catalog.json`, shooter#181): the repair module and the generator as the sensor
-//! (moritzbrantner/asset-tooling#742, #837), the mount rails and the adapter as the beams
-//! (moritzbrantner/asset-tooling#743), the fuel tank, the battery cell and the engine as the
-//! battery, and the combustion chassis as the chassis of their size: [`drawn_key`], [`stand_in`].
+//! `content/catalog.json`, shooter#181): the generator as the sensor (moritzbrantner/asset-tooling#837),
+//! the fuel tank, the battery cell and the engine as the battery, and the combustion chassis as
+//! the chassis of their size: [`drawn_key`], [`stand_in`]. The repair module (asset-tooling#932),
+//! the mount rails and the adapter (#933) have their own models.
 
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::material::{Sampler, TextureData};
@@ -149,13 +149,10 @@ pub fn drawn_key(key: &str) -> &str {
 }
 
 /// How catalog part `key`'s stand-in mesh ([`drawn_key`]) is fitted to the part's cuboid, in the
-/// part's frame (metres from its cuboid's minimum corner), by the catalog's asset fit: a mount
-/// rail's beam laid flat along the rail's y (the beam's z turned onto it), the adapter's short
-/// beam at half its height and a one-cell part's battery at half its length; identity for a part
-/// drawn as it is.
+/// part's frame (metres from its cuboid's minimum corner), by the catalog's asset fit: a one-cell
+/// part's battery at half its length; identity for a part drawn as it is.
 #[must_use]
 pub fn stand_in(key: &str) -> Mat4 {
-    let cell = crate::robots::model::CELL;
     let fit = BETA
         .parts
         .iter()
@@ -163,11 +160,6 @@ pub fn stand_in(key: &str) -> Mat4 {
         .map_or(Fit::Own, |part| part.asset.fit);
     match fit {
         Fit::Own => Mat4::IDENTITY,
-        Fit::LaidFlat => {
-            Mat4::from_translation(Vec3::new(0.0, 0.0, cell))
-                * Mat4::from_rotation_x(-std::f32::consts::FRAC_PI_2)
-        }
-        Fit::HalfHeight => Mat4::from_scale(Vec3::new(1.0, 1.0, 0.5)),
         // The battery is two cells along its y; a one-cell part one.
         Fit::HalfLength => Mat4::from_scale(Vec3::new(1.0, 0.5, 1.0)),
     }

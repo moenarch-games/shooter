@@ -512,10 +512,6 @@ pub struct Asset {
 pub enum Fit {
     /// As it is: the model is the part's own, or one of the same cuboid.
     Own,
-    /// A beam laid flat along the part's y (a mount rail).
-    LaidFlat,
-    /// At half its height (z): the short beam as the adapter cube.
-    HalfHeight,
     /// At half its length (y): the battery as a one-cell part.
     HalfLength,
 }
