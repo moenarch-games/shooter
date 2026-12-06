@@ -770,10 +770,11 @@ pub fn scope(width: u32, height: u32, zoom: f32) -> Vec<Item> {
 /// The owner's self-destruct warning (shooter#131) for a frame `width` × `height` pixels while
 /// its countdown runs, `ticks` before the blast: a red banner above the reticle with the seconds
 /// left, the blast's strength from what the robot carries now (`damage` at its centre,
-/// [`shooter_sim::destruct::Charge`]; "empty" when it would only die) and how to cancel, over a
-/// bar that drains to the blast. It blinks faster in the last second.
+/// [`shooter_sim::destruct::Charge`]; "empty" when it would only die) and how to cancel (`key`:
+/// the bound key or the touch button, shooter#182), over a bar that drains to the blast. It
+/// blinks faster in the last second.
 #[must_use]
-pub fn destruct_warning(ticks: u32, damage: i32, width: u32, height: u32) -> Vec<Item> {
+pub fn destruct_warning(ticks: u32, damage: i32, key: &str, width: u32, height: u32) -> Vec<Item> {
     #[allow(clippy::cast_precision_loss)]
     let (width, height) = (width as f32, height as f32);
     let scale = height / 720.0;
@@ -806,9 +807,9 @@ pub fn destruct_warning(ticks: u32, damage: i32, width: u32, height: u32) -> Vec
         srgb(PALE, 1.0),
     );
     let strength = if damage > 0 {
-        format!("blast {damage}   [Backspace] cancel")
+        format!("blast {damage}   [{key}] cancel")
     } else {
-        "empty: no blast   [Backspace] cancel".to_owned()
+        format!("empty: no blast   [{key}] cancel")
     };
     let cell = painter.snap_cell(SMALL);
     painter.text(
@@ -827,6 +828,42 @@ pub fn destruct_warning(ticks: u32, damage: i32, width: u32, height: u32) -> Vec
         6.0,
         share,
         (srgb(SHADOW, 0.6), srgb(PALE, 0.95)),
+    );
+    painter.quads
+}
+
+/// The self-destruct hint (shooter#182) for a frame `width` × `height` pixels while the local
+/// robot is stranded ([`shooter_sim::destruct::stranded`]) and no countdown runs: a quiet line
+/// where the warning banner appears, naming `key` (the bound key or the touch button), so a
+/// robot that can no longer move or fight knows how to end its life.
+#[must_use]
+pub fn stranded_hint(key: &str, width: u32, height: u32) -> Vec<Item> {
+    #[allow(clippy::cast_precision_loss)]
+    let (width, height) = (width as f32, height as f32);
+    let scale = height / 720.0;
+    let mut painter = Painter {
+        quads: Vec::with_capacity(48),
+        scale,
+    };
+    let centre = width / scale / 2.0;
+    let line = format!("STRANDED   [{key}] SELF-DESTRUCT");
+    let cell = painter.snap_cell(SMALL);
+    let text = text_width(&line, cell);
+    let top = 150.0;
+    painter.round_rect(
+        centre - text / 2.0 - 14.0,
+        top,
+        text + 28.0,
+        30.0,
+        8.0,
+        srgb(SHADOW, 0.55),
+    );
+    painter.text(
+        centre - text / 2.0,
+        top + 8.0,
+        SMALL,
+        &line,
+        srgb(PALE, 0.95),
     );
     painter.quads
 }

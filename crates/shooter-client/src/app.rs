@@ -1823,6 +1823,12 @@ impl App {
                 shooter_sim::destruct::Charge::of(&me.build, &me.parts, me.energy, me.fuel);
             Some((me.destruct_in?, charge.damage()))
         });
+        // Alive, not counting down and stranded: the hint that names the self-destruct (#182).
+        let stranded = me.is_some_and(|me| {
+            me.alive
+                && me.destruct_in.is_none()
+                && shooter_sim::destruct::stranded(&me.build, &me.parts, me.energy, me.fuel)
+        });
         // Every robot whose self-destruct counts down, and the ticks left: a warning light
         // pulses on it for everyone.
         let mut warnings: Vec<(Vec3, u32)> = Vec::new();
@@ -2135,10 +2141,26 @@ impl App {
                 height,
             ));
         }
+        // The page's touch button when the touch controls play, else the bound key.
+        #[cfg(target_arch = "wasm32")]
+        let touching = self.touch.on();
+        #[cfg(not(target_arch = "wasm32"))]
+        let touching = false;
+        let destruct_key = if touching {
+            "Destruct"
+        } else {
+            crate::controls::self_destruct_key()
+        };
         if let Some((ticks, damage)) = destruct {
             ui.extend(crate::overlay::destruct_warning(
-                ticks, damage, width, height,
+                ticks,
+                damage,
+                destruct_key,
+                width,
+                height,
             ));
+        } else if stranded {
+            ui.extend(crate::overlay::stranded_hint(destruct_key, width, height));
         }
         ui.extend(crate::menu::match_items(width, height, leave, label));
         if let Some(actors) = &mut self.actors {

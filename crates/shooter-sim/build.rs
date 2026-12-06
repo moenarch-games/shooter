@@ -44,6 +44,8 @@ struct PartEntry {
     fuel: u16,
     #[serde(default)]
     burn: u16,
+    #[serde(default)]
+    blast: u16,
     health: u16,
     points: u16,
     drive: Option<DriveEntry>,
@@ -144,6 +146,7 @@ fn kind(name: &str) -> Option<(String, bool)> {
         "engine" => ("Kind::Engine", false),
         "sensor" => ("Kind::Sensor", false),
         "repair" => ("Kind::Repair", false),
+        "demolition" => ("Kind::Demolition", false),
         "locomotion.leg" => ("Kind::Locomotion(Locomotion::Leg)", true),
         "locomotion.wheel" => ("Kind::Locomotion(Locomotion::Wheel)", true),
         "locomotion.track" => ("Kind::Locomotion(Locomotion::Track)", true),
@@ -279,6 +282,9 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         if sockets(&part.sockets).is_none() {
             errors.push(format!("{at}: unknown socket faces `{}`", part.sockets));
         }
+        if part.kind == "demolition" && part.blast == 0 {
+            errors.push(format!("{at}: a demolition charge needs a blast"));
+        }
         if part.health == 0 {
             errors.push(format!("{at}: a part needs health"));
         }
@@ -286,6 +292,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
             (part.capacity, "capacity", "battery"),
             (part.fuel, "fuel", "fuel-tank"),
             (part.burn, "burn", "generator"),
+            (part.blast, "blast", "demolition"),
         ] {
             if value != 0 && part.kind != owner {
                 errors.push(format!("{at}: only a {owner} has {field}"));
@@ -345,7 +352,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         doc(&mut out, "    ", part.note.as_deref());
         writeln!(
             out,
-            "    pub const {name}: PartType = PartType {{ id: PartTypeId({code}), key: {key:?}, label: {label:?}, kind: {kind}, cells: {cells:?}, sockets: {sockets}, mass: {mass}, capacity: {capacity}, fuel: {fuel}, burn: {burn}, health: {health}, points: {points}, drive: {drive}, asset: Asset {{ key: {asset_key:?}, fit: {asset_fit} }} }};",
+            "    pub const {name}: PartType = PartType {{ id: PartTypeId({code}), key: {key:?}, label: {label:?}, kind: {kind}, cells: {cells:?}, sockets: {sockets}, mass: {mass}, capacity: {capacity}, fuel: {fuel}, burn: {burn}, blast: {blast}, health: {health}, points: {points}, drive: {drive}, asset: Asset {{ key: {asset_key:?}, fit: {asset_fit} }} }};",
             name = part.name,
             code = part.code,
             key = part.key,
@@ -356,6 +363,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
             capacity = part.capacity,
             fuel = part.fuel,
             burn = part.burn,
+            blast = part.blast,
             health = part.health,
             points = part.points,
         )

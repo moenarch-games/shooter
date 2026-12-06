@@ -11,7 +11,10 @@ use shooter_sim::destruct::{COUNTDOWN_TICKS, Charge};
 use shooter_sim::energy::Pool;
 use shooter_sim::physics::Vec3i;
 use shooter_sim::player::KILL_HEIGHT_UNITS;
-use shooter_sim::robot::{ARMORY, HEAVY, PartId, STANDARD};
+use shooter_sim::robot::parts::{CHASSIS_S, DEMOLITION_CHARGE};
+use shooter_sim::robot::{
+    ARMORY, BETA, Candidate, Face, HEAVY, PartId, ROVER, RawMount, RawPart, STANDARD,
+};
 use shooter_sim::wire::{decode_input, decode_snapshot, encode_input, encode_snapshot};
 use shooter_sim::{Arena, Assembly, Event, Input, Intent, Phase, Piece, Rules, Session, Spawn};
 
@@ -731,4 +734,121 @@ fn the_charge_is_the_connected_tanks_fuel_and_batteries_share() {
     assert_eq!(half.electricity, 30_000);
     assert_eq!(half.fuel, 500_000);
     assert_eq!(half.damage(), 80);
+}
+
+/// `base` with a demolition charge (ID 11) on the chassis' back, its first cell (shooter#182).
+fn with_charge(base: Assembly) -> Assembly {
+    let root = base.parts()[0].kind;
+    let chassis = BETA.part_type(root).unwrap();
+    let mut candidate = base.candidate();
+    candidate.parts.push(RawPart {
+        id: 11,
+        kind: DEMOLITION_CHARGE.id.0,
+        mount: Some(RawMount {
+            parent: 0,
+            socket: chassis.socket(Face::NegX, 0, 0).unwrap().0,
+            ..RawMount::default()
+        }),
+        modification: None,
+    });
+    BETA.validate(&candidate).unwrap()
+}
+
+/// The bare small chassis: no weapon, module, locomotion, battery or tank.
+fn root_only() -> Assembly {
+    BETA.validate(&Candidate {
+        parts: vec![RawPart {
+            id: 0,
+            kind: CHASSIS_S.id.0,
+            mount: None,
+            modification: None,
+        }],
+    })
+    .unwrap()
+}
+
+/// Whatever a robot lost or never had, it can end its life and comes back as its build
+/// (shooter#182): a bare chassis, a robot without electricity or fuel, one whose legs are both
+/// destroyed, a wheeled one with nothing to drive its wheels, and one whose demolition charge
+/// was destroyed.
+#[test]
+fn every_robot_can_exit_and_respawn_whatever_it_lost() {
+    type Prepare<'a> = &'a dyn Fn(&mut Session);
+    let cases: [(&str, Assembly, Prepare); 5] = [
+        ("root only", root_only(), &|_| {}),
+        ("no resources", STANDARD, &|session| {
+            session.fighters[1].energy = 0;
+            session.fighters[1].fuel = 0;
+        }),
+        ("legs destroyed", STANDARD, &|session| {
+            for leg in [PartId(5), PartId(6)] {
+                let index = index_of(session, 1, leg);
+                let b = &mut session.fighters[1];
+                let build = b.build;
+                b.parts.hurt(&build, index, 1_000).unwrap();
+            }
+            assert!(!session.fighters[1].parts.mobile(&session.fighters[1].build));
+        }),
+        ("wheels without power", ROVER, &|session| {
+            session.fighters[1].energy = 0;
+            session.fighters[1].fuel = 0;
+        }),
+        ("charge destroyed", with_charge(STANDARD), &|session| {
+            let index = index_of(session, 1, PartId(11));
+            let b = &mut session.fighters[1];
+            let build = b.build;
+            b.parts.hurt(&build, index, 1_000).unwrap();
+        }),
+    ];
+    for (name, build, prepare) in cases {
+        let mut session = match_of(2, build);
+        stand(&mut session, [0.0, 0.0, 0.0], [0.0, 0.0, 300.0]);
+        prepare(&mut session);
+        let (_, (slot, _, _)) = detonate_b(&mut session);
+        assert_eq!(slot, 1, "{name}");
+        assert!(!session.fighters[1].alive(), "{name}");
+        idle(&mut session, 120);
+        let b = &session.fighters[1];
+        assert!(b.alive(), "{name}: back after the respawn delay");
+        assert_eq!(b.build, build, "{name}");
+        assert_eq!(b.destruct, None, "{name}");
+    }
+}
+
+/// A connected demolition charge adds its catalog blast through the same blast and part damage;
+/// destroyed beforehand it adds nothing (shooter#182).
+#[test]
+fn a_demolition_charge_adds_its_blast_only_while_connected() {
+    let near = |session: &mut Session| stand(session, [0.0, 0.0, 0.0], [0.0, 0.0, 150.0]);
+    let blast = i32::from(DEMOLITION_CHARGE.blast);
+
+    let mut session = match_of(2, STANDARD);
+    near(&mut session);
+    let (plain, (_, plain_damage, plain_radius)) = detonate_b(&mut session);
+    assert_eq!(plain_damage, 100, "the tank's fuel");
+
+    let mut session = match_of(2, with_charge(STANDARD));
+    near(&mut session);
+    let (charged, (_, damage, radius)) = detonate_b(&mut session);
+    assert_eq!(damage, plain_damage + blast);
+    assert!(radius > plain_radius, "{radius} vs {plain_radius}");
+    assert!(charged > plain, "{charged} vs {plain}");
+
+    // Empty but for the charge: the charge alone.
+    let mut session = match_of(2, with_charge(STANDARD));
+    near(&mut session);
+    session.fighters[1].energy = 0;
+    session.fighters[1].fuel = 0;
+    let (_, (_, damage, _)) = detonate_b(&mut session);
+    assert_eq!(damage, blast);
+
+    // Destroyed before the blast: as without one.
+    let mut session = match_of(2, with_charge(STANDARD));
+    near(&mut session);
+    let index = index_of(&session, 1, PartId(11));
+    let b = &mut session.fighters[1];
+    let build = b.build;
+    b.parts.hurt(&build, index, 1_000).unwrap();
+    let (_, (_, damage, _)) = detonate_b(&mut session);
+    assert_eq!(damage, plain_damage);
 }
