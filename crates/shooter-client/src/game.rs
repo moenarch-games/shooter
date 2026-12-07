@@ -154,19 +154,30 @@ impl Game {
     }
 
     /// Practice only: stands the local fighter's robot at `feet` (units) facing `yaw`, as a
-    /// staged scene places it (the profile run's `cover` and `swing` scenes, shooter#102, #104).
+    /// staged scene places it (the profile run's `cover`, `swing` and `salvage` scenes, shooter#102,
+    /// #104, #184), with the `salvage` scene's items laid in the match.
     /// Online it is the host's to place: nothing happens.
     ///
     /// # Errors
     ///
     /// If the physics world refuses the robot there.
-    pub fn stage(&mut self, feet: [f32; 3], yaw: u16) -> Result<(), String> {
+    pub fn stage(
+        &mut self,
+        feet: [f32; 3],
+        yaw: u16,
+        salvage: &[shooter_sim::salvage::Salvage],
+    ) -> Result<(), String> {
         if let Self::Practice {
             session, snapshot, ..
         } = self
         {
             session.fighters[0].intent.yaw = yaw;
             session.stand(0, feet).map_err(|error| error.to_string())?;
+            // The salvage scene's items (shooter#184).
+            session.salvage.extend_from_slice(salvage);
+            session.next_salvage = session
+                .next_salvage
+                .max(salvage.iter().map(|item| item.id + 1).max().unwrap_or(0));
             **snapshot = session.snapshot();
         }
         Ok(())
@@ -633,6 +644,9 @@ pub mod online {
                     pickup.ready_in = host.ready_in;
                 }
                 predictor.drops.clone_from(&snapshot.drops);
+                // And the salvage lying about, with the next item's ID (shooter#184).
+                predictor.salvage.clone_from(&snapshot.salvage);
+                predictor.next_salvage = snapshot.next_salvage;
             }
             let place = |predictor: &mut Session| {
                 // Its robot resumes in the host's exact state (bodies, lost parts, gait clock).

@@ -102,6 +102,7 @@ implemented yet.
   Not a commitment to a 32-player beta or to a global maximum.
 - **D2.i46.13** (owner, 2026-11-13): No story in the beta. Cosmetic unlocks, elaborate salvage from
   defeated robots, extensive arena destruction and advanced progression are post-beta.
+  Live battlefield salvage superseded by D2.i184.1.
 
 The D2.i70 entries reconcile the owner's detailed robot construction and combat record of
 2026-11-13 (choices 01–29; shooter#70, tracker shooter#45) and the owner's 2026-11-14 follow-ups
@@ -716,6 +717,25 @@ whether resupply locks movement or firing (Q2.i123.3).
   assembly works strand none (`the_role_presets_play_without_stranding`); kills are slow.
   The flat chassis is drawn as the small chassis' model laid forward until the kit models it;
   browser captures and a coordinated quadruped gait (#58, #73) are not done.
+- **D2.i184.1** (owner, 2026-12-04, with decision 3 of 2026-12-05 as corrected: C, full
+  battlefield reconstruction; shooter#184; tracks shooter#45, #56, #61, #62, #71, #73, #74;
+  supersedes D2.i46.13's post-beta salvage and the no-live-reconstruction restriction for live
+  battlefield salvage): Intact surviving battlefield components may be recovered and attached
+  during a match, and surviving components rearranged, through the same canonical assembly
+  validation, stable part identities, physical placement, damage, resource accounting, mechanics
+  and authoritative host transactions as every build; the Workshop stays the pre-match
+  configuration. No free parts, healing by remounting, duplication or revival of destroyed
+  components; socket, connectivity, budget and vital-chassis rules hold. Weapons first as a
+  vertical slice, then other functional components and live rearrangement. Interaction mode and
+  time, combat interruption, storage access and location limits are open. **Shipped
+  (shooter#184, weapons only, `shooter_sim::salvage`):** an intact weapon lost (support or robot
+  destroyed) lies as an item (stable ID, health, mod; 30 s, at most 16, cleared at round end); a
+  press (`robot.salvage`, G, touch Salvage) claims the nearest item in 1.5 m; it mounts on the
+  first free forward-facing socket that keeps the build valid as a new part, else replaces the
+  held weapon (which drops), else is refused; contested claims go to the nearest, then the
+  lowest slot, once. Instant on the press, during combat; the mount search is the simplest
+  deterministic choice pending the open placement UX. Wire 33, replay format 26; tests in
+  `tests/salvage.rs`; native captures of the staged `salvage` scene in `docs/captures/184`.
 - **D2.i123.11** (owner, 2026-11-17; shooter#123, decision 11, B; extends D2.i70.1): Mount rails,
   adapters and structural extensions are ordinary parts on the universal socket tree that expose
   further sockets and hardpoints, with mass, health, points and detachment like any part; precise

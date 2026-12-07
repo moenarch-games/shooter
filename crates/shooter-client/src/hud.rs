@@ -360,6 +360,8 @@ mod tests {
             pellets: Vec::new(),
             pickups: Vec::new(),
             drops: Vec::new(),
+            salvage: Vec::new(),
+            next_salvage: 0,
             scenery: Vec::new(),
             events: Vec::new(),
             names: Vec::new(),

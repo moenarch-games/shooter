@@ -1466,16 +1466,17 @@ impl App {
         let repairs = self.controls.take_repairs();
         // Presses toggle the self-destruct (shooter#131): two in one tick cancel out.
         let destruct = self.controls.take_destructs() % 2 == 1;
+        // Salvage presses (shooter#184): any press this tick claims.
+        let salvage = self.controls.take_salvages() > 0;
         let intent = if let Some(tick) = self.scripted {
             self.scripted = Some(tick + 1);
             let intent = match self.stage {
                 // Staged once the local fighter is in the match, then held there.
                 Some(stage) => {
                     if tick == 1
-                        && let Err(error) = self
-                            .game
-                            .as_mut()
-                            .map_or(Ok(()), |game| game.stage(stage.feet(), stage.yaw()))
+                        && let Err(error) = self.game.as_mut().map_or(Ok(()), |game| {
+                            game.stage(stage.feet(), stage.yaw(), &stage.salvage())
+                        })
                     {
                         crate::log(&format!("the staged scene: {error}"));
                     }
@@ -1571,6 +1572,9 @@ impl App {
                 repair,
                 // Armed or cancelled by its own key; the host decides.
                 destruct,
+                // A claim on the nearest intact weapon lying in reach (shooter#184); the host
+                // decides.
+                salvage,
             }
         };
         let Some(game) = self.game.as_mut() else {
@@ -1831,6 +1835,20 @@ impl App {
                 && me.destruct_in.is_none()
                 && shooter_sim::destruct::stranded(&me.build, &me.parts, me.energy, me.fuel)
         });
+        // The salvage lying about (shooter#184): each item where the host has it, and the one
+        // the local robot would claim now (the nearest in reach of its feet), lit and named.
+        let salvage_items: Vec<shooter_sim::salvage::Salvage> = snapshot
+            .map(|snapshot| snapshot.salvage.clone())
+            .unwrap_or_default();
+        #[allow(clippy::cast_possible_truncation)]
+        let claimable = me.filter(|me| me.alive).and_then(|me| {
+            let feet = shooter_sim::physics::Vec3i::new(
+                me.position[0].round() as i32,
+                (me.position[1] - shooter_sim::session::HALF[1]).round() as i32,
+                me.position[2].round() as i32,
+            );
+            shooter_sim::salvage::nearest(&salvage_items, feet).map(|index| salvage_items[index])
+        });
         // Every robot whose self-destruct counts down, and the ticks left: a warning light
         // pulses on it for everyone.
         let mut warnings: Vec<(Vec3, u32)> = Vec::new();
@@ -2050,6 +2068,22 @@ impl App {
             (Some(gpu), Some(robots)) => robots.update(&mut gpu.world, &robot_views, seconds),
             _ => Ok(Vec::new()),
         };
+        if let (Some(gpu), Some(robots)) = (&mut self.gpu, &mut self.robots) {
+            #[allow(clippy::cast_precision_loss)]
+            let items: Vec<(u16, &str, Vec3, bool)> = salvage_items
+                .iter()
+                .filter_map(|item| {
+                    let at = Vec3::new(item.at.x as f32, item.at.y as f32, item.at.z as f32);
+                    Some((
+                        item.id,
+                        shooter_sim::robot::BETA.part_type(item.kind)?.key,
+                        at / 100.0,
+                        claimable.is_some_and(|claim| claim.id == item.id),
+                    ))
+                })
+                .collect();
+            robots.salvage(&mut gpu.world, &items);
+        }
         let drawn = drawn.unwrap_or_else(|error| {
             // A build the kit cannot draw: every fighter falls back to its box, and says why.
             crate::log(&error);
@@ -2163,6 +2197,18 @@ impl App {
             ));
         } else if stranded {
             ui.extend(crate::overlay::stranded_hint(destruct_key, width, height));
+        }
+        if let Some(item) = claimable {
+            ui.extend(crate::overlay::salvage_prompt(
+                &item,
+                if touching {
+                    "Salvage"
+                } else {
+                    crate::controls::salvage_key()
+                },
+                width,
+                height,
+            ));
         }
         ui.extend(crate::menu::match_items(width, height, leave, label));
         if let Some(actors) = &mut self.actors {

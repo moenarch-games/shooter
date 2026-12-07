@@ -101,6 +101,9 @@ pub struct Intent {
     /// Arm the robot's self-destruct, or cancel its countdown ([`crate::destruct`]): a press,
     /// sent once like a repair order; the host decides.
     pub destruct: bool,
+    /// Claim the nearest intact weapon lying in reach and mount it ([`crate::salvage`]): a press,
+    /// sent once like a repair order; the host decides.
+    pub salvage: bool,
     /// What the person's control layout tells the robot's actuators this tick (Atlas D2.i70.7,
     /// [`crate::bindings`]): its joints, legs, wheels and tracks. The host keeps only commands
     /// its connected actuators take ([`crate::bindings::Motors::controls`]); the rest stand at
@@ -130,6 +133,7 @@ impl Intent {
         edit: false,
         repair: None,
         destruct: false,
+        salvage: false,
         motors: crate::bindings::Motors::REST,
         triggers: Triggers::NONE,
     };

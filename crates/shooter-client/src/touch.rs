@@ -22,10 +22,12 @@ pub mod bit {
     pub const EDIT: u32 = 1 << 10;
     /// Self-destruct (shooter#131): tapped, it arms the countdown; tapped again, it cancels.
     pub const DESTRUCT: u32 = 1 << 11;
+    /// Salvage (shooter#184): tapped, it claims the nearest intact weapon lying in reach.
+    pub const SALVAGE: u32 = 1 << 12;
 }
 
 /// The keys the buttons hold, by bit.
-const KEYS: [(u32, KeyCode); 9] = [
+const KEYS: [(u32, KeyCode); 10] = [
     (bit::JUMP, KeyCode::Space),
     (bit::SPRINT, KeyCode::ShiftLeft),
     (bit::CROUCH, KeyCode::KeyC),
@@ -35,6 +37,7 @@ const KEYS: [(u32, KeyCode); 9] = [
     (bit::PREVIOUS, KeyCode::KeyQ),
     (bit::REPAIR, KeyCode::KeyR),
     (bit::DESTRUCT, KeyCode::Backspace),
+    (bit::SALVAGE, KeyCode::KeyG),
 ];
 
 /// How far the move stick leans (of its radius) before it holds a direction's key.

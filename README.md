@@ -319,7 +319,8 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 (press again in the air to double jump under the interim drive), Shift sprints, C while sprinting slides, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
-**Self-destruct**). The
+**Self-destruct**); G salvages the nearest intact weapon lying in reach (below, **Weapon
+salvage**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
 
@@ -733,6 +734,23 @@ dummies; each robot it kills is a frag for the self-destructing one (one opponen
 nets nothing). Everyone sees a red light pulsing on the counting robot and hears its warning
 tone; its owner's HUD shows the seconds left, the blast it would make and the bound key to cancel. Bots
 never self-destruct. Values are provisional (Atlas Q2.i123.2).
+
+**Weapon salvage** (`shooter_sim::salvage`, #184, Atlas D2.i184.1). An intact weapon that comes
+off a robot (its support destroyed, or the robot itself) lies on the floor where its part was, as
+a host-owned item with a stable ID, its health left and its mod; a destroyed weapon leaves
+nothing. G (the touch bar's Salvage button; rebindable as `robot.salvage`) claims the nearest item
+within 1.5 m: it is mounted on the first free socket of a connected part where it faces forward
+and the build stays valid (sockets, footprints, 32 parts, 118 points), as a new part with the next
+ID, keeping its health and mod; with no such socket it replaces the held weapon on that socket,
+which drops in its place (never discarded); otherwise the claim is refused and the item stays. A
+contested item goes to the nearest claimant, then the lowest slot, exactly once. The weapon is
+the robot's for this life (it comes back as its configured build) and joins the weapon cycle; it
+comes off again like any part. Items lie 30 s (at most 16, the oldest going first) and the round's
+end clears them. Snapshots carry the items and the next ID, so prediction and replays resolve the
+same claims (wire 33, replay format 26). The item in reach is drawn in the repair highlight's glow
+with a prompt naming the key, the weapon and its health; the others as their kit models lying on
+the floor (`--scene salvage`: [captures](docs/captures/184/), before and after the press). Only
+weapons so far: armor, batteries and other modules, and live rearrangement, are later slices.
 
 **Collisions and debris** (`shooter_sim::impact`, `shooter_sim::mechanics`, Atlas D2.i70.10,
 #75). A hard impact damages the part actually hit, under the same rules: after each step the

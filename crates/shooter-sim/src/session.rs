@@ -108,6 +108,7 @@ use crate::player::{
 };
 use crate::repair::{self, Order, Outcome, Repair};
 use crate::robot::{Assembly, BETA, Kind, Locomotion, PartId, Tuning};
+use crate::salvage::{self, Salvage};
 use crate::scenery::{PlaceableState, Scenery};
 use crate::weapons::{
     self, Arsenal, Delivery, Flight, Instance, Pellet, Rocket, Select, Travel, Weapon,
@@ -345,6 +346,7 @@ impl Fighter {
                 next.intent.repair = next.intent.repair.or(dropped.intent.repair);
                 // Presses toggle: two dropped together cancel out.
                 next.intent.destruct ^= dropped.intent.destruct;
+                next.intent.salvage |= dropped.intent.salvage;
             }
         }
         self.backlog = usize::MAX;
@@ -1056,6 +1058,12 @@ pub enum Event {
         from: u8,
         carried: Carried,
     },
+    /// An intact weapon came off `from`'s robot and lies as salvage item `id` ([`crate::salvage`]).
+    SalvageDropped { id: u16, from: u8 },
+    /// `slot` mounted salvage item `id` as its part `part`.
+    SalvageTaken { slot: u8, id: u16, part: PartId },
+    /// `slot` claimed salvage item `id` and had nowhere valid to mount it: it stays.
+    SalvageRefused { slot: u8, id: u16 },
 }
 
 /// What a hitscan ray struck.
@@ -1120,6 +1128,10 @@ pub struct Session {
     pub pickups: Vec<Pickup>,
     /// The modules dead carriers dropped, oldest first.
     pub drops: Vec<Drop>,
+    /// The intact weapons lying on the floor, oldest first ([`crate::salvage`]).
+    pub salvage: Vec<Salvage>,
+    /// The ID the next salvage item takes.
+    pub next_salvage: u16,
     /// What the last tick did, in order.
     pub events: Vec<Event>,
     tick: u32,
@@ -1189,6 +1201,8 @@ impl Session {
             pellets: Vec::new(),
             pickups: Vec::new(),
             drops: Vec::new(),
+            salvage: Vec::new(),
+            next_salvage: 0,
             events: Vec::new(),
             tick: 0,
             history: VecDeque::new(),
@@ -1294,6 +1308,7 @@ impl Session {
     /// while, destroyed ones shatter ([`Mechanics::break_off`], shooter#75).
     fn settle_robots(&mut self) -> Result<(), PhysicsError> {
         for slot in 0..self.fighters.len() {
+            self.salvage_lost(slot)?;
             let id = u8::try_from(slot).unwrap_or(u8::MAX);
             let fighter = &self.fighters[slot];
             if !fighter.alive() {
@@ -1318,6 +1333,156 @@ impl Session {
             {
                 self.refresh(slot)?;
             }
+        }
+        Ok(())
+    }
+
+    /// The weapons `slot`'s robot loses this tick with health left lie as salvage where their
+    /// parts were, on the floor at its feet ([`crate::salvage`]): what its robot in the world still
+    /// carries and the fighter no longer does (everything when it died), while a round is played
+    /// and unless it fell out of the arena. A destroyed weapon leaves nothing.
+    fn salvage_lost(&mut self, slot: usize) -> Result<(), PhysicsError> {
+        if !matches!(self.phase, Phase::Playing { .. }) {
+            return Ok(());
+        }
+        let id = u8::try_from(slot).unwrap_or(u8::MAX);
+        let fighter = &self.fighters[slot];
+        let Some(robot) = self.mechanics.robot(id) else {
+            return Ok(());
+        };
+        // A robot rebuilt or respawned is not a loss.
+        if robot.build != fighter.build {
+            return Ok(());
+        }
+        let gone = if fighter.alive() {
+            fighter.parts.lost()
+        } else {
+            u32::MAX
+        };
+        let newly = gone & !robot.lost;
+        #[allow(clippy::cast_precision_loss)]
+        if newly == 0 || fighter.feet()[1] < KILL_HEIGHT_UNITS as f32 {
+            return Ok(());
+        }
+        let floor = whole(fighter.feet()).y;
+        let frames = self.mechanics.part_frames(id)?;
+        let mut fresh = Vec::new();
+        for (index, part) in fighter.build.parts().iter().enumerate() {
+            let health = fighter.parts.health()[index];
+            let weapon = BETA
+                .part_type(part.kind)
+                .is_some_and(|kind| matches!(kind.kind, Kind::Weapon(_)));
+            if newly & (1 << index) == 0 || health == 0 || !weapon {
+                continue;
+            }
+            let Some((_, frame)) = frames.iter().find(|(id, _)| *id == part.id) else {
+                continue;
+            };
+            let mut at = whole(frame.position);
+            at.y = floor;
+            fresh.push((part.kind, health, part.modification, at));
+        }
+        for (kind, health, modification, at) in fresh {
+            self.drop_salvage(kind, health, modification, at, id);
+        }
+        Ok(())
+    }
+
+    /// A salvage item of `kind` with `health` and `modification` lies at `at`, off `from`'s
+    /// robot; past [`salvage::MAX_ITEMS`] the oldest goes.
+    fn drop_salvage(
+        &mut self,
+        kind: crate::robot::PartTypeId,
+        health: u16,
+        modification: Option<crate::robot::ModId>,
+        at: Vec3i,
+        from: u8,
+    ) {
+        let id = self.next_salvage;
+        self.next_salvage = self.next_salvage.wrapping_add(1);
+        self.salvage.push(Salvage {
+            id,
+            kind,
+            health,
+            modification,
+            at,
+            from,
+            expires_in: salvage::LIFETIME_TICKS,
+        });
+        if self.salvage.len() > salvage::MAX_ITEMS {
+            self.salvage.remove(0);
+        }
+        self.events.push(Event::SalvageDropped { id, from });
+    }
+
+    /// One tick of the salvage, after the pads ([`crate::salvage`]): every living robot that
+    /// pressed salvage claims its nearest item in reach; each claimed item, in list order, goes
+    /// to its nearest claimant (then the lowest slot), which mounts it ([`salvage::plan`]) or is
+    /// refused; then every item left lies a tick less.
+    fn run_salvage(&mut self) -> Result<(), PhysicsError> {
+        let claims: Vec<(usize, i64, u8)> = self
+            .fighters
+            .iter()
+            .filter(|fighter| fighter.alive() && fighter.intent.salvage)
+            .filter_map(|fighter| {
+                let feet = whole(fighter.feet());
+                let index = salvage::nearest(&self.salvage, feet)?;
+                Some((index, self.salvage[index].reach(feet)?, fighter.slot))
+            })
+            .collect();
+        let mut taken = Vec::new();
+        let mut released = Vec::new();
+        for index in 0..self.salvage.len() {
+            let Some(&(_, _, slot)) = claims
+                .iter()
+                .filter(|claim| claim.0 == index)
+                .min_by_key(|claim| (claim.1, claim.2))
+            else {
+                continue;
+            };
+            let item = self.salvage[index];
+            let fighter = &self.fighters[usize::from(slot)];
+            let held = Some(fighter.arsenal.held.part);
+            let Some(mounted) = salvage::plan(&fighter.build, &fighter.parts, held, &item) else {
+                self.events
+                    .push(Event::SalvageRefused { slot, id: item.id });
+                continue;
+            };
+            let at = whole(fighter.feet());
+            let fighter = &mut self.fighters[usize::from(slot)];
+            fighter.build = mounted.build;
+            fighter.parts = mounted.parts;
+            if let Some(weapon) = item.weapon()
+                && mounted.replaced.is_some()
+            {
+                // The weapon taken in place of the held one is held.
+                fighter.arsenal.held = Instance {
+                    part: mounted.part,
+                    weapon,
+                };
+            }
+            self.mechanics.reassemble(slot, mounted.build)?;
+            self.refresh(usize::from(slot))?;
+            taken.push(index);
+            if let Some(replaced) = mounted.replaced {
+                released.push((replaced, at, slot));
+            }
+            self.events.push(Event::SalvageTaken {
+                slot,
+                id: item.id,
+                part: mounted.part,
+            });
+        }
+        for index in taken.into_iter().rev() {
+            self.salvage.remove(index);
+        }
+        for item in &mut self.salvage {
+            item.expires_in -= 1;
+        }
+        self.salvage.retain(|item| item.expires_in > 0);
+        // A weapon let go of to make room lies at the robot's feet, never discarded.
+        for ((kind, health, modification), at, slot) in released {
+            self.drop_salvage(kind, health, modification, at, slot);
         }
         Ok(())
     }
@@ -2170,6 +2335,7 @@ impl Session {
         self.settle_robot_statics(changed)?;
         if playing {
             self.run_pickups();
+            self.run_salvage()?;
         }
         let mut report = StepReport {
             fired: local_volley.shots().last().copied(),
@@ -2243,6 +2409,7 @@ impl Session {
                         fighter.intent.select = None;
                         fighter.intent.repair = None;
                         fighter.intent.destruct = false;
+                        fighter.intent.salvage = false;
                         fighter.starved = fighter.starved.saturating_add(1);
                         if fighter.starved >= HOLD_INPUT_TICKS {
                             fighter.intent = Intent {
@@ -2342,6 +2509,7 @@ impl Session {
         };
         // The round's drops end with it.
         self.drops.clear();
+        self.salvage.clear();
         // And every self-destruct still counting down.
         for fighter in &mut self.fighters {
             fighter.destruct = None;
@@ -2375,6 +2543,7 @@ impl Session {
     /// Every pad of the map ready again and nothing dropped, as at the start of a round.
     fn reset_pickups(&mut self) {
         self.drops.clear();
+        self.salvage.clear();
         self.pickups = self
             .arena
             .module_pads

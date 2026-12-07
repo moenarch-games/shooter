@@ -1711,6 +1711,43 @@ impl Mechanics {
         self.break_off(slot, lost, 0)
     }
 
+    /// The robot in `slot` is `build` from now on, its parts' lost mask kept (shooter#184: a
+    /// salvaged weapon mounted on a new part after every other, or in place of a part with the
+    /// same ID): every body keeps its pose, velocity field and spin, rebased onto its new
+    /// children ([`crate::physics::articulated::rebase`]). Whether it has a robot.
+    ///
+    /// # Errors
+    ///
+    /// If the new build would give it another body than it has, or the world refuses one.
+    pub fn reassemble(&mut self, slot: u8, build: Assembly) -> Result<bool, PhysicsError> {
+        let mut state = self.state();
+        let Some(robot) = state.robots.iter_mut().find(|robot| robot.slot == slot) else {
+            return Ok(false);
+        };
+        let old = robot.layout();
+        let new = Layout::connected(&build, robot.lost);
+        let mut bodies = Vec::with_capacity(new.bodies.len());
+        for plan in &new.bodies {
+            let Some(at) = old.bodies.iter().position(|body| body.key == plan.key) else {
+                return Err(crate::physics::error("a reassembled robot gained a body"));
+            };
+            let motion = &robot.bodies[at];
+            bodies.push(if old.bodies[at].children == plan.children {
+                *motion
+            } else {
+                crate::physics::articulated::rebase(
+                    &old.bodies[at].children,
+                    motion,
+                    &plan.children,
+                )?
+            });
+        }
+        robot.build = build;
+        robot.bodies = bodies;
+        self.rebuild(&state)?;
+        Ok(true)
+    }
+
     /// [`Mechanics::sever`], and each newly lost part in `intact` (by index: the parts carried
     /// away whole, not destroyed ones, which shatter) at least [`DEBRIS_MIN_MASS_KG`] heavy
     /// becomes physical debris where its robot carried it (Atlas D2.i70.10): the match's way.
