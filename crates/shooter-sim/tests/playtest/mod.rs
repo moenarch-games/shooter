@@ -31,6 +31,9 @@ pub enum Drive {
     /// Representative mixed builds: slot by slot, the named loadouts, the armed car and the
     /// armed tank in turn.
     Mixed,
+    /// The role presets (shooter#183), slot by slot: the interceptor, the bulwark, the stalker, the
+    /// warden and the brawler in turn.
+    Presets,
 }
 
 impl Drive {
@@ -46,6 +49,7 @@ impl Drive {
                 1 => Some(fixtures::armed_car()),
                 _ => Some(fixtures::armed_tank()),
             },
+            Self::Presets => Some(shooter_sim::robot::LOADOUTS[1 + usize::from(slot) % 5].1),
         }
     }
 
@@ -210,6 +214,10 @@ pub fn playtest(
     for slot in 0..fighters {
         if let Some(build) = drive.build(slot) {
             session.rebuild(slot, build).unwrap();
+            // The presets come back as themselves (the other drives only start as theirs).
+            if matches!(drive, Drive::Presets) {
+                session.fighters[usize::from(slot)].configured = build;
+            }
         }
     }
     let arena = session.arena.clone();

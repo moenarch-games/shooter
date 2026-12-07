@@ -2350,7 +2350,7 @@ fn facing(forward: Vec3) -> render_engine::glam::Mat3 {
 mod tests {
     use super::*;
     use shooter_sim::robot::parts::{BATTERY, CHASSIS_S};
-    use shooter_sim::robot::{Face, HEAVY, STANDARD};
+    use shooter_sim::robot::{Face, HEAVY, INTERCEPTOR, STANDARD};
 
     /// A builder after one frame without the kit, on a 1280 × 720 frame.
     fn drawn(stage: Stage) -> Builder {
@@ -2423,7 +2423,7 @@ mod tests {
         // The loadouts, two a row, end above the bar.
         let last = rows.last().unwrap().0;
         assert!(last.y + last.height <= builder.layout().bar.y - 8.0);
-        for name in ["robo-dog", "rover", "mini-tank", "steer-car"] {
+        for name in ["interceptor", "bulwark", "stalker", "warden", "brawler"] {
             let index = LOADOUTS.iter().position(|(key, _)| *key == name).unwrap();
             assert!(
                 rows.iter()
@@ -2687,7 +2687,7 @@ mod tests {
             assert!(!builder.builds_open);
             click(&mut builder, Target::Loadout(1));
             builder.frame(None, 1280, 720, 0.0);
-            assert_eq!(builder.bench.draft(), &HEAVY);
+            assert_eq!(builder.bench.draft(), &INTERCEPTOR);
             builder.controls.preset();
             assert_ne!(builder.controls.layout(), &layout);
 
@@ -2702,7 +2702,11 @@ mod tests {
             assert!(builder.controls.custom());
             builder.key(KeyCode::Escape);
             builder.key(KeyCode::KeyZ);
-            assert_eq!(builder.bench.draft(), &HEAVY, "undo takes the load back");
+            assert_eq!(
+                builder.bench.draft(),
+                &INTERCEPTOR,
+                "undo takes the load back"
+            );
             builder.key(KeyCode::KeyY);
 
             // Saving over it waits for a second press.

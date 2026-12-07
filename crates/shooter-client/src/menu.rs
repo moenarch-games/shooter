@@ -1573,12 +1573,12 @@ mod tests {
 
     #[test]
     fn the_robot_line_names_a_loadout_or_a_custom_build() {
-        use shooter_sim::robot::{HEAVY, STANDARD};
+        use shooter_sim::robot::{BULWARK, STANDARD};
         assert!(robot_line(&STANDARD, None).contains("standard loadout"));
-        assert!(robot_line(&HEAVY, None).contains("heavy loadout"));
+        assert!(robot_line(&BULWARK, None).contains("bulwark loadout"));
         assert_eq!(
-            robot_line(&HEAVY, Some("SCOUT")),
-            format!("Your robot: SCOUT, {} parts", HEAVY.parts().len())
+            robot_line(&BULWARK, Some("SCOUT")),
+            format!("Your robot: SCOUT, {} parts", BULWARK.parts().len())
         );
     }
 }

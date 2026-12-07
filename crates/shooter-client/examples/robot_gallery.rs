@@ -6,7 +6,8 @@
 //! cargo run -p shooter-client --release --example robot_gallery -- <directory>
 //! ```
 //!
-//! writes `loadouts.ppm` (the five named loadouts and the mechanics fixtures: the biped, the
+//! writes `presets.ppm` (the presets: the standard build and the five roles, shooter#183),
+//! `loadouts.ppm` (the five former named loadouts and the mechanics fixtures: the biped, the
 //! robo-dog and the paired turret with its rotor and hinge turned by the simulation),
 //! `poses.ppm` (the standard build as the simulation poses it: standing, two moments of its
 //! walk, walking on one leg, lying on its chassis without legs; firing, swinging the blade, dead,
@@ -222,6 +223,43 @@ fn main() -> Result<(), String> {
         middle + Vec3::new(0.0, 0.9, -6.6),
         middle,
         &out.join("loadouts.ppm"),
+    )?;
+
+    // The presets a person picks from (shooter#183): the standard build and the five roles, each
+    // as the simulation spawns it, a little further apart (the wheeled and tracked ones are wide).
+    let presets: Vec<Assembly> = shooter_sim::robot::LOADOUTS
+        .iter()
+        .map(|(_, build)| *build)
+        .collect();
+    let preset_frames: Vec<Frames> = presets
+        .iter()
+        .enumerate()
+        .map(|(index, build)| simulated(*build, 0, 0, stand, &standing(at(index, 2.4), toward)))
+        .collect::<Result<_, _>>()?;
+    let views: Vec<RobotView> = presets
+        .iter()
+        .zip(&preset_frames)
+        .enumerate()
+        .map(|(index, (build, frames))| RobotView {
+            slot: u8::try_from(index).unwrap_or(0),
+            build: *build,
+            state: standing(at(index, 2.4), toward),
+            glow: 0.0,
+            highlight: None,
+            parts: PartStates {
+                frames: Some(frames),
+                ..PartStates::default()
+            },
+        })
+        .collect();
+    let middle = at(2, 2.4) - Vec3::X * 1.2 + Vec3::Y * 0.9;
+    shoot(
+        &mut gpu,
+        &mut robots,
+        &views,
+        middle + Vec3::new(-4.5, 2.2, -6.5),
+        middle,
+        &out.join("presets.ppm"),
     )?;
 
     // The standard build as the simulation poses it, then what it does on top (the weapons'

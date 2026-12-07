@@ -521,6 +521,8 @@ pub enum Fit {
     Own,
     /// At half its length (y): the battery as a one-cell part.
     HalfLength,
+    /// Turned to lie along the part's x (its z laid forward): the small chassis as the flat one.
+    LyingForward,
 }
 
 /// A part's orientation on its socket: binary angles (65 536 a turn), yaw about the socket's
@@ -743,13 +745,15 @@ pub struct Blueprint {
 // [`BLUEPRINTS`] and a constant each), generated from `content/` by `build.rs` (shooter#181).
 include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 
-/// The loadout called `name` in [`LOADOUTS`] (any case).
+/// The blueprint called `name` in [`BLUEPRINTS`] (any case): a preset of [`LOADOUTS`] or a
+/// fixture (`--loadout`, `?loadout=` and the tests name either; shooter#183 made the former
+/// presets fixtures).
 #[must_use]
 pub fn loadout(name: &str) -> Option<Assembly> {
-    LOADOUTS
+    BLUEPRINTS
         .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(name.trim()))
-        .map(|(_, build)| *build)
+        .find(|blueprint| blueprint.name.eq_ignore_ascii_case(name.trim()))
+        .map(|blueprint| blueprint.build)
 }
 
 impl Default for Assembly {

@@ -79,8 +79,9 @@ fn game(
 }
 
 /// The loadout to play as: natively `--loadout <name>`, in the browser `?loadout=<name>`, one of
-/// [`shooter_sim::robot::LOADOUTS`] (`standard`, `heavy`, `skirmisher`, `marksman`, `pyro`,
-/// `mechanic`, `stoker`, `robo-dog`, `rover`, `mini-tank`, `steer-car`); none asks for nothing (the
+/// [`shooter_sim::robot::BLUEPRINTS`]: a preset (`standard`, `interceptor`, `bulwark`, `stalker`,
+/// `warden`, `brawler`) or a fixture (`heavy`, `skirmisher`, `marksman`, `pyro`, `mechanic`,
+/// `stoker`, `robo-dog`, `rover`, `mini-tank`, `steer-car`, ...); none asks for nothing (the
 /// standard build).
 ///
 /// # Errors
@@ -91,9 +92,9 @@ pub fn loadout(requested: Option<&str>) -> Result<Option<shooter_sim::Assembly>,
         .filter(|name| !name.trim().is_empty())
         .map(|name| {
             shooter_sim::robot::loadout(name).ok_or_else(|| {
-                let names: Vec<&str> = shooter_sim::robot::LOADOUTS
+                let names: Vec<&str> = shooter_sim::robot::BLUEPRINTS
                     .iter()
-                    .map(|(name, _)| *name)
+                    .map(|blueprint| blueprint.name)
                     .collect();
                 format!("unknown loadout {name:?} (one of {})", names.join(", "))
             })
