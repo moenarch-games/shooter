@@ -23,7 +23,7 @@ carried by the fast-movement rules.
 Open the native client or the browser build on Pages: the main menu's Play Online starts a
 deathmatch at once (for now against bots in your own client, labelled offline; no public host
 exists yet), Practice picks an arena and how many fight, and the Robot Workshop builds your
-robot. Bots fill the empty slots. Move fast: sprint, slide, step up low ledges, double jump, jump pads,
+robot. Bots fill the empty slots. Move: walk (4.5 m/s on legs), sprint, slide, step up low ledges, double jump, jump pads,
 rocket jumps, the grapple hook (a module your robot mounts) and air control, under the match's
 9.84 m/s² (Earth's, near enough; #58: a jump rises about 1 m). Fight with energy guns and melee
 weapons.
