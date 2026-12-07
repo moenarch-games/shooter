@@ -100,7 +100,8 @@ fn normal_rolling_drives_along_the_wheels_and_a_mismatched_drive_spins() {
     run(&mut spinner, 120, |_, _| wheels(RATE, RATE));
     let pose = root(&spinner);
     let moved = (pose.position[0] - start[0]).hypot(pose.position[2] - start[2]);
-    assert!(moved < 15.0, "{pose:?}");
+    // (It spins freely on the 0.8 tyre since shooter#170 and wanders a little as it does.)
+    assert!(moved < 25.0, "{pose:?}");
     assert!(heading(pose).abs() > 0.2, "{}", heading(pose));
     assert!(up(pose)[1] > 0.99, "{pose:?}");
 }

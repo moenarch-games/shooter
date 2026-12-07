@@ -1310,6 +1310,13 @@ whether resupply locks movement or firing (Q2.i123.3).
   up), short of lifting its front wheels on a launch (its 80 cm tall chassis stands on a 40 cm
   wheelbase), and the tyre keeps those unloaded front wheels gripping rather than spinning. The
   draw is unchanged (by work and load, not by the motor's torque).
+  Since shooter#58 (D2.i58.1) the motor gives 33 N·m under 9.84 m/s², and since shooter#170
+  (2026-12-07) the tyre's friction is 0.8: at 1.5 a skid-steered car (the interceptor, the
+  rover) could not turn on the spot at all, and 50–60 N·m brought back wheelies, climbing
+  dummies and walls and veering. Measured (flat ground, from rest): rover and interceptor top
+  3.6 m/s, 80 % in 1.25–1.5 s, a 90° turn on the spot in about 2 s, a 1.7 m radius at speed;
+  the steer-car turns 9 m wide at speed (4 m on the 1.5 tyre); tracks 90° in 0.7 s. Wheels'
+  top rate and speed are unchanged.
 - **Q2.i70.2**: The predetermined chassis sizes and their costs, and whether the 20 cm socket cell
   is final (D2.i70.1).
   Defaults in use until decided (shooter#71): a 20 cm cell; chassis sections of 20 × 40 × 80,
