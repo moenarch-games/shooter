@@ -3,8 +3,7 @@
 #![allow(clippy::disallowed_methods)]
 
 use shooter_sim::player::{
-    PLAYER_HALF_EXTENTS, SLIDE_SPEED_UNITS_PER_SECOND, SPRINT_SPEED_UNITS_PER_SECOND,
-    WALK_SPEED_UNITS_PER_SECOND,
+    PLAYER_HALF_EXTENTS, SPRINT_SPEED_UNITS_PER_SECOND, WALK_SPEED_UNITS_PER_SECOND,
 };
 use shooter_sim::scenarios::{self, Scenario};
 use shooter_sim::tour::{Sample, end_of, run_legs};
@@ -32,53 +31,41 @@ fn speeds(samples: &[Sample], name: &str) -> Vec<f32> {
 }
 
 #[test]
-fn sprinting_is_faster_and_a_slide_starts_faster_still_and_decays() {
-    let samples = run(scenarios::SPRINT_AND_SLIDE);
+fn sprinting_is_faster_and_crouching_does_not_slide() {
+    let samples = run(scenarios::SPRINT_AND_CROUCH);
     let per_tick = |speed: i32| speed as f32 / f32::from(TICK_HZ);
-    let (walk_per_tick, sprint_per_tick) = (
-        per_tick(WALK_SPEED_UNITS_PER_SECOND),
-        per_tick(SPRINT_SPEED_UNITS_PER_SECOND),
-    );
+    let sprint_per_tick = per_tick(SPRINT_SPEED_UNITS_PER_SECOND);
+    assert!(sprint_per_tick > per_tick(WALK_SPEED_UNITS_PER_SECOND));
     let sprint = speeds(&samples, "sprint");
     // (Measured at the robot's frame, which sways a little about its centre of mass.)
     assert!(
         (sprint.last().unwrap() - sprint_per_tick).abs() < 0.3,
         "{sprint:?}"
     );
-    let slide = speeds(&samples, "slide");
-    let peak = slide.iter().copied().fold(0.0, f32::max);
-    let slide_per_tick = per_tick(SLIDE_SPEED_UNITS_PER_SECOND);
-    assert!((peak - slide_per_tick).abs() < 0.5, "{slide:?}");
-    // It decays to walking speed and ends; the held sprint takes over again. (The legs stride
-    // on through the slide while W is held, as the default layout binds them, so the frame
-    // sways up to half a unit a tick about the decay.)
+    // Crouch held at a sprint: no slide since shooter#133 (Atlas D2.i133.2), it sprints on.
+    let crouched = speeds(&samples, "crouch");
     assert!(
-        slide
-            .windows(2)
-            .all(|pair| pair[1] <= pair[0] + 0.6 || pair[1] > sprint_per_tick - 0.5),
-        "{slide:?}"
-    );
-    assert!(
-        slide
+        crouched
             .iter()
-            .any(|speed| (speed - walk_per_tick).abs() < 0.5),
-        "{slide:?}"
+            .all(|speed| (speed - sprint_per_tick).abs() < 0.6),
+        "{crouched:?}"
     );
-    assert!(
-        (slide.last().unwrap() - sprint_per_tick).abs() < 0.3,
-        "{slide:?}"
-    );
-    assert!(samples.iter().any(|s| s.sliding));
-    assert!(!end_of(&samples, "slide").unwrap().sliding);
 }
 
 #[test]
-fn a_double_jump_reaches_a_ledge_one_jump_cannot() {
-    let samples = run(scenarios::DOUBLE_JUMP);
-    assert_eq!(samples.iter().filter(|s| s.air_jumped).count(), 1);
-    let top = end_of(&samples, "on the ledge").unwrap();
-    assert!(top.grounded, "{top:?}");
-    assert!((top.center[1] - (160.0 + HALF)).abs() < STAND, "{top:?}");
+fn a_second_jump_press_in_the_air_does_nothing() {
+    let samples = run(scenarios::NO_AIR_JUMP);
+    // Only the jump from the ground (no air jump since shooter#133, Atlas D2.i133.2): the 1.6 m
+    // ledge stays out of reach and it lands at its foot.
+    assert_eq!(samples.iter().filter(|s| s.air_jumped).count(), 0);
+    let peak = samples.iter().map(|s| s.center[1]).fold(f32::MIN, f32::max);
+    assert!(peak < 160.0 + HALF, "apex {peak}");
+    // Not on its top: north of its face at z -200, its legs leaning on the face (up to 0.3 m).
+    let foot = end_of(&samples, "at its foot").unwrap();
+    assert!(
+        foot.center[1] < HALF + 40.0 && foot.center[2] < -200.0,
+        "{foot:?}"
+    );
 }
 
 #[test]
@@ -167,15 +154,11 @@ fn the_assembly_works_routes_reach_its_high_ground() {
     let landed = end_of(&samples, "on the tower").unwrap();
     assert!(on_tower(landed), "{landed:?}");
 
-    // A double jump still climbs onto the 2 m step; from there the standard robot's guns meet the
-    // 4 m step's face before a double jump clears its lip (the capsule's route: a level change
-    // for robots, the pad and the grapple reach the tower).
+    // A jump each climbs the 1 m work platforms onto the tower (no air jump since shooter#133:
+    // before it a double jump reached the 2 m step and the robot's guns met the 4 m one's face).
     let samples = run(scenarios::WORKS_STEPS);
-    let step = end_of(&samples, "onto the 2 m step").unwrap();
-    assert!(
-        step.grounded && (step.center[1] - HALF - 200.0).abs() < STAND,
-        "{step:?}"
-    );
+    let climbed = end_of(&samples, "on the tower").unwrap();
+    assert!(on_tower(climbed), "{climbed:?}");
 
     let samples = run(scenarios::WORKS_GRAPPLE);
     assert!(samples.iter().any(|s| s.hooked));
@@ -184,7 +167,7 @@ fn the_assembly_works_routes_reach_its_high_ground() {
 }
 
 /// The assembly works' cover collides as the kit's proxies say: the 1.2 m low cover stops a walk
-/// and a double jump clears it; the 2 m barrier stops a walk at its face.
+/// and a jump onto its lip and another off it clear it; the 2 m barrier stops a walk at its face.
 #[test]
 fn the_assembly_works_cover_blocks_and_is_jumped() {
     let samples = run(scenarios::WORKS_COVER);
@@ -195,11 +178,12 @@ fn the_assembly_works_cover_blocks_and_is_jumped() {
         (-1_150.0..-1_130.0).contains(&stopped.center[2]),
         "{stopped:?}"
     );
-    // A jump, then a second press (an air jump, or a jump off the lip its legs caught), clears it.
+    // A jump, then a second press off the lip its legs caught (no air jump since shooter#133),
+    // clears it.
     assert!(
         samples
             .iter()
-            .any(|s| s.leg == "air jump" && s.center[1] > 120.0)
+            .any(|s| s.leg == "jump off the lip" && s.center[1] > 120.0)
     );
     let over = end_of(&samples, "land").unwrap();
     assert!(over.center[2] > -1_070.0, "{over:?}");
@@ -374,8 +358,8 @@ fn the_drydock_shipyard_routes_reach_both_ships() {
 }
 
 #[test]
-fn a_slide_climbs_the_ramp_and_runs_down_it() {
-    let samples = run(scenarios::RAMP_SLIDE);
+fn a_sprint_climbs_the_ramp_and_runs_down_it() {
+    let samples = run(scenarios::RAMP_SPRINT);
     let deck = end_of(&samples, "on the deck").unwrap();
     assert!(
         deck.grounded && (deck.center[1] - (200.0 + HALF)).abs() < STAND,
@@ -390,7 +374,7 @@ fn a_slide_climbs_the_ramp_and_runs_down_it() {
 }
 
 #[test]
-fn a_slide_does_not_pass_a_thin_wall() {
+fn a_sprint_does_not_pass_a_thin_wall() {
     let samples = run(scenarios::THIN_WALL);
     let stopped = end_of(&samples, "against the wall").unwrap();
     // The wall's north face is at z = -2; the standard robot's guns reach about 35 units ahead

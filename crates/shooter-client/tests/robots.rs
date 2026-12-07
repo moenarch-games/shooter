@@ -39,7 +39,6 @@ fn standing() -> RobotState {
         center: Vec3::new(1.0, 2.0, 3.0),
         forward: Vec3::Z,
         velocity: Vec3::ZERO,
-        sliding: false,
         hook: None,
         since_fired: f32::INFINITY,
         fired: Instance::new(7, Weapon::EnergyRifle),
@@ -619,14 +618,6 @@ fn every_pose_is_named_and_missing_animation_is_explicit() {
                 ..standing()
             },
             "grapple",
-            None,
-        ),
-        (
-            RobotState {
-                sliding: true,
-                ..standing()
-            },
-            "slide",
             None,
         ),
         (

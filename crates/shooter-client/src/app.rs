@@ -22,7 +22,7 @@ use crate::scene::{
 use render_engine::glam::{Mat4, Vec3};
 use shooter_sim::damage::{Hitboxes, PartDamage};
 use shooter_sim::physics::Vec3i;
-use shooter_sim::player::{EYE_HEIGHT_UNITS, PLAYER_HALF_EXTENTS, SLIDE_EYE_HEIGHT_UNITS};
+use shooter_sim::player::{EYE_HEIGHT_UNITS, PLAYER_HALF_EXTENTS};
 use shooter_sim::robot::PartId;
 use shooter_sim::scenarios::{Staged, scripted_intent};
 use shooter_sim::{ArenaModule, Event, FighterState, Intent, MapId, Select, TICK_HZ, Weapon};
@@ -90,8 +90,6 @@ fn valid_or_standard(build: shooter_sim::Assembly) -> shooter_sim::Assembly {
 /// Standing eye height (units) as `f32`.
 #[allow(clippy::cast_precision_loss)]
 const EYE: f32 = EYE_HEIGHT_UNITS as f32;
-/// How far (units) the eye moves toward its target height each tick.
-const EYE_DIP_PER_TICK: f32 = 12.0;
 
 /// A `shooter_sim::trig` yaw in radians.
 fn radians(yaw: u16) -> f32 {
@@ -204,7 +202,7 @@ pub struct App {
     accumulator: f32,
     previous_center: [f32; 3],
     center: [f32; 3],
-    /// Eye height above the feet (units), dipping while sliding.
+    /// Eye height above the feet (units).
     previous_eye: f32,
     eye: f32,
     /// The third-person camera following the local fighter.
@@ -1252,7 +1250,6 @@ impl App {
                 center: spot.robot,
                 forward: spot.view,
                 velocity: Vec3::ZERO,
-                sliding: false,
                 hook: None,
                 since_fired: f32::INFINITY,
                 fired: shooter_sim::Instance::default(),
@@ -1597,15 +1594,8 @@ impl App {
         self.follow_builder();
         let local = self.game.as_ref().and_then(Game::local_slot);
         self.previous_eye = self.eye;
-        let target = if self.game.as_ref().is_some_and(Game::local_sliding) {
-            SLIDE_EYE_HEIGHT_UNITS
-        } else {
-            EYE_HEIGHT_UNITS
-        };
-        #[allow(clippy::cast_precision_loss)]
-        let target = target as f32;
-        // The camera dips into a slide and rises out of it over a few ticks.
-        self.eye += (target - self.eye).clamp(-EYE_DIP_PER_TICK, EYE_DIP_PER_TICK);
+        // The eye stays at its height (it dipped into a slide before shooter#133).
+        self.eye = EYE;
         self.previous_center = self.center;
         let respawned = tick
             .events
@@ -1970,7 +1960,6 @@ impl App {
                         center: at,
                         forward,
                         velocity: moved * f32::from(TICK_HZ) * METRES_PER_UNIT,
-                        sliding: game.local_sliding(),
                         hook: view.hook,
                         since_fired: self.tracker.since_fired(me.slot),
                         fired,
@@ -2038,7 +2027,6 @@ impl App {
                         velocity: Vec3::from(fighter.velocity)
                             * f32::from(TICK_HZ)
                             * METRES_PER_UNIT,
-                        sliding: fighter.motion.sliding,
                         hook: view.hook,
                         since_fired: self.tracker.since_fired(fighter.slot),
                         fired,
@@ -2064,7 +2052,6 @@ impl App {
                     center: remains.center,
                     forward: remains.forward,
                     velocity: Vec3::ZERO,
-                    sliding: false,
                     hook: None,
                     since_fired: f32::INFINITY,
                     fired: remains.held,

@@ -220,7 +220,6 @@ fn main() -> Result<(), String> {
                     center: feet + Vec3::Y * robots::pose::HALF_HEIGHT,
                     forward: Vec3::new(yaw.sin(), 0.0, yaw.cos()),
                     velocity: Vec3::ZERO,
-                    sliding: false,
                     hook: None,
                     since_fired: f32::INFINITY,
                     fired: Instance::new(7, Weapon::EnergyRifle),

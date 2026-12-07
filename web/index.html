@@ -307,8 +307,8 @@
         <!-- The client sets what the match is (crates/shooter-client/src/lib.rs, `web::set_mode`). -->
         <strong id="mode">Click to play: practice deathmatch against bots</strong><br />
         <span id="keys-help">
-          WASD to move · mouse to look · Space to jump, again in the air to double jump · Shift to
-          sprint · C while sprinting to slide · left mouse to fire · mouse wheel or Q / E to cycle
+          WASD to move · mouse to look · Space to jump · Shift to sprint · C to crouch · left
+          mouse to fire · mouse wheel or Q / E to cycle
           the weapons your robot carries, or 1 to 6 for rifle, rail gun, rockets, shotgun, laser,
           flamethrower · right mouse held for precision aim (zoom; turrets track the reticle) · F
           held to grapple, with a grapple module mounted · middle mouse fires every gun · V (or the
@@ -317,8 +317,7 @@
         </span>
         <span id="touch-help">
           Best in landscape. Left thumb anywhere on the left to move · drag the rest of the screen
-          to look (also while holding Fire) · Jump twice in the air to double jump · Sprint
-          toggles, Slide while sprinting · ‹ › cycle the weapons · Edit rebuilds the robot when
+          to look (also while holding Fire) · Sprint toggles · ‹ › cycle the weapons · Edit rebuilds the robot when
           destroyed
         </span>
         <button id="touch-play" type="button">Tap to play</button>
@@ -332,7 +331,7 @@
       <button class="fire" data-bit="1" data-look aria-label="Fire">FIRE</button>
       <button class="jump" data-bit="2" aria-label="Jump">JUMP</button>
       <button class="sprint" data-bit="4" data-toggle aria-label="Sprint">SPRINT</button>
-      <button class="crouch" data-bit="8" aria-label="Slide">SLIDE</button>
+      <button class="crouch" data-bit="8" aria-label="Crouch">CROUCH</button>
       <button class="melee" data-bit="16" aria-label="Energy blade">BLADE</button>
       <button class="grapple" data-bit="32" data-look aria-label="Grapple">HOOK</button>
       <button class="next" data-bit="64" aria-label="Next weapon">›</button>

@@ -557,8 +557,9 @@ fn collisions_and_debris_travel_in_snapshots_and_replay_exactly() {
 }
 
 #[test]
-fn the_threshold_sits_above_walking_sprinting_and_sliding() {
-    // A slide (15 m/s) is the fastest move on foot; the grapple pulls at up to 24 m/s.
+fn the_threshold_sits_above_walking_and_sprinting() {
+    // A sprint (6 m/s) is the fastest move on foot since shooter#133 dropped the slide (it was
+    // 15 m/s); the grapple pulls at up to 17.7 m/s.
     const { assert!(IMPACT_SPEED > 1_500.0) };
     assert_eq!(impact::damage(1_500.0), 0);
     assert_eq!(impact::damage(IMPACT_SPEED), 0);

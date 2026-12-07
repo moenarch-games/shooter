@@ -18,7 +18,7 @@
 //! robot's velocity outright, which is not momentum it had: the part of `Δv` that only takes back
 //! what the drive put in this tick toward the contact (walking or driving into a wall, leaning on
 //! another robot) is not an impact. What is left must reach [`IMPACT_SPEED`] to do any damage, so
-//! walking, sprinting, sliding (15 m/s) into a wall, jump and pad landings, the drops of the
+//! walking or sprinting into a wall, jump and pad landings, the drops of the
 //! shipped maps, small bumps and resting contact (gravity's share a tick, about 16 units a
 //! second) never damage, and a robot lying still is never hurt again tick after tick: the
 //! measure is the change of one step, so a contact that goes on changes nothing once it has
@@ -37,7 +37,7 @@
 use crate::damage::{Blow, Hitboxes};
 
 /// The change of velocity (units a second) a robot's contacts must give it in one step, beyond
-/// what only takes back its drive, before it is damaged: 20 m/s, above a slide's 15, the grapple's pull and the
+/// what only takes back its drive, before it is damaged: 20 m/s, above the grapple's pull and the
 /// bots' landings in the shipped maps, about a 20 m fall under the match's 9.84 m/s² (an 11 m one under the
 /// old 18 m/s²; kept so rams hurt as they did and no shipped drop does, shooter#58; Atlas
 /// Q2.i70.5, provisional).

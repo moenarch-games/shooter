@@ -201,7 +201,7 @@ pub fn action_registry() -> ActionRegistry {
         // Mouse and keyboard first (Atlas D3.2): no pad defaults for the new moves yet.
         (SPRINT, "Sprint", vec![key("ShiftLeft")]),
         // C, not Control: Control+W closes the browser tab and pages cannot stop it.
-        (CROUCH, "Crouch / slide", vec![key("KeyC")]),
+        (CROUCH, "Crouch", vec![key("KeyC")]),
         (FIRE, "Fire", vec![mouse_button(PRIMARY_BUTTON)]),
         (
             MELEE,

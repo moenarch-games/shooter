@@ -109,7 +109,6 @@ fn standing(at: Vec3, forward: Vec3) -> RobotState {
         center: at + Vec3::Y * robots::pose::HALF_HEIGHT,
         forward,
         velocity: Vec3::ZERO,
-        sliding: false,
         hook: None,
         since_fired: f32::INFINITY,
         fired: Instance::new(7, Weapon::EnergyRifle),

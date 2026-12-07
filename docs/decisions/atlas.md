@@ -632,8 +632,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   they point (provisional; precision aim, weapons and bots unchanged). A bot that is stuck
   walking or strafing backs out for 0.75 s (after its hop, on legs) as wheeled ones did.
   Wheels and tracks keep their motors' pace (about 3.5 m/s). **Not yet:** aim and weapon
-  handling, the native and browser measurements and captures, and whether sprint, slide and
-  the air jump stay (D2.i123.9).
+  handling, the native and browser measurements and captures. Since D2.i133.2 sprint stays
+  while the slide and the air jump go.
 - **D2.i123.8** (owner, 2026-11-17; shooter#123, decision 8, B; supersedes D2.3's no
   aim-down-sights): Holding the right mouse button (rebindable through shooter#74) scopes or zooms
   for precision aim. Controllable turrets and hinges aim physically within their range and
@@ -682,6 +682,17 @@ whether resupply locks movement or firing (Q2.i123.3).
   the part's own force, not a fake chassis force (D2.i70.7).
   Since shooter#58 (D2.i74.1) a robot on wheels or tracks alone jumps only with the thruster
   module (its jump press does nothing without it); legged robots keep the drive's jump.
+- **D2.i133.2** (owner, 2026-12-07; shooter#133; answers Q2.i133.2 with option A; refines
+  D2.i123.7 and completes D2.i123.9): Sprint stays; the slide and the air jump go. Sprint costs
+  accuracy (D2.i133.1), so it stays a deliberate choice; the slide and the air jump were the fast,
+  acrobatic moves D2.i123.7 superseded, and aerial manoeuvring stays with jump modules, the
+  grapple and the arena's pads. **Ships since shooter#133:** the interim drive
+  (`player::Motion::drive`) has one jump from the ground and no air jump or slide; crouch moves
+  nothing; the eye no longer dips. A thruster module still jumps a robot on wheels or tracks alone
+  from the air (`Motion::act`). Wire 36. The scripted moves sprint with crouch held, show a second
+  jump press in the air doing nothing at a 1.6 m ledge and climb the assembly works' 1 m work
+  platforms with a jump each onto the crane tower; a jump onto the works' 1.2 m low cover's lip
+  and another off it still clear it.
 - **D2.i123.10** (owner, 2026-11-17; shooter#123, decision 10, C): Every robot can trigger a
   self-destruct with a clear warning. Its blast depends on the connected components and the
   volatile resources left (fuel, ammunition, dedicated explosive modules), resolved through the
@@ -1487,6 +1498,9 @@ whether resupply locks movement or firing (Q2.i123.3).
   steer-car's 40 cm wheelbase pulled about the match's gravity sideways at its top speed); a
   joint carrying only locomotion keeps its whole mass on its output and collides as its outer
   eighth.
+- **Q2.i133.2**: Whether sprint, slide and the air jump stay (D2.i123.7; shooter#133): A, keep
+  sprint and drop the slide and the air jump; B, keep sprint and slide and drop the air jump; C,
+  keep all three; D, drop all three. Answered 2026-12-07 by D2.i133.2 (A).
 - **Q2.i123.3**: Whether holding a resupply interaction locks the robot's ordinary movement or
   firing (D2.i123.6). Not prescribed until assessed in shooter#129. Default in use since
   shooter#129 (the simplest option, open for playtests): nothing is locked; a robot that moves or
