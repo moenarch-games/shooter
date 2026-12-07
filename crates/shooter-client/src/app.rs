@@ -1091,6 +1091,7 @@ impl App {
             Ok(robots) => {
                 self.robots = Some(robots);
                 self.kit_status = None;
+                warm_up(gpu);
             }
             Err(error) => {
                 crate::log(&error);
@@ -1181,6 +1182,7 @@ impl App {
         }
         let art = self.arena_art.as_ref().and_then(|art| art.as_ref().ok());
         self.arena = Some(scene::build(&mut gpu.world, &arena, art));
+        warm_up(gpu);
         self.backdrop = Backdrop::of(map, &arena);
         self.drawn = Some(map);
     }
@@ -2516,6 +2518,19 @@ impl ApplicationHandler<GpuReady> for App {
     }
 }
 
+/// Compiles the pipelines `gpu`'s world now needs ([`Gpu::warm_up`], render-engine #245), behind
+/// the loading (the GPU's first frame, a kit arriving, an arena shown), and says how many and how
+/// long they took when there were any: startup evidence.
+fn warm_up(gpu: &Gpu) {
+    let started = web_time::Instant::now();
+    let compiled = gpu.warm_up();
+    if compiled > 0 {
+        crate::log(&format!(
+            "render-engine warm-up: {compiled} pipelines in {:.0} ms",
+            started.elapsed().as_secs_f64() * 1_000.0
+        ));
+    }
+}
 #[cfg(test)]
 mod tests {
     use shooter_sim::robot::{ARMORY, HEAVY, STANDARD};
