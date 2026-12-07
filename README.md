@@ -128,8 +128,9 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
 - `assembly-works`, the medium arena (shooter#52; 4 to 12 players, 14 spawn points): a multilevel
   robotic assembly factory repurposed for combat (the owner's choice of setting), a 56 m hall
   inside 10 m walls, point-symmetric. Its ground is the central assembly floor, broken up by 2 m
-  barriers, 1.2 m low cover, a parts container, 4 m pillars and generators, with a 2 m assembly
-  cradle under the middle; behind a 4 m bay wall at either end lies a work bay, entered through a
+  barriers, 1.2 m low cover, a parts container, 4 m pillars and generators, with the assembly line
+  under the bridge (a 2 m assembly cradle in the middle, an arm reaching into it and a 1 m
+  conveyor leading away) and an assembly arm under each mezzanine's open end; behind a 4 m bay wall at either end lies a work bay, entered through a
   doorway, a second doorway at its far end or round the wall's open end, with containers, blast
   screens and crates. At 3 m a
   mezzanine runs along each bay wall (the wall stands 1 m over its deck as a parapet), joined
@@ -139,7 +140,8 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   beside the bridge throws a fighter onto it, and the grapple reaches it from under it. At 5 m a
   crane tower stands in the corner of each bay with thrusters on top, reached by four 1 m work
   platforms (a double jump onto the 2 m one, another onto the 4 m one, a jump onto the tower),
-  by a jump pad at its foot that throws 15 m/s up, or by the grapple on its 3 m mast. 4 m deep
+  by a jump pad at its foot that throws 15 m/s up, or by the grapple on its 3 m mast, under a
+  gantry crane head whose jib reaches back over the work platforms above 8.5 m. 4 m deep
   charging bays in the side walls, the bay walls, the tower and the floor's 4 m pillars break
   the long lines; no spawn point is in sight of another, none is a dead end, each faces its way
   out and none holds a wheeled or tracked robot (shooter#152's playtests,
@@ -149,7 +151,8 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   its steering servos, shooter#170, does not make it either). Its
   low cover, barriers and crates are destruction candidates that break (shooter#60,
   below) and four repair anchors (under the mezzanines and in the bays) are data for shooter#61.
-  The kit has no assembly machinery or crane props yet (asset-tooling#838). Plan, views and
+  The machinery and crane heads are asset-tooling#838's props; its walkway railing is not placed
+  (a 1.1 m solid rail would cover the decks' holders and stop the pad's throw). Plan, views and
   frames: [docs/captures/52](docs/captures/52), polished layout
   [docs/captures/152](docs/captures/152).
 - `proving-cell`, the small close-quarters arena (shooter#53; 2 to 6 players, 12 spawn points so

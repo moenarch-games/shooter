@@ -1122,13 +1122,25 @@ whether resupply locks movement or firing (Q2.i123.3).
   any map (shooter#174) and keep to the floor and bays, whose fights the changes opened to them
   (since shooter#174 they climb onto the bridge by the loading ramp).
   Performance is unchanged: the simulation 0.56 → 0.59 ms a tick with 12 bots on legs
-  (different matches), the native client 2.33 → 2.36 ms a frame (RTX 3060 Ti). Open: the kit
-  has no assembly machinery or crane props to make the works read as an assembly line
-  (asset-tooling#838: a cradle, an arm, a conveyor, a crane head on the mast, a walkway
-  railing; a ceiling-panel jib was rejected: at 8 m it sits in the tower pad's arc and the
-  grapple's reel path); resupply stations came with shooter#129 (D2.i123.6); the cool lighting came with
-  per-map lighting (see below); the owner's own playtest and visual review. Captures in
-  `docs/captures/152/`.
+  (different matches), the native client 2.33 → 2.36 ms a frame (RTX 3060 Ti). Since
+  asset-tooling#838's props the works reads as an assembly line: the 2 m cradle under the
+  bridge is the kit's assembly cradle (the platform block's walkable box), an assembly arm
+  reaches into it from the west (its twin from the east) and a 4 m conveyor (1 m, walkable)
+  leads north from it under the bridge (its twin south); an assembly arm stands under each
+  mezzanine's open end against the bay wall (2.3 m, under the 2.6 m deck); each crane tower's
+  mast carries the gantry crane head, its jib reaching back over the work platforms, every part
+  beyond the mast's foot above 8.5 m (out of the tower pad's 6.25 m throw; the maps test holds
+  it). The props are fixed machinery, not destruction candidates (the kit has no broken
+  variants of them). The walkway railing is not placed: its 1.1 m solid proxy would give the
+  bridge's and mezzanines' holders cover from the floor, stop the pad's throw over the bridge's
+  edge and the drops off the decks, and a railing drawn without its proxy would break "what a
+  fighter sees is what it collides with". Measured after (five seeds, 4 / 12 fighters): 0
+  stranded and 0 respawns killed within 3 s on every locomotion; on legs first contact median
+  4.7 s / 1.8 s, 61 / 240 kills, respawns first hit within 2 s 1 of 80 / 15 of 298 (5%); twelve
+  wheeled robots 134 kills; kills 0–10 m about 72%; the sightlines unchanged (bridge middle 43%,
+  ends 41%, mezzanines 23–33%, tower tops 26%). Resupply stations came with
+  shooter#129 (D2.i123.6) and the cool lighting with per-map lighting (see below). Open: the
+  owner's own playtest and visual review. Captures in `docs/captures/152/`.
   Since shooter#55 the large arena
   is in: `drydock`, an 80 m repurposed spaceship shipyard (D2.i55.1) built from the same arena
   kit (8 to 12 players recommended, 14 spawn points, all on the ground), point-symmetric: two

@@ -6,16 +6,18 @@
 //! twin turned half a turn round the centre in the south), on three levels:
 //!
 //! - **Ground:** the central assembly floor, broken up by assembly cells (2 m barriers, 1.2 m
-//!   cover, a parts container, 4 m pillars and generators), and behind each mezzanine a work bay
-//!   reached through a doorway, a second doorway at its far end or round the mezzanine's open
-//!   end.
+//!   cover, a parts container, 4 m pillars and generators), the assembly line under the bridge
+//!   (a cradle, an arm and a conveyor, asset-tooling#838's props), an arm under each
+//!   mezzanine's open end, and behind each mezzanine a work bay reached through a doorway, a
+//!   second doorway at its far end or round the mezzanine's open end.
 //! - **3 m:** a mezzanine along each bay's 4 m wall (the wall stands 1 m above its deck as a
 //!   parapet), and the gantry bridge between them across the middle, with staggered low cover
 //!   on it and the rail capacitor at its centre: the contested high ground. A 12 m ramp climbs
 //!   each mezzanine and a 12 m loading ramp each side of the bridge (shooter#152); a jump pad
 //!   beside the bridge throws onto it; the grapple reaches it from anywhere under it.
-//! - **5 m:** a crane tower in the corner of each bay with thrusters on top, reached by a
-//!   stack of 1 m work platforms (a jump each), by a jump pad at its foot or by the grapple.
+//! - **5 m:** a crane tower in the corner of each bay with thrusters on top and a gantry crane
+//!   head on its mast, reached by a stack of 1 m work platforms (a jump each), by a jump pad at
+//!   its foot or by the grapple.
 //!
 //! No long open lane runs the length of the hall: the mezzanines' parapets, the tower, the bay
 //! walls and the floor's 4 m pillars cut every sightline under about 35 m, and each high place
@@ -124,6 +126,12 @@ fn north() -> Vec<Placement> {
         ));
     }
     out.push(place(Module::Support, 0, 0, -800, Turn::None));
+    // Under the bridge (asset-tooling#838): an assembly arm reaching east into the cradle at the
+    // middle, and a conveyor line leading north from it, 1 m high and walkable.
+    out.push(place(Module::AssemblyArm, -200, 0, 0, Turn::Quarter));
+    for z in [-200, -400] {
+        out.push(place(Module::Conveyor, 0, 0, z, Turn::Quarter));
+    }
     // Low cover on the bridge, across its west half.
     out.push(place(Module::CoverLow, -100, DECK_TOP, -500, Turn::None).destructible());
     // A 12 m loading ramp from the floor east of the bridge, rising west onto its east edge
@@ -143,6 +151,9 @@ fn north() -> Vec<Placement> {
         out.push(place(Module::Wall, -500 + 200 * i, 0, -1_830, Turn::None));
     }
     out.push(place(Module::WallCorner, 630, 0, -1_830, Turn::None));
+    // An assembly arm under the mezzanine's east end against the bay wall (asset-tooling#838):
+    // 2.3 m high, under the 2.6 m deck.
+    out.push(place(Module::AssemblyArm, 450, 0, -1_700, Turn::None));
 
     // The crane tower (5 m, 4 x 4 m) in the bay's east corner, and the work platforms climbing
     // to it from the west in 1 m steps.
@@ -162,6 +173,15 @@ fn north() -> Vec<Placement> {
         TOWER_TOP,
         -2_330,
         Turn::None,
+    ));
+    // Its gantry crane head on the mast (asset-tooling#838), the jib reaching west over the work
+    // platforms: everything over the tower top stays above 8.5 m, out of the pad's 6.25 m throw.
+    out.push(place(
+        Module::CraneHead,
+        2_330,
+        TOWER_TOP + 300,
+        -2_330,
+        Turn::Half,
     ));
     for (step, x) in [1_300, 1_500, 1_700, 1_900].into_iter().enumerate() {
         let top = 100 * (i32::try_from(step).unwrap_or(0) + 1);
@@ -218,8 +238,9 @@ impl Arena {
     #[must_use]
     pub fn assembly_works() -> Self {
         let north = north();
-        // Under the bridge's middle, a 2 m assembly cradle.
-        let middle = [place(Module::Platform, 0, 0, 0, Turn::None)];
+        // Under the bridge's middle, the 2 m assembly cradle (asset-tooling#838: the platform
+        // block's walkable box).
+        let middle = [place(Module::AssemblyCradle, 0, 0, 0, Turn::None)];
         let placements: Vec<Placement> = perimeter()
             .into_iter()
             .chain(middle)
