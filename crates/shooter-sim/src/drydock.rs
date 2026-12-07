@@ -20,7 +20,10 @@
 //!   and 4 m wide, an 8 m ramp up onto it from the foredeck at either end, the thrusters and a
 //!   mast on it; a rib, a generator and a mast on the after deck: a stepped hull with a hump
 //!   in the middle. The prow step meets its gantry's bow ramp at 2 m: a way from the corridor
-//!   onto the hull that is not the gantry's top.
+//!   onto the hull that is not the gantry's top. Its lower hull course is the kit's livery
+//!   plate and its bridge carries a window band along its corridor edge (asset-tooling#839).
+//! - **Both ships:** an engine nozzle cluster against the stern end, and a pair of docking
+//!   clamps midships against the hull's outer side in the outer lane (asset-tooling#839).
 //! - **The corridor:** 32 m wide between the hulls, its floor broken by containers, barriers,
 //!   low cover and an 8 m crane pylon in the middle (the rail capacitor lies by its foot). Along
 //!   each hull a 4 m dock gantry on its supports runs 28 m, a 16 m ramp down from either end
@@ -131,6 +134,19 @@ fn perimeter() -> Vec<Placement> {
     out
 }
 
+/// The engine nozzle cluster against a hull's stern end (asset-tooling#839), its back on the
+/// end plates and its bells pointing aft into the stern lane, which keeps 2.5 m to the
+/// container behind it.
+fn engines(out: &mut Vec<Placement>) {
+    out.push(place(
+        Module::EngineNozzles,
+        SHIP_X,
+        0,
+        STERN_Z + 100,
+        Turn::None,
+    ));
+}
+
 /// The freighter's hull in the west berth: sides, shoulders, the foredeck, the raised stern
 /// deck and their ends, closed all round (no interior).
 fn freighter(out: &mut Vec<Placement>) {
@@ -170,6 +186,7 @@ fn freighter(out: &mut Vec<Placement>) {
             }
         }
     }
+    engines(out);
     // The raised stern deck: a 2 m course of plates round it on the foredeck, a deck on top.
     for z in (STERN_DECK_Z + 200..STERN_Z).step_by(400) {
         out.push(place(
@@ -260,8 +277,22 @@ fn freighter(out: &mut Vec<Placement>) {
 fn cutter(out: &mut Vec<Placement>) {
     let (west, east) = (SHIP_X - HULL_HALF, SHIP_X + HULL_HALF);
     for z in (BOW_Z + 200..STERN_Z).step_by(400) {
-        out.push(place(Module::HullSide, west + 25, 0, z, Turn::Quarter));
-        out.push(place(Module::HullSide, east - 25, 0, z, Turn::Quarter));
+        // Its sides in the livery plate (asset-tooling#839: the same box as the plain plate),
+        // so the two ships built from the same plates read apart.
+        out.push(place(
+            Module::HullSideMarked,
+            west + 25,
+            0,
+            z,
+            Turn::Quarter,
+        ));
+        out.push(place(
+            Module::HullSideMarked,
+            east - 25,
+            0,
+            z,
+            Turn::Quarter,
+        ));
         if z < PROW_Z {
             // The prow step: a deck across the whole hull on the 2 m sides.
             for x in [SHIP_X - 400, SHIP_X, SHIP_X + 400] {
@@ -304,6 +335,7 @@ fn cutter(out: &mut Vec<Placement>) {
             Turn::None,
         ));
     }
+    engines(out);
     // The prow's 8 m ramp, 4 m wide, rising south onto the foredeck (8 m of the step before it).
     for x in [SHIP_X - 100, SHIP_X + 100] {
         out.push(place(Module::Ramp, x, PROW_TOP, PROW_Z - 400, Turn::Half));
@@ -327,6 +359,15 @@ fn cutter(out: &mut Vec<Placement>) {
             STERN_TOP - 50,
             z,
             Turn::None,
+        ));
+        // The bridge's window band on its corridor edge, facing the corridor (asset-tooling#839):
+        // only its 30 cm sill collides.
+        out.push(place(
+            Module::BridgeCanopy,
+            inner,
+            STERN_TOP,
+            z,
+            Turn::Quarter,
         ));
     }
     for x in [SHIP_X - 100, SHIP_X + 100] {
@@ -473,6 +514,19 @@ fn floor(out: &mut Vec<Placement>) {
     out.push(place(Module::Crate, -1_000, 0, 2_300, Turn::None).destructible());
     out.push(place(Module::Crate, -920, 0, 2_300, Turn::None).destructible());
     out.push(place(Module::Generator, -900, 0, -2_900, Turn::None));
+    // A pair of docking clamps midships against the hull's outer side in the outer lane
+    // (asset-tooling#839), clear of the pads' throws over the shoulder and of the lines from the
+    // lane to every mast: a clamp stands 4 m against the 2 m side, a lip a fighter reeled up to
+    // a mast would catch on.
+    for z in [-300, 300] {
+        out.push(place(
+            Module::DockingClamp,
+            SHIP_X - HULL_HALF - 100,
+            0,
+            z,
+            Turn::Quarter,
+        ));
+    }
     // The outer lane: two containers and a barrier between them, pipes on the wall.
     out.push(place(Module::Container, -3_500, 0, -1_700, Turn::Quarter));
     out.push(place(Module::Container, -3_500, 0, 1_700, Turn::Quarter));
