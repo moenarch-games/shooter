@@ -24,11 +24,15 @@ use shooter_sim::{Arena, Assembly, Session, Weapon};
 
 /// Largest per-axis distance (units) between the two backends' paths at any tick.
 const PATH_TOLERANCE_UNITS: f32 = 6.0;
-/// The same for the standard robot's walk up a step or a ramp: its feet meet the riser on both.
-const STEP_TOLERANCE_UNITS: f32 = 2.0 * PATH_TOLERANCE_UNITS;
+/// The same for the standard robot's walk up a step or a ramp: its feet meet the riser on both,
+/// but the step-up's hop and a ramp crest's throw at a sprint land a few ticks apart under the
+/// match's 9.84 m/s² (shooter#58: their flights are a third longer than under 18 m/s², so a
+/// tick apart parts the paths by a sprint's 17.5 units).
+const STEP_TOLERANCE_UNITS: f32 = 8.0 * PATH_TOLERANCE_UNITS;
 /// The same over a ledge or a throw: a pad's or a rocket's launch of 6 m and more, a landing
-/// (a robot's legs land a little apart on the two backends) or a rope's pull.
-const LEDGE_TOLERANCE_UNITS: f32 = 6.0 * PATH_TOLERANCE_UNITS;
+/// (a robot's legs land a little apart on the two backends) or a rope's pull (whose swing lasts a
+/// third longer under 9.84 m/s², shooter#58).
+const LEDGE_TOLERANCE_UNITS: f32 = 10.0 * PATH_TOLERANCE_UNITS;
 
 fn run_on(backend: Backend, arena: fn() -> Arena, legs: &[Leg]) -> Vec<Sample> {
     run_as(backend, arena, legs, ARMORY)

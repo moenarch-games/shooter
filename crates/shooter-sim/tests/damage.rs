@@ -398,7 +398,7 @@ fn losing_the_legs_leaves_the_robot_alive_and_immobile_and_the_root_chassis_is_t
     let standing = session.fighters[1].center();
     // Its fall settles (it tumbles onto its chassis on its own since shooter#58: no drive holds
     // a legless robot).
-    for _ in 0..120 {
+    for _ in 0..240 {
         step(&mut session, Intent::IDLE, facing(32_768));
     }
     let before = session.fighters[1].center();
@@ -423,7 +423,8 @@ fn losing_the_legs_leaves_the_robot_alive_and_immobile_and_the_root_chassis_is_t
     // any obstructing parts by shooting through the same line until the root is exposed.
     let chest = |session: &Session| {
         let mut at = part_center(session, 1, PartId(0));
-        at[1] -= 20.0;
+        // Below its centre, but never into the floor under a chassis lying flat.
+        at[1] = (at[1] - 20.0).max(at[1] * 0.5);
         at
     };
     let mut killed = false;

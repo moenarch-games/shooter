@@ -202,11 +202,11 @@ impl Arena {
             .chain(north.iter().map(|placement| placement.turned_half()))
             .collect();
         let pieces = arena_kit::pieces(&placements);
-        // In front of the gallery, 12 m/s up and 6 m/s north: over its edge onto its deck.
+        // In front of the gallery, 8.85 m/s up and 4.5 m/s north: over its edge onto its deck.
         let north_pads = [JumpPad {
             center: Vec3i::new(-700, 0, -850),
             half: [80, 80],
-            launch: Vec3i::new(0, 1_200, -600),
+            launch: Vec3i::new(0, 885, -450),
         }];
         let pads = north_pads
             .iter()

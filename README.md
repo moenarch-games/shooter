@@ -24,8 +24,9 @@ Open the native client or the browser build on Pages: the main menu's Play Onlin
 deathmatch at once (for now against bots in your own client, labelled offline; no public host
 exists yet), Practice picks an arena and how many fight, and the Robot Workshop builds your
 robot. Bots fill the empty slots. Move fast: sprint, slide, step up low ledges, double jump, jump pads,
-rocket jumps, the grapple hook (a module your robot mounts) and air control. Fight with energy
-guns and melee weapons.
+rocket jumps, the grapple hook (a module your robot mounts) and air control, under the match's
+9.84 m/s² (Earth's, near enough; #58: a jump rises about 1 m). Fight with energy guns and melee
+weapons.
 
 ## Foundations
 
@@ -140,7 +141,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   beside the bridge throws a fighter onto it, and the grapple reaches it from under it. At 5 m a
   crane tower stands in the corner of each bay with thrusters on top, reached by four 1 m work
   platforms (a double jump onto the 2 m one, another onto the 4 m one, a jump onto the tower),
-  by a jump pad at its foot that throws 15 m/s up, or by the grapple on its 3 m mast, under a
+  by a jump pad at its foot that throws 11.1 m/s up, or by the grapple on its 3 m mast, under a
   gantry crane head whose jib reaches back over the work platforms above 8.5 m. 4 m deep
   charging bays in the side walls, the bay walls, the tower and the floor's 4 m pillars break
   the long lines; no spawn point is in sight of another, none is a dead end, each faces its way
@@ -163,7 +164,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   the cell's landmark), climbed by an 8 m ramp from the north and from the south (or a double
   jump; a 2 m container west of it meets its corner). Along the north and the south wall runs a
   3 m observation gallery, 4 m deep, with low cover at its edge and thrusters on it, reached by
-  a 12 m ramp along the side wall, a jump pad in front of it (12 m/s up, 6 m/s toward it) or the
+  a 12 m ramp along the side wall, a jump pad in front of it (8.85 m/s up, 4.5 m/s toward it) or the
   grapple (hooked on the wall above it, from the stage); under it a 2.6 m high passage runs from
   behind its ramp to a control booth, a 7 m room in the corner with a doorway onto the floor and
   one into the passage, each screened by a 2 m blast screen with a way out at least 2.4 m wide.
@@ -187,7 +188,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   shoulder up to a walkable 4 m foredeck, 8 m wide). The west ship, the freighter, is long and
   low with staggered 80 cm hull ribs as low cover, a sensor mast at the bow and a high blunt
   stern castle: a 6 m stern deck, 16 m long, with a rib, a mast and the thrusters, climbed from
-  the foredeck by an 8 m ramp or thrown onto from its outer lane by a jump pad (18 m/s up). The
+  the foredeck by an 8 m ramp or thrown onto from its outer lane by a jump pad (13.35 m/s up). The
   east ship, the cutter, is stepped: a 2 m prow step, 16 m long, across its bow with an 8 m ramp
   up onto the foredeck, which meets its gantry's bow ramp at 2 m (a way onto the hull from the
   corridor besides the gantry's top); a narrow 6 m bridge midships, 8 m long, with an 8 m ramp
@@ -203,7 +204,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   freighter's by its ribs with low cover along its edge, the cutter's before and beside the
   bridge with stacked crates and two barriers); behind each hull a 12 m outer lane along the
   perimeter, screened from the corridor by the hull (the covered flank past the corridor's long
-  lines), has containers, a barrier and a jump pad onto the foredeck (15 m/s up), and a lane
+  lines), has containers, a barrier and a jump pad onto the foredeck (11.1 m/s up), and a lane
   round each bow and stern joins it to the corridor. The corridor's floor has containers,
   barriers, low cover, crates and an 8 m crane pylon in the middle, with the rail capacitor at
   its foot. Every hull top has several routes up besides the grapple on its masts (the gantry's
@@ -455,7 +456,7 @@ build mounts the grapple hook on any free socket like any part (10 kg, 10 build 
 a robot whose module is still on and connected can grapple. Hold F (the right mouse button is
 precision aim's since #132),
 whatever gun you hold, and the hook leaves the module's muzzle toward what the camera targets and
-sets on arena geometry within 30 m (not on fighters): it reels you toward the hook at up to 24 m/s
+sets on arena geometry within 30 m (not on fighters): it reels you toward the hook at up to 17.7 m/s
 and the rope never lets you further away than you have come, so running or falling across it
 swings you round the hook while it reels. The rope is tied at the module: its muzzle, where the
 robot carries it on the body the simulation has it on (`Fighter::rope_tie`), measures the rope's
@@ -802,9 +803,9 @@ weapons so far: armor, batteries and other modules, and live rearrangement, are 
 #75). A hard impact damages the part actually hit, under the same rules: after each step the
 host measures how much a robot's contacts changed its centre of mass's velocity (less gravity,
 and less what its own movement drive put in that tick, so walking or leaning into a wall counts
-for nothing), and above 20 m/s (provisional, Atlas Q2.i70.5: a sprint, a slide, jump and pad
-landings and the maps' drops stay below it; a fall of about 10 m or a broadside ram at 20 m/s
-each reach it) every metre a second more deals 20 to the part reaching furthest toward what it
+for nothing), and above 20 m/s (provisional, Atlas Q2.i70.5: a sprint, a slide, the grapple's
+reel, jump and pad landings and the maps' drops stay below it; a fall of about 20 m under the
+match's 9.84 m/s² or a broadside ram at 20 m/s each reach it) every metre a second more deals 20 to the part reaching furthest toward what it
 hit, through the weapons' ray resolution with no penetration (an armor plate there takes it all);
 the root chassis broken so is the kill, costing a frag like a fall. A resting or pressed robot is
 never hurt tick after tick. A part carried away whole when its parent breaks, at least 12 kg,
@@ -894,9 +895,9 @@ its wheels and tracks, A and D turn it differentially (a skid steer turns slowly
 the camera turns nothing, Space does nothing unless it carries the thruster module, and the
 jump pads still throw it; its locomotion pays by its commands, so with its electricity (or, on a
 combustion chassis, its fuel) gone it stops. A car tops out at about 3.6 m/s and a tank at about
-3.5 m/s (provisional). Both climb the arena kit's 1:4 ramps (#174): a wheel's motor gives 60 N·m,
-a track's, and its tyre grips the arena at 1.0 (provisional), tuned to the match's 18 m/s²
-gravity, under which a front wheel unloaded on a climb or a launch still grips; a track's road wheels reach 4 cm past its cuboid, so a track level with
+3.5 m/s (provisional). Both climb the arena kit's 1:4 ramps (#174): a wheel's motor gives 33 N·m
+(#174's 60 scaled to the match's 9.84 m/s², #58) and its tyre grips the arena at 1.0
+(provisional), under which a front wheel unloaded on a climb or a launch still grips; a track's road wheels reach 4 cm past its cuboid, so a track level with
 its hull's bottom holds the hull off the ground (the kit's drawn road wheels are 4 cm smaller).
 Bots on wheels or tracks steer their chassis themselves and fire their chassis' guns once they
 face their target. What it does not do yet: **legs.** A robot with a connected leg is still
@@ -1068,7 +1069,7 @@ the map's data (`shooter_sim::pickups`, `Arena::module_pads`). Any robot that wa
 low) onto a pad takes its module, whatever its build; the module works on top of the build and
 its mods and never changes the build. Two provisional modules: the *rail capacitor* (rail gun:
 150% damage, 75% refire time and 150% energy a shot, stacking on a rail mod; 5 boosted shots)
-and *thrusters* (every jump, the air jump too, leaves at 9 m/s instead of 6: a 2.25 m jump onto
+and *thrusters* (every jump, the air jump too, leaves at 6.75 m/s instead of 4.5: a 2.3 m jump onto
 the platform; 6 boosted jumps, each costing 15 energy; without the energy a jump is a plain one
 and keeps its use). On the greybox the capacitor lies on the platform's south-east corner, the perch
 that sees the whole hall, and the thrusters in the open south-west quarter under its sightline;

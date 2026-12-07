@@ -10,6 +10,13 @@ use shooter_sim::session::DEATHMATCH_SLOTS;
 use shooter_sim::wire::{WireError, decode_snapshot, encode_snapshot};
 use shooter_sim::{Arena, Event, MapId, Phase, Piece, Rules, Session, Spawn, UnknownMap};
 
+/// How high (units) a jump pad's throw rises under the match's gravity (shooter#58: the routes
+/// hold by height, not by launch speed).
+fn apex(pad: &shooter_sim::arena::JumpPad) -> f32 {
+    let rise = pad.launch.y as f32;
+    rise * rise / (2.0 * -shooter_sim::session::match_gravity()[1] * 100.0)
+}
+
 #[test]
 fn ids_and_tags_are_stable_and_unique() {
     assert_eq!(MapId::DEFAULT, MapId::GreyboxYard);
@@ -363,7 +370,7 @@ fn works_high_ground_has_routes_up() {
             arena.pads.iter().any(|pad| {
                 (pad.center.x - tower.center.x).abs() + (pad.center.z - tower.center.z).abs()
                     < 1_000
-                    && pad.launch.y >= 1_500
+                    && apex(pad) >= 620.0
             }),
             "{tower:?}"
         );
@@ -470,9 +477,10 @@ fn cell_high_ground_has_routes_up() {
     for gallery in thrusters {
         assert_eq!(gallery.center.y, DECK_TOP);
         assert!(
-            arena.pads.iter().any(|pad| {
-                (pad.center.z - gallery.center.z).abs() < 800 && pad.launch.y >= 1_200
-            }),
+            arena
+                .pads
+                .iter()
+                .any(|pad| { (pad.center.z - gallery.center.z).abs() < 800 && apex(pad) >= 395.0 }),
             "{gallery:?}"
         );
     }
@@ -603,7 +611,7 @@ fn drydock_hulls_are_reached_and_answered() {
             arena.pads.iter().any(|pad| {
                 (pad.center.x - ship).abs() > 1_000
                     && (pad.center.x - ship).abs() < 1_500
-                    && pad.launch.y >= 1_350
+                    && apex(pad) >= 500.0
                     && pad.launch.x.signum() == (ship - pad.center.x).signum()
             }),
             "no pad onto the ship at {ship}"

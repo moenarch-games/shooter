@@ -342,7 +342,8 @@ fn a_broken_barrier_opens_a_jump_route() {
     let placements = vec![Placement::new(Module::Barrier, [-25, 0, 0], Turn::None).destructible()];
     let run = |break_first: bool| -> f32 {
         let mut session = duel(placements.clone());
-        session.stand(0, [0.0, 0.0, -300.0]).unwrap();
+        // West of the broken barrier's 2 m stub (its +x end, 25 to 75 cm), clear of it.
+        session.stand(0, [-30.0, 0.0, -300.0]).unwrap();
         if break_first {
             session
                 .adopt_scenery(&[PlaceableState { id: 0, health: 0 }])

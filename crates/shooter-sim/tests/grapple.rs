@@ -212,7 +212,7 @@ fn the_hook_pulls_toward_its_anchor_and_the_rope_only_shortens() {
     let anchor = session.local().hook.unwrap().anchor_units();
     let mut length = session.local().hook.unwrap().length;
     let first = distance(session.local().eye(), anchor);
-    for _ in 0..60 {
+    for _ in 0..80 {
         session.tick(hook_intent()).unwrap();
         let hook = session.local().hook.expect("held while the key is");
         assert_eq!(hook.anchor_units(), anchor);
@@ -1027,7 +1027,7 @@ fn the_staged_swings_hook_high_and_reel_the_robot_up() {
         session.fighters[0].intent.yaw = stage.yaw;
         session.stand(0, stage.feet).unwrap();
         let mut hooked_at = None;
-        for tick in 1..=SWING_HOOK_TICK + 40 {
+        for tick in 1..=SWING_HOOK_TICK + 54 {
             session.tick(stage.intent(tick)).unwrap();
             let fighter = session.local();
             if let Some(hook) = fighter.hook {

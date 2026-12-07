@@ -208,7 +208,7 @@ fn a_module_lasts_the_life_until_its_uses_are_spent() {
         sequence += 1;
         send(session, A, sequence, Intent::IDLE);
         let mut peak = 0.0f32;
-        for _ in 0..90 {
+        for _ in 0..160 {
             session.step().unwrap();
             peak = peak.max(session.fighters[0].feet()[1]);
         }
@@ -986,7 +986,7 @@ fn fighters_of_different_builds_take_and_use_any_module() {
         );
     }
     let mut peaks = [0.0f32; 2];
-    for _ in 0..40 {
+    for _ in 0..60 {
         session.step().unwrap();
         for (slot, peak) in peaks.iter_mut().enumerate() {
             let y = session.fighters[slot].feet()[1];
@@ -994,9 +994,10 @@ fn fighters_of_different_builds_take_and_use_any_module() {
         }
     }
     let expected = |v: i32| {
-        // v²/2g with g = 18 m/s², from subunits per tick.
+        // v²/2g under the match's gravity, from subunits per tick.
         let units_per_second = v as f32 * 60.0 / 256.0;
-        units_per_second * units_per_second / 3_600.0
+        let gravity = -shooter_sim::player::GRAVITY.y as f32 * 3_600.0 / 256.0;
+        units_per_second * units_per_second / (2.0 * gravity)
     };
     assert!(
         (peaks[0] - expected(THRUSTER_JUMP_SUBUNITS_PER_TICK)).abs() < 8.0,

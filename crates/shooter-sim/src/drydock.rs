@@ -572,18 +572,18 @@ const FREIGHTER_PADS: [JumpPad; 2] = [
     JumpPad {
         center: Vec3i::new(-3_400, 0, -600),
         half: [80, 80],
-        launch: Vec3i::new(900, 1_500, 0),
+        launch: Vec3i::new(660, 1_110, 0),
     },
     JumpPad {
         center: Vec3i::new(-3_750, 0, 1_000),
         half: [80, 80],
-        launch: Vec3i::new(975, 1_800, 510),
+        launch: Vec3i::new(720, 1_335, 375),
     },
 ];
 const CUTTER_PADS: [JumpPad; 1] = [JumpPad {
     center: Vec3i::new(-3_450, 0, -800),
     half: [80, 80],
-    launch: Vec3i::new(900, 1_500, 0),
+    launch: Vec3i::new(660, 1_110, 0),
 }];
 
 impl Arena {
