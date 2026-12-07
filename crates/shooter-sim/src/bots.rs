@@ -59,6 +59,11 @@ pub const STUCK_UNITS: i32 = 20;
 /// Stuck on wheels or tracks alone, where a hop does nothing, it backs straight off for 0.75 s
 /// before it heads elsewhere (shooter#151: a chassis pinned on a corner gets clear of it).
 pub const BACK_OUT_TICKS: u32 = 45;
+/// A chassis on wheels or tracks alone that means to turn (on the spot, or rolling on steering
+/// servos, shooter#170) and has turned less than this (binary yaw, about 1°) in [`STUCK_TICKS`] is
+/// stuck as well: wedged, it backs out too (shooter#58: under 9.84 m/s² a car pinned on a corner
+/// neither turns free nor, as under 18 m/s², tips over).
+pub const STUCK_TURN: i32 = 182;
 
 /// What a bot knows of one slot: where its fighter stands (units), if it is alive, where its
 /// root chassis is (what a bot aims at: destroying it is the kill, [`crate::damage`]) and which
@@ -90,6 +95,8 @@ pub struct Bot {
     waypoint: Option<usize>,
     stuck: u32,
     last: Option<Vec3i>,
+    /// Its chassis' heading when it last moved on (wheels or tracks alone).
+    last_heading: Option<u16>,
     /// Ticks it still backs out ([`BACK_OUT_TICKS`]).
     backing: u32,
 }
@@ -126,6 +133,7 @@ impl Bot {
             waypoint: None,
             stuck: 0,
             last: None,
+            last_heading: None,
             backing: 0,
         }
     }
@@ -217,13 +225,22 @@ impl Bot {
         // Stuck against something while walking (within a few centimetres of where it last got
         // stuck: a robot jostles against a wall): hop (or, on wheels or tracks, back out) and
         // head elsewhere.
-        let moved = self
+        let heading = sights[me].heading;
+        let rolled = self
             .last
             .is_none_or(|last| (last.x - center.x).abs() + (last.z - center.z).abs() > STUCK_UNITS);
-        if moved || intent.forward == 0 {
+        let turned = match (heading, self.last_heading) {
+            (Some(now), Some(last)) => turn(last, now).abs() > STUCK_TURN,
+            _ => false,
+        };
+        let moved = rolled || turned;
+        // A chassis turning means to move as much as one rolling.
+        let going = intent.forward != 0 || (wheeled && intent.strafe != 0);
+        if moved || !going {
             self.last = Some(center);
+            self.last_heading = heading;
         }
-        if intent.forward != 0 && !moved {
+        if going && !moved {
             self.stuck += 1;
             if self.stuck >= STUCK_TICKS {
                 self.stuck = 0;
