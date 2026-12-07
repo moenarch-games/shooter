@@ -8,7 +8,7 @@ use crate::gfx::World;
 use crate::gfx::lite::{FrameSizes, LiteRenderer, LiteWorld, RenderScale};
 use crate::ui::Atlas;
 use crate::ui::Item;
-use render_engine::renderer::{Renderer, Viewport};
+use render_engine::renderer::{Renderer, Viewport, Warmup};
 use render_engine::scene::Scene;
 use render_engine::wgpu;
 use std::sync::Arc;
@@ -474,6 +474,21 @@ impl Gpu {
                 surface.configure(&self.device, config);
             }
         }
+    }
+
+    /// Compiles, behind the loading, the render-engine pipelines the world's content can draw
+    /// with ([`Warmup::of`]: its skinned robots, its materials' blend and face variants, its
+    /// particles), so a first frame or a first effect mid-play compiles nothing (render-engine
+    /// #245). The shooter's scene has no sky, no water and no light-cast shadows but the sun's, so
+    /// nothing is added on top. Called again as kits arrive, it compiles only what is new; the
+    /// lite renderer has nothing to compile. How many pipelines it compiled.
+    pub fn warm_up(&self) -> usize {
+        let (Backend::Engine { renderer, viewport }, World::Engine(world)) =
+            (&self.backend, &self.world)
+        else {
+            return 0;
+        };
+        renderer.warm_up(viewport, &Warmup::of(&world.world))
     }
 
     /// Draws `scene` and over it the UI `ui` ([`crate::ui`], as the overlay: `scene.overlay` is
