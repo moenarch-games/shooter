@@ -243,6 +243,7 @@ fn under_a_ceiling() -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
     }
 }
 

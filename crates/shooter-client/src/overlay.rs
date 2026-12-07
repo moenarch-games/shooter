@@ -24,7 +24,7 @@
 //! else the repair under way, else how many parts may be repaired.
 
 use crate::ui::{self, CAP_HEIGHT, Item};
-use render_engine::glam::{Vec2, Vec4};
+use render_engine::glam::{Vec2, Vec3, Vec4};
 use shooter_sim::energy::{Flow, MILLI, Resource};
 use shooter_sim::robot::{BETA, ModId};
 use shooter_sim::session::Fighter;
@@ -875,6 +875,66 @@ pub fn stranded_hint(key: &str, width: u32, height: u32) -> Vec<Item> {
         SMALL,
         &line,
         srgb(PALE, 0.95),
+    );
+    painter.quads
+}
+
+/// What the local robot does at the resupply station in its reach (shooter#129).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Resupply {
+    /// It has room: holding the key refills.
+    Ready,
+    /// The station is serving it.
+    Refilling,
+    /// It has no room for the station's resource (full, or no storage for it connected).
+    Full,
+}
+
+/// The resupply prompt (shooter#129) for a frame `width` × `height` pixels while the local robot
+/// stands in a station's reach: a line below the salvage prompt in the station's colour (`rgb`)
+/// naming `key` (the bound key or the touch button) and the resource, or that it is refilling,
+/// or that there is no room for it.
+#[must_use]
+pub fn resupply_prompt(
+    resource: shooter_sim::resupply::Resource,
+    state: Resupply,
+    rgb: Vec3,
+    key: &str,
+    width: u32,
+    height: u32,
+) -> Vec<Item> {
+    #[allow(clippy::cast_precision_loss)]
+    let (width, height) = (width as f32, height as f32);
+    let scale = height / 720.0;
+    let mut painter = Painter {
+        quads: Vec::with_capacity(48),
+        scale,
+    };
+    let centre = width / scale / 2.0;
+    let name = resource.label().to_uppercase();
+    let line = match state {
+        Resupply::Ready => format!("HOLD [{key}] TO REFILL {name}"),
+        Resupply::Refilling => format!("REFILLING {name}"),
+        Resupply::Full => format!("NO ROOM FOR {name}"),
+    };
+    let cell = painter.snap_cell(SMALL);
+    let text = text_width(&line, cell);
+    let top = 272.0;
+    painter.round_rect(
+        centre - text / 2.0 - 14.0,
+        top,
+        text + 28.0,
+        30.0,
+        8.0,
+        srgb(SHADOW, 0.55),
+    );
+    let alpha = if state == Resupply::Full { 0.6 } else { 0.95 };
+    painter.text(
+        centre - text / 2.0,
+        top + 8.0,
+        SMALL,
+        &line,
+        rgb.extend(alpha),
     );
     painter.quads
 }

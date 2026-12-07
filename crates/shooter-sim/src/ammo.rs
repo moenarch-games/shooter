@@ -17,8 +17,8 @@
 //!   capacity), the nearest first, then the lowest slot; what does not fit stays. A drop lies
 //!   [`DROP_LIFETIME_TICKS`]; past [`MAX_DROPS`] the oldest goes; the round's end clears them.
 //!
-//! Arena resupply stations are shooter#129's (not built yet). Values are provisional (Atlas
-//! Q2.i123.2).
+//! An arena's ammunition stations refill the magazines too ([`crate::resupply`], shooter#129).
+//! Values are provisional (Atlas Q2.i123.2).
 
 use crate::damage::PartDamage;
 use crate::physics::Vec3i;

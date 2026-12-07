@@ -148,7 +148,65 @@ pub fn build(world: &mut World, arena: &Arena, art: Option<&ArenaArt>) -> DrawnA
         }
     };
     module_pads(world, arena, &mut instances);
+    stations(world, arena, &mut instances);
     DrawnArena { placed, instances }
+}
+
+/// A resupply station's colour (shooter#129): energy cyan, fuel amber, ammunition red.
+#[must_use]
+pub const fn station_tint(resource: shooter_sim::resupply::Resource) -> Vec3 {
+    match resource {
+        shooter_sim::resupply::Resource::Energy => Vec3::new(0.25, 0.8, 1.0),
+        shooter_sim::resupply::Resource::Fuel => Vec3::new(1.0, 0.62, 0.12),
+        shooter_sim::resupply::Resource::Ammo => Vec3::new(1.0, 0.28, 0.22),
+    }
+}
+
+/// A station beacon's height and post width (metres): it stands at the plate's back corner.
+const BEACON_HEIGHT: f32 = 2.4;
+const BEACON_WIDTH: f32 = 0.22;
+/// Its glow (cd/m², like the jump pads' plates).
+const BEACON_NITS: f32 = 3_000.0;
+
+/// The resupply stations (shooter#129): a plate as wide as the station's reach in its resource's
+/// colour, and a glowing beacon post at its corner, seen from across the map. No kit module is a
+/// station yet: the kit has no resupply props.
+fn stations(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
+    #[allow(clippy::cast_precision_loss)]
+    let reach = shooter_sim::resupply::REACH_UNITS as f32 * METRES_PER_UNIT;
+    let plate = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
+        reach * 2.0,
+        PAD_THICKNESS,
+        reach * 2.0,
+    ))));
+    let post = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
+        BEACON_WIDTH,
+        BEACON_HEIGHT,
+        BEACON_WIDTH,
+    ))));
+    for station in &arena.stations {
+        let rgb = station_tint(station.resource);
+        let floor = material(world, (rgb * 0.35).to_array(), 0.5);
+        let glow = world.add_material(&glowing(rgb, BEACON_NITS));
+        let center = metres(station.center);
+        instances.push(world.add_instance(Instance {
+            mesh: plate,
+            material: floor,
+            world_from_local: Mat4::from_translation(center + Vec3::Y * (PAD_THICKNESS / 2.0)),
+            skin: None,
+        }));
+        let corner = Vec3::new(
+            reach - BEACON_WIDTH,
+            BEACON_HEIGHT / 2.0,
+            reach - BEACON_WIDTH,
+        );
+        instances.push(world.add_instance(Instance {
+            mesh: post,
+            material: glow,
+            world_from_local: Mat4::from_translation(center + corner),
+            skin: None,
+        }));
+    }
 }
 
 /// An arena in the GPU's world ([`build`]): its kit-built modules, if it has them, and every

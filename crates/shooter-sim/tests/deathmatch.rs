@@ -120,6 +120,7 @@ fn duel_arena() -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
     }
 }
 
@@ -967,6 +968,7 @@ fn inputs_and_snapshots_round_trip() {
         )),
         destruct: true,
         salvage: true,
+        resupply: true,
         motors: {
             let mut motors = shooter_sim::bindings::Motors::REST;
             motors.gait = shooter_sim::mechanics::GaitChoice::Unison;

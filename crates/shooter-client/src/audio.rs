@@ -26,7 +26,8 @@ const MANIFEST: &str = r#"{
     { "id": "ignite", "source": { "tone": { "frequency_hz": 600, "duration_ms": 220, "waveform": "saw", "amplitude": 0.2 } } },
     { "id": "flame", "source": { "tone": { "frequency_hz": 70, "duration_ms": 140, "waveform": "noise", "amplitude": 0.3 } } },
     { "id": "hurt", "source": { "tone": { "frequency_hz": 110, "duration_ms": 120, "waveform": "square", "amplitude": 0.4 } } },
-    { "id": "warn", "source": { "tone": { "frequency_hz": 1650, "duration_ms": 160, "waveform": "square", "amplitude": 0.35 } } }
+    { "id": "warn", "source": { "tone": { "frequency_hz": 1650, "duration_ms": 160, "waveform": "square", "amplitude": 0.35 } } },
+    { "id": "refill", "source": { "tone": { "frequency_hz": 660, "duration_ms": 70, "waveform": "sine", "amplitude": 0.3 } } }
   ],
   "cues": [
     { "kind": "player.step", "clips": ["step"], "max_voices": 2, "gain_db": -8, "pitch_jitter": 0.12 },
@@ -46,7 +47,8 @@ const MANIFEST: &str = r#"{
     { "kind": "target.hit", "clips": ["hit"], "max_voices": 2, "gain_db": -6, "cooldown_ms": 30 },
     { "kind": "player.hurt", "clips": ["hurt"], "max_voices": 1, "gain_db": -6, "cooldown_ms": 80 },
     { "kind": "destruct.armed", "clips": ["warn"], "priority": 80, "max_voices": 2, "gain_db": -2, "spatial": true },
-    { "kind": "destruct.cancelled", "clips": ["warn"], "max_voices": 1, "gain_db": -10 }
+    { "kind": "destruct.cancelled", "clips": ["warn"], "max_voices": 1, "gain_db": -10 },
+    { "kind": "station.refill", "clips": ["refill"], "max_voices": 1, "gain_db": -10, "cooldown_ms": 300 }
   ]
 }"#;
 
@@ -218,6 +220,12 @@ impl Sounds {
                 | Event::Detached { .. } => {}
             }
         }
+    }
+
+    /// While a resupply station serves the local robot (shooter#129): a soft tone on a beat
+    /// (the cue's cooldown paces it).
+    pub fn resupplying(&mut self, now_ms: f64) {
+        self.cue("station.refill", None, now_ms);
     }
 
     /// Sends the decided commands to the device.

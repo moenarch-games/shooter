@@ -54,6 +54,7 @@ fn duel_arena(pads: Vec<ModulePad>) -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
     }
 }
 
@@ -1031,6 +1032,7 @@ fn thrusters_lift_over_a_ledge_a_plain_jump_cannot() {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
         ..(scenario.arena)()
     });
     assert!(peak(&plain) < 200.0, "{}", peak(&plain));

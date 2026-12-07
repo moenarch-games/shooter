@@ -44,6 +44,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 35: an input's second flags byte may hold resupply beside the salvage press, and snapshots
+/// carry the station serving each fighter and for how long (shooter#129).
 /// 34: snapshots carry each fighter's rounds of each ammunition type and the ammunition dead
 /// robots dropped, and the `AmmoDropped` and `AmmoTaken` events (shooter#185).
 /// 33: an input may carry a salvage press, snapshots the salvage items and the next item ID, and
@@ -72,7 +74,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 34;
+pub const WIRE_VERSION: u8 = 35;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -169,6 +171,9 @@ pub struct FighterState {
     /// While its self-destruct counts down ([`crate::destruct`]): the ticks until it goes off
     /// (0: on the next tick). What every client shows and a predicting client resumes.
     pub destruct_in: Option<u32>,
+    /// The resupply station serving it this tick and for how many ticks in a row
+    /// ([`crate::resupply`]): what every client lights and a predicting client resumes.
+    pub resupply: Option<crate::resupply::Resupplying>,
 }
 
 impl FighterState {
@@ -313,6 +318,7 @@ fn state_of(session: &Session, robots: &[RobotState], fighter: &Fighter) -> Opti
         destruct_in: fighter
             .destruct
             .map(|at| at.saturating_sub(session.ticks())),
+        resupply: fighter.resupply,
     })
 }
 
@@ -795,7 +801,7 @@ pub fn encode_input(
     .iter()
     .filter(|(held, _)| *held)
     .fold(0, |flags, (_, flag)| flags | flag));
-    out.u8(u8::from(intent.salvage));
+    out.u8(u8::from(intent.salvage) | u8::from(intent.resupply) << 1);
     out.select(intent.select);
     out.u8(match intent.repair {
         None => NONE,
@@ -834,11 +840,12 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     let yaw = input.u16()?;
     let pitch = i16::from_le_bytes(input.take()?);
     let flags = input.u8()?;
-    let salvage = match input.u8()? {
-        0 => false,
-        1 => true,
-        _ => return Err(WireError::Malformed("unknown salvage flag")),
-    };
+    // The salvage press and resupply held.
+    let presses = input.u8()?;
+    if presses > 0b11 {
+        return Err(WireError::Malformed("unknown input flag"));
+    }
+    let (salvage, resupply) = (presses & 1 != 0, presses & 2 != 0);
     let select = input.select()?;
     let repair = match input.u8()? {
         NONE => None,
@@ -869,6 +876,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         grapple: flags & GRAPPLE != 0,
         destruct: flags & DESTRUCT != 0,
         salvage,
+        resupply,
         select,
         repair,
         motors,
@@ -1274,6 +1282,13 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
                 .and_then(|ticks| u16::try_from(ticks).ok())
                 .map_or(u16::MAX, |ticks| ticks.min(u16::MAX - 1)),
         );
+        match fighter.resupply {
+            Some(resupply) => {
+                out.u8(resupply.station);
+                out.u16(resupply.served);
+            }
+            None => out.u8(NONE),
+        }
         match &fighter.robot {
             Some(robot) => {
                 out.u8(1);
@@ -1415,6 +1430,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 repair: None,
                 repairable: 0,
                 destruct_in: None,
+                resupply: None,
                 robot: None,
             };
             fighter.configured = match input.u8()? {
@@ -1485,6 +1501,13 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                     Some(u32::from(ticks))
                 }
                 _ => return Err(WireError::Malformed("a self-destruct countdown too long")),
+            };
+            fighter.resupply = match input.u8()? {
+                NONE => None,
+                station => Some(crate::resupply::Resupplying {
+                    station,
+                    served: input.u16()?,
+                }),
             };
             fighter.robot = match input.u8()? {
                 0 => None,

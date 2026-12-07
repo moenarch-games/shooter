@@ -38,6 +38,8 @@ pub const REPAIR: &str = "robot.repair";
 pub const SELF_DESTRUCT: &str = "robot.selfDestruct";
 /// Salvage (shooter#184): G claims the nearest intact weapon lying in reach and mounts it.
 pub const SALVAGE: &str = "robot.salvage";
+/// Resupply (shooter#129): X held within a station's reach refills its resource, a tick at a time.
+pub const RESUPPLY: &str = "robot.resupply";
 /// The grapple module (shooter#104, Atlas D2.i104.2): its own key, not a weapon in the cycle.
 /// Held, the robot's mounted grapple hooks and reels; let go, the rope goes.
 pub const GRAPPLE: &str = "robot.grapple";
@@ -153,6 +155,14 @@ pub fn self_destruct_key() -> &'static str {
     &KEY
 }
 
+/// The resupply's key ([`key_name`] of [`RESUPPLY`], shooter#129), worked out once.
+#[must_use]
+pub fn resupply_key() -> &'static str {
+    static KEY: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| key_name(RESUPPLY).unwrap_or_else(|| "resupply".to_owned()));
+    &KEY
+}
+
 /// The salvage's key ([`key_name`] of [`SALVAGE`], shooter#184), worked out once.
 #[must_use]
 pub fn salvage_key() -> &'static str {
@@ -166,7 +176,7 @@ pub fn salvage_key() -> &'static str {
 pub fn action_registry() -> ActionRegistry {
     use AxisDirection::{Negative, Positive};
     use standard::{LEFT_X, LEFT_Y, SOUTH};
-    let actions: [(&str, &str, Vec<InputStroke>); 22] = [
+    let actions: [(&str, &str, Vec<InputStroke>); 23] = [
         (
             MOVE_FORWARD,
             "Move forward",
@@ -235,6 +245,7 @@ pub fn action_registry() -> ActionRegistry {
             "Salvage the nearest weapon lying in reach",
             vec![key("KeyG")],
         ),
+        (RESUPPLY, "Resupply at a station (hold)", vec![key("KeyX")]),
     ];
     ActionRegistry {
         actions: actions
@@ -559,6 +570,12 @@ impl Controls {
     #[must_use]
     pub fn grapple_held(&self) -> bool {
         self.state.is_held(GRAPPLE)
+    }
+
+    /// Resupply is held ([`RESUPPLY`]).
+    #[must_use]
+    pub fn resupply_held(&self) -> bool {
+        self.state.is_held(RESUPPLY)
     }
 
     /// Precision aim is held ([`AIM`]).

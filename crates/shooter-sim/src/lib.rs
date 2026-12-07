@@ -29,6 +29,7 @@ pub mod pickups;
 pub mod player;
 pub mod proving_cell;
 pub mod repair;
+pub mod resupply;
 pub mod rng;
 pub mod robot;
 pub mod salvage;

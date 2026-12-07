@@ -39,6 +39,7 @@ fn duel(a: Assembly, b: Assembly, c: Option<Assembly>) -> Session {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
     };
     let builds: Vec<Assembly> = [Some(a), Some(b), c].into_iter().flatten().collect();
     let rules = Rules {

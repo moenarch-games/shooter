@@ -325,7 +325,8 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
 **Self-destruct**); G salvages the nearest intact weapon lying in reach (below, **Weapon
-salvage**). The
+salvage**); X held at an arena's station refills its energy, fuel or ammunition (below,
+**Resupply stations**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
 
@@ -647,8 +648,8 @@ second from the tanks into twice as much electricity (24 a second, what the chas
 regenerate), only while there is room to store it: a full robot burns nothing, and no
 electricity comes from nothing. Every named loadout carries a tank on its chassis' roof beside
 the sensor with a generator on it (the fixtures too). A
-robot spawns with both pools full; nothing refills them but its generators (arena stations are
-#129). Every consumer pays electricity: a rifle bolt 2, a rail shot 30, a rocket 20, a grapple
+robot spawns with both pools full; nothing refills them but its generators and an arena's resupply
+stations (#129, below). Every consumer pays electricity: a rifle bolt 2, a rail shot 30, a rocket 20, a grapple
 hook 10, a blade swing 5, a shotgun blast 12, the laser 0.6 every tick it burns (36 a second,
 more than a generator makes), a repair 15 a second, and the motors by their work (below):
 walking costs by speed and load, standing nothing. The flamethrower burns fuel instead: 0.5 every
@@ -751,9 +752,31 @@ nothing; the wrong ammunition feeds nothing. A robot that dies drops the rounds 
 feet were (an amber box, 30 s, at most 16, cleared at the round's end); any living robot in reach
 takes what fits in its magazines, the nearest first, and what does not fit stays (its HUD says
 so). The weapon chips show the rounds left ("SHOTGUN (14)", red at none:
-[capture](docs/captures/185/)); bots switch away from an empty weapon. Arena resupply stations are
-#129's and not built yet; ammunition adds nothing to a self-destruct blast. Values are
-provisional (Atlas Q2.i123.2).
+[capture](docs/captures/185/)); bots switch away from an empty weapon. An arena's ammunition
+stations refill the magazines (below, **Resupply stations**); ammunition adds nothing to a
+self-destruct blast. Values are provisional (Atlas Q2.i123.2).
+
+**Resupply stations** (`shooter_sim::resupply`, #129, Atlas D2.i123.6). The three
+kit-built arenas each have an energy, a fuel and an ammunition station in either half
+(point-symmetric twins, none within 5 m of a spawn point): on the assembly works energy by the
+floor's generators, fuel by the corridor containers and ammunition in the floor's cells under the
+mezzanines' open ends; on the proving cell energy at the galleries' far ends, fuel and ammunition
+either side of the stage's ramps; on the drydock energy on the corridor floor, fuel in the outer
+lanes and ammunition on the dock gantries. A station is a plate as wide as its reach (4 m) in its
+resource's colour (energy cyan, fuel amber, ammunition red) with a glowing beacon at its corner.
+Holding X (the touch bar's Resupply button; rebindable as `robot.resupply`) within its reach
+refills a tick at a time: 30 electricity or 120 fuel a second, or one round of every type the
+robot has a magazine for five times a second, never past the connected batteries, tanks and
+magazines. Letting go, leaving the reach, dying and the round's end stop it; nothing restricts
+movement or firing meanwhile. A station serves one robot at a time, the nearest holder (then the
+lowest slot), so a contested station is fought over; a robot that is full, or has no storage for
+the resource (no tank, no magazine), takes nothing and keeps nobody out. In reach the HUD says
+"HOLD [X] TO REFILL …", "REFILLING …" or "NO ROOM FOR …" in the station's colour; a station in use
+lights up for everyone and the robot it serves hears a soft tone. Snapshots carry the station
+serving each fighter and for how long, so prediction and replays agree (wire 35, replay format
+28). Bots do not resupply yet. Values are provisional (Atlas Q2.i123.2). The staged
+`--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
+ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
 **Weapon salvage** (`shooter_sim::salvage`, #184, Atlas D2.i184.1). An intact weapon that comes
 off a robot (its support destroyed, or the robot itself) lies on the floor where its part was, as

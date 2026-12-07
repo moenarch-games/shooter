@@ -108,6 +108,7 @@ use crate::player::{
     eye_height,
 };
 use crate::repair::{self, Order, Outcome, Repair};
+use crate::resupply::{self, Resupplying};
 use crate::robot::{Assembly, BETA, Kind, Locomotion, PartId, Tuning};
 use crate::salvage::{self, Salvage};
 use crate::scenery::{PlaceableState, Scenery};
@@ -266,6 +267,9 @@ pub struct Fighter {
     /// The rounds of each ammunition type it holds ([`crate::ammo`]; bounded by its connected
     /// magazines).
     pub ammo: ammo::Rounds,
+    /// The resupply station serving it this tick and for how many ticks in a row, if any
+    /// ([`crate::resupply`]).
+    pub resupply: Option<Resupplying>,
     /// What its resources did in the last tick (a report for the HUD, not state).
     pub flow: Flow,
     /// Its build's part healths and lost parts this life ([`crate::damage`]); the root
@@ -309,6 +313,7 @@ impl Fighter {
             energy: 0,
             fuel: 0,
             ammo: [0; 2],
+            resupply: None,
             flow: Flow::default(),
             parts: PartDamage::default(),
             repair: None,
@@ -402,6 +407,18 @@ impl Fighter {
     #[must_use]
     pub fn magazines(&self) -> ammo::Rounds {
         ammo::capacity(&self.build, &self.parts)
+    }
+
+    /// What it holds and can hold of each resource ([`crate::resupply`]).
+    #[must_use]
+    pub fn stores(&self) -> resupply::Stores {
+        resupply::Stores {
+            energy: self.energy,
+            fuel: self.fuel,
+            ammo: self.ammo,
+            pool: self.pool(),
+            magazines: self.magazines(),
+        }
     }
 
     /// It is `build` this life, whole: its parts and arsenal ([`Session::rebuild`] puts its
@@ -1486,6 +1503,62 @@ impl Session {
         }
     }
 
+    /// One tick of the resupply stations, after the dropped ammunition ([`crate::resupply`]):
+    /// every living robot holding resupply claims the nearest station in reach whose resource it
+    /// has room for; each station serves its nearest claimant (then the lowest slot), which
+    /// gets that tick's refill. Every other robot is served by none.
+    fn run_resupply(&mut self) {
+        let stations = self.arena.stations.clone();
+        let claims: Vec<(usize, i64, u8)> = self
+            .fighters
+            .iter()
+            .filter(|fighter| fighter.alive() && fighter.intent.resupply)
+            .filter_map(|fighter| {
+                let feet = whole(fighter.feet());
+                let stores = fighter.stores();
+                stations
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, station)| resupply::room(&stores, station.resource))
+                    .filter_map(|(index, station)| Some((index, station.reach(feet)?)))
+                    .min_by_key(|&(index, distance)| (distance, index))
+                    .map(|(index, distance)| (index, distance, fighter.slot))
+            })
+            .collect();
+        let previous: Vec<Option<Resupplying>> = self
+            .fighters
+            .iter()
+            .map(|fighter| fighter.resupply)
+            .collect();
+        for fighter in &mut self.fighters {
+            fighter.resupply = None;
+        }
+        for (index, station) in stations.iter().enumerate() {
+            let Some(&(_, _, slot)) = claims
+                .iter()
+                .filter(|claim| claim.0 == index)
+                .min_by_key(|claim| (claim.1, claim.2))
+            else {
+                continue;
+            };
+            let id = u8::try_from(index).unwrap_or(u8::MAX);
+            let served = match previous[usize::from(slot)] {
+                Some(last) if last.station == id => last.served.saturating_add(1),
+                _ => 1,
+            };
+            let fighter = &mut self.fighters[usize::from(slot)];
+            let mut stores = fighter.stores();
+            resupply::refill(&mut stores, station.resource, served);
+            fighter.energy = stores.energy;
+            fighter.fuel = stores.fuel;
+            fighter.ammo = stores.ammo;
+            fighter.resupply = Some(Resupplying {
+                station: id,
+                served,
+            });
+        }
+    }
+
     /// One tick of the salvage, after the pads ([`crate::salvage`]): every living robot that
     /// pressed salvage claims its nearest item in reach; each claimed item, in list order, goes
     /// to its nearest claimant (then the lowest slot), which mounts it ([`salvage::plan`]) or is
@@ -2419,6 +2492,11 @@ impl Session {
             self.run_pickups();
             self.run_salvage()?;
             self.run_ammo();
+            self.run_resupply();
+        } else {
+            for fighter in &mut self.fighters {
+                fighter.resupply = None;
+            }
         }
         let mut report = StepReport {
             fired: local_volley.shots().last().copied(),

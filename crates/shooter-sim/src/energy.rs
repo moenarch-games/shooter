@@ -16,7 +16,8 @@
 //! ([`Pool::generate`]): at most its burn rate a tick, never more than the fuel there is, and only
 //! as much as the electricity storage has room for, so a full robot burns nothing and no
 //! electricity comes from nothing. A robot without a connected generator, or without fuel, never
-//! recharges (until its next life; arena stations are shooter#129).
+//! recharges by itself (until its next life, or at an arena's resupply station,
+//! [`crate::resupply`]).
 //!
 //! **Spending.** Every consumer asks for its whole cost ([`spend`]): a weapon's shot, swing, hook
 //! or continuous tick ([`crate::robot::Tuning::energy`], its weapon mod and any carried module
