@@ -5,6 +5,7 @@
 //! match on the wire. Physics is physics-engine through
 //! [`physics`] (Rapier only as the A/B oracle under the `physics-ab` feature).
 
+pub mod accuracy;
 pub mod aim;
 pub mod ammo;
 pub mod arena;

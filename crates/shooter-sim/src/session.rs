@@ -279,6 +279,11 @@ pub struct Fighter {
     pub repair: Option<Repair>,
     /// While its self-destruct counts down: the tick it goes off ([`crate::destruct`]).
     pub destruct: Option<u32>,
+    /// How unsteady it is for aiming, in thousandths ([`crate::accuracy`]): its shots stray with it.
+    pub unsteady: u16,
+    /// This tick's shots' strayed aims (weapon part, tube, yaw, pitch): what a predicting client
+    /// shows them along (shooter#133).
+    pub strays: Vec<(PartId, u8, u16, i16)>,
     /// While dead: the tick it comes back.
     pub respawn_at: Option<u32>,
     pub frags: i32,
@@ -319,6 +324,8 @@ impl Fighter {
             repair: None,
             destruct: None,
             respawn_at: None,
+            unsteady: 0,
+            strays: Vec::new(),
             frags: 0,
             deaths: 0,
             intent: Intent::IDLE,
@@ -2266,6 +2273,22 @@ impl Session {
             dummy.drive(&mut self.world, self.tick)?;
         }
 
+        // How unsteady each robot is as it fires this tick (shooter#133): from how the last step
+        // left it moving, airborne or crouched.
+        for fighter in &mut self.fighters {
+            fighter.strays.clear();
+            fighter.unsteady = match fighter.stance.as_ref().filter(|_| fighter.alive()) {
+                Some(stance) => crate::accuracy::unsteadiness(
+                    fighter.unsteady,
+                    (stance.velocity[0] * stance.velocity[0]
+                        + stance.velocity[2] * stance.velocity[2])
+                        .sqrt(),
+                    fighter.motion.airborne(),
+                    fighter.intent.crouch,
+                ),
+                None => 0,
+            };
+        }
         let mut local_volley = weapons::Volley::default();
         for slot in 0..self.fighters.len() {
             let fighter = &mut self.fighters[slot];
@@ -3237,12 +3260,20 @@ impl Session {
                             at: from,
                             axis: me.muzzle(instance).and_then(|muzzle| muzzle.axis),
                         };
+                        // Strayed as its own shot strayed, as the host strays it (shooter#133).
+                        let (yaw, pitch) = me
+                            .strays
+                            .iter()
+                            .find(|(at, from, _, _)| *at == part && *from == tube)
+                            .map_or((me.intent.yaw, me.intent.pitch), |&(_, _, yaw, pitch)| {
+                                (yaw, pitch)
+                            });
                         let shot = aim::aimed(
                             &self.world,
                             me.eye(),
                             Some(muzzle),
-                            me.intent.yaw,
-                            me.intent.pitch,
+                            yaw,
+                            pitch,
                             owner,
                             scenery,
                             fighters(),
@@ -3357,13 +3388,36 @@ impl Session {
             Delivery::Melee => None,
             _ => shooter.muzzle(instance),
         };
+        // A beam, a rocket or a blast strays as unsteady as the robot is (shooter#133).
+        let (yaw, pitch) = match delivery {
+            Delivery::Hitscan { .. } | Delivery::Rocket | Delivery::Pellets { .. } => {
+                crate::accuracy::stray(
+                    intent.yaw,
+                    intent.pitch,
+                    shooter.unsteady,
+                    crate::accuracy::seed(
+                        intent.yaw,
+                        intent.pitch,
+                        instance.part,
+                        shooter.tube(instance),
+                        shooter.feet().map(|axis| axis.round() as i32),
+                    ),
+                )
+            }
+            _ => (intent.yaw, intent.pitch),
+        };
+        let tube = shooter.tube(instance);
+        self.fighters[slot]
+            .strays
+            .push((instance.part, tube, yaw, pitch));
+        let shooter = &self.fighters[slot];
         let seen = self.seen_by(slot);
         let shot = aim::aimed(
             &self.world,
             eye,
             muzzle,
-            intent.yaw,
-            intent.pitch,
+            yaw,
+            pitch,
             body,
             |hit| slot_of(hit).is_none(),
             seen.iter().map(|(other, _, parts)| (*other, parts)),
