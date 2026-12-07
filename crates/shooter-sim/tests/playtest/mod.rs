@@ -413,7 +413,10 @@ pub fn drive_route(
         highest = highest.max(feet[1]);
         let goal = route[next];
         let (dx, dz) = (goal.x as f32 - feet[0], goal.z as f32 - feet[2]);
-        if dx.hypot(dz) < 100.0 {
+        // Reached as a bot reaches a waypoint (1.5 m: since shooter#170 a car comes at 5 m/s and
+        // a 1 m goal it passes beside sends it round again, off the bridge).
+        #[allow(clippy::cast_precision_loss)]
+        if dx.hypot(dz) < shooter_sim::bots::WAYPOINT_REACH_UNITS as f32 {
             next += 1;
             if next == route.len() {
                 break;
