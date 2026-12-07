@@ -2500,6 +2500,13 @@ impl Session {
                 fighter.resupply = None;
             }
         }
+        // A hook lets go the tick its module goes (Atlas D2.i104.2), whatever took it after the
+        // grapple step: a hit later in the tick, a salvage swap.
+        for fighter in &mut self.fighters {
+            if fighter.hook.is_some() && fighter.rope_tie().is_none() {
+                fighter.hook = None;
+            }
+        }
         let mut report = StepReport {
             fired: local_volley.shots().last().copied(),
             volley: local_volley,
