@@ -2,7 +2,10 @@
 // The platform's floats only check results here; the simulation uses libm (clippy.toml).
 #![allow(clippy::disallowed_methods)]
 
-use shooter_sim::player::{PLAYER_HALF_EXTENTS, SLIDE_SPEED_UNITS_PER_SECOND};
+use shooter_sim::player::{
+    PLAYER_HALF_EXTENTS, SLIDE_SPEED_UNITS_PER_SECOND, SPRINT_SPEED_UNITS_PER_SECOND,
+    WALK_SPEED_UNITS_PER_SECOND,
+};
 use shooter_sim::scenarios::{self, Scenario};
 use shooter_sim::tour::{Sample, end_of, run_legs};
 use shooter_sim::{Session, TICK_HZ};
@@ -31,12 +34,20 @@ fn speeds(samples: &[Sample], name: &str) -> Vec<f32> {
 #[test]
 fn sprinting_is_faster_and_a_slide_starts_faster_still_and_decays() {
     let samples = run(scenarios::SPRINT_AND_SLIDE);
+    let per_tick = |speed: i32| speed as f32 / f32::from(TICK_HZ);
+    let (walk_per_tick, sprint_per_tick) = (
+        per_tick(WALK_SPEED_UNITS_PER_SECOND),
+        per_tick(SPRINT_SPEED_UNITS_PER_SECOND),
+    );
     let sprint = speeds(&samples, "sprint");
     // (Measured at the robot's frame, which sways a little about its centre of mass.)
-    assert!((sprint.last().unwrap() - 17.5).abs() < 0.3, "{sprint:?}");
+    assert!(
+        (sprint.last().unwrap() - sprint_per_tick).abs() < 0.3,
+        "{sprint:?}"
+    );
     let slide = speeds(&samples, "slide");
     let peak = slide.iter().copied().fold(0.0, f32::max);
-    let slide_per_tick = (SLIDE_SPEED_UNITS_PER_SECOND / i32::from(TICK_HZ)) as f32;
+    let slide_per_tick = per_tick(SLIDE_SPEED_UNITS_PER_SECOND);
     assert!((peak - slide_per_tick).abs() < 0.5, "{slide:?}");
     // It decays to walking speed and ends; the held sprint takes over again. (The legs stride
     // on through the slide while W is held, as the default layout binds them, so the frame
@@ -44,14 +55,19 @@ fn sprinting_is_faster_and_a_slide_starts_faster_still_and_decays() {
     assert!(
         slide
             .windows(2)
-            .all(|pair| pair[1] <= pair[0] + 0.6 || pair[1] > 17.0),
+            .all(|pair| pair[1] <= pair[0] + 0.6 || pair[1] > sprint_per_tick - 0.5),
         "{slide:?}"
     );
     assert!(
-        slide.iter().any(|speed| (speed - 12.0).abs() < 0.5),
+        slide
+            .iter()
+            .any(|speed| (speed - walk_per_tick).abs() < 0.5),
         "{slide:?}"
     );
-    assert!((slide.last().unwrap() - 17.5).abs() < 0.3, "{slide:?}");
+    assert!(
+        (slide.last().unwrap() - sprint_per_tick).abs() < 0.3,
+        "{slide:?}"
+    );
     assert!(samples.iter().any(|s| s.sliding));
     assert!(!end_of(&samples, "slide").unwrap().sliding);
 }

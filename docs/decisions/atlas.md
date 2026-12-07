@@ -621,8 +621,16 @@ whether resupply locks movement or firing (Q2.i123.3).
   and D2.i46.5's fast, acrobatic combat): Moderately slower movement, acceleration and aerial
   manoeuvring, with more deliberate aiming and weapon handling; controls stay responsive and
   weapons lethal. Baseline measurement and playtests set the numbers: no guessed global slow
-  motion and no unapproved time-to-kill target (Q2.i123.2). Owner: shooter#133. Today's movement
-  is still D2.3's (README).
+  motion and no unapproved time-to-kill target (Q2.i123.2). Owner: shooter#133.
+  **Shipped in part (shooter#133, legged pacing, provisional):** on the match's 9.84 m/s²
+  (D2.i58.1) a robot carried by the interim drive walks 4.5 m/s (was 7.2, the top of Q2.i58.1's
+  legged targets), sprints 6 (was 10.5) and slides from 9 (was 15), losing 6.75 m/s a second
+  (was 9); its jump, air jump, air control (capped at the slower wished speed) and the world
+  devices are unchanged, so a running jump carries about 40 % less far. A bot that is stuck
+  walking or strafing backs out for 0.75 s (after its hop, on legs) as wheeled ones did.
+  Wheels and tracks keep their motors' pace (about 3.5 m/s). **Not yet:** aim and weapon
+  handling, the native and browser measurements and captures, and whether sprint, slide and
+  the air jump stay (D2.i123.9).
 - **D2.i123.8** (owner, 2026-11-17; shooter#123, decision 8, B; supersedes D2.3's no
   aim-down-sights): Holding the right mouse button (rebindable through shooter#74) scopes or zooms
   for precision aim. Controllable turrets and hinges aim physically within their range and

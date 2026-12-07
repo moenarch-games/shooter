@@ -56,8 +56,8 @@ pub const WAYPOINT_REACH_UNITS: i64 = 150;
 pub const STUCK_TICKS: u32 = 30;
 /// Barely moving: within 20 cm (on both axes together) of where it was when it last moved on.
 pub const STUCK_UNITS: i32 = 20;
-/// Stuck on wheels or tracks alone, where a hop does nothing, it backs straight off for 0.75 s
-/// before it heads elsewhere (shooter#151: a chassis pinned on a corner gets clear of it).
+/// Stuck, it backs straight off for 0.75 s before it heads elsewhere (shooter#151: a chassis
+/// pinned on a corner gets clear of it; since shooter#133 a robot on legs too, after its hop).
 pub const BACK_OUT_TICKS: u32 = 45;
 /// A chassis on wheels or tracks alone that means to turn (on the spot, or rolling on steering
 /// servos, shooter#170) and has turned less than this (binary yaw, about 1°) in [`STUCK_TICKS`] is
@@ -215,16 +215,20 @@ impl Bot {
             Some(target) => self.fight(me, (eye, target), world, copies, sights[me], tick),
             None => self.wander(center, sights[me].heading, arena),
         };
-        // Backing out on its wheels or tracks: straight back, no turn.
-        let wheeled = sights[me].heading.is_some();
-        if self.backing > 0 && wheeled {
+        // Backing out: straight back on legs; on wheels or tracks turning the way it last strafed as
+        // it backs (shooter#133: straight back, a chassis wedged in a corner drove back into it).
+        if self.backing > 0 {
             self.backing -= 1;
             intent.forward = -1;
-            intent.strafe = 0;
+            intent.strafe = if sights[me].heading.is_some() {
+                self.strafe
+            } else {
+                0
+            };
         }
-        // Stuck against something while walking (within a few centimetres of where it last got
-        // stuck: a robot jostles against a wall): hop (or, on wheels or tracks, back out) and
-        // head elsewhere.
+        // Stuck against something while walking or strafing (within a few centimetres of where it
+        // last got stuck: a robot jostles against a wall): hop (on legs), back out and head
+        // elsewhere (shooter#133: a robot caught on a lip or wedged walks back off it).
         let heading = sights[me].heading;
         let rolled = self
             .last
@@ -234,8 +238,8 @@ impl Bot {
             _ => false,
         };
         let moved = rolled || turned;
-        // A chassis turning means to move as much as one rolling.
-        let going = intent.forward != 0 || (wheeled && intent.strafe != 0);
+        // Strafing (or a chassis turning) means to move as much as walking.
+        let going = intent.forward != 0 || intent.strafe != 0;
         if moved || !going {
             self.last = Some(center);
             self.last_heading = heading;
@@ -246,9 +250,7 @@ impl Bot {
                 self.stuck = 0;
                 self.waypoint = None;
                 intent.jump = true;
-                if wheeled {
-                    self.backing = BACK_OUT_TICKS;
-                }
+                self.backing = BACK_OUT_TICKS;
             }
         } else {
             self.stuck = 0;

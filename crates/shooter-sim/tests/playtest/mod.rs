@@ -58,6 +58,11 @@ impl Drive {
     }
 }
 
+/// A life that never gets this far (units) from its spawn point in 20 s is stranded there: 2 m
+/// (3 m before shooter#133's slower walk, at which a robot fighting from its spawn strafes back
+/// and forth within about 3 m; a wedged one moves centimetres).
+pub const STRANDED_UNITS: f32 = 200.0;
+
 /// How the lives that started on one spawn point went.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpawnStats {
@@ -66,7 +71,7 @@ pub struct SpawnStats {
     /// Respawns first hit by another fighter within 2 s (the match's first spawns, all at
     /// once, do not count).
     pub hit_early: u32,
-    /// Lived 20 s and never got 3 m from the spawn point.
+    /// Lived 20 s and never got [`STRANDED_UNITS`] from the spawn point.
     pub stranded: u32,
 }
 
@@ -245,7 +250,7 @@ pub fn playtest(
         let stats = out.spawns.entry(life.spawn).or_default();
         stats.lives += 1;
         stats.respawns += u32::from(life.tick > 0);
-        if tick - life.tick >= 20 * HZ && life.farthest < 300.0 {
+        if tick - life.tick >= 20 * HZ && life.farthest < STRANDED_UNITS {
             stats.stranded += 1;
         }
     };

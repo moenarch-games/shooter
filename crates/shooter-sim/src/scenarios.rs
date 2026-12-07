@@ -102,8 +102,8 @@ pub const SPRINT_AND_SLIDE: Scenario = Scenario {
     arena: || open([0, 0, -1_500], Vec::new()),
     legs: &[
         stand("settle", 10),
-        sprint("sprint", SOUTH, 40),
-        slide("slide", SOUTH, 70),
+        sprint("sprint", SOUTH, 70),
+        slide("slide", SOUTH, 116),
         stand("stop", 10),
     ],
 };
@@ -115,7 +115,7 @@ pub const DOUBLE_JUMP: Scenario = Scenario {
     arena: || open([0, 0, -600], vec![block([0, 80, 200], [200, 80, 400])]),
     legs: &[
         stand("settle", 10),
-        walk("run up", SOUTH, 6),
+        walk("run up", SOUTH, 10),
         jump_toward("jump", SOUTH),
         walk("rise", SOUTH, 18),
         jump_toward("air jump", SOUTH),
@@ -138,7 +138,7 @@ pub const THRUSTER_JUMP: Scenario = Scenario {
     },
     legs: &[
         stand("take the thrusters", 10),
-        walk("run up", SOUTH, 6),
+        walk("run up", SOUTH, 10),
         jump_toward("jump", SOUTH),
         walk("climb", SOUTH, 50),
         stand("on the ledge", 45),
@@ -155,7 +155,7 @@ pub const JUMP_PAD: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("onto the pad", NORTH, 30),
+        walk("onto the pad", NORTH, 48),
         stand("thrown", 90),
         stand("on the platform", 40),
     ],
@@ -181,11 +181,11 @@ pub const RAMP_SLIDE: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        sprint("sprint at the ramp", NORTH, 20),
-        slide("slide up", NORTH, 60),
+        sprint("sprint at the ramp", NORTH, 35),
+        slide("slide up", NORTH, 115),
         stand("on the deck", 50),
-        sprint("sprint back", SOUTH, 20),
-        slide("slide down", SOUTH, 60),
+        sprint("sprint back", SOUTH, 35),
+        slide("slide down", SOUTH, 100),
         stand("at the foot", 40),
     ],
 };
@@ -196,8 +196,8 @@ pub const THIN_WALL: Scenario = Scenario {
     arena: || open([0, 0, -800], vec![block([0, 100, 0], [200, 100, 2])]),
     legs: &[
         stand("settle", 10),
-        sprint("sprint", SOUTH, 20),
-        slide("slide into the wall", SOUTH, 50),
+        sprint("sprint", SOUTH, 35),
+        slide("slide into the wall", SOUTH, 84),
         stand("against the wall", 10),
     ],
 };
@@ -209,7 +209,7 @@ pub const STEP: Scenario = Scenario {
     arena: || open([0, 0, -600], vec![block([0, 10, 0], [200, 10, 200])]),
     legs: &[
         stand("settle", 10),
-        sprint("sprint up the step", SOUTH, 30),
+        sprint("sprint up the step", SOUTH, 53),
         stand("on the step", 20),
     ],
 };
@@ -305,7 +305,7 @@ pub const GRAPPLE: Scenario = Scenario {
                 grapple: true,
                 ..Intent::IDLE
             },
-            120,
+            125,
         ),
         walk("let go onto the ledge", SOUTH, 40),
         stand("on the ledge", 40),
@@ -454,11 +454,11 @@ pub const YARD_WALKWAY: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the west ramp", EAST, 140),
-        walk("along the walkway", EAST, 160),
+        walk("up the west ramp", EAST, 224),
+        walk("along the walkway", EAST, 256),
         stand("on the walkway", 10),
-        walk("off the edge", SOUTH, 40),
-        stand("below", 40),
+        walk("off the edge", SOUTH, 64),
+        stand("below", 60),
     ],
 };
 
@@ -473,7 +473,7 @@ pub const YARD_JUMP_PAD: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("onto the pad", NORTH, 34),
+        walk("onto the pad", NORTH, 54),
         stand("thrown", 90),
         stand("on the walkway", 20),
     ],
@@ -492,11 +492,11 @@ pub const WORKS_RAMP_AND_BRIDGE: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the ramp", NORTH, 145),
-        walk("along the mezzanine", EAST, 150),
-        walk("along the bridge", SOUTH, 132),
+        walk("up the ramp", NORTH, 232),
+        walk("along the mezzanine", EAST, 240),
+        walk("along the bridge", SOUTH, 211),
         stand("on the bridge", 10),
-        walk("off the edge", EAST, 40),
+        walk("off the edge", EAST, 64),
         stand("below", 60),
     ],
 };
@@ -512,13 +512,13 @@ pub const WORKS_COVER: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("into the cover", SOUTH, 40),
+        walk("into the cover", SOUTH, 64),
         jump_toward("jump", SOUTH),
         walk("rise", SOUTH, 16),
         jump_toward("air jump", SOUTH),
         walk("over", SOUTH, 40),
         stand("land", 10),
-        walk("into the barrier", EAST, 30),
+        walk("into the barrier", EAST, 48),
         stand("against the barrier", 10),
     ],
 };
@@ -534,9 +534,9 @@ pub const WORKS_TOWER_PAD: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("onto the pad", NORTH, 24),
+        walk("onto the pad", NORTH, 38),
         stand("thrown", 90),
-        stand("on the tower", 20),
+        stand("on the tower", 30),
     ],
 };
 
@@ -552,11 +552,11 @@ pub const WORKS_STEPS: Scenario = Scenario {
     legs: &[
         stand("settle", 10),
         jump_toward("jump", EAST),
-        walk("rise", EAST, 14),
+        walk("rise", EAST, 24),
         jump_toward("air jump", EAST),
-        walk("onto the 2 m step", EAST, 28),
+        walk("onto the 2 m step", EAST, 31),
         jump_toward("jump again", EAST),
-        walk("rise again", EAST, 14),
+        walk("rise again", EAST, 24),
         jump_toward("air jump again", EAST),
         walk("onto the 4 m step", EAST, 40),
         jump_toward("jump onto the tower", EAST),
@@ -616,10 +616,10 @@ pub const CELL_GALLERY: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the ramp", NORTH, 137),
-        walk("along the gallery", EAST, 92),
+        walk("up the ramp", NORTH, 219),
+        walk("along the gallery", EAST, 147),
         stand("on the gallery", 10),
-        walk("off the edge", SOUTH, 40),
+        walk("off the edge", SOUTH, 64),
         stand("below", 60),
     ],
 };
@@ -635,9 +635,9 @@ pub const CELL_STAGE: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the ramp", SOUTH, 95),
+        walk("up the ramp", SOUTH, 152),
         stand("on the stage", 25),
-        walk("down the south ramp", SOUTH, 125),
+        walk("down the south ramp", SOUTH, 200),
         stand("at its foot", 10),
     ],
 };
@@ -653,7 +653,7 @@ pub const CELL_PAD: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("onto the pad", NORTH, 20),
+        walk("onto the pad", NORTH, 32),
         stand("thrown", 90),
         stand("on the gallery", 20),
     ],
@@ -713,10 +713,10 @@ pub const DOCK_GANTRY: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the ramp", SOUTH, 160),
-        walk("along the gantry", SOUTH, 30),
+        walk("up the ramp", SOUTH, 256),
+        walk("along the gantry", SOUTH, 48),
         stand("on the gantry", 10),
-        walk("over the gangway", WEST, 70),
+        walk("over the gangway", WEST, 112),
         stand("on the foredeck", 20),
     ],
 };
@@ -731,7 +731,7 @@ pub const DOCK_STERN: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the ramp", SOUTH, 125),
+        walk("up the ramp", SOUTH, 200),
         stand("on the stern deck", 40),
     ],
 };
@@ -747,7 +747,7 @@ pub const DOCK_PAD: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("onto the pad", EAST, 25),
+        walk("onto the pad", EAST, 40),
         stand("thrown", 120),
         stand("on the foredeck", 20),
     ],
@@ -809,7 +809,7 @@ pub const DOCK_STERN_PAD: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("onto the pad", NORTH, 25),
+        walk("onto the pad", NORTH, 36),
         stand("thrown", 120),
         stand("on the stern deck", 20),
     ],
@@ -826,10 +826,10 @@ pub const DOCK_PROW: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the gantry's ramp", NORTH, 80),
-        walk("onto the prow", EAST, 65),
+        walk("up the gantry's ramp", NORTH, 128),
+        walk("onto the prow", EAST, 104),
         stand("on the prow", 10),
-        walk("up the prow's ramp", NORTH, 120),
+        walk("up the prow's ramp", NORTH, 192),
         stand("on the foredeck", 20),
     ],
 };
@@ -845,9 +845,9 @@ pub const DOCK_BRIDGE: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the fore ramp", NORTH, 140),
+        walk("up the fore ramp", NORTH, 224),
         stand("on the bridge", 20),
-        walk("down the after ramp", NORTH, 110),
+        walk("down the after ramp", NORTH, 176),
         stand("on the after deck", 20),
     ],
 };
@@ -863,7 +863,7 @@ pub const DOCK_CUTTER_PAD: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("onto the pad", WEST, 25),
+        walk("onto the pad", WEST, 40),
         stand("thrown", 120),
         stand("on the foredeck", 20),
     ],
