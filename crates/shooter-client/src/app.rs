@@ -684,7 +684,7 @@ impl App {
         self.show_active();
         if let Some(gpu) = &mut self.gpu {
             if let Some(actors) = &mut self.actors {
-                actors.update(&mut gpu.world, &[], &[], &[], None);
+                actors.update(&mut gpu.world, &[], &[], &[], &[], None);
             }
             // The arena as authored again, nothing broken.
             if let (Some(Ok(art)), Some(placed)) = (
@@ -1819,6 +1819,11 @@ impl App {
                 pads.chain(drops)
             })
             .collect();
+        // The ammunition dead robots dropped (shooter#185).
+        let ammo_boxes: Vec<Vec3> = snapshot
+            .iter()
+            .flat_map(|snapshot| snapshot.ammo_drops.iter().map(|drop| ground(drop.at)))
+            .collect();
         let me = local.and_then(|slot| snapshot.and_then(|snapshot| snapshot.slot(slot)));
         // Dead: the countdown, and Edit Robot (B) to suspend it.
         let respawn_in = me.filter(|me| !me.alive).map(|me| me.respawn_in);
@@ -1834,6 +1839,20 @@ impl App {
             me.alive
                 && me.destruct_in.is_none()
                 && shooter_sim::destruct::stranded(&me.build, &me.parts, me.energy, me.fuel)
+        });
+        // Dropped ammunition in reach that the local robot has no room for (shooter#185).
+        #[allow(clippy::cast_possible_truncation)]
+        let ammo_here = me.filter(|me| me.alive).and_then(|me| {
+            let feet = shooter_sim::physics::Vec3i::new(
+                me.position[0].round() as i32,
+                (me.position[1] - shooter_sim::session::HALF[1]).round() as i32,
+                me.position[2].round() as i32,
+            );
+            snapshot?
+                .ammo_drops
+                .iter()
+                .find(|drop| drop.reach(feet).is_some())
+                .map(|drop| drop.rounds)
         });
         // The salvage lying about (shooter#184): each item where the host has it, and the one
         // the local robot would claim now (the nearest in reach of its feet), lit and named.
@@ -2198,6 +2217,9 @@ impl App {
         } else if stranded {
             ui.extend(crate::overlay::stranded_hint(destruct_key, width, height));
         }
+        if let Some(rounds) = ammo_here {
+            ui.extend(crate::overlay::ammo_hint(rounds, width, height));
+        }
         if let Some(item) = claimable {
             ui.extend(crate::overlay::salvage_prompt(
                 &item,
@@ -2212,7 +2234,14 @@ impl App {
         }
         ui.extend(crate::menu::match_items(width, height, leave, label));
         if let Some(actors) = &mut self.actors {
-            actors.update(&mut gpu.world, &fighters, &rockets, &modules, reticle);
+            actors.update(
+                &mut gpu.world,
+                &fighters,
+                &rockets,
+                &modules,
+                &ammo_boxes,
+                reticle,
+            );
         }
         if let Err(error) = gpu.render(&mut scene, &ui, ticks) {
             crate::log(&error);

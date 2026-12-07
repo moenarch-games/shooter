@@ -1650,6 +1650,7 @@ fn predictor_of(host: &Session) -> Session {
     let fighter = &mut predictor.fighters[0];
     fighter.build = me.build;
     fighter.parts = me.parts;
+    fighter.ammo = me.ammo;
     fighter.energy = me.energy;
     fighter.fuel = me.fuel;
     fighter.arsenal.tubes = me.tubes;

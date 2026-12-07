@@ -720,6 +720,7 @@ fn a_client_predicts_the_repair_like_the_host() {
         if tick == 30 {
             // The predictor resumes from the host's word: robot, parts, energy and repair.
             predictor.fighters[0].parts = me.parts;
+            predictor.fighters[0].ammo = me.ammo;
             predictor.fighters[0].energy = me.energy;
             predictor.fighters[0].repair = me.repair;
             predictor

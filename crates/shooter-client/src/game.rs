@@ -647,6 +647,8 @@ pub mod online {
                 // And the salvage lying about, with the next item's ID (shooter#184).
                 predictor.salvage.clone_from(&snapshot.salvage);
                 predictor.next_salvage = snapshot.next_salvage;
+                // And its rounds and the dropped ammunition (shooter#185).
+                predictor.ammo_drops.clone_from(&snapshot.ammo_drops);
             }
             let place = |predictor: &mut Session| {
                 // Its robot resumes in the host's exact state (bodies, lost parts, gait clock).
@@ -663,6 +665,7 @@ pub mod online {
                     .map_err(|error| error.to_string())?;
                 predictor.fighters[0].energy = me.energy;
                 predictor.fighters[0].fuel = me.fuel;
+                predictor.fighters[0].ammo = me.ammo;
                 predictor.fighters[0].repair = me.repair;
                 predictor.fighters[0].arsenal.tubes = me.tubes;
                 // The host's intervals before each gun copy, the blade and the grapple module

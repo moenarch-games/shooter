@@ -735,6 +735,21 @@ nets nothing). Everyone sees a red light pulsing on the counting robot and hears
 tone; its owner's HUD shows the seconds left, the blast it would make and the bound key to cancel. Bots
 never self-destruct. Values are provisional (Atlas Q2.i123.2).
 
+**Ammunition** (`shooter_sim::ammo`, #185, Atlas D2.i185.1). The rocket launcher fires rockets
+and the shotgun shells, one round a shot beside the shot's energy; the energy weapons and the
+blade take none. The rounds live in the magazines of connected parts, from the catalog (each
+launcher carries 6 rockets, each shotgun 16 shells; a rocket rack adds 8 rockets and a shell box
+24 shells, both drawn as the battery until the kit models them), every copy of a weapon drawing
+on its type's one pool. A robot spawns full; a part lost takes its magazine's share; a fed shot
+needs a round left and takes it only when its energy is granted too, so a refused shot takes
+nothing; the wrong ammunition feeds nothing. A robot that dies drops the rounds it held where its
+feet were (an amber box, 30 s, at most 16, cleared at the round's end); any living robot in reach
+takes what fits in its magazines, the nearest first, and what does not fit stays (its HUD says
+so). The weapon chips show the rounds left ("SHOTGUN (14)", red at none:
+[capture](docs/captures/185/)); bots switch away from an empty weapon. Arena resupply stations are
+#129's and not built yet; ammunition adds nothing to a self-destruct blast. Values are
+provisional (Atlas Q2.i123.2).
+
 **Weapon salvage** (`shooter_sim::salvage`, #184, Atlas D2.i184.1). An intact weapon that comes
 off a robot (its support destroyed, or the robot itself) lies on the floor where its part was, as
 a host-owned item with a stable ID, its health left and its mod; a destroyed weapon leaves

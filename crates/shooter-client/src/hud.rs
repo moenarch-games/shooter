@@ -362,6 +362,7 @@ mod tests {
             drops: Vec::new(),
             salvage: Vec::new(),
             next_salvage: 0,
+            ammo_drops: Vec::new(),
             scenery: Vec::new(),
             events: Vec::new(),
             names: Vec::new(),
