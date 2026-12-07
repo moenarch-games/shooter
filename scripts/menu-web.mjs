@@ -227,7 +227,7 @@ try {
   }
   state = await until((s) => s.screen === "Main", "Back from the Workshop is the menu");
 
-  // 6b. The Workshop's active build (shooter#155): the marksman loadout saved as SCOUT and made
+  // 6b. The Workshop's active build (shooter#155): the stalker loadout saved as SCOUT and made
   // active with Done, an edit dropped with Back, and after a reload (a restart) the menu and a
   // practice match still play it.
   const clickBench = async (bench, name) => {
@@ -241,7 +241,7 @@ try {
   await click(state, "Workshop");
   bench = await until((s) => s.sockets?.length > 0 && !s.ready, "the Workshop opens again", builder);
   await clickBench(bench, "Loadout(3)");
-  bench = await until((s) => s.parts > 0 && s.valid && s.build !== bench.build, "the marksman loadout is on the bench", builder);
+  bench = await until((s) => s.parts > 0 && s.valid && s.build !== bench.build, "the stalker loadout is on the bench", builder);
   const scout = bench.build;
   await page.evaluate(() => document.querySelector("canvas")?.focus());
   await page.keyboard.press("KeyB");

@@ -21,7 +21,7 @@ use shooter_client::builder::saved::{self, MemoryBuilds, SavedBuilds};
 use shooter_client::gpu::Gpu;
 use shooter_client::prefs::{MemoryPrefs, PrefStore};
 use shooter_sim::MapId;
-use shooter_sim::robot::{HEAVY, LOADOUTS, MARKSMAN, MINI_TANK, ROBO_DOG, ROVER};
+use shooter_sim::robot::{BRAWLER, BULWARK, INTERCEPTOR, LOADOUTS, STALKER, WARDEN};
 use std::rc::Rc;
 use winit::keyboard::KeyCode;
 
@@ -239,14 +239,14 @@ fn main() -> Result<(), String> {
     let bench = run.bench()?;
     run.check(
         bench["notice"] == "saved SCOUT" && bench["valid"] == true,
-        "the marksman build is saved as SCOUT",
+        "the stalker build is saved as SCOUT",
     )?;
     run.frames(20)?;
     run.shoot("workshop-saved")?;
     run.keys(&[KeyCode::Escape])?;
     run.click_bench("Ready")?;
     run.check(
-        run.app.menu_readout().is_some() && run.app.active() == (MARKSMAN, "SCOUT"),
+        run.app.menu_readout().is_some() && run.app.active() == (STALKER, "SCOUT"),
         "Done makes SCOUT the active build and returns to the menu",
     )?;
     run.check(
@@ -257,7 +257,7 @@ fn main() -> Result<(), String> {
     )?;
     run.check(
         saved::read_active(prefs.as_ref()).is_some_and(|active| {
-            active.is_ok_and(|active| active.name == "SCOUT" && active.build == MARKSMAN)
+            active.is_ok_and(|active| active.name == "SCOUT" && active.build == STALKER)
         }),
         "the active build is kept in the preferences",
     )?;
@@ -266,12 +266,12 @@ fn main() -> Result<(), String> {
     run.click("Workshop")?;
     run.click_bench("Loadout(1)")?;
     run.check(
-        run.bench()?["build"] == hex(&HEAVY),
-        "the heavy loadout is on the bench",
+        run.bench()?["build"] == hex(&INTERCEPTOR),
+        "the interceptor loadout is on the bench",
     )?;
     run.click_bench("Back")?;
     run.check(
-        run.app.active() == (MARKSMAN, "SCOUT"),
+        run.app.active() == (STALKER, "SCOUT"),
         "Back drops the edit and keeps the active build",
     )?;
 
@@ -282,7 +282,7 @@ fn main() -> Result<(), String> {
     run.app = App::offscreen_with(None, gpu, prefs.clone(), builds.clone());
     run.frames(90)?;
     run.check(
-        run.app.active() == (MARKSMAN, "SCOUT")
+        run.app.active() == (STALKER, "SCOUT")
             && run.menu()?["robot"]
                 .as_str()
                 .is_some_and(|line| line.starts_with("Your robot: SCOUT")),
@@ -294,17 +294,17 @@ fn main() -> Result<(), String> {
     run.click("Start")?;
     run.frames(240)?;
     run.check(
-        run.app.played() == Some((Some(MARKSMAN), true)) && run.app.hosted().is_none(),
+        run.app.played() == Some((Some(STALKER), true)) && run.app.hosted().is_none(),
         "Practice plays SCOUT in this process, nothing connecting",
     )?;
     run.shoot("practice-active-build")?;
 
-    // The robo-dog, rover and mini-tank presets (shooter#169): each put on the bench from the
+    // The warden, brawler and bulwark presets (shooter#169, #183): each put on the bench from the
     // Workshop's START FROM list, made active with Done and played in a practice match.
     for (name, build) in [
-        ("robo-dog", ROBO_DOG),
-        ("rover", ROVER),
-        ("mini-tank", MINI_TANK),
+        ("warden", WARDEN),
+        ("brawler", BRAWLER),
+        ("bulwark", BULWARK),
     ] {
         let index = LOADOUTS
             .iter()

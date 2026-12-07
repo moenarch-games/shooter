@@ -14,7 +14,92 @@
         { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "heavy", "preset": true,
+    { "name": "interceptor", "preset": true,
+      "note": "A fast wheeled interceptor (shooter#183): the rover's four wheels on the large chassis, a rapid-cycler rifle, the blade and the grapple on its front, a plate over the upper front and one on its back, and its own power plant.",
+      "parts": [
+        { "id": 0, "part": "robot.chassis.40x60x80" },
+        { "id": 1, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
+        { "id": 2, "part": "robot.wheel", "parent": 0, "face": "+y", "cell": [0, 0], "yaw": 32768 },
+        { "id": 3, "part": "robot.wheel", "parent": 0, "face": "+y", "cell": [0, 1], "yaw": 16384 },
+        { "id": 4, "part": "robot.wheel", "parent": 0, "face": "-y", "cell": [0, 0], "yaw": 32768 },
+        { "id": 5, "part": "robot.wheel", "parent": 0, "face": "-y", "cell": [1, 0], "yaw": 49152 },
+        { "id": 6, "part": "weapon.energy-rifle", "parent": 0, "face": "+x", "cell": [0, 2], "mod": "mod.rapid-cycler" },
+        { "id": 7, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [1, 0] },
+        { "id": 8, "part": "robot.generator", "parent": 7, "face": "+z", "cell": [0, 0] },
+        { "id": 9, "part": "robot.armor.plate", "parent": 0, "face": "+x", "cell": [1, 2] },
+        { "id": 10, "part": "weapon.energy-blade", "parent": 0, "face": "+x", "cell": [0, 1] },
+        { "id": 11, "part": "weapon.grapple-hook", "parent": 0, "face": "+x", "cell": [0, 3] },
+        { "id": 12, "part": "robot.armor.plate", "parent": 0, "face": "-x", "cell": [2, 0] }
+      ] },
+    { "name": "bulwark", "preset": true,
+      "note": "A protected tracked heavy (shooter#183): the mini-tank's tracks on the large chassis, the rail gun high on its front beside a plate, the rifle and the blade below, a plate and a battery on its back, and its own power plant.",
+      "parts": [
+        { "id": 0, "part": "robot.chassis.40x60x80" },
+        { "id": 1, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
+        { "id": 2, "part": "robot.track", "parent": 0, "face": "+y", "cell": [0, 0] },
+        { "id": 3, "part": "robot.track", "parent": 0, "face": "-y", "cell": [0, 0], "yaw": 49152 },
+        { "id": 4, "part": "weapon.rail-gun", "parent": 0, "face": "+x", "cell": [0, 2] },
+        { "id": 5, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [1, 0] },
+        { "id": 6, "part": "robot.generator", "parent": 5, "face": "+z", "cell": [0, 0] },
+        { "id": 7, "part": "robot.armor.plate", "parent": 0, "face": "+x", "cell": [1, 2] },
+        { "id": 8, "part": "weapon.energy-rifle", "parent": 0, "face": "+x", "cell": [1, 1] },
+        { "id": 9, "part": "weapon.energy-blade", "parent": 0, "face": "+x", "cell": [2, 1] },
+        { "id": 10, "part": "robot.armor.plate", "parent": 0, "face": "-x", "cell": [2, 0] },
+        { "id": 11, "part": "robot.battery", "parent": 0, "face": "-x", "cell": [0, 0] }
+      ] },
+    { "name": "stalker", "preset": true,
+      "note": "A four-legged predator (shooter#183): the flat chassis as a horizontal body on four legs at its corners, the overcharged shotgun and the blade on its front, a plate over its back and one on either flank, a battery on its rear, and its own power plant on its back.",
+      "parts": [
+        { "id": 0, "part": "robot.chassis.80x40x20" },
+        { "id": 1, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [0, 0] },
+        { "id": 2, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [1, 0] },
+        { "id": 3, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [0, 3] },
+        { "id": 4, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [1, 3] },
+        { "id": 5, "part": "weapon.shotgun", "parent": 0, "face": "+x", "cell": [0, 0], "mod": "mod.overcharger" },
+        { "id": 6, "part": "weapon.energy-blade", "parent": 0, "face": "+x", "cell": [1, 0] },
+        { "id": 7, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [3, 0] },
+        { "id": 8, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [2, 0] },
+        { "id": 9, "part": "robot.generator", "parent": 8, "face": "+z", "cell": [0, 0] },
+        { "id": 10, "part": "robot.armor.plate", "parent": 0, "face": "+z", "cell": [0, 0] },
+        { "id": 11, "part": "robot.battery", "parent": 0, "face": "-x", "cell": [0, 0] },
+        { "id": 12, "part": "robot.armor.plate", "parent": 0, "face": "+y", "cell": [0, 1] },
+        { "id": 13, "part": "robot.armor.plate", "parent": 0, "face": "-y", "cell": [1, 0] }
+      ] },
+    { "name": "warden", "preset": true,
+      "note": "A ranged support build (shooter#183): the medium chassis on two legs, the rail gun high on its front and the grapple beside it, a plate over its lower front, a long-barrel rifle on a rotor turret on its roof (the mouse turns it; the precision aim makes it track), a repair module and a plate on its back, and the power plant on its roof.",
+      "parts": [
+        { "id": 0, "part": "robot.chassis.40x40x80" },
+        { "id": 1, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
+        { "id": 2, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [0, 0] },
+        { "id": 3, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [1, 0] },
+        { "id": 4, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
+        { "id": 5, "part": "robot.generator", "parent": 4, "face": "+z", "cell": [0, 0] },
+        { "id": 6, "part": "weapon.rail-gun", "parent": 0, "face": "+x", "cell": [0, 2] },
+        { "id": 7, "part": "weapon.grapple-hook", "parent": 0, "face": "+x", "cell": [1, 3] },
+        { "id": 8, "part": "robot.armor.plate", "parent": 0, "face": "+x", "cell": [0, 0] },
+        { "id": 9, "part": "robot.joint.rotor", "parent": 0, "face": "+z", "cell": [1, 0] },
+        { "id": 10, "part": "robot.adapter", "parent": 9, "face": "+z", "cell": [0, 0] },
+        { "id": 11, "part": "weapon.energy-rifle", "parent": 10, "face": "+x", "cell": [0, 0], "mod": "mod.long-barrel" },
+        { "id": 12, "part": "robot.repair-module", "parent": 0, "face": "-x", "cell": [2, 0] },
+        { "id": 13, "part": "robot.armor.plate", "parent": 0, "face": "-x", "cell": [0, 0] }
+      ] },
+    { "name": "brawler", "preset": true,
+      "note": "A close-range brawler (shooter#183): the medium chassis on two legs, the flamethrower and the overcharged shotgun high on its front with the blade and the grapple above, a plate over its lower front and one on its back, and the power plant on its roof (the flamethrower burns its fuel).",
+      "parts": [
+        { "id": 0, "part": "robot.chassis.40x40x80" },
+        { "id": 1, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
+        { "id": 2, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [0, 0] },
+        { "id": 3, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [1, 0] },
+        { "id": 4, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
+        { "id": 5, "part": "robot.generator", "parent": 4, "face": "+z", "cell": [0, 0] },
+        { "id": 6, "part": "weapon.flamethrower", "parent": 0, "face": "+x", "cell": [0, 2] },
+        { "id": 7, "part": "weapon.shotgun", "parent": 0, "face": "+x", "cell": [1, 2], "mod": "mod.overcharger" },
+        { "id": 8, "part": "weapon.energy-blade", "parent": 0, "face": "+x", "cell": [0, 3] },
+        { "id": 9, "part": "weapon.grapple-hook", "parent": 0, "face": "+x", "cell": [1, 3] },
+        { "id": 10, "part": "robot.armor.plate", "parent": 0, "face": "+x", "cell": [0, 0] },
+        { "id": 11, "part": "robot.armor.plate", "parent": 0, "face": "-x", "cell": [0, 0] }
+      ] },
+    { "name": "heavy",
       "note": "A heavy build: the medium chassis with, on its front facing the aim, the rail gun high on the left, the rocket launcher high on the right, the grapple below the rail gun and the blade below the rockets and, for the energy its rail shots and rockets take, a battery on its back (160 electricity, not 100).",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x40x80" },
@@ -29,7 +114,7 @@
         { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "skirmisher", "preset": true,
+    { "name": "skirmisher",
       "note": "A fast, light loadout on the standard frame and mounts: the rapid-cycler rifle (which drains the pool half again as fast as the shipped rifle), the blade, the grapple, and the shotgun with an efficiency coil (cheaper blasts, so the pool lasts).",
       "parts": [
         { "id": 0, "part": "robot.chassis.20x40x80" },
@@ -43,7 +128,7 @@
         { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "marksman", "preset": true,
+    { "name": "marksman",
       "note": "A heavy, long-range loadout: the medium chassis with, on its front facing the aim, the long-barrel rifle (a two-cell module) high on the left, an overcharged rail gun (106 a hit instead of 85, for half again the energy a shot) high on the right, the grapple below the rifle and the blade below the rail gun; no battery, so it stores only the root chassis' 100.",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x40x80" },
@@ -57,7 +142,7 @@
         { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "pyro", "preset": true,
+    { "name": "pyro",
       "note": "A close- and mid-range loadout on the standard frame: on the small chassis' front facing the aim, the laser with a long barrel (a two-cell module: half again the beam's reach) high on the left, the flamethrower high on the right, the blade below it and the grapple below the laser; no battery, so it stores only the root chassis' 100. The one named loadout carrying the laser and the flamethrower (shooter#96).",
       "parts": [
         { "id": 0, "part": "robot.chassis.20x40x80" },
@@ -71,7 +156,7 @@
         { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "mechanic", "preset": true,
+    { "name": "mechanic",
       "note": "A field-repair loadout (shooter#61): the standard build with a repair module (ID 11) on the small chassis' back, its third cell up, whose radius reaches every other part, the roof's power plant too.",
       "parts": [
         { "id": 0, "part": "robot.chassis.20x40x80" },
@@ -86,7 +171,7 @@
         { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "stoker", "preset": true,
+    { "name": "stoker",
       "note": "A combustion hybrid (shooter#130): the medium combustion chassis on the shared frame, its legs driven by the engine (ID 22) on its roof from the roof's fuel tank, with, on its front facing the aim, the flamethrower high on the left (fuel, from the same tank), the energy rifle high on the right, the grapple below the flamethrower and the blade below the rifle. Its electrical side is the hybrid's add-on: a battery (ID 11) on its back stores the electricity (a combustion root stores none) and the plant's generator recharges it at the combustion rate.",
       "parts": [
         { "id": 0, "part": "robot.chassis.combustion.40x40x80" },
@@ -102,7 +187,7 @@
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] },
         { "id": 22, "part": "robot.engine", "parent": 0, "face": "+z", "cell": [1, 0] }
       ] },
-    { "name": "robo-dog", "preset": true,
+    { "name": "robo-dog",
       "note": "A four-legged robot with forelegs under two beams, a forward shotgun and a roof power plant. Its legs use the match's interim drive until physical gait balance is viable.",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x60x80" },
@@ -117,7 +202,7 @@
         { "id": 10, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [1, 0] },
         { "id": 11, "part": "robot.generator", "parent": 10, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "rover", "preset": true,
+    { "name": "rover",
       "note": "A four-wheel differential-drive rover, with the match-tested car's wheel geometry, a forward rifle and a roof-mounted power plant.",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x60x80" },
@@ -130,7 +215,7 @@
         { "id": 7, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [1, 0] },
         { "id": 8, "part": "robot.generator", "parent": 7, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "mini-tank", "preset": true,
+    { "name": "mini-tank",
       "note": "A mini-tank with the flat track fixture's ground clearance, a forward rail gun and its own power plant. Both tracks turn differentially through their own actuators.",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x60x80" },
@@ -141,7 +226,7 @@
         { "id": 5, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [1, 0] },
         { "id": 6, "part": "robot.generator", "parent": 5, "face": "+z", "cell": [0, 0] }
       ] },
-    { "name": "steer-car", "preset": true,
+    { "name": "steer-car",
       "note": "The rover with its rear wheels on two hinge servos turning about the vertical (shooter#170): A and D turn the servos, W and S roll all four wheels. The rear wheels steer because on this chassis they trail their kingpins (10 cm behind, as a caster's): front wheels on the same servos would lead theirs and fold sideways in a turn, or, moved back, rub the rear wheels.",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x60x80" },

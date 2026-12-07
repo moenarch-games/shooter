@@ -532,9 +532,21 @@ directly started match (`--connect` / `--map`, `?connect=` / `?map=`) opens on i
 (and online nothing connects) until you press Ready. The robot stands in the middle, drawn from the kits as in the match, with its sockets
 marked; the part catalogue (every part and weapon with its build points, each chassis size once
 under a power switch that makes the robot electric or combustion, its root swapped in place, #130)
-and the named loadouts to start from (two to a row) are on the left, including `robo-dog`
-(four legs, shotgun), `rover` (four wheels, rifle), `mini-tank` (two tracks, rail gun)
-and `steer-car` (four wheels, the rear two on hinge servos, rifle).
+and the presets to start from (two to a row) are on the left: the `standard` build and five
+armored roles (#183, [captures](docs/captures/183/), `robot_gallery`'s `presets.ppm`):
+`interceptor` (the rover's four wheels, a rapid-cycler rifle, blade and grapple, plates front and
+back), `bulwark` (the mini-tank's tracks, rail gun, rifle and blade beside a front plate, a back
+plate and a battery), `stalker` (a four-legged predator: the flat 80 × 40 × 20 cm chassis as a
+horizontal body on four legs at its corners, an overcharged shotgun and the blade, plates over
+its back and both flanks), `warden` (two legs, rail gun and grapple, a long-barrel rifle on a
+rotor turret on its roof that the mouse turns and the precision aim makes track, a repair module,
+plates front and back) and `brawler` (two legs, flamethrower, overcharged shotgun, blade and
+grapple, plates front and back). Each carries its own fuel tank and generator, fits the 118
+points and uses the same catalog, rules and controls as any build. The former named loadouts
+(`heavy`, `skirmisher`, `marksman`, `pyro`, `mechanic`, `stoker`, `robo-dog`, `rover`,
+`mini-tank`, `steer-car`) are fixtures now; `--loadout` / `?loadout=` still names any blueprint.
+In seeded bot playtests (5 and 10 fighters, 90 s, seed 3) no preset strands on the proving cell or
+the assembly works; fights are slow (1 to 5 kills), as for the other non-legged builds.
 The dog uses the interim leg drive; the rover and mini-tank steer differentially on their own
 actuators (#169, [captures](docs/captures/169/): each in the Workshop, made active and in a
 practice match, from `menu_views`); the steer-car steers its rear wheels on its servos (#170,

@@ -184,6 +184,7 @@ fn fit(name: &str) -> Option<&'static str> {
     Some(match name {
         "own" => "Fit::Own",
         "half-length" => "Fit::HalfLength",
+        "lying-forward" => "Fit::LyingForward",
         _ => return None,
     })
 }
