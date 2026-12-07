@@ -9,14 +9,18 @@
 //!   tick every fighter's intent, its mechanical robot's root body (exact, shooter#73) and the
 //!   position, velocity and ground contact after it (physics-engine's consumer fixtures are JSON
 //!   in `tests/fixtures`).
-//! - [`render`]: JSON for one frame: the arena pieces and jump pads, every fighter's pose, the
+//! - [`render`]: JSON for one frame (`shooter/render-frame/v2`): the map and the pinned kits, the
+//!   arena pieces, jump pads and kit module placements, every fighter's pose and each of its parts'
+//!   kit model and world cuboid (shooter#180), the
 //!   rockets in flight, a camera at the first person's eye, and the shots, beams and explosions
 //!   of the last few ticks (the weapon lights and particles).
 
 use crate::replay::{Error, Replay};
 use shooter_sim::arena::Piece;
+use shooter_sim::arena_kit::{Turn, Variant};
 use shooter_sim::physics::Vec3i;
 use shooter_sim::player::{EYE_HEIGHT_UNITS, GRAVITY, PLAYER_HALF_EXTENTS};
+use shooter_sim::robot::{Assembly, BETA};
 use shooter_sim::{Controller, Event, SUBUNITS_PER_UNIT, Session, TICK_HZ};
 use std::fmt::Write;
 
@@ -101,6 +105,138 @@ fn units(v: Vec3i) -> String {
 
 fn floats(v: [f32; 3]) -> String {
     format!("[{},{},{}]", v[0], v[1], v[2])
+}
+
+/// The kit releases the frame's models come from: each pinned asset-tooling bundle's release and
+/// tar SHA-256 (`assets/*.pin.json`), so a renderer loads the same models the shooter draws.
+const KIT_PINS: [(&str, &str); 4] = [
+    ("robot", include_str!("../../../assets/robot-kit.pin.json")),
+    (
+        "weapons",
+        include_str!("../../../assets/weapon-kit.pin.json"),
+    ),
+    (
+        "locomotion",
+        include_str!("../../../assets/locomotion-kit.pin.json"),
+    ),
+    ("arena", include_str!("../../../assets/arena-kit.pin.json")),
+];
+
+/// A string field of a pin's JSON (the pins are flat objects of strings).
+fn pin_field<'a>(pin: &'a str, field: &str) -> &'a str {
+    let key = format!("\"{field}\"");
+    pin.split_once(&key)
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map_or("", |(value, _)| value)
+}
+
+fn kits() -> String {
+    let kits: Vec<String> = KIT_PINS
+        .iter()
+        .map(|(name, pin)| {
+            format!(
+                "{{\"kit\":\"{name}\",\"release\":\"{}\",\"tar_sha256\":\"{}\"}}",
+                pin_field(pin, "release"),
+                pin_field(pin, "sha256")
+            )
+        })
+        .collect();
+    format!("[{}]", kits.join(","))
+}
+
+/// The arena kit's module placements as they stand (shooter#180): each module's kit key, where
+/// its origin sits, its quarter turns about +Y and whether it is drawn broken.
+fn placements(session: &Session) -> String {
+    let placements: Vec<String> = session
+        .arena
+        .placements
+        .iter()
+        .map(|placement| {
+            let quarter_turns = match placement.turn {
+                Turn::None => 0,
+                Turn::Quarter => 1,
+                Turn::Half => 2,
+                Turn::ThreeQuarter => 3,
+            };
+            format!(
+                "{{\"module\":\"{}\",\"at\":{},\"quarter_turns\":{quarter_turns},\"broken\":{}}}",
+                placement.module.key(),
+                units(placement.at),
+                placement.variant == Variant::Broken
+            )
+        })
+        .collect();
+    format!("[{}]", placements.join(","))
+}
+
+/// `q` turning `v` (unit quaternion x, y, z, w).
+fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
+    let [x, y, z, w] = q;
+    let t = [
+        2.0 * (y * v[2] - z * v[1]),
+        2.0 * (z * v[0] - x * v[2]),
+        2.0 * (x * v[1] - y * v[0]),
+    ];
+    [
+        v[0] + w * t[0] + (y * t[2] - z * t[1]),
+        v[1] + w * t[1] + (z * t[0] - x * t[2]),
+        v[2] + w * t[2] + (x * t[1] - y * t[0]),
+    ]
+}
+
+/// `a` after `b` (unit quaternions x, y, z, w).
+fn compose(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    let ([ax, ay, az, aw], [bx, by, bz, bw]) = (a, b);
+    [
+        aw * bx + ax * bw + ay * bz - az * by,
+        aw * by - ax * bz + ay * bw + az * bx,
+        aw * bz + ax * by - ay * bx + az * bw,
+        aw * bw - ax * bx - ay * by - az * bz,
+    ]
+}
+
+/// Every connected part of the robot in `slot` as the simulation's mechanics have it (shooter#180):
+/// its part ID, catalog key, the kit model it is drawn with and how that model is fitted, its
+/// weapon mod's key if any, and its cuboid in the world: centre (centimetres), orientation (a unit
+/// quaternion x, y, z, w) and half extents. A part is placed on the body that carries it (a leg
+/// by its thigh, a track by its first road wheel), as the simulation's hits are; a leg's knee and
+/// a road wheel's spin are not carried.
+fn parts(session: &Session, slot: u8, build: &Assembly) -> Result<String, Error> {
+    let frames = session
+        .mechanics
+        .part_frames(slot)
+        .map_err(|_| Error::Format("a robot's body left the world"))?;
+    let placements = shooter_sim::mechanics::placements(build);
+    let parts: Vec<String> = frames
+        .iter()
+        .filter_map(|(id, pose)| {
+            let part = build.part(*id)?;
+            let placed = placements.iter().find(|placed| placed.part == *id)?;
+            let offset = rotate(pose.orientation, placed.centre);
+            let centre: [f32; 3] = std::array::from_fn(|axis| pose.position[axis] + offset[axis]);
+            let orientation = compose(pose.orientation, placed.orientation);
+            let kind = BETA.part_type(part.kind)?;
+            let modification = part
+                .modification
+                .and_then(|id| BETA.modification(id))
+                .map_or_else(|| "null".to_owned(), |m| format!("\"{}\"", m.key));
+            Some(format!(
+                "{{\"id\":{},\"part\":\"{}\",\"model\":\"{}\",\"fit\":\"{:?}\",\"mod\":{modification},\"centre\":{},\"orientation\":[{},{},{},{}],\"half_extents\":{}}}",
+                id.0,
+                kind.key,
+                kind.asset.key,
+                kind.asset.fit,
+                floats(centre),
+                orientation[0],
+                orientation[1],
+                orientation[2],
+                orientation[3],
+                floats(placed.half_extents)
+            ))
+        })
+        .collect();
+    Ok(format!("[{}]", parts.join(",")))
 }
 
 fn pieces(session: &Session) -> String {
@@ -266,10 +402,14 @@ pub fn render(replay: &Replay, at: u64, source: &str) -> Result<String, Error> {
     let mut effects = Vec::new();
     let mut frame = None;
     let mut arena = None;
+    let mut placed = None;
     let first = at.saturating_sub(u64::from(RENDER_EFFECT_TICKS) - 1);
     replay.play(at, |session| {
         if arena.is_none() {
             arena = Some(pieces(session));
+        }
+        if u64::from(session.ticks()) == at {
+            placed = Some(placements(session));
         }
         let tick = u64::from(session.ticks());
         if tick < first {
@@ -312,17 +452,18 @@ pub fn render(replay: &Replay, at: u64, source: &str) -> Result<String, Error> {
                 .iter()
                 .filter(|f| f.alive)
                 .map(|f| {
-                    format!(
-                        "{{\"slot\":{},\"center\":{},\"yaw\":{},\"pitch\":{},\"held\":\"{:?}\",\"chassis_health\":{}}}",
+                    Ok(format!(
+                        "{{\"slot\":{},\"center\":{},\"yaw\":{},\"pitch\":{},\"held\":\"{:?}\",\"chassis_health\":{},\"parts\":{}}}",
                         f.slot,
                         floats(f.position),
                         f.yaw,
                         f.pitch,
                         f.held.weapon,
-                        f.chassis_health()
-                    )
+                        f.chassis_health(),
+                        parts(session, f.slot, &f.build)?
+                    ))
                 })
-                .collect();
+                .collect::<Result<_, Error>>()?;
             let rockets: Vec<String> = snapshot
                 .rockets
                 .iter()
@@ -335,8 +476,11 @@ pub fn render(replay: &Replay, at: u64, source: &str) -> Result<String, Error> {
     let (camera, fighters, rockets) =
         frame.ok_or(Error::Format("the replay does not reach `at`"))?;
     let arena = arena.unwrap_or_default();
+    let placed = placed.unwrap_or_else(|| "[]".to_owned());
     Ok(format!(
-        "{{\"schema\":\"shooter/render-frame/v1\",\"source\":\"{source}\",\"tick\":{at},\"units\":\"centimetres, y up; yaw is integer trig (65536 per turn, 0 faces +Z, toward +X)\",\"character_half_extents\":{},\"camera\":{camera},\"arena\":{arena},\"fighters\":[{fighters}],\"rockets\":[{rockets}],\"effects\":[{}]}}\n",
+        "{{\"schema\":\"shooter/render-frame/v2\",\"source\":\"{source}\",\"map\":\"{}\",\"kits\":{},\"tick\":{at},\"units\":\"centimetres, y up; yaw is integer trig (65536 per turn, 0 faces +Z, toward +X)\",\"character_half_extents\":{},\"camera\":{camera},\"arena\":{arena},\"placements\":{placed},\"fighters\":[{fighters}],\"rockets\":[{rockets}],\"effects\":[{}]}}\n",
+        replay.map.as_str(),
+        kits(),
         units(PLAYER_HALF_EXTENTS),
         effects.join(",")
     ))
@@ -372,5 +516,31 @@ mod tests {
         let render = render(&replay, 200, "test").unwrap();
         assert!(render.contains("\"tick\":200"));
         assert!(render.contains("\"camera\":{\"slot\":"));
+        // Every living fighter carries its robot's parts, each with its kit model and pose, and
+        // the kits' pins name the models' releases (shooter#180).
+        assert!(render.contains("\"schema\":\"shooter/render-frame/v2\""));
+        assert_eq!(
+            render.matches("\"parts\":[{").count(),
+            render.matches("\"chassis_health\":").count()
+        );
+        assert!(render.contains("\"model\":\"robot.chassis"));
+        assert!(
+            render.contains("\"kit\":\"arena\",\"release\":\"shooter-arena\",\"tar_sha256\":\"")
+        );
+    }
+
+    /// On a kit-built map the frame carries the arena kit's module placements.
+    #[test]
+    fn a_kit_built_frame_places_the_arena_modules() {
+        let replay = record(Script {
+            ticks: 60,
+            map: shooter_sim::MapId::ProvingCell,
+            ..Script::DEFAULT
+        })
+        .unwrap();
+        let render = render(&replay, 60, "test").unwrap();
+        assert!(render.contains("\"map\":\"proving-cell\""));
+        let placed = shooter_sim::Arena::proving_cell().placements.len();
+        assert_eq!(render.matches("\"module\":\"arena.").count(), placed);
     }
 }
