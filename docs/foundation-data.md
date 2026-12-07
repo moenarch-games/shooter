@@ -33,7 +33,7 @@ real players.
    | --- | --- | --- |
    | `game-server` | The log in game-server's replay format, cut after `--to`, plus a `key=value` `.txt` manifest. It always starts at tick 0: the shooter's snapshot is not a restorable baseline | game-server's replay codec and runtime tests (`tests/fixtures/shooter/`) |
    | `physics` | JSON (`shooter/physics-window/v2`): arena boxes and ramps, gravity, and for each tick `--from..=--to` every fighter's intent, its mechanical robot's root body after the tick (`root`: centre of mass, principal frame, velocity and angular velocity, exact; `null` without a robot, shooter#73), and the position, velocity and ground contact after it | a physics-engine A/B scenario of the robots' root bodies |
-   | `render` | JSON: one frame at `--to`. It has the camera at a person's eye, the arena, the fighters, rockets in flight, and the last 6 ticks of shots, beams, explosions and hits | a render-engine scene |
+   | `render` | JSON (`shooter/render-frame/v2`, shooter#180): one frame at `--to`. It has the map, the pinned kits' releases and tar SHA-256s, the camera at a person's eye, the arena's collision pieces and pads, its kit module placements (kit key, origin, quarter turns, broken or not), every living fighter with each connected part's catalog key, kit model, fit, mod and world cuboid (centre, orientation, half extents; legs and tracks by their first body), rockets in flight, and the last 6 ticks of shots, beams, explosions and hits | a render-engine scene |
 
 4. **Hand it over:** open a PR on the foundation with the fixture and a test, or file an issue
    with the command when the foundation has no format for it yet.
@@ -87,6 +87,10 @@ cargo run --release -p shooter-server --bin shooter-replay -- verify dm.shrp
 cargo run --release -p shooter-server --bin shooter-replay -- promote dm.shrp --target game-server --to 1200 -o deathmatch-v1.replay
 cargo run --release -p shooter-server --bin shooter-replay -- promote dm.shrp --target physics --from 300 --to 420 -o window.json
 cargo run --release -p shooter-server --bin shooter-replay -- promote dm.shrp --target render --to 900 -o frame.json
+for m in assembly-works proving-cell drydock; do  # the committed kit-built frames (shooter#180)
+  cargo run --release -p shooter-server --bin shooter-replay -- record --map $m --ticks 1200 -o $m.shrp
+  cargo run --release -p shooter-server --bin shooter-replay -- promote $m.shrp --target render --to 1200 -o docs/foundation-data/render-frames/$m.json
+done
 cargo run --release -p shooter-client -- --frames 600
 scripts/profile.sh                       # all lanes; `scripts/profile.sh target/profile web` for the browser only
 node scripts/capture-web.mjs docs/captures/53 proving-cell:120:browser-match-test-bay  # browser captures (needs a GPU)
@@ -98,7 +102,7 @@ node scripts/capture-web.mjs docs/captures/53 proving-cell:120:browser-match-tes
 | --- | --- |
 | game-server | 20 s deathmatch replay fixture with a codec and runtime-shape test: [game-server#84](https://github.com/moritzbrantner/game-server/pull/84) |
 | physics-engine | Accepted as the `shooter_window` A/B scenario ([physics-engine#558](https://github.com/moritzbrantner/physics-engine/issues/558)). Its window: `record --seed 33 --ticks 720`, then `promote --target physics --from 580 --to 699` (a rocket blast lifts slot 0 at tick 610, slot 3 launches off a jump pad at tick 634). Recorded from the six-slot match on the 9-spawn greybox; since the 12-slot default (#50) the same command records a different match, and since the greybox yard became the default map (#82) it records on the yard unless given `--map greybox` |
-| render-engine | Proposed as a scene fixture: [render-engine#105](https://github.com/moritzbrantner/render-engine/issues/105) |
+| render-engine | Proposed as a scene fixture: [render-engine#105](https://github.com/moritzbrantner/render-engine/issues/105). Since shooter#180 the real kit-built frames for [render-engine#231](https://github.com/moritzbrantner/render-engine/issues/231)'s consumer evidence are in `docs/foundation-data/render-frames/`: the Assembly Works, Proving Cell and Drydock at 12 slots, tick 1200 of `record --map <id> --ticks 1200` (default seed), 240–727 module placements and 82–96 robot parts each, on the kits the pins name |
 | runtime-profiler | Pinned at `2110e16` (the `;` in Rust symbols fix, [runtime-profiler#149](https://github.com/moritzbrantner/runtime-profiler/issues/149)). Both the bot match and the native client stay on `process`: their perf reports (the mechanical robots' physics, and lavapipe and wgpu stacks) exceed the profiler's 8 MiB limit ([runtime-profiler#151](https://github.com/moritzbrantner/runtime-profiler/issues/151)) |
 
 Profiling the browser client is [#28](https://github.com/moenarch-games/shooter/issues/28).

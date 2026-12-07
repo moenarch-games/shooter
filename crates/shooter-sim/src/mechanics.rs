@@ -103,11 +103,13 @@ pub const FIRST_ROBOT_BODY: u64 = 10_000;
 pub const BODIES_PER_ROBOT: u64 = 2 * MAX_PARTS as u64 + 1;
 /// Friction of tracks and feet; other bodies keep the default.
 const GRIP: f32 = 1.0;
-/// Friction of a wheel's tyre (shooter#174, provisional, Atlas Q2.i70.1): 1.0 against the
-/// arena's 0.5 (averaged), so under the match's gravity a front wheel unloaded as a car climbs
-/// or launches at full torque still grips instead of spinning (at [`GRIP`] the 60 N·m wheels
-/// that climb the arena kit's 1:4 ramps spun the car's front wheels and swung it off line).
-const TYRE: f32 = 1.5;
+/// Friction of a wheel's tyre (provisional, Atlas Q2.i70.1): 0.8, 0.65 with the arena's 0.5
+/// averaged. shooter#174 set 1.5 (1.0 averaged) so the 60 N·m wheels' unloaded front wheels
+/// gripped under 18 m/s²; under 9.84 m/s² with 33 N·m wheels that much grip let no skid-steered
+/// car turn on the spot (shooter#170: the scrub took more torque than its wheels have), and 0.8
+/// turns the rover 90° in about 2 s with a 1.7 m radius at speed while it still climbs the 1:4
+/// ramps. A steered car's turns widen with it (about 4 m to 9 m at speed).
+const TYRE: f32 = 0.8;
 const FRICTION: f32 = 0.5;
 /// A hinge part turns within a quarter turn either way.
 const HINGE_LIMITS: [f32; 2] = [-FRAC_PI_2, FRAC_PI_2];

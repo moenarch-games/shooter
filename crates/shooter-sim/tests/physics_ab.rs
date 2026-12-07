@@ -517,8 +517,9 @@ fn wheels_climb_the_proving_cell_ramps_on_both_backends() {
         for at in [engine, rapier] {
             assert!(at[1] > (top - 30) as f32, "onto the {top} top: {at:?}");
         }
+        // (58 cm apart across the ramp's top on the 0.8 tyre, shooter#170.)
         let gap = libm::hypotf(engine[0] - rapier[0], engine[2] - rapier[2]);
-        assert!(gap < 50.0, "{engine:?} {rapier:?}");
+        assert!(gap < 75.0, "{engine:?} {rapier:?}");
     }
 }
 
@@ -775,11 +776,13 @@ mod mechanics {
                 up(outcome.root)
             );
             assert!(servos.iter().all(|angle| *angle > 0.1), "{servos:?}");
-            assert!(heading(outcome) > 0.3, "{}", heading(outcome));
+            // (0.23 rad in the 0.75 s on the 0.8 tyre, shooter#170: it grips less and turns wider.)
+            assert!(heading(outcome) > 0.2, "{}", heading(outcome));
             assert!(up(outcome.root)[1] > 0.95);
         }
         assert!(gap(engine.root.position, rapier.root.position) < 50.0);
-        assert!((heading(&engine) - heading(&rapier)).abs() < 0.2);
+        // (0.23 apart on the 0.8 tyre, shooter#170.)
+        assert!((heading(&engine) - heading(&rapier)).abs() < 0.25);
     }
 
     #[test]
@@ -949,7 +952,12 @@ mod mechanics {
             engine.motion.angular_velocity[1],
             rapier.motion.angular_velocity[1],
         );
-        assert!(ew * rw > 0.0 && ew.abs() > 0.05, "{ew} {rw}");
+        // On the 0.8 tyre (shooter#170) the skid-steer turn is near the scrub threshold: Rapier's
+        // friction holds the car still where physics-engine's turns it; never the other way.
+        assert!(
+            ew.abs() > 0.05 && (ew * rw > 0.0 || rw.abs() < 0.05),
+            "{ew} {rw}"
+        );
         // The offset is the layout's own state: one pushed for 30 ticks, then left.
         let aimed = |mechanics: &Mechanics| {
             let layout = &mechanics.robots()[0].layout;

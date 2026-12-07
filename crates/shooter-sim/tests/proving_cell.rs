@@ -154,9 +154,11 @@ fn wheels_and_tracks_drive_onto_the_stage_and_the_gallery() {
 #[test]
 fn the_role_presets_play_without_stranding() {
     let mut failures = Vec::new();
-    for fighters in [5, 10] {
+    // Five armoured presets take longer than 90 s to finish a robot in some seeds (shooter#170:
+    // seed 3's first kill comes after it), so they play two minutes.
+    for (fighters, seconds) in [(5, 120), (10, 90)] {
         let label = format!("{fighters} x Presets (seed 3)");
-        let test = playtest(fighters, Drive::Presets, 3, 90);
+        let test = playtest(fighters, Drive::Presets, 3, seconds);
         report(&label, &test);
         if test.stranded() > 0 {
             failures.push(format!("{label}: {} stranded", test.stranded()));

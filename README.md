@@ -896,8 +896,9 @@ the camera turns nothing, Space does nothing unless it carries the thruster modu
 jump pads still throw it; its locomotion pays by its commands, so with its electricity (or, on a
 combustion chassis, its fuel) gone it stops. A car tops out at about 3.6 m/s and a tank at about
 3.5 m/s (provisional). Both climb the arena kit's 1:4 ramps (#174): a wheel's motor gives 33 N·m
-(#174's 60 scaled to the match's 9.84 m/s², #58) and its tyre grips the arena at 1.0
-(provisional), under which a front wheel unloaded on a climb or a launch still grips; a track's road wheels reach 4 cm past its cuboid, so a track level with
+(#174's 60 scaled to the match's 9.84 m/s², #58) and its tyre has friction 0.8 (provisional,
+#170: enough to climb, little enough that a skid-steered car turns on the spot, 90° in about
+2 s); a track's road wheels reach 4 cm past its cuboid, so a track level with
 its hull's bottom holds the hull off the ground (the kit's drawn road wheels are 4 cm smaller).
 Bots on wheels or tracks steer their chassis themselves and fire their chassis' guns once they
 face their target. What it does not do yet: **legs.** A robot with a connected leg is still
