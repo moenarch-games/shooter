@@ -99,6 +99,8 @@ pub struct Bot {
     last_heading: Option<u16>,
     /// Ticks it still backs out ([`BACK_OUT_TICKS`]).
     backing: u32,
+    /// The waypoint it last gave up on, stuck: it picks another (shooter#133).
+    avoid: Option<usize>,
 }
 
 const fn mix(mut value: u64) -> u64 {
@@ -135,6 +137,7 @@ impl Bot {
             last: None,
             last_heading: None,
             backing: 0,
+            avoid: None,
         }
     }
 
@@ -245,6 +248,7 @@ impl Bot {
             self.stuck += 1;
             if self.stuck >= STUCK_TICKS {
                 self.stuck = 0;
+                self.avoid = self.waypoint.or(self.avoid);
                 self.waypoint = None;
                 intent.jump = true;
                 self.backing = BACK_OUT_TICKS;
@@ -339,7 +343,15 @@ impl Bot {
         let (forward, strafe, jump, facing) = match own.heading {
             Some(heading) => {
                 let (forward, side) = steer(heading, yaw, range);
-                (forward, side, false, turn(heading, yaw).abs() < GUN_CONE)
+                let facing = turn(heading, yaw).abs() < GUN_CONE;
+                // Facing its target within rocket range it stops to fire: a moving robot's shots
+                // stray (shooter#133, [`crate::accuracy`]).
+                let forward = if facing && distance < ROCKET_RANGE_UNITS {
+                    0
+                } else {
+                    forward
+                };
+                (forward, side, false, facing)
             }
             None => (range, self.strafe, self.rng.below(90) == 0, true),
         };
@@ -399,13 +411,13 @@ impl Bot {
         });
         if reached || self.waypoint.is_none_or(|index| index >= points.len()) {
             let open: Vec<usize> = (0..points.len())
-                .filter(|index| Some(*index) != self.waypoint)
+                .filter(|index| Some(*index) != self.waypoint && Some(*index) != self.avoid)
                 .filter(|index| arena.clear_walk(feet, points[*index]))
                 .collect();
             // Pressed against a wall, no walk is clear: it heads for the nearest point.
             let choices = if open.is_empty() {
                 (0..points.len())
-                    .filter(|index| Some(*index) != self.waypoint)
+                    .filter(|index| Some(*index) != self.waypoint && Some(*index) != self.avoid)
                     .min_by_key(|index| {
                         let point = points[*index];
                         trig::xz_length(point.x - feet.x, point.z - feet.z)

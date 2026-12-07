@@ -914,7 +914,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   at the 4.5 m/s walk), drawn from a seed of the aim, the weapon copy, its tube and where the
   robot stands, so the host, a predicting client and a replay agree. The flamer, blades and
   grapple are unaffected. Snapshots carry each fighter's unsteadiness (wire 37). Tests in
-  `accuracy.rs` and `tests/deathmatch.rs`.
+  `accuracy.rs` and `tests/deathmatch.rs`. Bots on wheels or tracks stop to fire once their guns
+  face a target within 18 m, and a stuck bot picks another waypoint than the one it gave up on.
 - **D2.i154.1** (owner, 2026-11-25; shooter#154; tracks shooter#45 and #63): Replace the
   developer-style, server-address-first startup with a game main menu, native and in the browser
   with the same choices: Play Online, Practice, Robot Workshop, Private Match and Settings, in a
