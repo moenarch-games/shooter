@@ -1,7 +1,7 @@
 //! Rapier A/B: the scripted tour through the greybox arena, the greybox yard's walkway (its ramp and
 //! pad), the assembly works' ramp, bridge, cover, crane tower pad, work platforms and grapple
 //! and every fast-move scenario
-//! (sprint, slide, double jump, a thruster-module jump, jump pad, slopes, a thin wall, a step, a rocket jump, a grapple,
+//! (sprint with crouch held, no air jump, a thruster-module jump, jump pad, slopes, a thin wall, a step, a rocket jump, a grapple,
 //! a shooting range, a close range for the shotgun, laser and flamethrower) on physics-engine and on the Rapier oracle
 //! (`shooter_sim::physics::using_backend`), and the mechanics fixtures (shooter#73: rolling,
 //! strafing, a stall, turrets, tipping, per-part hits, a walking robo-dog), the armed car up the
@@ -102,7 +102,6 @@ fn compare_as(scenario: Scenario, build: Assembly) {
             "{name}: support after {:?}",
             leg.name
         );
-        assert_eq!(a.sliding, b.sliding, "{name}: sliding after {:?}", leg.name);
     }
     let events = |samples: &[Sample]| {
         samples
@@ -142,12 +141,12 @@ fn the_close_range_matches_the_rapier_oracle() {
 }
 
 /// The match's mechanical robots (shooter#73) on flat ground: the standard robot sprints,
-/// slides and stops along the same path on both backends, whole and on one leg (the other shot
+/// sprints on with crouch held and stops along the same path on both backends, whole and on one leg (the other shot
 /// off: it no longer weighs or holds anything up, and the robot goes at half speed). Steps,
 /// ledges and pads: [`steps_ledges_and_pads_match_the_rapier_oracle`].
 #[test]
 fn flat_ground_moves_match_the_rapier_oracle() {
-    let scenario = scenarios::SPRINT_AND_SLIDE;
+    let scenario = scenarios::SPRINT_AND_CROUCH;
     for lose_leg in [false, true] {
         let run = |backend| {
             using_backend(backend, || {
@@ -174,8 +173,8 @@ fn flat_ground_moves_match_the_rapier_oracle() {
         println!("one leg lost {lose_leg}: worst path gap {worst:.3} units");
         // On one leg the robot rocks on that leg's one foot: the backends part a little more,
         // and more since shooter#74 (the default layout strides that leg on through the sprint
-        // and the slide while W is held: about 34 units at worst, against 24 before), and since
-        // shooter#133 (the drive rights and turns it at most 6 rad/s: about 39).
+        // while W is held: about 34 units at worst, against 24 before), and since shooter#133
+        // (the drive rights and turns it at most 6 rad/s: about 39).
         let tolerance = if lose_leg {
             7.0 * PATH_TOLERANCE_UNITS
         } else {
@@ -218,8 +217,8 @@ fn flat_ground_moves_match_the_rapier_oracle() {
 /// physics-engine): a robot's foot meeting the lip of a cover's base (Rapier's catches on it for
 /// a few ticks where physics-engine's rides up it: the works' cover), landing from a jump onto a
 /// ledge (the legs land a little apart and the drive's footing, feet or not, splits from there:
-/// the double and thruster jumps, the works' steps onto the crane tower), sliding up a ramp's
-/// foot, and a rope dragging a robot over an edge (Rapier lifts it: the grapples onto the works'
+/// the thruster jump, the works' steps onto the crane tower), sprinting up a ramp's foot,
+/// and a rope dragging a robot over an edge (Rapier lifts it: the grapples onto the works'
 /// tower, the cell's gallery and the dock's foredeck). The proving cell's and the drydock's
 /// routes compare the level the robot stands at after them instead.
 #[test]

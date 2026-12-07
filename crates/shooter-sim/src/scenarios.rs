@@ -1,6 +1,7 @@
-//! Scripted fast moves, each in a small arena of its own (or a greybox map): sprint and slide,
-//! double jump onto a ledge, a thruster-module jump onto a higher one, a jump pad onto the platform, slides up and down a ramp, a slide
-//! into a thin wall, a sprint up a step, a rocket jump, a grapple onto a ledge, a shooting range
+//! Scripted fast moves, each in a small arena of its own (or a greybox map): a sprint with crouch
+//! held (no slide since shooter#133), a jump with a second press in the air short of a ledge (no
+//! air jump), a thruster-module jump onto a higher one, a jump pad onto the platform, sprints up
+//! and down a ramp, a sprint into a thin wall, a sprint up a step, a rocket jump, a grapple onto a ledge, a shooting range
 //! and a close range for the shotgun, laser and flamethrower, and the greybox yard's walkway
 //! (up its ramp, along and off it) and its jump pad onto it, and the assembly works' routes (its
 //! ramp, mezzanine and bridge, its cover, and its pad, work platforms and crane mast onto the
@@ -43,8 +44,8 @@ const fn sprint(name: &'static str, yaw: u16, ticks: u32) -> Leg {
     )
 }
 
-/// Sprinting forward with crouch held: a slide once fast enough.
-const fn slide(name: &'static str, yaw: u16, ticks: u32) -> Leg {
+/// Sprinting forward with crouch held: before shooter#133 a slide once fast enough, now a sprint.
+const fn crouched(name: &'static str, yaw: u16, ticks: u32) -> Leg {
     hold(
         name,
         Intent {
@@ -52,6 +53,20 @@ const fn slide(name: &'static str, yaw: u16, ticks: u32) -> Leg {
             yaw,
             sprint: true,
             crouch: true,
+            ..Intent::IDLE
+        },
+        ticks,
+    )
+}
+
+/// Walking forward with jump held: a jump on each landing.
+const fn hop(name: &'static str, yaw: u16, ticks: u32) -> Leg {
+    hold(
+        name,
+        Intent {
+            forward: 1,
+            yaw,
+            jump: true,
             ..Intent::IDLE
         },
         ticks,
@@ -96,22 +111,23 @@ fn block(center: [i32; 3], half: [i32; 3]) -> Piece {
     }
 }
 
-/// Sprint south, then slide on.
-pub const SPRINT_AND_SLIDE: Scenario = Scenario {
-    name: "sprint and slide",
+/// Sprint south, then hold crouch as well: it sprints on (no slide since shooter#133).
+pub const SPRINT_AND_CROUCH: Scenario = Scenario {
+    name: "sprint, then crouch",
     arena: || open([0, 0, -1_500], Vec::new()),
     legs: &[
         stand("settle", 10),
         sprint("sprint", SOUTH, 70),
-        slide("slide", SOUTH, 116),
+        crouched("crouch", SOUTH, 116),
         stand("stop", 10),
     ],
 };
 
-/// A 1.6 m ledge 3.7 m south and 8 m deep: one jump (1 m) cannot reach its top, a double jump
-/// can (and its long flight, shooter#58, still lands on it).
-pub const DOUBLE_JUMP: Scenario = Scenario {
-    name: "double jump onto a ledge",
+/// A 1.6 m ledge 3.7 m south and 8 m deep: one jump (1 m) cannot reach its top, and a second
+/// press in the air does nothing (no air jump since shooter#133; before it a double jump climbed
+/// it): the robot ends at its foot.
+pub const NO_AIR_JUMP: Scenario = Scenario {
+    name: "no air jump onto a ledge",
     arena: || open([0, 0, -600], vec![block([0, 80, 200], [200, 80, 400])]),
     legs: &[
         stand("settle", 10),
@@ -120,13 +136,13 @@ pub const DOUBLE_JUMP: Scenario = Scenario {
         walk("rise", SOUTH, 18),
         jump_toward("air jump", SOUTH),
         walk("climb", SOUTH, 40),
-        stand("on the ledge", 30),
+        stand("at its foot", 30),
     ],
 };
 
-/// The [`DOUBLE_JUMP`] run at a 2 m ledge, with thrusters ([`crate::pickups`]) lying where the
-/// player spawns: it takes them, and one thruster jump (2.25 m) climbs the ledge that neither a
-/// plain jump nor a plain double jump's first leap could.
+/// The [`NO_AIR_JUMP`] run at a 2 m ledge, with thrusters ([`crate::pickups`]) lying where the
+/// player spawns: it takes them, and one thruster jump (2.25 m) climbs the ledge that a plain
+/// jump could not.
 pub const THRUSTER_JUMP: Scenario = Scenario {
     name: "thruster jump onto a ledge",
     arena: || Arena {
@@ -161,9 +177,9 @@ pub const JUMP_PAD: Scenario = Scenario {
     ],
 };
 
-/// A 14° ramp rising north to a 2 m deck: slide up it, turn and slide back down.
-pub const RAMP_SLIDE: Scenario = Scenario {
-    name: "slide up and down a ramp",
+/// A 14° ramp rising north to a 2 m deck: sprint up it, turn and sprint back down.
+pub const RAMP_SPRINT: Scenario = Scenario {
+    name: "sprint up and down a ramp",
     arena: || {
         let mut arena = open(
             [0, 0, 1_000],
@@ -182,22 +198,23 @@ pub const RAMP_SLIDE: Scenario = Scenario {
     legs: &[
         stand("settle", 10),
         sprint("sprint at the ramp", NORTH, 35),
-        slide("slide up", NORTH, 115),
+        sprint("sprint up", NORTH, 115),
         stand("on the deck", 50),
         sprint("sprint back", SOUTH, 35),
-        slide("slide down", SOUTH, 100),
+        sprint("sprint down", SOUTH, 100),
         stand("at the foot", 40),
     ],
 };
 
-/// A 4 cm wall: a slide at 15 m/s (25 units a tick) must not pass through it.
+/// A 4 cm wall: a sprint (the fastest move on foot since shooter#133 dropped the slide) must
+/// not pass through it.
 pub const THIN_WALL: Scenario = Scenario {
-    name: "slide into a thin wall",
+    name: "sprint into a thin wall",
     arena: || open([0, 0, -800], vec![block([0, 100, 0], [200, 100, 2])]),
     legs: &[
         stand("settle", 10),
         sprint("sprint", SOUTH, 35),
-        slide("slide into the wall", SOUTH, 84),
+        sprint("sprint into the wall", SOUTH, 84),
         stand("against the wall", 10),
     ],
 };
@@ -502,7 +519,7 @@ pub const WORKS_RAMP_AND_BRIDGE: Scenario = Scenario {
 };
 
 /// The assembly works' floor north-west of the bridge: south into a 1.2 m low cover module, a
-/// double jump over it, and east into the 2 m barrier no jump clears.
+/// jump onto its lip and another off it over it, and east into the 2 m barrier no jump clears.
 pub const WORKS_COVER: Scenario = Scenario {
     name: "the works' cover",
     arena: || Arena {
@@ -515,7 +532,7 @@ pub const WORKS_COVER: Scenario = Scenario {
         walk("into the cover", SOUTH, 64),
         jump_toward("jump", SOUTH),
         walk("rise", SOUTH, 16),
-        jump_toward("air jump", SOUTH),
+        jump_toward("jump off the lip", SOUTH),
         walk("over", SOUTH, 40),
         stand("land", 10),
         walk("into the barrier", EAST, 48),
@@ -540,8 +557,8 @@ pub const WORKS_TOWER_PAD: Scenario = Scenario {
     ],
 };
 
-/// The assembly works' work platforms: east from the bay floor, a double jump onto the 2 m
-/// step, another onto the 4 m one and a plain jump onto the crane tower's 5 m top.
+/// The assembly works' work platforms: east from the bay floor with jump held, a jump onto each
+/// 1 m step in turn (no air jump since shooter#133) and onto the crane tower's 5 m top.
 pub const WORKS_STEPS: Scenario = Scenario {
     name: "the works' steps to the crane tower",
     arena: || Arena {
@@ -551,18 +568,10 @@ pub const WORKS_STEPS: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        jump_toward("jump", EAST),
-        walk("rise", EAST, 24),
-        jump_toward("air jump", EAST),
-        walk("onto the 2 m step", EAST, 31),
-        jump_toward("jump again", EAST),
-        walk("rise again", EAST, 24),
-        jump_toward("air jump again", EAST),
-        walk("onto the 4 m step", EAST, 40),
-        jump_toward("jump onto the tower", EAST),
-        walk("climb", EAST, 16),
-        walk("onto the tower", EAST, 12),
-        stand("on the tower", 20),
+        hop("hop up the steps", EAST, 140),
+        // Pulling back in the air (air control) so the last jump lands on the tower's 4 m top.
+        walk("brake", WEST, 15),
+        stand("on the tower", 60),
     ],
 };
 
@@ -870,11 +879,11 @@ pub const DOCK_CUTTER_PAD: Scenario = Scenario {
 };
 
 pub const ALL: &[Scenario] = &[
-    SPRINT_AND_SLIDE,
-    DOUBLE_JUMP,
+    SPRINT_AND_CROUCH,
+    NO_AIR_JUMP,
     THRUSTER_JUMP,
     JUMP_PAD,
-    RAMP_SLIDE,
+    RAMP_SPRINT,
     THIN_WALL,
     STEP,
     ROCKET_JUMP,
@@ -903,7 +912,7 @@ pub const ALL: &[Scenario] = &[
 ];
 
 /// This tick's controls for scripted person `index`: run and strafe in turns, sweep the view
-/// round, hop, slide, hold the trigger two thirds of the time, swap weapons every 5 s and swing
+/// round, hop, crouch, hold the trigger two thirds of the time, swap weapons every 5 s and swing
 /// the blade now and then, its legs on the named loadouts' preset layout
 /// ([`crate::bindings::Bindings::preset`]; every named loadout has the same legs). A pure
 /// function of the tick, so a replay needs nothing else. The match replays (`shooter-replay`)

@@ -23,7 +23,7 @@ carried by the fast-movement rules.
 Open the native client or the browser build on Pages: the main menu's Play Online starts a
 deathmatch at once (for now against bots in your own client, labelled offline; no public host
 exists yet), Practice picks an arena and how many fight, and the Robot Workshop builds your
-robot. Bots fill the empty slots. Move: walk (4.5 m/s on legs), sprint, slide, step up low ledges, double jump, jump pads,
+robot. Bots fill the empty slots. Move: walk (4.5 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
 rocket jumps, the grapple hook (a module your robot mounts) and air control, under the match's
 9.84 m/s² (Earth's, near enough; #58: a jump rises about 1 m). Fight with energy guns and melee
 weapons.
@@ -102,7 +102,7 @@ developer connection into a running host), checking what plays at each step;
 Chrome on Android, Safari on iOS 26), best in landscape: the page shows touch controls instead of
 the keyboard help (`?touch=1` forces them, `?touch=0` keeps them off). The left thumb drags a move
 stick wherever it lands, dragging the rest of the screen (or Fire and Hook while held) looks, and
-buttons stand in for fire, jump, sprint (a toggle), slide, the energy blade, the grapple, the
+buttons stand in for fire, jump, sprint (a toggle), crouch, the energy blade, the grapple, the
 weapon cycle, the scores, field repair and Edit Robot; ❚❚ pauses. The page keeps what they hold
 in `window.shooterTouch` and the client presses the same keys and mouse buttons a keyboard and
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
@@ -140,7 +140,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   ramp climbs from the floor onto each side of the bridge, a jump pad
   beside the bridge throws a fighter onto it, and the grapple reaches it from under it. At 5 m a
   crane tower stands in the corner of each bay with thrusters on top, reached by four 1 m work
-  platforms (a double jump onto the 2 m one, another onto the 4 m one, a jump onto the tower),
+  platforms (a jump onto each, and from the 4 m one onto the tower),
   by a jump pad at its foot that throws 11.1 m/s up, or by the grapple on its 3 m mast, under a
   gantry crane head whose jib reaches back over the work platforms above 8.5 m. 4 m deep
   charging bays in the side walls, the bay walls, the tower and the floor's 4 m pillars break
@@ -325,7 +325,7 @@ connection (not a closed one) shows "reconnecting" and rejoins the same slot, sc
 the host's reconnect grace. A public host is described in [docs/hosting.md](docs/hosting.md).
 
 Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot has a working leg
-(press again in the air to double jump under the interim drive), Shift sprints, C while sprinting slides, Tab shows the scores, Esc releases the
+(no air jump or slide since #133, Atlas D2.i133.2), Shift sprints, C crouches, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
 **Self-destruct**); G salvages the nearest intact weapon lying in reach (below, **Weapon
@@ -712,8 +712,8 @@ is the only kill; respawn restores the configured build whole. A lost
 weapon part no longer fires or swings and cannot be selected (nor can a gun the build never
 carried, #92); a destroyed battery sets off a small blast (40 at its
 centre, 0.8 m; provisional, Atlas Q2.i70.5) through the same damage, and a battery it destroys
-blasts in turn, once each; a robot with no connected leg, wheel or track cannot walk, jump or
-slide but stays alive while its root chassis does. A lost leg, wheel or track comes off the
+blasts in turn, once each; a robot with no connected leg, wheel or track cannot walk or jump
+but stays alive while its root chassis does. A lost leg, wheel or track comes off the
 robot's bodies: it no longer holds it up (a robot whose legs are shot off drops onto its chassis
 and lies there), and the robot walks at the share of its locomotion it still has (three quarters
 on three of four legs); on its last leg it hops ahead at about 0.9 m/s (#58, Atlas D2.i58.2). A
@@ -805,7 +805,7 @@ weapons so far: armor, batteries and other modules, and live rearrangement, are 
 #75). A hard impact damages the part actually hit, under the same rules: after each step the
 host measures how much a robot's contacts changed its centre of mass's velocity (less gravity,
 and less what its own movement drive put in that tick, so walking or leaning into a wall counts
-for nothing), and above 20 m/s (provisional, Atlas Q2.i70.5: a sprint, a slide, the grapple's
+for nothing), and above 20 m/s (provisional, Atlas Q2.i70.5: a sprint, the grapple's
 reel, jump and pad landings and the maps' drops stay below it; a fall of about 20 m under the
 match's 9.84 m/s² or a broadside ram at 20 m/s each reach it) every metre a second more deals 20 to the part reaching furthest toward what it
 hit, through the weapons' ray resolution with no penetration (an armor plate there takes it all);
@@ -948,7 +948,7 @@ standing at its spawn point, a death or a slot changing hands removes it, and a 
 leaves its bodies (it no longer weighs, touches or drives anything; what stays keeps its pose and
 motion); each change rebuilds the world from its exact state, so the host, a predicting client and
 a replay hold the same world. A robot without a connected leg moves on its own actuators (above);
-for a robot with a connected leg the fast-movement rules (sprint, slide, jumps, jump pads, air
+for a robot with a connected leg the fast-movement rules (sprint, the jump, jump pads, air
 control, the grapple's rope) give the velocity a movement drive sets on the whole robot's centre
 of mass, and the drive keeps it upright and turns it to face the aim (at most 6 rad/s, a half
 turn in about half a second, #133: its guns trail a fast camera turn). Its legs
@@ -1073,7 +1073,7 @@ the map's data (`shooter_sim::pickups`, `Arena::module_pads`). Any robot that wa
 low) onto a pad takes its module, whatever its build; the module works on top of the build and
 its mods and never changes the build. Two provisional modules: the *rail capacitor* (rail gun:
 150% damage, 75% refire time and 150% energy a shot, stacking on a rail mod; 5 boosted shots)
-and *thrusters* (every jump, the air jump too, leaves at 6.75 m/s instead of 4.5: a 2.3 m jump onto
+and *thrusters* (every jump leaves at 6.75 m/s instead of 4.5: a 2.3 m jump onto
 the platform; 6 boosted jumps, each costing 15 energy; without the energy a jump is a plain one
 and keeps its use). On the greybox the capacitor lies on the platform's south-east corner, the perch
 that sees the whole hall, and the thrusters in the open south-west quarter under its sightline;
@@ -1110,7 +1110,7 @@ The movement is scripted on physics-engine on a tour of the greybox, the greybox
 and into a barrier; its pad, its work platforms and the grapple on the crane mast onto the crane
 tower), the proving cell's (up its gallery ramp, along the gallery and off its edge; up the stage
 and down its other ramp; its pad and a grapple from the stage onto the gallery) and on scripted
-moves (sprint, slide, double jump, a thruster-module jump, jump pad, ramp slides, a thin wall, a
+moves (sprint with crouch held, no air jump, a thruster-module jump, jump pad, ramp sprints, a thin wall, a
 step, a rocket jump, a grapple onto a ledge), each replaying exactly on both backends
 (`tests/tour.rs`, `tests/moves.rs`, `tests/maps.rs`). The Rapier A/B
 (`cargo test -p shooter-sim --features physics-ab --test physics_ab`) compares the match's robots
@@ -1120,7 +1120,7 @@ every arena's pad (within 36 cm, thrown within a tick of each other), the shooti
 close range for the shotgun, laser and flamethrower, and the mechanics fixtures (rolling,
 strafing, the stall, both turrets, tipping, per-part hits, the robo-dog walking). The paths still
 part where the solvers do (a foot on a cover's base lip, a landing from a jump onto a ledge, a
-slide up a ramp's foot, a rope dragging a robot over an edge): those routes replay exactly on each
+sprint up a ramp's foot, a rope dragging a robot over an edge): those routes replay exactly on each
 backend and the proving cell's and drydock's compare where the robot comes to rest. The robots'
 world holds the standing target dummies as boxes, so a robot walking or rolling into one stops
 against it (`tests/match_robots.rs`). A match's twelve robots step in about 0.45 ms a session

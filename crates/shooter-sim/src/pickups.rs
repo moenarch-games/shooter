@@ -46,7 +46,7 @@ use crate::weapons::Weapon;
 
 /// The rail shots a rail capacitor boosts before it is spent.
 pub const RAIL_CAPACITOR_SHOTS: u8 = 5;
-/// The jumps (the air jump too) thrusters boost before they are spent.
+/// The jumps thrusters boost before they are spent.
 pub const THRUSTER_JUMPS: u8 = 6;
 /// How long a pad stays empty after its module was taken: 30 s.
 pub const PAD_RESPAWN_TICKS: u32 = 30 * 60;
@@ -83,7 +83,7 @@ pub enum ArenaModule {
     /// Weapon class: the rail gun hits harder and recharges faster
     /// ([`RAIL_CAPACITOR_DAMAGE_PERCENT`], [`RAIL_CAPACITOR_REFIRE_PERCENT`]).
     RailCapacitor,
-    /// Movement class: every jump, the air jump too, leaves at
+    /// Movement class: every jump leaves at
     /// [`THRUSTER_JUMP_UNITS_PER_SECOND`].
     Thrusters,
 }

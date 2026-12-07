@@ -44,6 +44,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 36: no slide or air jump (shooter#133): a fighter's motion byte keeps bits 0, 1 and 3 to 6
+/// clear, and the same inputs move a robot otherwise, so older peers are refused.
 /// 35: an input's second flags byte may hold resupply beside the salvage press, and snapshots
 /// carry the station serving each fighter and for how long (shooter#129).
 /// 34: snapshots carry each fighter's rounds of each ammunition type and the ammunition dead
@@ -74,7 +76,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 35;
+pub const WIRE_VERSION: u8 = 36;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;

@@ -1459,7 +1459,6 @@ impl Builder {
                     center: bench_center(&shown),
                     forward: Vec3::X,
                     velocity: Vec3::ZERO,
-                    sliding: false,
                     hook: None,
                     since_fired: f32::INFINITY,
                     fired: shooter_sim::Instance::default(),

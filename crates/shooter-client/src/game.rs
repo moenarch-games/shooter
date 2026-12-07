@@ -238,7 +238,7 @@ impl Game {
     }
 
     /// The physics world of the match's map, once it is known: the practice match's own, or
-    /// online the predictor's. The camera keeps clear of its arena and the reticle traces it.
+    /// online the 's. The camera keeps clear of its arena and the reticle traces it.
     #[must_use]
     pub fn world(&self) -> Option<&World> {
         match self {
@@ -279,15 +279,6 @@ impl Game {
         }?;
         let fighter = session.local();
         fighter.alive().then(|| (fighter, session.ticks()))
-    }
-
-    /// Whether the local fighter is sliding (the camera dips).
-    #[must_use]
-    pub fn local_sliding(&self) -> bool {
-        match self {
-            Self::Practice { session, .. } => session.local().motion.sliding,
-            Self::Online(online) => online.sliding(),
-        }
     }
 
     /// Where the local fighter's grapple hook holds (units), predicted online, while it is set.
@@ -547,11 +538,6 @@ pub mod online {
 
         pub fn local_center(&self) -> Option<[f32; 3]> {
             self.live().map(|predictor| predictor.local().center())
-        }
-
-        pub fn sliding(&self) -> bool {
-            self.live()
-                .is_some_and(|predictor| predictor.local().motion.sliding)
         }
 
         fn predict(&mut self, intent: Intent) -> Result<StepReport, String> {

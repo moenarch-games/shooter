@@ -1,5 +1,5 @@
-//! How a fighter moves: walk, sprint, slide, jump, double jump, jump pads, air control and the
-//! grapple's rope. Since shooter#73 the body these rules move is the fighter's mechanical robot
+//! How a fighter moves: walk, sprint, jump, jump pads, air control and the grapple's rope (no
+//! slide or air jump since shooter#133, Atlas D2.i133.2). Since shooter#73 the body these rules move is the fighter's mechanical robot
 //! ([`crate::mechanics`]): [`Motion::drive`] turns the intent and the velocity its root body
 //! realized into the velocity the movement drive sets ([`crate::mechanics::Mechanics::drive`]);
 //! the articulated world (physics-engine, or the Rapier oracle under `physics-ab`) resolves
@@ -9,7 +9,7 @@
 //! (`crate::trig`), lengths integer square roots.
 
 use crate::arena::Arena;
-use crate::fixed::{subunits_per_tick, subunits_per_tick_squared};
+use crate::fixed::subunits_per_tick;
 use crate::physics::{StepUp, Vec3i};
 use crate::trig;
 use crate::weapons::{Select, Triggers};
@@ -19,8 +19,6 @@ use crate::weapons::{Select, Triggers};
 pub const PLAYER_HALF_EXTENTS: Vec3i = Vec3i::new(30, 90, 30);
 /// Eye height above the feet.
 pub const EYE_HEIGHT_UNITS: i32 = 165;
-/// Eye height above the feet while sliding.
-pub const SLIDE_EYE_HEIGHT_UNITS: i32 = 100;
 /// Walking speed in every direction: 4.5 m/s (7.2 before shooter#133's more deliberate pacing,
 /// Atlas D2.i123.7; provisional, at the top of Q2.i58.1's legged targets).
 pub const WALK_SPEED_UNITS_PER_SECOND: i32 = 450;
@@ -29,15 +27,6 @@ pub const WALK_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(WALK_SPEED_UNITS
 /// provisional).
 pub const SPRINT_SPEED_UNITS_PER_SECOND: i32 = 600;
 pub const SPRINT_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(SPRINT_SPEED_UNITS_PER_SECOND);
-/// A slide starts at least this fast: 9 m/s (15 before shooter#133, provisional).
-pub const SLIDE_SPEED_UNITS_PER_SECOND: i32 = 900;
-pub const SLIDE_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(SLIDE_SPEED_UNITS_PER_SECOND);
-/// Ground speed needed to start a slide: halfway between walking and sprinting.
-pub const SLIDE_ENTRY_SUBUNITS_PER_TICK: i32 =
-    (WALK_SPEED_SUBUNITS_PER_TICK + SPRINT_SPEED_SUBUNITS_PER_TICK) / 2;
-/// A slide loses 6.75 m/s every second and ends at walking speed (about 0.67 s, 4.5 m;
-/// provisional, shooter#133).
-pub const SLIDE_FRICTION_SUBUNITS_PER_TICK: i32 = subunits_per_tick_squared(675);
 /// Air control: as strong as [`GRAVITY`] (9.84 m/s²) toward the wished direction, never past the
 /// faster of the current speed and the wished speed; it scales with gravity, so a flight bends as
 /// far as it did under the old 18 m/s² (shooter#58). Its cap is the (slower, shooter#133) wished
@@ -48,8 +37,6 @@ pub const AIR_ACCEL_SUBUNITS_PER_TICK: i32 = -GRAVITY.y;
 /// Q2.i58.1's ~1 m natural jump).
 pub const JUMP_VELOCITY_UNITS_PER_SECOND: i32 = 450;
 pub const JUMP_VELOCITY_SUBUNITS_PER_TICK: i32 = subunits_per_tick(JUMP_VELOCITY_UNITS_PER_SECOND);
-/// Jumps a player may make in the air before touching ground again.
-pub const AIR_JUMPS: u8 = 1;
 /// Below this rise (0.6 m/s) a body on a jump pad still stands on it and is thrown: a walking
 /// robot's gait bobs its centre of mass up and down by centimetres a second, and a pad must not
 /// wait for it to stop (nor its throw hang on which way the bob went that tick); a body a pad
@@ -78,11 +65,11 @@ pub struct Intent {
     pub strafe: i8,
     /// The direction the player looks (`crate::trig` yaw).
     pub yaw: u16,
-    /// Jump held: jumps from ground while held, and once more in the air on a fresh press.
+    /// Jump held: jumps from ground while held (no air jump since shooter#133).
     pub jump: bool,
     /// Sprint held.
     pub sprint: bool,
-    /// Crouch held: starts a slide when moving fast enough on ground.
+    /// Crouch held (it no longer starts a slide since shooter#133).
     pub crouch: bool,
     /// Where the player aims up (positive) or down, in `trig` angle steps within
     /// ±[`crate::weapons::MAX_PITCH`].
@@ -155,10 +142,6 @@ impl Intent {
 /// owns and a client predicts.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Motion {
-    pub sliding: bool,
-    /// Crouch was released since the last slide began.
-    slide_ready: bool,
-    air_jumps: u8,
     jump_held: bool,
     /// It was off its feet last tick: on the tick it lands, its legs do not throw it back up.
     airborne: bool,
@@ -166,22 +149,16 @@ pub struct Motion {
 
 impl Motion {
     /// The state packed in a byte, for snapshots: a client predicting the player resumes from it.
+    /// Bits 0, 1 and 3 to 6 held the slide and the air jumps before shooter#133 and stay clear.
     #[must_use]
     pub const fn to_bits(self) -> u8 {
-        (self.sliding as u8)
-            | (self.slide_ready as u8) << 1
-            | (self.jump_held as u8) << 2
-            | (self.air_jumps & 0x0f) << 3
-            | (self.airborne as u8) << 7
+        (self.jump_held as u8) << 2 | (self.airborne as u8) << 7
     }
 
     #[must_use]
     pub const fn from_bits(bits: u8) -> Self {
         Self {
-            sliding: bits & 1 != 0,
-            slide_ready: bits & 2 != 0,
             jump_held: bits & 4 != 0,
-            air_jumps: (bits >> 3) & 0x0f,
             airborne: bits & 0x80 != 0,
         }
     }
@@ -348,14 +325,12 @@ impl Motion {
     ///
     /// - A jump pad under a grounded body throws it with the pad's velocity.
     /// - On ground: walking or sprinting sets the horizontal velocity outright (at the share of
-    ///   its locomotion it still has, [`Traction`]); crouching while faster than
-    ///   [`SLIDE_ENTRY_SUBUNITS_PER_TICK`] starts a slide, which keeps its direction and decays
-    ///   to walking speed. A jump keeps the horizontal velocity (slide jumps carry).
-    /// - In the air: air control steers, and a fresh jump press spends the air jump, turning the
-    ///   momentum toward the wished direction.
+    ///   its locomotion it still has, [`Traction`]). A jump keeps the horizontal velocity.
+    /// - In the air: air control steers. There is no air jump and no slide (shooter#133, Atlas
+    ///   D2.i133.2): a jump module or the world's devices give a robot more than its legs' jump.
     /// - On a grapple's rope (`hooked`), it moves as in the air even on ground: the rope's pull
     ///   drags it along instead of the feet stopping it.
-    /// - Every jump, the air jump too, leaves upward at `jump_velocity` (subunits per tick:
+    /// - A jump leaves upward at `jump_velocity` (subunits per tick:
     ///   [`JUMP_VELOCITY_SUBUNITS_PER_TICK`], or more with thrusters, [`crate::pickups`]).
     pub fn drive(
         &mut self,
@@ -370,11 +345,7 @@ impl Motion {
         let grounded = footing.grounded && !hooked;
         let landed = grounded && self.airborne;
         self.airborne = !grounded;
-        let jump_pressed = intent.jump && !self.jump_held;
         self.jump_held = intent.jump;
-        if !intent.crouch {
-            self.slide_ready = true;
-        }
 
         let mut moves = Moves::default();
         let mut horizontal = [current.x, current.z];
@@ -386,38 +357,18 @@ impl Motion {
             let launch = pad.launch_velocity();
             horizontal = [launch.x, launch.z];
             vertical = launch.y;
-            self.sliding = false;
             moves.launched = true;
         } else if grounded {
-            self.air_jumps = AIR_JUMPS;
-            let speed = length(horizontal);
-            if self.sliding && (!intent.crouch || speed <= WALK_SPEED_SUBUNITS_PER_TICK) {
-                self.sliding = false;
-            } else if !self.sliding
-                && intent.crouch
-                && self.slide_ready
-                && speed >= SLIDE_ENTRY_SUBUNITS_PER_TICK
-            {
-                self.sliding = true;
-                self.slide_ready = false;
-                horizontal = with_speed(horizontal, speed.max(SLIDE_SPEED_SUBUNITS_PER_TICK));
-            } else if self.sliding {
-                horizontal = with_speed(horizontal, speed - SLIDE_FRICTION_SUBUNITS_PER_TICK);
-            }
-            if !self.sliding {
-                horizontal = wish_direction(intent).map_or([0, 0], |direction| {
-                    scale(direction, traction.scale(wish_speed(intent)))
-                });
-            }
+            horizontal = wish_direction(intent).map_or([0, 0], |direction| {
+                scale(direction, traction.scale(wish_speed(intent)))
+            });
             if landed {
                 // Touching down: the legs' give does not bounce it back up.
                 vertical = vertical.min(0);
             }
             if traction.hops() {
-                // On one leg it hops where it means to go, each hop from the ground, and has no
-                // air jump (Atlas D2.i74.1, D2.i58.2).
-                self.air_jumps = 0;
-                self.sliding = false;
+                // On one leg it hops where it means to go, each hop from the ground (Atlas
+                // D2.i74.1, D2.i58.2).
                 horizontal = [0, 0];
                 if let Some(direction) = wish_direction(intent) {
                     horizontal = scale(direction, HOP_SPEED_SUBUNITS_PER_TICK);
@@ -426,39 +377,15 @@ impl Motion {
             }
             if intent.jump {
                 vertical = jump_velocity;
-                self.sliding = false;
                 moves.jumped = true;
             }
         } else {
-            // A slide survives leaving the ground (down a ramp, off a ledge) and goes on when
-            // it lands; only a jump ends it.
             // A hop is not steered in the air: it lands where it was thrown.
             if !traction.hops() {
                 horizontal = air_control(horizontal, intent);
             }
-            if jump_pressed && self.air_jumps > 0 {
-                self.air_jumps -= 1;
-                self.sliding = false;
-                if let Some(direction) = wish_direction(intent) {
-                    let speed = length(horizontal).max(wish_speed(intent));
-                    horizontal = scale(direction, speed);
-                }
-                vertical = jump_velocity;
-                moves.jumped = true;
-                moves.air_jumped = true;
-            }
         }
         (Vec3i::new(horizontal[0], vertical, horizontal[1]), moves)
-    }
-}
-
-/// Eye height above the feet: lower while sliding.
-#[must_use]
-pub const fn eye_height(motion: Motion) -> i32 {
-    if motion.sliding {
-        SLIDE_EYE_HEIGHT_UNITS
-    } else {
-        EYE_HEIGHT_UNITS
     }
 }
 
@@ -472,7 +399,7 @@ pub struct Launch {
 
 impl Motion {
     /// One tick of the world's devices and a jump mechanism for a robot that moves only on its
-    /// own wheels and tracks (shooter#58, Atlas D2.i74.1): no drive walks, turns or slides it,
+    /// own wheels and tracks (shooter#58, Atlas D2.i74.1): no drive walks or turns it,
     /// and wheels and tracks do not jump. A jump pad (a world device) under it while it stands
     /// on them throws it with the pad's velocity; a jump press while it carries thrusters
     /// (`thrust`, subunits per tick up: a dedicated jump mechanism, [`crate::pickups`]) leaves
@@ -488,8 +415,6 @@ impl Motion {
     ) -> Launch {
         let grounded = footing.grounded && !hooked;
         self.airborne = !grounded;
-        self.sliding = false;
-        self.air_jumps = 0;
         let pressed = intent.jump && !self.jump_held;
         self.jump_held = intent.jump;
         let current = footing.velocity;

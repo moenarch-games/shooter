@@ -384,7 +384,7 @@ pub fn blade_pose(eye: Vec3, forward: Vec3, progress: f32) -> Mat4 {
     Mat4::from_rotation_translation(rotation, hilt + direction * (BLADE_LENGTH / 2.0))
 }
 
-/// How far above its body centre a fighter's eye is drawn (metres), unless it is sliding.
+/// How far above its body centre a fighter's eye is drawn (metres).
 #[allow(clippy::cast_precision_loss)]
 pub const EYE_ABOVE_CENTER: f32 = (shooter_sim::player::EYE_HEIGHT_UNITS
     - shooter_sim::player::PLAYER_HALF_EXTENTS.y) as f32

@@ -1,5 +1,5 @@
 //! The shooter's deterministic simulation, shared by the native and browser clients and the
-//! game-server host: the map catalog ([`maps`]) and its arenas (kit-built ones from [`arena_kit`] placements), how a fighter moves in it (walk, sprint, slide, double
+//! game-server host: the map catalog ([`maps`]) and its arenas (kit-built ones from [`arena_kit`] placements), how a fighter moves in it (walk, sprint,
 //! jump, jump pads, air control, rocket jumps), the energy weapons and where their shots land ([`aim`]), the shared robot energy pool ([`energy`]), per-part damage ([`damage`]), field repair ([`repair`]), self-destruct ([`destruct`]), deaths, respawns and
 //! the deathmatch score, the bots, the robot builds ([`robot`]) and their mechanics ([`mechanics`]), the control layouts that drive them ([`bindings`]), the contested module pickups ([`pickups`]) and the
 //! match on the wire. Physics is physics-engine through

@@ -64,7 +64,6 @@ pub struct RobotState {
     pub forward: Vec3,
     /// Metres a second.
     pub velocity: Vec3,
-    pub sliding: bool,
     /// Where its grapple hook holds (metres), while it does.
     pub hook: Option<Vec3>,
     /// Seconds since its last shot (or swing, or hook), and the weapon copy that made it
@@ -154,7 +153,6 @@ pub enum Activity {
     Strafe,
     Airborne,
     Grapple,
-    Slide,
     Death,
 }
 
@@ -181,8 +179,6 @@ impl Animation {
         let look = Vec3::new(state.forward.x, 0.0, state.forward.z).normalize_or(Vec3::Z);
         let activity = if state.dead_for.is_some() {
             Activity::Death
-        } else if state.sliding {
-            Activity::Slide
         } else if state.hook.is_some() {
             Activity::Grapple
         } else if state.velocity.y.abs() > AIRBORNE_SPEED {
@@ -226,7 +222,6 @@ impl Animation {
             Activity::Strafe => "strafe",
             Activity::Airborne => "jump/fall",
             Activity::Grapple => "grapple",
-            Activity::Slide => "slide",
             Activity::Death => "death (procedural topple)",
         };
         let action = match self.action {

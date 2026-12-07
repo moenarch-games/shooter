@@ -38,7 +38,6 @@ fn shoot(
             center,
             forward,
             velocity: Vec3::ZERO,
-            sliding: false,
             hook: None,
             since_fired: f32::INFINITY,
             fired: Instance::new(7, Weapon::EnergyRifle),

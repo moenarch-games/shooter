@@ -28,7 +28,7 @@
 //! thruster module it carries and nothing else, and the arena's jump pads throw it
 //! ([`crate::player::Motion::act`]). A robot with a connected leg stays on the interim movement
 //! drive, the bounded fallback until legs walk on their own servos: each tick the movement rules
-//! ([`crate::player::Motion::drive`]: walk, sprint, slide, jumps, pads, air control, the rope)
+//! ([`crate::player::Motion::drive`]: walk, sprint, the jump, pads, air control, the rope)
 //! give the velocity the drive sets on the whole robot ([`Mechanics::drive`]), and it also
 //! balances the robot and faces it toward the aim (an interim chassis drive, Atlas D2.i70.5). Its
 //! actuators take what its person's control layout resolved ([`crate::bindings`]; a bot's, its
@@ -104,8 +104,8 @@ use crate::pickups::{
     self, ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop, PAD_RESPAWN_TICKS, Pickup,
 };
 use crate::player::{
-    Footing, GRAVITY, Intent, KILL_HEIGHT_UNITS, Motion, PLAYER_HALF_EXTENTS, STEP_UP, Traction,
-    eye_height,
+    EYE_HEIGHT_UNITS, Footing, GRAVITY, Intent, KILL_HEIGHT_UNITS, Motion, PLAYER_HALF_EXTENTS,
+    STEP_UP, Traction,
 };
 use crate::repair::{self, Order, Outcome, Repair};
 use crate::resupply::{self, Resupplying};
@@ -246,7 +246,7 @@ pub struct Fighter {
     pub pilot: Pilot,
     /// The name its person picked ([`crate::names`]); cleared when the slot changes hands.
     pub name: Option<String>,
-    /// Its movement state (slides, jumps) between ticks.
+    /// Its movement state (its jump key, airborne) between ticks.
     pub motion: Motion,
     /// Where its mechanical robot is after the last tick, while it is alive.
     pub stance: Option<Stance>,
@@ -528,12 +528,12 @@ impl Fighter {
         [x, y + PLAYER_HALF_EXTENTS.y as f32, z]
     }
 
-    /// Where its shots leave from: the eye above its feet, lower while sliding.
+    /// Where its shots leave from: the eye above its feet.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn eye(&self) -> [f32; 3] {
         let [x, y, z] = self.feet();
-        [x, y + eye_height(self.motion) as f32, z]
+        [x, y + EYE_HEIGHT_UNITS as f32, z]
     }
 
     /// Its root body's velocity (units a second), zero while dead.
@@ -987,11 +987,10 @@ pub fn slot_of(body: BodyId) -> Option<u8> {
 pub struct StepReport {
     pub grounded: bool,
     pub jumped: bool,
-    /// The jump was the air jump.
+    /// The jump left from the air (a thruster module's, [`crate::player::Motion::act`]).
     pub air_jumped: bool,
     /// A jump pad threw the player.
     pub launched: bool,
-    pub sliding: bool,
     /// It touched down this tick after being airborne.
     pub landed: bool,
     /// The last weapon copy that fired this tick (the last of [`StepReport::volley`]).
@@ -2536,7 +2535,6 @@ impl Session {
                 let left_ground = moves.jumped || moves.launched;
                 report.grounded = grounded;
                 report.landed = grounded && !fighter.grounded && !left_ground;
-                report.sliding = fighter.alive() && fighter.motion.sliding;
             }
             fighter.grounded = grounded;
         }
