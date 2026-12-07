@@ -1480,7 +1480,7 @@ impl App {
                 Some(stage) => {
                     if tick == 1
                         && let Err(error) = self.game.as_mut().map_or(Ok(()), |game| {
-                            game.stage(stage.feet(), stage.yaw(), &stage.salvage())
+                            game.stage(stage.feet(), stage.yaw(), &stage.salvage(), stage.lame())
                         })
                     {
                         crate::log(&format!("the staged scene: {error}"));

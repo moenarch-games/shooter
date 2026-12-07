@@ -5,13 +5,14 @@
 // PNG. The run is deterministic: the same map and frame count draw the same frame. The
 // result names the cover broken by then (shooter#60).
 //
-// Usage (after scripts/build-web.sh): node scripts/capture-web.mjs OUT MAP:FRAMES[:NAME[:SCENE]] ...
+// Usage (after scripts/build-web.sh): node scripts/capture-web.mjs OUT MAP:FRAMES[:NAME[:SCENE[:LOADOUT]]] ...
 // e.g. node scripts/capture-web.mjs docs/captures/53 proving-cell:120:browser-match
 // writes docs/captures/53/browser-match.png. SCENE stages the run (&scene=<name>: `cover`, the
 // standard build firing its rifle past the map's arena cover, shooter#102; `swing`, the standard
 // build hooking the map's high geometry with its grapple module and reeled up on the rope,
 // shooter#104; `resupply`, the standard build spending shells and refilling them at the map's
-// ammunition station, shooter#129).
+// ammunition station, shooter#129; `walk` and `hop`, a build walking a circle, or hopping on
+// one leg, shooter#58). LOADOUT plays that named loadout (&loadout=<name>).
 //
 // WebGPU runs on the machine's GPU (Vulkan). SHOOTER_CAPTURE_SWIFTSHADER=1 uses the profile
 // lane's SwiftShader adapter (profiles/web-client.yaml) instead: it renders, but its frames
@@ -57,7 +58,7 @@ function serve() {
 
 const [out, ...shots] = process.argv.slice(2);
 if (!out || shots.length === 0) {
-  console.error("usage: node scripts/capture-web.mjs OUT MAP:FRAMES[:NAME[:SCENE]] ...");
+  console.error("usage: node scripts/capture-web.mjs OUT MAP:FRAMES[:NAME[:SCENE[:LOADOUT]]] ...");
   process.exit(2);
 }
 await readFile(path.join(root, "shooter_client_bg.wasm")).catch(() => {
@@ -75,8 +76,8 @@ let failed = false;
 try {
   const { port } = server.address();
   for (const shot of shots) {
-    const [map, frames, name = `browser-${map}-${frames}`, scene] = shot.split(":");
-    const staged = scene ? `&scene=${scene}` : "";
+    const [map, frames, name = `browser-${map}-${frames}`, scene, loadout] = shot.split(":");
+    const staged = (scene ? `&scene=${scene}` : "") + (loadout ? `&loadout=${loadout}` : "");
     const renderer = process.env.SHOOTER_CAPTURE_RENDERER;
     const forced = renderer ? `&renderer=${renderer}` : "";
     const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });

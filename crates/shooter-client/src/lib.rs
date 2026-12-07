@@ -119,7 +119,9 @@ pub fn practice_map(requested: Option<&str>) -> Result<MapId, String> {
 /// ([`shooter_sim::scenarios::Staged`]): none; `cover`, the standard build behind the map's
 /// arena cover firing its rifle past it, its shots stopping on the cover short of the reticle
 /// (shooter#102's captures); or `swing`, the standard build hooking high arena geometry with its
-/// grapple module and reeled up off the floor on the rope (shooter#104's captures).
+/// grapple module and reeled up off the floor on the rope (shooter#104's captures); `walk`,
+/// the build walking a circle from the map's first spawn, or `hop`, the same with its first leg
+/// shot off (shooter#58's captures, [`shooter_sim::scenarios::WalkScene`]).
 ///
 /// # Errors
 ///
@@ -391,8 +393,23 @@ pub fn run() {
     };
     #[cfg(target_arch = "wasm32")]
     let (game, build) = match profile {
-        Some(_) if stage.is_some() => (Some(game::Game::staged(map)), None),
-        Some(_) => (Some(game::Game::practice(map)), None),
+        Some(_) => {
+            let game = if stage.is_some() {
+                game::Game::staged(map)
+            } else {
+                game::Game::practice(map)
+            };
+            // `&loadout=<name>`: the run plays it, as `--loadout` does natively (shooter#58).
+            let game = match loadout(web::query("loadout").as_deref()) {
+                Ok(Some(build)) => game.with_loadout(build),
+                Ok(None) => game,
+                Err(error) => {
+                    fail(&error);
+                    return;
+                }
+            };
+            (Some(game), None)
+        }
         None => game(requested.is_some().then_some(map)),
     };
     #[cfg(not(target_arch = "wasm32"))]
