@@ -30,6 +30,7 @@ pub mod proving_cell;
 pub mod repair;
 pub mod rng;
 pub mod robot;
+pub mod salvage;
 pub mod scenarios;
 pub mod scenery;
 pub mod session;

@@ -868,6 +868,50 @@ pub fn stranded_hint(key: &str, width: u32, height: u32) -> Vec<Item> {
     painter.quads
 }
 
+/// The salvage prompt (shooter#184) for a frame `width` × `height` pixels while an intact weapon
+/// lies within the local robot's reach: a line below where the self-destruct banner appears
+/// naming `key` (the bound key or the touch button), the weapon and its health left.
+#[must_use]
+pub fn salvage_prompt(
+    item: &shooter_sim::salvage::Salvage,
+    key: &str,
+    width: u32,
+    height: u32,
+) -> Vec<Item> {
+    #[allow(clippy::cast_precision_loss)]
+    let (width, height) = (width as f32, height as f32);
+    let scale = height / 720.0;
+    let mut painter = Painter {
+        quads: Vec::with_capacity(48),
+        scale,
+    };
+    let centre = width / scale / 2.0;
+    let weapon = item.weapon().map_or("weapon", weapon_name);
+    let full = shooter_sim::robot::BETA
+        .part_type(item.kind)
+        .map_or(item.health, |kind| kind.health);
+    let line = format!("[{key}] SALVAGE {weapon} {}/{full}", item.health);
+    let cell = painter.snap_cell(SMALL);
+    let text = text_width(&line, cell);
+    let top = 236.0;
+    painter.round_rect(
+        centre - text / 2.0 - 14.0,
+        top,
+        text + 28.0,
+        30.0,
+        8.0,
+        srgb(SHADOW, 0.55),
+    );
+    painter.text(
+        centre - text / 2.0,
+        top + 8.0,
+        SMALL,
+        &line,
+        srgb(PALE, 0.95),
+    );
+    painter.quads
+}
+
 /// The field repair panel (shooter#61) for a frame `height` pixels high, bottom left above the
 /// chassis and energy: the open quick repair menu (only the parts the robot may repair now, the
 /// cursor's line in the accent), else the repair under way (its part's health, paused by a hit

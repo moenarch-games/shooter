@@ -36,6 +36,8 @@ pub const REPAIR: &str = "robot.repair";
 /// so it is pressed on purpose) or a pad's Back button arms the robot's self-destruct countdown
 /// and, pressed again during it, cancels it.
 pub const SELF_DESTRUCT: &str = "robot.selfDestruct";
+/// Salvage (shooter#184): G claims the nearest intact weapon lying in reach and mounts it.
+pub const SALVAGE: &str = "robot.salvage";
 /// The grapple module (shooter#104, Atlas D2.i104.2): its own key, not a weapon in the cycle.
 /// Held, the robot's mounted grapple hooks and reels; let go, the rope goes.
 pub const GRAPPLE: &str = "robot.grapple";
@@ -151,12 +153,20 @@ pub fn self_destruct_key() -> &'static str {
     &KEY
 }
 
+/// The salvage's key ([`key_name`] of [`SALVAGE`], shooter#184), worked out once.
+#[must_use]
+pub fn salvage_key() -> &'static str {
+    static KEY: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| key_name(SALVAGE).unwrap_or_else(|| "salvage".to_owned()));
+    &KEY
+}
+
 /// The shooter's movement and weapon catalog: id, title and default strokes.
 #[must_use]
 pub fn action_registry() -> ActionRegistry {
     use AxisDirection::{Negative, Positive};
     use standard::{LEFT_X, LEFT_Y, SOUTH};
-    let actions: [(&str, &str, Vec<InputStroke>); 21] = [
+    let actions: [(&str, &str, Vec<InputStroke>); 22] = [
         (
             MOVE_FORWARD,
             "Move forward",
@@ -219,6 +229,11 @@ pub fn action_registry() -> ActionRegistry {
             SELF_DESTRUCT,
             "Self-destruct (press again to cancel)",
             vec![key("Backspace"), pad_button(standard::BACK)],
+        ),
+        (
+            SALVAGE,
+            "Salvage the nearest weapon lying in reach",
+            vec![key("KeyG")],
         ),
     ];
     ActionRegistry {
@@ -312,6 +327,8 @@ pub struct Controls {
     repairs: u32,
     /// Self-destruct presses since the last tick took them.
     destructs: u32,
+    /// Salvage presses since the last tick took them.
+    salvages: u32,
     wheel: Notches,
     /// The mouse buttons held (bit per W3C index), for the control layout.
     buttons: u8,
@@ -359,6 +376,7 @@ impl Controls {
             steps: 0,
             repairs: 0,
             destructs: 0,
+            salvages: 0,
             wheel: Notches::default(),
             buttons: 0,
         }
@@ -374,6 +392,7 @@ impl Controls {
                     PREVIOUS => self.steps -= 1,
                     REPAIR => self.repairs += 1,
                     SELF_DESTRUCT => self.destructs += 1,
+                    SALVAGE => self.salvages += 1,
                     _ => {}
                 }
             }
@@ -406,6 +425,11 @@ impl Controls {
     /// The self-destruct presses since the last call.
     pub fn take_destructs(&mut self) -> u32 {
         std::mem::take(&mut self.destructs)
+    }
+
+    /// The salvage presses since the last call.
+    pub fn take_salvages(&mut self) -> u32 {
+        std::mem::take(&mut self.salvages)
     }
 
     /// winit's `KeyCode` names are the W3C physical key codes.
@@ -452,6 +476,7 @@ impl Controls {
         self.steps = 0;
         self.repairs = 0;
         self.destructs = 0;
+        self.salvages = 0;
         self.wheel = Notches::default();
         self.buttons = 0;
         for (_, down) in &mut self.pad_strokes {

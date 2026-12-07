@@ -78,6 +78,10 @@ pub struct Robots {
     highlight_material: MaterialId,
     models: HashMap<Assembly, Rc<Model>>,
     slots: Vec<Option<SlotRobot>>,
+    /// The salvage lying about (shooter#184), by item ID: its kit model's instance and skin.
+    salvage: Vec<(u16, InstanceId, Option<SkinId>)>,
+    /// The kit's materials as the salvage draws them (made on first use).
+    salvage_materials: Vec<MaterialId>,
     clock: f32,
 }
 
@@ -151,6 +155,8 @@ impl Robots {
             kit,
             models,
             slots: Vec::new(),
+            salvage: Vec::new(),
+            salvage_materials: Vec::new(),
             clock: 0.0,
         })
     }
@@ -178,6 +184,67 @@ impl Robots {
         world.remove_instance(robot.marker);
         for material in robot.materials {
             world.remove_material(material);
+        }
+    }
+
+    /// Draws the salvage lying about (shooter#184): each item `(id, part key, where it lies in
+    /// metres, lit)` as its weapon's kit model lying on the floor where the host has it, in the
+    /// repair highlight's glow when it is the one the local robot would claim; items no longer
+    /// listed leave.
+    pub fn salvage(&mut self, world: &mut World, items: &[(u16, &str, Vec3, bool)]) {
+        self.salvage.retain(|(id, instance, skin)| {
+            let kept = items.iter().any(|item| item.0 == *id);
+            if !kept {
+                world.remove_instance(*instance);
+                if let Some(skin) = skin {
+                    world.remove_skin(*skin);
+                }
+            }
+            kept
+        });
+        for &(id, key, at, lit) in items {
+            let Some(entry) = self
+                .kit
+                .entry(super::kit::drawn_key(key), super::kit::VARIANTS[0])
+            else {
+                continue;
+            };
+            if self.salvage_materials.is_empty() {
+                self.salvage_materials = self
+                    .materials
+                    .iter()
+                    .map(|material| world.add_material(material))
+                    .collect();
+            }
+            let material = if lit {
+                self.highlight_material
+            } else {
+                self.salvage_materials[self.kit.entries[entry].material]
+            };
+            let placed = Instance {
+                mesh: self.meshes[entry],
+                material,
+                // Lying on its side on the floor, its muzzle across.
+                world_from_local: Mat4::from_translation(at)
+                    * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                skin: None,
+            };
+            if let Some((_, instance, skin)) = self.salvage.iter().find(|item| item.0 == id) {
+                world.set_instance(
+                    *instance,
+                    Instance {
+                        skin: *skin,
+                        ..placed
+                    },
+                );
+            } else {
+                let skin = self.kit.entries[entry]
+                    .rig
+                    .as_ref()
+                    .map(|rig| world.add_skin(&rig.palette(&rig.rest())));
+                let instance = world.add_instance(Instance { skin, ..placed });
+                self.salvage.push((id, instance, skin));
+            }
         }
     }
 

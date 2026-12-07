@@ -942,6 +942,8 @@ pub fn scripted_intent(index: u8, tick: u32) -> Intent {
         // again 4.5 s after that to go off 3 s on, once a minute (person 0 from 20 s into the
         // match, each further person 10 s earlier; a press while dead is refused).
         destruct: matches!((tick + 600 * person) % 3600, 1200 | 1230 | 1500),
+        // No salvage claims: the scripted match keeps its replays (shooter#184 tests claim).
+        salvage: false,
         // A weapon group: the parts 7 to 12 asked to fire together for 0.75 s every 4 s
         // (shooter#127; the twin rail's two rail guns at once, the rocket pod staggered by its
         // salvo limit, refused where a part is no gun).
@@ -1080,13 +1082,87 @@ impl HookedSwing {
     }
 }
 
+/// The profile run's staged salvage (shooter#184, the `salvage` scene, any map): the standard
+/// build standing at the map's spawn facing `yaw`, an intact laser lying 1 m ahead and 1 m to one
+/// side and a rail gun 2.5 m ahead and 1.2 m to the other ([`SalvageScene::items`]); it presses salvage at [`SALVAGE_PRESS_TICK`],
+/// mounting the laser (the nearer) on a free socket of its front. The captures before show the
+/// laser lit and the prompt, after it the laser on the robot.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SalvageScene {
+    pub feet: [f32; 3],
+    pub yaw: u16,
+}
+
+/// When the staged fighter presses salvage (ticks).
+pub const SALVAGE_PRESS_TICK: u32 = 150;
+
+impl SalvageScene {
+    /// The staged salvage on `map`: at its spawn.
+    #[must_use]
+    pub fn of(map: crate::maps::MapId) -> Self {
+        let arena = map.arena();
+        #[allow(clippy::cast_precision_loss)]
+        let feet = [
+            arena.spawn.x as f32,
+            arena.spawn.y as f32 + 1.0,
+            arena.spawn.z as f32,
+        ];
+        Self {
+            feet,
+            yaw: arena.spawn_yaw,
+        }
+    }
+
+    /// The items laid before it, beside its line of sight (the camera behind it sees them): a laser
+    /// 1 m ahead and 1 m to one side (in reach), a rail gun 2.5 m ahead and 1.2 m to the other.
+    #[must_use]
+    pub fn items(self) -> Vec<crate::salvage::Salvage> {
+        let (x, z) = crate::trig::direction(self.yaw);
+        #[allow(clippy::cast_possible_truncation)]
+        let at = |ahead: i32, aside: i32| {
+            let scale =
+                |length: i32, unit: i32| crate::trig::checked_scale(length, unit).unwrap_or(0);
+            crate::physics::Vec3i::new(
+                self.feet[0] as i32 + scale(ahead, x) + scale(aside, z),
+                self.feet[1] as i32,
+                self.feet[2] as i32 + scale(ahead, z) - scale(aside, x),
+            )
+        };
+        [
+            (0, crate::robot::parts::LASER, (100, 100)),
+            (1, crate::robot::parts::RAIL_GUN, (250, -120)),
+        ]
+        .into_iter()
+        .map(|(id, kind, (ahead, aside))| crate::salvage::Salvage {
+            id,
+            kind: kind.id,
+            health: kind.health,
+            modification: None,
+            at: at(ahead, aside),
+            from: 0,
+            expires_in: crate::salvage::LIFETIME_TICKS,
+        })
+        .collect()
+    }
+
+    /// Its intent at `tick`: standing still facing its yaw, pressing salvage once.
+    #[must_use]
+    pub fn intent(self, tick: u32) -> Intent {
+        Intent {
+            yaw: self.yaw,
+            salvage: tick == SALVAGE_PRESS_TICK,
+            ..Intent::IDLE
+        }
+    }
+}
 /// A staged scene of the profile run (`--scene <name>`, `?scene=<name>`), played by the local
-/// fighter instead of the scripted person: `cover` ([`CoverShot`]) or `swing`
-/// ([`HookedSwing`]).
+/// fighter instead of the scripted person: `cover` ([`CoverShot`]), `swing` ([`HookedSwing`]) or
+/// `salvage` ([`SalvageScene`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Staged {
     Cover(CoverShot),
     Swing(HookedSwing),
+    Salvage(SalvageScene),
 }
 
 impl Staged {
@@ -1103,6 +1179,7 @@ impl Staged {
             "swing" => HookedSwing::of(map)
                 .map(Self::Swing)
                 .ok_or_else(|| format!("no staged hooked swing on {map}")),
+            "salvage" => Ok(Self::Salvage(SalvageScene::of(map))),
             other => Err(format!("unknown scene {other}")),
         }
     }
@@ -1113,6 +1190,7 @@ impl Staged {
         match self {
             Self::Cover(shot) => shot.feet,
             Self::Swing(swing) => swing.feet,
+            Self::Salvage(scene) => scene.feet,
         }
     }
 
@@ -1122,6 +1200,16 @@ impl Staged {
         match self {
             Self::Cover(shot) => shot.yaw,
             Self::Swing(swing) => swing.yaw,
+            Self::Salvage(scene) => scene.yaw,
+        }
+    }
+
+    /// The salvage items it lays in the match when it is staged.
+    #[must_use]
+    pub fn salvage(self) -> Vec<crate::salvage::Salvage> {
+        match self {
+            Self::Salvage(scene) => scene.items(),
+            Self::Cover(_) | Self::Swing(_) => Vec::new(),
         }
     }
 
@@ -1131,6 +1219,7 @@ impl Staged {
         match self {
             Self::Cover(shot) => shot.intent(tick),
             Self::Swing(swing) => swing.intent(tick),
+            Self::Salvage(scene) => scene.intent(tick),
         }
     }
 }
