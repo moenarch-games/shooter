@@ -215,16 +215,13 @@ impl Bot {
             Some(target) => self.fight(me, (eye, target), world, copies, sights[me], tick),
             None => self.wander(center, sights[me].heading, arena),
         };
-        // Backing out: straight back on legs; on wheels or tracks turning the way it last strafed as
-        // it backs (shooter#133: straight back, a chassis wedged in a corner drove back into it).
+        // Backing out, the way it last strafed as it backs: on wheels or tracks turning (shooter#133:
+        // straight back, a chassis wedged in a corner drove back into it), on legs back and aside
+        // (shooter#58: a robot hopping on one leg wedged in a corner hopped straight back into it).
         if self.backing > 0 {
             self.backing -= 1;
             intent.forward = -1;
-            intent.strafe = if sights[me].heading.is_some() {
-                self.strafe
-            } else {
-                0
-            };
+            intent.strafe = self.strafe;
         }
         // Stuck against something while walking or strafing (within a few centimetres of where it
         // last got stuck: a robot jostles against a wall): hop (on legs), back out and head
@@ -326,7 +323,10 @@ impl Bot {
             self.strafe = if self.rng.below(2) == 0 { -1 } else { 1 };
             self.strafe_until = tick + 40 + self.rng.below(60);
         }
-        let range = if !(RUSH_UNITS..=CLOSE_IN_UNITS).contains(&distance) {
+        // It rushes in only on a target about level with it (shooter#58: one on a 2 m stage above
+        // it walked it into the stage's face); close to one above or below it backs off.
+        let level = dy.abs() < crate::player::EYE_HEIGHT_UNITS;
+        let range = if distance > CLOSE_IN_UNITS || (distance < RUSH_UNITS && level) {
             1
         } else if distance < BACK_OFF_UNITS {
             -1

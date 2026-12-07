@@ -479,7 +479,7 @@ pull up the assembly works' crane tower (the profile run's `--scene swing` / `?s
 V (or the mouse's back button) swings the energy blade, a quick melee attack whatever gun you
 hold: 50 damage (four swings kill), every 0.5 s, and the gun is ready again 0.3 s after a swing.
 A swing strikes everyone within 2.5 m across the ground, 50° either side of where you face and
-from 1 m below your feet to 2 m above them, unless the arena is in the way, and shoves them 6 m/s
+from 1 m below your feet to 2 m above them, unless the arena is in the way, and shoves them 3.75 m/s
 away. The reach, arc and height band are the values of mmorpg's player swing. Your swing
 is drawn and heard as soon as you press; the host decides what it strikes.
 
@@ -715,8 +715,10 @@ centre, 0.8 m; provisional, Atlas Q2.i70.5) through the same damage, and a batte
 blasts in turn, once each; a robot with no connected leg, wheel or track cannot walk, jump or
 slide but stays alive while its root chassis does. A lost leg, wheel or track comes off the
 robot's bodies: it no longer holds it up (a robot whose legs are shot off drops onto its chassis
-and lies there), and the robot walks at the share of its locomotion it still has (half speed on
-one of two legs).
+and lies there), and the robot walks at the share of its locomotion it still has (three quarters
+on three of four legs); on its last leg it hops ahead at about 0.9 m/s (#58, Atlas D2.i58.2). A
+robot heavier than its legs carry (100 kg a leg, provisional) walks slower in proportion, down to
+half speed: the armoured warden and brawler at about three quarters.
 Snapshots carry every part's health (the lost parts follow from it), with a hit's part and each
 detachment as events; the client's prediction takes the host's part state, replays reproduce it
 and bots aim at their target's root chassis and switch off a lost gun.

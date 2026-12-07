@@ -42,11 +42,22 @@ fn bots_fight_score_and_respawn() {
     let mut session = Session::with_rules(Arena::greybox(), rules).unwrap();
     assert_eq!(session.fighters.len(), 12);
     let (mut kills, mut shots, mut spawns, mut modules, mut drops) = (0, 0, 0, 0, 0);
+    let mut carriers_killed = 0;
     for _ in 0..120 * 60 {
+        let carrying: Vec<bool> = session
+            .fighters
+            .iter()
+            .map(|fighter| fighter.carried.is_some())
+            .collect();
         session.step().unwrap();
         for event in &session.events {
             match event {
-                Event::Killed { .. } => kills += 1,
+                Event::Killed { victim, .. } => {
+                    kills += 1;
+                    if carrying.get(usize::from(*victim)) == Some(&true) {
+                        carriers_killed += 1;
+                    }
+                }
                 Event::Fired { .. } => shots += 1,
                 Event::Spawned { .. } => spawns += 1,
                 Event::ModuleTaken { .. } => modules += 1,
@@ -63,8 +74,12 @@ fn bots_fight_score_and_respawn() {
     assert!(spawns >= kills - 12, "{spawns} respawns for {kills} kills");
     // Bots do not seek the module pads, but they cross them.
     assert!(modules > 0, "no module taken");
-    // And a carrier dies with one, dropping it where it fell.
-    assert!(drops > 0, "no module dropped");
+    // And a carrier that dies with one drops it where it fell (whether one dies carrying it is
+    // the match's luck: since shooter#58 the one carrier of seed 7 lives on).
+    assert!(
+        carriers_killed == 0 || drops > 0,
+        "{carriers_killed} carriers killed, no module dropped"
+    );
     let deaths: i32 = session.fighters.iter().map(|f| f.deaths).sum();
     assert!(deaths > 0);
     for fighter in &session.fighters {
@@ -1337,6 +1352,13 @@ fn bots_keep_moving_and_scoring_on(map: MapId, roams: f32) {
             let feet = fighter.feet();
             let from = *start[slot].get_or_insert(feet);
             farthest[slot] = farthest[slot].max((feet[0] - from[0]).hypot(feet[2] - from[2]));
+            // A robot on part of its legs hops slowly (shooter#58): fighting, its strafes keep it
+            // within a metre. The idle check is for whole robots.
+            let traction = fighter.traction();
+            if traction.connected < traction.mounted {
+                anchor[slot] = None;
+                continue;
+            }
             match anchor[slot] {
                 Some((at, since)) if (feet[0] - at[0]).hypot(feet[2] - at[2]) < 100.0 => {
                     idle[slot] = idle[slot].max(tick - since);

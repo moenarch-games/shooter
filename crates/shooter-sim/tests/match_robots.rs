@@ -376,13 +376,13 @@ fn a_part_shot_off_leaves_the_bodies_mass_and_motors() {
         (0..3).all(|axis| (moved[axis] - chassis[axis]).abs() < 5.0),
         "{chassis:?} {moved:?}"
     );
+    let traction = session.fighters[0].traction();
     assert_eq!(
-        session.fighters[0].traction(),
-        shooter_sim::player::Traction {
-            connected: 1,
-            mounted: 2
-        }
+        (traction.connected, traction.mounted, traction.legs),
+        (1, 2, 1)
     );
+    // On its one leg it hops (Atlas D2.i58.2).
+    assert!(traction.hops());
 }
 
 /// [`floor`] with a target dummy standing 4 m ahead of the first spawn point, in its way.
@@ -516,4 +516,73 @@ fn a_downed_dummy_lets_robots_through_alike_on_host_client_and_replay() {
     assert!(trace[119][2] < -230.0, "{:?}", trace[119]);
     assert!(trace[239][2] > 0.0, "{:?}", trace[239]);
     assert_eq!(trace, play(), "a replay goes alike");
+}
+
+/// `build` alone on [`floor`], settled, walking ahead for `seconds`: metres a second over the
+/// ground and how many times it left the ground.
+fn walk(build: shooter_sim::Assembly, lose_leg: bool, seconds: u32) -> (f32, u32) {
+    let mut session = Session::with_rules(floor(), Rules::solo()).unwrap();
+    assert!(session.configure(LOCAL_PLAYER, build));
+    for _ in 0..30 {
+        session.tick(Intent::IDLE).unwrap();
+    }
+    if lose_leg {
+        let index = build
+            .parts()
+            .iter()
+            .position(|part| part.kind == LEG.id)
+            .unwrap();
+        session.fighters[0].parts.hurt(&build, index, 10_000);
+        for _ in 0..60 {
+            session.tick(Intent::IDLE).unwrap();
+        }
+    }
+    let start = session.local().feet();
+    let rest = start[1];
+    let (mut took_off, mut was_down) = (0, true);
+    for _ in 0..seconds * 60 {
+        session
+            .tick(Intent {
+                forward: 1,
+                ..Intent::IDLE
+            })
+            .unwrap();
+        // Up 8 cm from down within 3 of where it stood: a hop.
+        let height = session.local().feet()[1] - rest;
+        if was_down && height > 8.0 {
+            took_off += 1;
+            was_down = false;
+        } else if height < 3.0 {
+            was_down = true;
+        }
+    }
+    let end = session.local().feet();
+    let travelled = (end[0] - start[0]).hypot(end[2] - start[2]) / 100.0;
+    #[allow(clippy::cast_precision_loss)]
+    let speed = travelled / seconds as f32;
+    (speed, took_off)
+}
+
+/// The legged assist is scaled by the robot's legs (Atlas D2.i58.2): a robot heavier than its
+/// legs carry walks slower in proportion, and one on a single leg hops ahead at well under a
+/// walk, hop after hop.
+#[test]
+fn the_legged_assist_follows_the_legs_and_the_load() {
+    use shooter_sim::player::{Traction, WALK_SPEED_UNITS_PER_SECOND};
+    #[allow(clippy::cast_precision_loss)]
+    let walk_speed = WALK_SPEED_UNITS_PER_SECOND as f32 / 100.0;
+    let (standard, _) = walk(STANDARD, false, 3);
+    assert!((standard - walk_speed).abs() < 0.2, "{standard}");
+    let warden = shooter_sim::robot::loadout("warden").unwrap();
+    let load = shooter_sim::mechanics::load(&warden, |_| true);
+    let expected = walk_speed * f32::from(Traction::load_permille(2, load)) / 1_000.0;
+    let (warden, _) = walk(warden, false, 3);
+    assert!(expected < walk_speed * 0.8, "{load} kg");
+    assert!(
+        (warden - expected).abs() < 0.2,
+        "{warden} against {expected}"
+    );
+    let (hopping, hops) = walk(STANDARD, true, 5);
+    assert!((0.5..=1.0).contains(&hopping), "{hopping} m/s");
+    assert!(hops >= 4, "{hops} hops");
 }

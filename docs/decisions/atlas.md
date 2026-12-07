@@ -874,6 +874,23 @@ whether resupply locks movement or firing (Q2.i123.3).
   (pinned on a corner it neither moved nor, as under 18 m/s², tipped over). Measured before →
   after in the PR. **Not yet**: physical legs (the interim drive stays
   for legs until the gate passes), the leg balance assist, the one-leg hop and #133's pacing.
+- **D2.i58.2** (owner, 2026-12-07; shooter#58; answers Q2.i58.2 with option A; refines D2.i74.1
+  and D2.i58.1): The shipped legged movement (the movement drive's velocity and facing on the
+  chassis) is the hybrid assist, not an interim fallback. It acts only while a connected,
+  powered leg is in stance, scales by the working legs, the load and the power, adds no thrust
+  in the air beyond air control, and goes with the legs. The legs keep animating their gaits
+  physically. D2.i74.1's actuator-only gate before the drive retires for legs is retired: the
+  measured actuator-only legs (Q2.i58.2) stay a research path, not a gate.
+  **Shipped (shooter#58):** the wished speeds scale by the connected locomotion's share (three of
+  four legs: three quarters) and by the load: `player::LEG_CAPACITY_KG` (100 kg, provisional) a
+  connected leg at full speed, slower in proportion beyond, never under half (the warden and the
+  brawler, 283 and 259 kg on two legs, walk at about 71 % and 77 %; the quadrupeds and the light
+  bipeds at full). A refused locomotion draw still stands the robot (shooter#128). On one
+  connected leg a robot hops (D2.i74.1's one-leg travel): each hop leaves the ground at 1.8 m/s
+  and 0.9 m/s toward where it means to go, unsteered in the air, with no air jump, about
+  0.9 m/s over the ground. A bot stuck walking or strafing backs out aside, so a hopper wedged in
+  a corner gets clear. The blade's shove is 3.75 m/s (was 6, faster than a loaded robot's
+  sprint) and lifts 1.8 m/s (was 2.4, scaled with the gravity of D2.i58.1).
 - **D2.i154.1** (owner, 2026-11-25; shooter#154; tracks shooter#45 and #63): Replace the
   developer-style, server-address-first startup with a game main menu, native and in the browser
   with the same choices: Play Online, Practice, Robot Workshop, Private Match and Settings, in a
@@ -1399,6 +1416,11 @@ whether resupply locks movement or firing (Q2.i123.3).
   18 m/s² and accept slow, fragile legs; C, keep the interim drive for legs through beta.
   Answered 2026-11-26 by D2.i58.1 (A, 9.81 m/s²), refined 2026-12-05 (hybrid assisted
   physical/arcade mobility).
+- **Q2.i58.2**: Whether the legged assist may be a chassis force, since actuator-only legs
+  measured at 9.84 m/s² (`tests/leg_gate.rs`, shooter#206) walk 0.1–0.4 m/s, barely turn or back
+  up, and bipeds topple within about 2 s. Options: A, keep the shipped drive as the hybrid
+  assist, gated and scaled by the actual legs; B, a chassis uprighting torque only; C, keep
+  D2.i74.1 strictly and research gaits. Answered 2026-12-07 by D2.i58.2 (A).
 - **Q2.i60.1**: Arena destruction balance: which placeables of each map break, their health, what
   damages them and how much, and whether a broken one ever comes back within a round (D2.i46.11;
   shooter#60 leaves pieces and thresholds to map and content balance).

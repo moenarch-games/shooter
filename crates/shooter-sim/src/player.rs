@@ -195,26 +195,59 @@ pub struct Moves {
     pub launched: bool,
 }
 
-/// How much of its locomotion a robot still has: the connected legs, wheels and tracks out of
-/// those its build mounts ([`crate::damage`]). The wished walking and sprinting speeds scale by
-/// it (a robot on one of its two legs walks at half speed).
+/// How much of its locomotion a robot still has, and what it carries (Atlas D2.i58.2: the legged
+/// assist is scaled by the robot's actual legs): the connected legs, wheels and tracks out of
+/// those its build mounts ([`crate::damage`]), its connected legs, and its load against what
+/// they carry. The wished walking and sprinting speeds scale by the share it still has (a robot
+/// on three of its four legs walks at three quarters) and by its load ([`LEG_CAPACITY_KG`] a
+/// leg; at most halved). On one leg it hops ([`Traction::hops`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Traction {
     pub connected: u8,
     pub mounted: u8,
+    /// Its connected legs.
+    pub legs: u8,
+    /// Its speed for its load, in thousandths ([`Traction::load_permille`]).
+    pub load: u16,
 }
+
+/// What a leg carries at full speed (kg, provisional, shooter#58): a robot heavier than its
+/// connected legs carry walks slower in proportion, down to half speed.
+pub const LEG_CAPACITY_KG: u32 = 100;
+/// A robot on one leg hops (Atlas D2.i74.1, D2.i58.2): each hop leaves the ground at 1.8 m/s
+/// (about 16 cm up and 0.37 s in the air)...
+pub const HOP_RISE_SUBUNITS_PER_TICK: i32 = subunits_per_tick(180);
+/// ...0.9 m/s toward where it means to go: about 0.8 m/s over the ground, hop after hop.
+pub const HOP_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(90);
 
 impl Traction {
     pub const FULL: Self = Self {
         connected: 1,
         mounted: 1,
+        legs: 2,
+        load: 1_000,
     };
+
+    /// Its speed for carrying `load_kg` on `legs` legs, in thousandths: all of it within
+    /// [`LEG_CAPACITY_KG`] a leg, less in proportion beyond, never under half.
+    #[must_use]
+    pub fn load_permille(legs: u8, load_kg: u32) -> u16 {
+        let capacity = u32::from(legs) * LEG_CAPACITY_KG;
+        let permille = (capacity * 1_000).checked_div(load_kg).unwrap_or(1_000);
+        u16::try_from(permille.clamp(500, 1_000)).unwrap_or(1_000)
+    }
+
+    /// On one leg it hops rather than walks.
+    #[must_use]
+    pub const fn hops(self) -> bool {
+        self.legs == 1
+    }
 
     const fn scale(self, speed: i32) -> i32 {
         if self.mounted == 0 {
             return 0;
         }
-        speed * self.connected as i32 / self.mounted as i32
+        speed * self.connected as i32 / self.mounted as i32 * self.load as i32 / 1_000
     }
 }
 
@@ -380,6 +413,17 @@ impl Motion {
                 // Touching down: the legs' give does not bounce it back up.
                 vertical = vertical.min(0);
             }
+            if traction.hops() {
+                // On one leg it hops where it means to go, each hop from the ground, and has no
+                // air jump (Atlas D2.i74.1, D2.i58.2).
+                self.air_jumps = 0;
+                self.sliding = false;
+                horizontal = [0, 0];
+                if let Some(direction) = wish_direction(intent) {
+                    horizontal = scale(direction, HOP_SPEED_SUBUNITS_PER_TICK);
+                    vertical = vertical.max(HOP_RISE_SUBUNITS_PER_TICK);
+                }
+            }
             if intent.jump {
                 vertical = jump_velocity;
                 self.sliding = false;
@@ -388,7 +432,10 @@ impl Motion {
         } else {
             // A slide survives leaving the ground (down a ramp, off a ledge) and goes on when
             // it lands; only a jump ends it.
-            horizontal = air_control(horizontal, intent);
+            // A hop is not steered in the air: it lands where it was thrown.
+            if !traction.hops() {
+                horizontal = air_control(horizontal, intent);
+            }
             if jump_pressed && self.air_jumps > 0 {
                 self.air_jumps -= 1;
                 self.sliding = false;
