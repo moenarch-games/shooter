@@ -505,10 +505,10 @@ fn walking_costs_by_speed_and_load_and_standing_is_free() {
     let (walking, moved) = one_tick(STANDARD, WALK);
     assert!(moved > 0.0);
     assert_eq!(walking.used, walk(&STANDARD, WALK));
-    // Two legs at 4 a second each at their rated 200 kg, at a walk's 685 thousandths of a
-    // sprint, under the standard robot's 167 kg: 39 milli-units a tick each, rounded up.
+    // Two legs at 4 a second each at their rated 200 kg, at a walk's 750 thousandths of a
+    // sprint, under the standard robot's 167 kg: 42 milli-units a tick each, rounded up.
     assert_eq!(load(&STANDARD, |_| true), 167);
-    assert_eq!(walking.used, 2 * 39);
+    assert_eq!(walking.used, 2 * 42);
     let sprint = Intent {
         sprint: true,
         ..WALK
