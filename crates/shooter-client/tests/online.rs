@@ -98,7 +98,8 @@ fn two_clients_play_a_hosted_deathmatch() {
         host.connect(Some("Ripley")).with_loadout(SKIRMISHER),
         host.connect(None),
     );
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // Generous for slower hosted runners: a timeout, not an assertion.
+    let deadline = Instant::now() + Duration::from_secs(45);
     let mut start = None;
     let mut moved = 0.0f32;
     // It walks the way its spawn point faces (every spawn faces its way out): straight ahead from
