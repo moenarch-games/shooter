@@ -323,7 +323,10 @@ impl Bot {
             self.strafe = if self.rng.below(2) == 0 { -1 } else { 1 };
             self.strafe_until = tick + 40 + self.rng.below(60);
         }
-        let range = if !(RUSH_UNITS..=CLOSE_IN_UNITS).contains(&distance) {
+        // It rushes in only on a target about level with it (shooter#58: one on a 2 m stage above
+        // it walked it into the stage's face); close to one above or below it backs off.
+        let level = dy.abs() < crate::player::EYE_HEIGHT_UNITS;
+        let range = if distance > CLOSE_IN_UNITS || (distance < RUSH_UNITS && level) {
             1
         } else if distance < BACK_OFF_UNITS {
             -1
