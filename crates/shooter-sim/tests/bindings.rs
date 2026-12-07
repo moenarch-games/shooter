@@ -530,28 +530,31 @@ fn drive_under(
 #[test]
 fn the_presets_drive_wheels_and_legs_as_mounted_on_flat_ground_and_a_slope() {
     let w = held("KeyW");
-    // Wheels (under the match's gravity): about 3.6 m/s ahead (shooter#58), upright; D turns it
-    // on the spot.
+    // Wheels (under the match's gravity): about 3.6 m/s ahead (shooter#58), upright, within 10°
+    // of straight (since shooter#170's lower (0.8) tyre friction the bare car, its sensor off its
+    // centre line, drifts a few degrees as it launches); D turns it on the spot.
     let (start, end, up) = roll(&floor(), fixtures::car(), w, 300);
     assert!(
-        end[0] - start[0] > 900.0 && (end[2] - start[2]).abs() < 10.0,
+        end[0] - start[0] > 900.0 && (end[2] - start[2]).abs() < 0.18 * (end[0] - start[0]),
         "{end:?}"
     );
     assert!(up > 0.99);
+    // (Spinning on the 0.8 tyre it wanders up to half a metre in the 5 s, shooter#170.)
     let (start, end, _) = roll(&floor(), fixtures::car(), held("KeyD"), 300);
     assert!(
-        libm::hypotf(end[0] - start[0], end[2] - start[2]) < 5.0,
+        libm::hypotf(end[0] - start[0], end[2] - start[2]) < 50.0,
         "{end:?}"
     );
     // Up a 1:10 slope that starts 40 cm ahead (4 s: it is 16 m long).
     let (start, end, up) = roll(&slope(40, 1_600, 160), fixtures::car(), w, 240);
     assert!(end[1] - start[1] > 80.0, "{end:?}");
     assert!(up > 0.95, "{up}");
-    // Up a 1:4 slope, the arena kit's ramps' grade (shooter#174; 4 s: it is 16 m long), both
+    // Up a 1:4 slope, the arena kit's ramps' grade (shooter#174; 6 s: it is 16 m long), both
     // the bare car and the armed one (the rifle, the tank and the generator: 254 kg). Before
-    // shooter#174 (30 N·m wheels) they got about half a metre up and rolled back.
+    // shooter#174 (30 N·m wheels) they got about half a metre up and rolled back; on the 0.8
+    // tyre (shooter#170) they slip some of the way up.
     for car in [fixtures::car(), fixtures::armed_car()] {
-        let (start, end, up) = roll(&slope(40, 1_600, 400), car, w, 240);
+        let (start, end, up) = roll(&slope(40, 1_600, 400), car, w, 360);
         assert!(end[1] - start[1] > 150.0, "{end:?}");
         assert!(up > 0.9, "{up}");
     }

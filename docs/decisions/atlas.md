@@ -621,8 +621,16 @@ whether resupply locks movement or firing (Q2.i123.3).
   and D2.i46.5's fast, acrobatic combat): Moderately slower movement, acceleration and aerial
   manoeuvring, with more deliberate aiming and weapon handling; controls stay responsive and
   weapons lethal. Baseline measurement and playtests set the numbers: no guessed global slow
-  motion and no unapproved time-to-kill target (Q2.i123.2). Owner: shooter#133. Today's movement
-  is still D2.3's (README).
+  motion and no unapproved time-to-kill target (Q2.i123.2). Owner: shooter#133.
+  **Shipped in part (shooter#133, legged pacing, provisional):** on the match's 9.84 m/s²
+  (D2.i58.1) a robot carried by the interim drive walks 4.5 m/s (was 7.2, the top of Q2.i58.1's
+  legged targets), sprints 6 (was 10.5) and slides from 9 (was 15), losing 6.75 m/s a second
+  (was 9); its jump, air jump, air control (capped at the slower wished speed) and the world
+  devices are unchanged, so a running jump carries about 40 % less far. A bot that is stuck
+  walking or strafing backs out for 0.75 s (after its hop, on legs) as wheeled ones did.
+  Wheels and tracks keep their motors' pace (about 3.5 m/s). **Not yet:** aim and weapon
+  handling, the native and browser measurements and captures, and whether sprint, slide and
+  the air jump stay (D2.i123.9).
 - **D2.i123.8** (owner, 2026-11-17; shooter#123, decision 8, B; supersedes D2.3's no
   aim-down-sights): Holding the right mouse button (rebindable through shooter#74) scopes or zooms
   for precision aim. Controllable turrets and hinges aim physically within their range and
@@ -1302,6 +1310,13 @@ whether resupply locks movement or firing (Q2.i123.3).
   up), short of lifting its front wheels on a launch (its 80 cm tall chassis stands on a 40 cm
   wheelbase), and the tyre keeps those unloaded front wheels gripping rather than spinning. The
   draw is unchanged (by work and load, not by the motor's torque).
+  Since shooter#58 (D2.i58.1) the motor gives 33 N·m under 9.84 m/s², and since shooter#170
+  (2026-12-07) the tyre's friction is 0.8: at 1.5 a skid-steered car (the interceptor, the
+  rover) could not turn on the spot at all, and 50–60 N·m brought back wheelies, climbing
+  dummies and walls and veering. Measured (flat ground, from rest): rover and interceptor top
+  3.6 m/s, 80 % in 1.25–1.5 s, a 90° turn on the spot in about 2 s, a 1.7 m radius at speed;
+  the steer-car turns 9 m wide at speed (4 m on the 1.5 tyre); tracks 90° in 0.7 s. Wheels'
+  top rate and speed are unchanged.
 - **Q2.i70.2**: The predetermined chassis sizes and their costs, and whether the 20 cm socket cell
   is final (D2.i70.1).
   Defaults in use until decided (shooter#71): a 20 cm cell; chassis sections of 20 × 40 × 80,

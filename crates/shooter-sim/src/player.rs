@@ -21,24 +21,28 @@ pub const PLAYER_HALF_EXTENTS: Vec3i = Vec3i::new(30, 90, 30);
 pub const EYE_HEIGHT_UNITS: i32 = 165;
 /// Eye height above the feet while sliding.
 pub const SLIDE_EYE_HEIGHT_UNITS: i32 = 100;
-/// Walking speed in every direction: 7.2 m/s.
-pub const WALK_SPEED_UNITS_PER_SECOND: i32 = 720;
+/// Walking speed in every direction: 4.5 m/s (7.2 before shooter#133's more deliberate pacing,
+/// Atlas D2.i123.7; provisional, at the top of Q2.i58.1's legged targets).
+pub const WALK_SPEED_UNITS_PER_SECOND: i32 = 450;
 pub const WALK_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(WALK_SPEED_UNITS_PER_SECOND);
-/// Sprinting speed, forward (or forward-diagonal) only: 10.5 m/s.
-pub const SPRINT_SPEED_UNITS_PER_SECOND: i32 = 1_050;
+/// Sprinting speed, forward (or forward-diagonal) only: 6 m/s (10.5 before shooter#133,
+/// provisional).
+pub const SPRINT_SPEED_UNITS_PER_SECOND: i32 = 600;
 pub const SPRINT_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(SPRINT_SPEED_UNITS_PER_SECOND);
-/// A slide starts at least this fast: 15 m/s.
-pub const SLIDE_SPEED_UNITS_PER_SECOND: i32 = 1_500;
+/// A slide starts at least this fast: 9 m/s (15 before shooter#133, provisional).
+pub const SLIDE_SPEED_UNITS_PER_SECOND: i32 = 900;
 pub const SLIDE_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(SLIDE_SPEED_UNITS_PER_SECOND);
 /// Ground speed needed to start a slide: halfway between walking and sprinting.
 pub const SLIDE_ENTRY_SUBUNITS_PER_TICK: i32 =
     (WALK_SPEED_SUBUNITS_PER_TICK + SPRINT_SPEED_SUBUNITS_PER_TICK) / 2;
-/// A slide loses 9 m/s every second and ends at walking speed (about 0.9 s from a standing
-/// sprint, 9.6 m).
-pub const SLIDE_FRICTION_SUBUNITS_PER_TICK: i32 = subunits_per_tick_squared(900);
+/// A slide loses 6.75 m/s every second and ends at walking speed (about 0.67 s, 4.5 m;
+/// provisional, shooter#133).
+pub const SLIDE_FRICTION_SUBUNITS_PER_TICK: i32 = subunits_per_tick_squared(675);
 /// Air control: as strong as [`GRAVITY`] (9.84 m/s²) toward the wished direction, never past the
 /// faster of the current speed and the wished speed; it scales with gravity, so a flight bends as
-/// far as it did under the old 18 m/s² (shooter#58).
+/// far as it did under the old 18 m/s² (shooter#58). Its cap is the (slower, shooter#133) wished
+/// speed, so a flight goes no faster than a walk unless it already was; it is also what steps a
+/// robot hung on a lip off it, so it stays this strong.
 pub const AIR_ACCEL_SUBUNITS_PER_TICK: i32 = -GRAVITY.y;
 /// Upward velocity a grounded jump sets: 4.5 m/s, a 1.03 m jump under [`GRAVITY`] (Atlas
 /// Q2.i58.1's ~1 m natural jump).

@@ -727,11 +727,12 @@ fn the_blade_strikes_the_nearest_part_whatever_gun_is_held() {
     let (mut strikes, mut lost) = (Vec::new(), Vec::new());
     for sequence in 1..=120 {
         let now = session.ticks();
-        // A follows B up after each shove, stopping 1.5 m short.
+        // A follows B up after each shove at a sprint (a shove outruns a walk), stopping 1.5 m short.
         let gap = session.fighters[1].center()[2] - session.fighters[0].center()[2];
         let swing = Intent {
             melee: true,
             forward: i8::from(gap > 150.0),
+            sprint: gap > 150.0,
             select: Some(Weapon::RocketLauncher.into()),
             ..Intent::IDLE
         };
