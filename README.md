@@ -447,6 +447,10 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
 
+Moving costs accuracy (#133, Atlas D2.i133.1, provisional): beams, rockets and shotgun blasts
+stray up to ±2.5° with your speed against a sprint (about ±1.9° walking) and fully while airborne;
+standing or crouching, your aim settles within 0.3 s. Damage and refire are unchanged.
+
 Rocket jump by firing at your feet as you jump, with a launcher a hinge has turned down (#132;
 a fixed launcher keeps pointing ahead): the blast throws you about 5 m up. Your own
 rocket hurts you at half damage (a rocket jump costs every part near your feet up to 50, the legs most).

@@ -663,6 +663,8 @@ pub mod online {
                 predictor.fighters[0].destruct = me.destruct_in.map(|left| tick + left);
                 // And the station serving it, so the rounds come on the host's beat (shooter#129).
                 predictor.fighters[0].resupply = me.resupply;
+                // And how unsteady it is, so its shots stray as the host's do (shooter#133).
+                predictor.fighters[0].unsteady = me.unsteady;
                 Ok::<(), String>(())
             };
             if !self.predicting {

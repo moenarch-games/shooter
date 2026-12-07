@@ -1683,6 +1683,7 @@ fn predictor_of(host: &Session) -> Session {
     predictor
         .place(0, me.robot.as_ref().unwrap(), me.motion, me.held, me.hook)
         .unwrap();
+    predictor.fighters[0].unsteady = me.unsteady;
     predictor
 }
 
@@ -1850,4 +1851,65 @@ fn the_staged_cover_shots_are_blocked_by_the_arenas_cover() {
             assert!(struck && near < 400.0, "{}: beam {near}", stage.map);
         }
     }
+}
+
+/// Movement accuracy (shooter#133, Atlas D2.i133.1): standing, a robot's shots leave along its
+/// aim; sprinting or in the air it is unsteady and they stray, within the spread; standing again
+/// it settles within 0.3 s.
+#[test]
+fn moving_robots_shots_stray_and_standing_ones_settle() {
+    use shooter_sim::accuracy::{MAX_SPREAD, SETTLE_PER_TICK};
+    let (mut host, mut step) = duel_on(duel_arena(), STANDARD);
+    let (yaw, pitch) = at_chassis(&host, 0, 1);
+    let aim = Intent {
+        yaw,
+        pitch,
+        select: Some(Weapon::EnergyRifle.into()),
+        ..Intent::IDLE
+    };
+    for _ in 0..60 {
+        step(&mut host, aim);
+    }
+    // Standing: steady, every shot along the aim.
+    let mut fired_steady = 0;
+    for _ in 0..60 {
+        step(&mut host, Intent { fire: true, ..aim });
+        assert_eq!(host.fighters[0].unsteady, 0);
+        for &(_, _, shot_yaw, shot_pitch) in &host.fighters[0].strays {
+            assert_eq!((shot_yaw, shot_pitch), (yaw, pitch));
+            fired_steady += 1;
+        }
+    }
+    assert!(fired_steady > 0);
+    // Sprinting at it: unsteady, the shots stray within the spread.
+    let mut strayed = 0;
+    for _ in 0..60 {
+        step(
+            &mut host,
+            Intent {
+                fire: true,
+                forward: 1,
+                sprint: true,
+                ..aim
+            },
+        );
+        for &(_, _, shot_yaw, shot_pitch) in &host.fighters[0].strays {
+            let off = i32::from(shot_yaw.wrapping_sub(yaw).cast_signed());
+            assert!(off.abs() <= MAX_SPREAD);
+            assert!((i32::from(shot_pitch) - i32::from(pitch)).abs() <= MAX_SPREAD);
+            strayed += i32::from((shot_yaw, shot_pitch) != (yaw, pitch));
+        }
+    }
+    assert!(
+        host.fighters[0].unsteady > 900,
+        "{}",
+        host.fighters[0].unsteady
+    );
+    assert!(strayed > 0);
+    // Standing again: settled within 0.3 s.
+    let settle = u32::from(1_000 / SETTLE_PER_TICK) + 2;
+    for _ in 0..settle {
+        step(&mut host, aim);
+    }
+    assert_eq!(host.fighters[0].unsteady, 0);
 }

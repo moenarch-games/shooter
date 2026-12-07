@@ -44,6 +44,7 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 37: snapshots carry each fighter's unsteadiness for aiming (shooter#133).
 /// 36: no slide or air jump (shooter#133): a fighter's motion byte keeps bits 0, 1 and 3 to 6
 /// clear, and the same inputs move a robot otherwise, so older peers are refused.
 /// 35: an input's second flags byte may hold resupply beside the salvage press, and snapshots
@@ -76,7 +77,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 36;
+pub const WIRE_VERSION: u8 = 37;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -173,6 +174,9 @@ pub struct FighterState {
     /// While its self-destruct counts down ([`crate::destruct`]): the ticks until it goes off
     /// (0: on the next tick). What every client shows and a predicting client resumes.
     pub destruct_in: Option<u32>,
+    /// How unsteady it is for aiming, in thousandths (shooter#133, [`crate::accuracy`]): a
+    /// predicting client strays its shots as the host does.
+    pub unsteady: u16,
     /// The resupply station serving it this tick and for how many ticks in a row
     /// ([`crate::resupply`]): what every client lights and a predicting client resumes.
     pub resupply: Option<crate::resupply::Resupplying>,
@@ -320,6 +324,7 @@ fn state_of(session: &Session, robots: &[RobotState], fighter: &Fighter) -> Opti
         destruct_in: fighter
             .destruct
             .map(|at| at.saturating_sub(session.ticks())),
+        unsteady: fighter.unsteady,
         resupply: fighter.resupply,
     })
 }
@@ -1284,6 +1289,7 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
                 .and_then(|ticks| u16::try_from(ticks).ok())
                 .map_or(u16::MAX, |ticks| ticks.min(u16::MAX - 1)),
         );
+        out.u16(fighter.unsteady);
         match fighter.resupply {
             Some(resupply) => {
                 out.u8(resupply.station);
@@ -1432,6 +1438,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 repair: None,
                 repairable: 0,
                 destruct_in: None,
+                unsteady: 0,
                 resupply: None,
                 robot: None,
             };
@@ -1504,6 +1511,10 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 }
                 _ => return Err(WireError::Malformed("a self-destruct countdown too long")),
             };
+            fighter.unsteady = input.u16()?;
+            if fighter.unsteady > 1_000 {
+                return Err(WireError::Malformed("an unsteadiness past whole"));
+            }
             fighter.resupply = match input.u8()? {
                 NONE => None,
                 station => Some(crate::resupply::Resupplying {

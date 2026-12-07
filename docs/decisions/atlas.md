@@ -632,8 +632,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   they point (provisional; precision aim, weapons and bots unchanged). A bot that is stuck
   walking or strafing backs out for 0.75 s (after its hop, on legs) as wheeled ones did.
   Wheels and tracks keep their motors' pace (about 3.5 m/s). **Not yet:** aim and weapon
-  handling, the native and browser measurements and captures. Since D2.i133.2 sprint stays
-  while the slide and the air jump go.
+  handling beyond movement accuracy (D2.i133.1), the native and browser measurements and
+  captures. Since D2.i133.2 sprint stays while the slide and the air jump go.
 - **D2.i123.8** (owner, 2026-11-17; shooter#123, decision 8, B; supersedes D2.3's no
   aim-down-sights): Holding the right mouse button (rebindable through shooter#74) scopes or zooms
   for precision aim. Controllable turrets and hinges aim physically within their range and
@@ -902,6 +902,19 @@ whether resupply locks movement or firing (Q2.i123.3).
   0.9 m/s over the ground. A bot stuck walking or strafing backs out aside, so a hopper wedged in
   a corner gets clear. The blade's shove is 3.75 m/s (was 6, faster than a loaded robot's
   sprint) and lifts 1.8 m/s (was 2.4, scaled with the gravity of D2.i58.1).
+- **D2.i133.1** (owner, 2026-12-07; shooter#133; answers Q2.i133.1 with option A; refines
+  D2.i123.7): Movement accuracy. A gun's shots spread with its robot's speed and while it is
+  airborne, and settle within about 0.3 s of standing or crouch-walking; damage, refire and time
+  to kill on a standing target stay unchanged. No handling time, refire or TTK change comes with
+  it. **Ships since shooter#133 (`shooter_sim::accuracy`, numbers provisional):** each fighter's
+  unsteadiness (thousandths) is its ground speed against a sprint (6 m/s), whole while airborne
+  and nothing below 0.5 m/s or crouched; standing it falls by 56 a tick, whole to settled in 18
+  ticks (0.3 s). Every hitscan shot (rifle, rail gun, laser), rocket and shotgun blast leaves along
+  its aim turned in yaw and pitch by an offset within ±2.5° times the unsteadiness (about ±1.9°
+  at the 4.5 m/s walk), drawn from a seed of the aim, the weapon copy, its tube and where the
+  robot stands, so the host, a predicting client and a replay agree. The flamer, blades and
+  grapple are unaffected. Snapshots carry each fighter's unsteadiness (wire 37). Tests in
+  `accuracy.rs` and `tests/deathmatch.rs`.
 - **D2.i154.1** (owner, 2026-11-25; shooter#154; tracks shooter#45 and #63): Replace the
   developer-style, server-address-first startup with a game main menu, native and in the browser
   with the same choices: Play Online, Practice, Robot Workshop, Private Match and Settings, in a
@@ -1505,3 +1518,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   firing (D2.i123.6). Not prescribed until assessed in shooter#129. Default in use since
   shooter#129 (the simplest option, open for playtests): nothing is locked; a robot that moves or
   is pushed off a station just leaves its reach.
+- **Q2.i133.1**: Which weapon-handling levers should make the pace more deliberate (D2.i123.7;
+  shooter#133): A, movement accuracy (shots spread with speed and while airborne, settling within
+  about 0.3 s of standing); B, a 0.2–0.4 s handling time before a newly held copy fires; C,
+  slower refire or a longer time to kill (needs an approved target, Q2.i123.2); D, none beyond
+  the chassis turn cap. Answered 2026-12-07 by D2.i133.1 (A).

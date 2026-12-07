@@ -148,6 +148,12 @@ pub struct Motion {
 }
 
 impl Motion {
+    /// It was off its feet as of the last tick (a jump, a fall, a throw).
+    #[must_use]
+    pub const fn airborne(self) -> bool {
+        self.airborne
+    }
+
     /// The state packed in a byte, for snapshots: a client predicting the player resumes from it.
     /// Bits 0, 1 and 3 to 6 held the slide and the air jumps before shooter#133 and stay clear.
     #[must_use]
