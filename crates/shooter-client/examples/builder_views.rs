@@ -4,7 +4,7 @@
 //! each axis, a placement the rules refuse for a taken cell, a placement on a turned parent, a
 //! part selected again after placing, a selected weapon, the rail rack with its long rail
 //! selected (shooter#126), the controls panel, the saved builds panel (shooter#140), an
-//! over-budget build and a build between lives.
+//! over-budget build, a build between lives and the steer-car in the Workshop (shooter#170).
 //! Writes PPM images to the directory given (default `target/builder-views`).
 
 use shooter_client::builder::saved::MemoryBuilds;
@@ -15,7 +15,7 @@ use shooter_sim::robot::parts::{
     BATTERY, BEAM_LONG, CHASSIS_L, CHASSIS_M, CHASSIS_S, LEG, RAIL_GUN, ROCKET_LAUNCHER, SENSOR,
     TRACK,
 };
-use shooter_sim::robot::{ARMORY, Face, HEAVY, Orientation, PartId, STANDARD};
+use shooter_sim::robot::{ARMORY, Face, HEAVY, Orientation, PartId, STANDARD, STEER_CAR};
 use winit::keyboard::KeyCode;
 
 const SIZE: (u32, u32) = (1280, 720);
@@ -69,6 +69,11 @@ fn main() -> Result<(), String> {
     let mut robots = Robots::new(&mut gpu.world, robots::load::read()?)?;
     let mut shoot =
         |builder: &mut Builder, name: &str| shoot(&mut gpu, &mut robots, builder, &out.join(name));
+
+    // The Workshop on the steer-car (shooter#170): its wheels on steering servos.
+    let mut builder = Builder::new(STEER_CAR, Stage::Workshop);
+    builder.look_from(0.9, 0.35);
+    shoot(&mut builder, "workshop-steer-car.ppm")?;
 
     // Before the match, on the standard build.
     let mut builder = Builder::new(STANDARD, Stage::Setup);
