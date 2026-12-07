@@ -56,6 +56,7 @@ use crate::arena::{Arena, JumpPad, Spawn};
 use crate::arena_kit::{self, Module, Placement, Turn};
 use crate::physics::Vec3i;
 use crate::pickups::{ArenaModule, ModulePad};
+use crate::resupply::{self, Resource, Station};
 
 /// The floor spans ±40 m.
 pub const HALF_SIZE: i32 = 4_000;
@@ -739,6 +740,24 @@ impl Arena {
             waypoints,
             placements,
             repair_anchors,
+            // Resupply stations (shooter#129), each with its twin in the east: energy on the
+            // corridor floor south of the pylon by its low cover, fuel in the outer lane (the
+            // covered flank) by its barrier, ammunition on the middle of the dock gantry (the
+            // exposed high ground). None within 9 m of a spawn point.
+            stations: resupply::twinned(&[
+                Station {
+                    center: Vec3i::new(-700, 0, 2_000),
+                    resource: Resource::Energy,
+                },
+                Station {
+                    center: Vec3i::new(-3_300, 0, 300),
+                    resource: Resource::Fuel,
+                },
+                Station {
+                    center: Vec3i::new(GANTRY_X, GANTRY_TOP, 0),
+                    resource: Resource::Ammo,
+                },
+            ]),
         }
     }
 }

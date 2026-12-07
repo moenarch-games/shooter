@@ -10,7 +10,8 @@
 // writes docs/captures/53/browser-match.png. SCENE stages the run (&scene=<name>: `cover`, the
 // standard build firing its rifle past the map's arena cover, shooter#102; `swing`, the standard
 // build hooking the map's high geometry with its grapple module and reeled up on the rope,
-// shooter#104).
+// shooter#104; `resupply`, the standard build spending shells and refilling them at the map's
+// ammunition station, shooter#129).
 //
 // WebGPU runs on the machine's GPU (Vulkan). SHOOTER_CAPTURE_SWIFTSHADER=1 uses the profile
 // lane's SwiftShader adapter (profiles/web-client.yaml) instead: it renders, but its frames

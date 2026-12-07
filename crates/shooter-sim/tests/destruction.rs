@@ -37,6 +37,7 @@ fn floor(placements: Vec<Placement>) -> Arena {
         waypoints: Vec::new(),
         placements,
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
     }
 }
 

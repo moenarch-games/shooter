@@ -122,6 +122,9 @@ pub struct Arena {
     /// Where field repair stations stand (feet, units): anchors for shooter#61, which owns what
     /// they do. Nothing uses them yet.
     pub repair_anchors: Vec<Vec3i>,
+    /// Where the resupply stations stand and what each refills ([`crate::resupply`]), in the
+    /// order the host serves them. None on the greybox maps.
+    pub stations: Vec<crate::resupply::Station>,
 }
 
 /// The floor's body; pieces take the IDs after it, players start at [`FIRST_PLAYER_BODY`].
@@ -278,6 +281,7 @@ impl Arena {
             waypoints: Vec::new(),
             placements: Vec::new(),
             repair_anchors: Vec::new(),
+            stations: Vec::new(),
         }
     }
 
@@ -433,6 +437,7 @@ impl Arena {
             waypoints,
             placements: Vec::new(),
             repair_anchors: Vec::new(),
+            stations: Vec::new(),
         }
     }
 

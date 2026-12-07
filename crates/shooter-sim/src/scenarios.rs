@@ -85,6 +85,7 @@ fn open(spawn: [i32; 3], pieces: Vec<Piece>) -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
     }
 }
 
@@ -944,6 +945,8 @@ pub fn scripted_intent(index: u8, tick: u32) -> Intent {
         destruct: matches!((tick + 600 * person) % 3600, 1200 | 1230 | 1500),
         // No salvage claims: the scripted match keeps its replays (shooter#184 tests claim).
         salvage: false,
+        // No resupply: the scripted match keeps its replays (shooter#129 tests resupply).
+        resupply: false,
         // A weapon group: the parts 7 to 12 asked to fire together for 0.75 s every 4 s
         // (shooter#127; the twin rail's two rail guns at once, the rocket pod staggered by its
         // salvo limit, refused where a part is no gun).
@@ -1155,14 +1158,65 @@ impl SalvageScene {
         }
     }
 }
+/// The profile run's staged resupply (shooter#129, the `resupply` scene, any kit-built map): the
+/// standard build on the map's first ammunition station, a metre off its centre facing its
+/// beacon; it fires its shotgun at the floor ahead to spend shells (its own generator keeps its
+/// electricity full, so an energy station would have nothing to give), then holds resupply from
+/// [`RESUPPLY_HOLD_TICK`]. The capture just after shows the station lit and the HUD refilling,
+/// a later one the magazine full again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ResupplyScene {
+    pub feet: [f32; 3],
+    pub yaw: u16,
+}
+
+/// When the staged fighter stops firing and holds resupply (ticks).
+pub const RESUPPLY_HOLD_TICK: u32 = 140;
+
+impl ResupplyScene {
+    /// The staged resupply on `map`, if it has an ammunition station.
+    #[must_use]
+    pub fn of(map: crate::maps::MapId) -> Option<Self> {
+        let station = map
+            .arena()
+            .stations
+            .into_iter()
+            .find(|station| station.resource == crate::resupply::Resource::Ammo)?;
+        #[allow(clippy::cast_precision_loss)]
+        let feet = [
+            station.center.x as f32 - 100.0,
+            station.center.y as f32 + 1.0,
+            station.center.z as f32 - 100.0,
+        ];
+        // Toward the beacon at the plate's +X, +Z corner: half a quarter turn from +Z.
+        Some(Self { feet, yaw: 8_192 })
+    }
+
+    /// Its intent at `tick`: the shotgun firing at the floor, then holding resupply.
+    #[must_use]
+    pub fn intent(self, tick: u32) -> Intent {
+        Intent {
+            yaw: self.yaw,
+            pitch: -1_200,
+            select: Some(crate::weapons::Select::Weapon(
+                crate::weapons::Weapon::Shotgun,
+            )),
+            fire: tick < RESUPPLY_HOLD_TICK,
+            resupply: tick >= RESUPPLY_HOLD_TICK,
+            ..Intent::IDLE
+        }
+    }
+}
+
 /// A staged scene of the profile run (`--scene <name>`, `?scene=<name>`), played by the local
-/// fighter instead of the scripted person: `cover` ([`CoverShot`]), `swing` ([`HookedSwing`]) or
-/// `salvage` ([`SalvageScene`]).
+/// fighter instead of the scripted person: `cover` ([`CoverShot`]), `swing` ([`HookedSwing`]),
+/// `salvage` ([`SalvageScene`]) or `resupply` ([`ResupplyScene`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Staged {
     Cover(CoverShot),
     Swing(HookedSwing),
     Salvage(SalvageScene),
+    Resupply(ResupplyScene),
 }
 
 impl Staged {
@@ -1180,6 +1234,9 @@ impl Staged {
                 .map(Self::Swing)
                 .ok_or_else(|| format!("no staged hooked swing on {map}")),
             "salvage" => Ok(Self::Salvage(SalvageScene::of(map))),
+            "resupply" => ResupplyScene::of(map)
+                .map(Self::Resupply)
+                .ok_or_else(|| format!("no resupply station on {map}")),
             other => Err(format!("unknown scene {other}")),
         }
     }
@@ -1191,6 +1248,7 @@ impl Staged {
             Self::Cover(shot) => shot.feet,
             Self::Swing(swing) => swing.feet,
             Self::Salvage(scene) => scene.feet,
+            Self::Resupply(scene) => scene.feet,
         }
     }
 
@@ -1201,6 +1259,7 @@ impl Staged {
             Self::Cover(shot) => shot.yaw,
             Self::Swing(swing) => swing.yaw,
             Self::Salvage(scene) => scene.yaw,
+            Self::Resupply(scene) => scene.yaw,
         }
     }
 
@@ -1209,7 +1268,7 @@ impl Staged {
     pub fn salvage(self) -> Vec<crate::salvage::Salvage> {
         match self {
             Self::Salvage(scene) => scene.items(),
-            Self::Cover(_) | Self::Swing(_) => Vec::new(),
+            Self::Cover(_) | Self::Swing(_) | Self::Resupply(_) => Vec::new(),
         }
     }
 
@@ -1220,6 +1279,7 @@ impl Staged {
             Self::Cover(shot) => shot.intent(tick),
             Self::Swing(swing) => swing.intent(tick),
             Self::Salvage(scene) => scene.intent(tick),
+            Self::Resupply(scene) => scene.intent(tick),
         }
     }
 }

@@ -521,7 +521,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   loadout and fixture carries a tank on its roof beside the sensor with a generator on it; a
   build without a connected generator, or out of fuel, never recharges until its next life. A
   lost tank takes its fuel (and what hangs from it), a lost generator stops the recharge. Solar
-  modules and arena recharge (shooter#129) are not built. Values provisional (Q2.i70.1).
+  modules are not built; arena recharge ships since shooter#129 (D2.i123.6). Values provisional
+  (Q2.i70.1).
 - **D2.i123.2** (owner, 2026-11-17; shooter#123, decision 2, B): Locomotion motors consume
   electricity or fuel according to their powertrain (D2.i123.3), with demand that follows load
   and activity; weapons and abilities spend their own appropriate resources. No idle drain.
@@ -596,6 +597,26 @@ whether resupply locks movement or firing (Q2.i123.3).
   positionally exposed, not passive recharge on a pad. Whether the interaction itself blocks
   movement or firing is open until assessed (Q2.i123.3). The module pickup pads (D2.i46.9) stay a
   separate mechanic. Owner: shooter#129.
+  **Shipped (shooter#129, `shooter_sim::resupply`; the simplest options, the owner's to
+  revisit):** map data (`Arena::stations`): on each kit-built arena an energy, a fuel and an
+  ammunition station in either half as point-symmetric twins, none within 5 m of a spawn point
+  (the works: energy by the floor's generators, fuel by the corridor containers, ammunition in the
+  floor's cells under the mezzanines' open ends; the proving cell: energy at the galleries' far
+  ends, fuel and ammunition either side of the stage's ramps; the drydock: energy on the corridor
+  floor, fuel in the outer lanes, ammunition on the dock gantries); none on the greybox maps. A
+  station has no collision and no kit module (the kit has no resupply props: a plate as wide as
+  its reach in its resource's colour and a glowing beacon, drawn by the client), so no route or
+  sightline changed. A new held binding (`robot.resupply`, X; the touch bar's Resupply), not G,
+  which is salvage's press (D2.i184.1). While it is held within a station's reach (4 m square,
+  1 m up or down) the host refills a tick at a time (30 electricity or 120 fuel a second, one
+  round of each type with a magazine five times a second), never past the connected storage;
+  letting go, leaving, death and the round's end stop it. A station serves one robot a tick, the
+  nearest holder (then the lowest slot); a robot full or without the storage claims nothing and
+  keeps nobody out. Stations are always available (no stock, no cooldown). The ammunition
+  station refills shells and rockets (D2.i185.1). Snapshots carry the station serving each
+  fighter and for how many ticks (wire 35, replay format 28); the HUD prompts and the serving
+  station lights for everyone. Bots do not resupply yet. Rates and reach provisional (Q2.i123.2).
+  Tests in `tests/resupply.rs`; captures in `docs/captures/129/`.
 - **D2.i123.7** (owner, 2026-11-17; shooter#123, decision 7, B; supersedes D2.3's fast movement
   and D2.i46.5's fast, acrobatic combat): Moderately slower movement, acceleration and aerial
   manoeuvring, with more deliberate aiming and weapon handling; controls stay responsive and
@@ -748,7 +769,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   battery until the kit models them); a lost part takes its share; a dead robot's rounds drop and
   the living in reach take what fits, the nearest first (then the lowest slot); bots skip an empty
   weapon; the HUD chips show the rounds and a full robot is told what lies in reach. Wire 34,
-  replay format 27; tests in `tests/ammo.rs`. Not done: stations (shooter#129 is not built),
+  replay format 27; tests in `tests/ammo.rs`. Stations refill both since shooter#129 (D2.i123.6). Not done:
   bullets (no weapon fires them), a self-destruct contribution, browser captures.
 - **D2.i123.11** (owner, 2026-11-17; shooter#123, decision 11, B; extends D2.i70.1): Mount rails,
   adapters and structural extensions are ordinary parts on the universal socket tree that expose
@@ -1063,8 +1084,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   12 (different matches), the native client 2.33 ms a frame on an RTX 3060 Ti either way.
   Capacity is unchanged (2 to 6 recommended, 12 spawn points). Open: wheels do not climb the
   kit's 1:4 ramps on any map (shooter#174; since it they climb both), and two wheeled or tracked bots rarely find each
-  other (a skid-steered chassis turns in place slowly, shooter#170); resupply stations wait on
-  shooter#129. Its white and amber light came with per-map lighting (see below). Captures in
+  other (a skid-steered chassis turns in place slowly, shooter#170); resupply stations came with
+  shooter#129 (D2.i123.6). Its white and amber light came with per-map lighting (see below). Captures in
   `docs/captures/151/`.
   Since shooter#152 the assembly works, the menu's flagship (D2.i154.1), is tuned the same way
   (`crates/shooter-sim/tests/assembly_works.rs`, on the harness the proving cell's playtests
@@ -1105,7 +1126,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   has no assembly machinery or crane props to make the works read as an assembly line
   (asset-tooling#838: a cradle, an arm, a conveyor, a crane head on the mast, a walkway
   railing; a ceiling-panel jib was rejected: at 8 m it sits in the tower pad's arc and the
-  grapple's reel path); resupply stations wait on shooter#129; the cool lighting came with
+  grapple's reel path); resupply stations came with shooter#129 (D2.i123.6); the cool lighting came with
   per-map lighting (see below); the owner's own playtest and visual review. Captures in
   `docs/captures/152/`.
   Since shooter#55 the large arena
@@ -1178,7 +1199,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   respawns killed within 3 s; on legs 156 → 131 and 270 → 244 kills over 194 → 170 and
   328 → 303 lives (in an earlier run with the clamps further aft 156 and 260: bot noise of
   about a tenth), first contact median 3.2 → 3.7 s and 2.5 → 2.4 s; wheels 94 → 101 and
-  217 → 220 kills, tracks 127 → 118 and 246 → 249. Open: resupply stations wait on shooter#129; the expansive shipyard light came with per-map
+  217 → 220 kills, tracks 127 → 118 and 246 → 249. Open: resupply stations came with shooter#129 (D2.i123.6); the expansive shipyard light came with per-map
   lighting (see below); the owner's own
   playtest and visual review. Captures in `docs/captures/153/`.
   Per-map lighting (shooter#151, #152, #153; presentation only, nothing in the simulation):
@@ -1359,4 +1380,6 @@ whether resupply locks movement or firing (Q2.i123.3).
   joint carrying only locomotion keeps its whole mass on its output and collides as its outer
   eighth.
 - **Q2.i123.3**: Whether holding a resupply interaction locks the robot's ordinary movement or
-  firing (D2.i123.6). Not prescribed until assessed in shooter#129.
+  firing (D2.i123.6). Not prescribed until assessed in shooter#129. Default in use since
+  shooter#129 (the simplest option, open for playtests): nothing is locked; a robot that moves or
+  is pushed off a station just leaves its reach.

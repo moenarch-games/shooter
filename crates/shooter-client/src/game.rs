@@ -675,6 +675,8 @@ pub mod online {
                 predictor.fighters[0].arsenal.resume(tick, &me.cooldowns);
                 // And its self-destruct countdown (shooter#131).
                 predictor.fighters[0].destruct = me.destruct_in.map(|left| tick + left);
+                // And the station serving it, so the rounds come on the host's beat (shooter#129).
+                predictor.fighters[0].resupply = me.resupply;
                 Ok::<(), String>(())
             };
             if !self.predicting {

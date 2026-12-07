@@ -104,6 +104,9 @@ pub struct Intent {
     /// Claim the nearest intact weapon lying in reach and mount it ([`crate::salvage`]): a press,
     /// sent once like a repair order; the host decides.
     pub salvage: bool,
+    /// Resupply held ([`crate::resupply`]): while it is held within a station's reach, the robot
+    /// refills there, a tick at a time; letting go stops it.
+    pub resupply: bool,
     /// What the person's control layout tells the robot's actuators this tick (Atlas D2.i70.7,
     /// [`crate::bindings`]): its joints, legs, wheels and tracks. The host keeps only commands
     /// its connected actuators take ([`crate::bindings::Motors::controls`]); the rest stand at
@@ -134,6 +137,7 @@ impl Intent {
         repair: None,
         destruct: false,
         salvage: false,
+        resupply: false,
         motors: crate::bindings::Motors::REST,
         triggers: Triggers::NONE,
     };

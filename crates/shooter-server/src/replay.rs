@@ -25,6 +25,8 @@ use shooter_sim::{MapId, Session};
 use std::fmt;
 
 const MAGIC: &[u8; 4] = b"SHRP";
+/// 28: the logged commands are wire-35 inputs (resupply held) and the digests cover wire-35
+/// snapshots (the station serving each fighter, shooter#129).
 /// 27: the logged commands are wire-34 inputs and the digests cover wire-34 snapshots (each
 /// fighter's rounds and the dropped ammunition, shooter#185).
 /// 26: the logged commands are wire-33 inputs and the digests cover wire-33 snapshots (the salvage
@@ -69,7 +71,7 @@ const MAGIC: &[u8; 4] = b"SHRP";
 /// robot's part healths, part hits and detachments); 7 carried wire 12 (shared energy charge,
 /// batteries, no heat), 6 wire 11 (robot builds as socket-grid component trees), 5 wire 10
 /// (module pickups), 4 wire 9 (robot builds with weapon mods).
-const FORMAT: u8 = 27;
+const FORMAT: u8 = 28;
 /// The magic, the format byte, the seed and the slot count; the map follows.
 const HEADER_BYTES: usize = MAGIC.len() + 1 + 8 + 1;
 

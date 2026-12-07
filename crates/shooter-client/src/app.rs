@@ -146,6 +146,8 @@ pub struct App {
     /// The map drawn in the GPU's world (the match's, or the menu's live view's), once the GPU
     /// is up, and where its robot stands in the menu's view.
     drawn: Option<MapId>,
+    /// The drawn map's resupply stations (shooter#129), for the prompt and their lights.
+    stations: Vec<shooter_sim::resupply::Station>,
     backdrop: Backdrop,
     /// Its instances; its kit-built modules drawn as the match's snapshots say they stand
     /// (broken or whole).
@@ -376,6 +378,7 @@ impl App {
             match_seconds: 0.0,
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
+            stations: Vec::new(),
             backdrop: Backdrop::default(),
             arena: None,
             #[cfg(target_arch = "wasm32")]
@@ -881,6 +884,7 @@ impl App {
             match_seconds: 0.0,
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
+            stations: Vec::new(),
             backdrop: Backdrop::default(),
             arena: None,
             controls: Controls::new(),
@@ -1185,6 +1189,7 @@ impl App {
         warm_up(gpu);
         self.backdrop = Backdrop::of(map, &arena);
         self.drawn = Some(map);
+        self.stations.clone_from(&arena.stations);
     }
 
     /// The drawn arena's placeables as the match's latest snapshot has them (the host's word
@@ -1575,6 +1580,8 @@ impl App {
                 // A claim on the nearest intact weapon lying in reach (shooter#184); the host
                 // decides.
                 salvage,
+                // Held within a station's reach, refills there (shooter#129); the host decides.
+                resupply: self.controls.resupply_held(),
             }
         };
         let Some(game) = self.game.as_mut() else {
@@ -1616,6 +1623,15 @@ impl App {
         let elapsed_ms = (now - self.started).as_secs_f64() * 1_000.0;
         self.sounds
             .tick(tick.report, moved, &tick.events, local, elapsed_ms);
+        // A station serving the local robot sounds on a beat (shooter#129).
+        if self
+            .game
+            .as_ref()
+            .and_then(Game::local_fighter)
+            .is_some_and(|(me, _)| me.resupply.is_some())
+        {
+            self.sounds.resupplying(elapsed_ms);
+        }
         let seconds = 1.0 / f32::from(TICK_HZ);
         for glow in &mut self.glows {
             *glow = (*glow - 4.0 * seconds).max(0.0);
@@ -1868,6 +1884,47 @@ impl App {
             );
             shooter_sim::salvage::nearest(&salvage_items, feet).map(|index| salvage_items[index])
         });
+        // The resupply station in the local robot's reach (shooter#129) and what it does there:
+        // the host's word on whether the station serves it, and its connected storage's room.
+        #[allow(clippy::cast_possible_truncation)]
+        let resupply_here = me.filter(|me| me.alive).and_then(|me| {
+            let feet = shooter_sim::physics::Vec3i::new(
+                me.position[0].round() as i32,
+                (me.position[1] - shooter_sim::session::HALF[1]).round() as i32,
+                me.position[2].round() as i32,
+            );
+            let (index, _) = shooter_sim::resupply::nearest(&self.stations, feet)?;
+            let station = self.stations[index];
+            let stores = shooter_sim::resupply::Stores {
+                energy: me.energy,
+                fuel: me.fuel,
+                ammo: me.ammo,
+                pool: shooter_sim::energy::Pool::attached(&me.build, &me.parts),
+                magazines: shooter_sim::ammo::capacity(&me.build, &me.parts),
+            };
+            let state = if me
+                .resupply
+                .is_some_and(|serving| usize::from(serving.station) == index)
+            {
+                crate::overlay::Resupply::Refilling
+            } else if shooter_sim::resupply::room(&stores, station.resource) {
+                crate::overlay::Resupply::Ready
+            } else {
+                crate::overlay::Resupply::Full
+            };
+            Some((station.resource, state))
+        });
+        // The stations serving a robot now, lit for everyone.
+        let serving: Vec<usize> = snapshot
+            .map(|snapshot| {
+                snapshot
+                    .fighters
+                    .iter()
+                    .filter_map(|fighter| fighter.resupply)
+                    .map(|serving| usize::from(serving.station))
+                    .collect()
+            })
+            .unwrap_or_default();
         // Every robot whose self-destruct counts down, and the ticks left: a warning light
         // pulses on it for everyone.
         let mut warnings: Vec<(Vec3, u32)> = Vec::new();
@@ -2153,11 +2210,33 @@ impl App {
             crate::hud::show(&text, &mut self.shown, window);
         }
 
-        let point_lights = self
+        let mut point_lights = self
             .effects
             .as_mut()
             .map(|effects| effects.lights(seconds, &rockets, &warnings))
             .unwrap_or_default();
+        // A station serving a robot lights up in its colour over its beacon (shooter#129): only
+        // the ones in use, so the lite renderer's few lights stay for the weapons.
+        #[allow(clippy::cast_precision_loss)]
+        point_lights.extend(
+            self.stations
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| serving.contains(index))
+                .map(|(_, station)| render_engine::scene::PointLight {
+                    position: Vec3::new(
+                        station.center.x as f32,
+                        station.center.y as f32,
+                        station.center.z as f32,
+                    ) / 100.0
+                        + Vec3::Y * 1.6,
+                    color: scene::station_tint(station.resource),
+                    intensity: 600_000.0,
+                    range: 6.0,
+                    radius: 0.05,
+                    shadows: None,
+                }),
+        );
         let mut scene = scene::frame(
             camera,
             forward,
@@ -2227,6 +2306,20 @@ impl App {
                     "Salvage"
                 } else {
                     crate::controls::salvage_key()
+                },
+                width,
+                height,
+            ));
+        }
+        if let Some((resource, state)) = resupply_here {
+            ui.extend(crate::overlay::resupply_prompt(
+                resource,
+                state,
+                scene::station_tint(resource),
+                if touching {
+                    "Resupply"
+                } else {
+                    crate::controls::resupply_key()
                 },
                 width,
                 height,

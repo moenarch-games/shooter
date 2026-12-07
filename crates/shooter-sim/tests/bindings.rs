@@ -821,6 +821,7 @@ fn open_floor() -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
     }
 }
 

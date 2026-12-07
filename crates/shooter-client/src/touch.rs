@@ -24,10 +24,12 @@ pub mod bit {
     pub const DESTRUCT: u32 = 1 << 11;
     /// Salvage (shooter#184): tapped, it claims the nearest intact weapon lying in reach.
     pub const SALVAGE: u32 = 1 << 12;
+    /// Resupply (shooter#129): held within a station's reach, it refills there.
+    pub const RESUPPLY: u32 = 1 << 13;
 }
 
 /// The keys the buttons hold, by bit.
-const KEYS: [(u32, KeyCode); 10] = [
+const KEYS: [(u32, KeyCode); 11] = [
     (bit::JUMP, KeyCode::Space),
     (bit::SPRINT, KeyCode::ShiftLeft),
     (bit::CROUCH, KeyCode::KeyC),
@@ -38,6 +40,7 @@ const KEYS: [(u32, KeyCode); 10] = [
     (bit::REPAIR, KeyCode::KeyR),
     (bit::DESTRUCT, KeyCode::Backspace),
     (bit::SALVAGE, KeyCode::KeyG),
+    (bit::RESUPPLY, KeyCode::KeyX),
 ];
 
 /// How far the move stick leans (of its radius) before it holds a direction's key.

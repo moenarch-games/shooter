@@ -44,6 +44,7 @@ fn duel() -> Session {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        stations: Vec::new(),
     };
     let rules = Rules {
         slots: 2,
