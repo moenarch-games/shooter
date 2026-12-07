@@ -836,6 +836,33 @@ whether resupply locks movement or firing (Q2.i123.3).
   leaping and on kerbs, bipeds fall within about a second of walking, and eleven of twelve bots
   fell within 30 s on the yard. So the leg balance assist, the leg jump and the one-leg hop,
   retuned (four-legged) default loadouts and retiring the drive for legs remain shooter#58's.
+- **D2.i58.1** (owner, 2026-11-26 and 2026-12-05; shooter#58; answers Q2.i58.1 with option A,
+  refined by the hybrid direction): One match gravity of 9.81 m/s² replaces 18 m/s², a
+  development baseline and not a balance approval; the provisional movement targets and the
+  gate before the interim drive retires for legs are in shooter#58's Q2.i58.1 answer. Since
+  2026-12-05 mobility is hybrid assisted physical/arcade: mass, armor, propulsion type,
+  component orientation, damage and power keep meaningful effects on acceleration, speed,
+  traction and turning, while automatic gait coordination, stabilisation and intuitive commands
+  keep normal builds responsive (no manual leg balancing). D2.i74.1's actuator-only constraint
+  still stands; a test that shows it blocks the wanted play proposes the narrowest relaxation
+  instead of a parallel movement model.
+  **Shipped in part (shooter#58, gravity slice):** `player::GRAVITY` is 70 subunits a tick²,
+  9.84 m/s² (the exact fixed-point value nearest 9.81), for the movement rules and the robots'
+  mechanics alike. What gravity shapes is scaled with it so its arcs and landings stay where
+  they were (speeds by its square root, accelerations with it): a jump leaves at 4.5 m/s (a
+  1.03 m jump, was 6), a thruster jump at 6.75 (2.3 m, was 9), air control at 9.84 m/s², every
+  jump pad's throw (the greybox, the yard and the cell 8.85 up and 4.5 across, was 12 and 6;
+  the works' crane-tower pad and the dock's foredeck pads 11.1 up, was 15; the dock's stern
+  pad 13.35, was 18), a rocket's knockback 11.1 m/s at the blast (was 15) and the grapple's
+  reel at 2.5 g up to 17.7 m/s (was 45 m/s² and 24). A wheel's motor gives 33 N·m (shooter#174's
+  60 scaled; at 60 the car's front wheels lift on a launch and climb a wall). The impact
+  threshold stays 20 m/s (Q2.i70.5): rams hurt as before, a fall needs about 20 m and no shipped
+  drop or the reel reaches it. Walking, sprinting and sliding speeds are unchanged, so a running
+  jump carries about a third further and stays in the air about a third longer. A bot on a
+  steered car that means to turn and has turned under 5° in 0.5 s backs out as when it is stuck
+  (pinned on a corner it neither moved nor, as under 18 m/s², tipped over). Measured before →
+  after in the PR. **Not yet**: physical legs (the interim drive stays
+  for legs until the gate passes), the leg balance assist, the one-leg hop and #133's pacing.
 - **D2.i154.1** (owner, 2026-11-25; shooter#154; tracks shooter#45 and #63): Replace the
   developer-style, server-address-first startup with a game main menu, native and in the browser
   with the same choices: Play Online, Practice, Robot Workshop, Private Match and Settings, in a
@@ -1159,7 +1186,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   capacity (8 to 12, 14 spawn points) are unchanged; the dock floor, spawn points, pickups and
   repair anchors stay point-symmetric, the ships do not. The west ship (the freighter) keeps the
   shipped hull (every existing route fixture is on it): a long flat foredeck and a high blunt
-  6 m stern castle, now also thrown onto by a second jump pad in its outer lane (18 m/s up;
+  6 m stern castle, now also thrown onto by a second jump pad in its outer lane (18 m/s up, 13.35
+  since D2.i58.1's gravity;
   by the wall, off the line bots walk down the lane, which first threw them up by chance), its
   stern deck's non-grapple way besides its ramp. The east ship (the cutter) is new on the
   same 12 m by 56 m footprint: a 2 m prow step, 16 m long, across its bow, an 8 m ramp up from
@@ -1319,7 +1347,9 @@ whether resupply locks movement or firing (Q2.i123.3).
   18 m/s measured; about a 10 m fall, a broadside ram at 20 m/s each), dealing 20 for every
   metre a second above it, rounded down, to the one part struck (a 30 m fall breaks a leg, a
   60 m fall onto a legless chassis kills). The grapple's pull (up to 24 m/s) can reach it: a
-  robot reeled into a wall at nearly top speed takes a little damage.
+  robot reeled into a wall at nearly top speed takes a little damage. Since shooter#58's
+  9.84 m/s² (D2.i58.1) the threshold stays 20 m/s: a fall needs about 20 m, and the reel's
+  17.7 m/s no longer reaches it.
 - **Q2.i70.6**: Performance limits: parts per robot, articulated bodies and active debris per match,
   debris lifetime, and the representative multi-robot scenes they are measured on (D2.i70.1,
   D2.i70.5, D2.i70.10).
@@ -1345,6 +1375,12 @@ whether resupply locks movement or firing (Q2.i123.3).
   movement stats derived from the actuators' commands. Until decided the drive stands and the
   layouts drive the actuators under it.
   Answered 2026-11-17 by D2.i74.1 (option D: a leg balance assist plus retuned loadouts).
+- **Q2.i58.1**: What speed and feel physical legs should aim for, given the match's gravity
+  (shooter#58): at 18 m/s² experiments kept quadrupeds to about 1 m/s and bipeds fell within a
+  second. Options: A, a lower gravity (toward 9.8 m/s²) with stronger leg motors; B, keep
+  18 m/s² and accept slow, fragile legs; C, keep the interim drive for legs through beta.
+  Answered 2026-11-26 by D2.i58.1 (A, 9.81 m/s²), refined 2026-12-05 (hybrid assisted
+  physical/arcade mobility).
 - **Q2.i60.1**: Arena destruction balance: which placeables of each map break, their health, what
   damages them and how much, and whether a broken one ever comes back within a round (D2.i46.11;
   shooter#60 leaves pieces and thresholds to map and content balance).
