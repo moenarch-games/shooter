@@ -289,7 +289,7 @@ impl Layout {
         let x = self.catalogue.x + 6.0;
         let width = self.catalogue.width - 12.0;
         let mut rows = Vec::new();
-        let mut y = self.catalogue.y + 28.0;
+        let mut y = self.catalogue.y + 26.0;
         rows.push((Rect::new(x, y, width, CATALOGUE_ROW), Target::Power));
         y += CATALOGUE_ROW;
         for kind in catalogue_parts() {
@@ -299,7 +299,9 @@ impl Layout {
             ));
             y += CATALOGUE_ROW;
         }
-        y += 30.0;
+        // The loadouts' heading (6 below the last part, 14 high) and 2 more (shooter#181: the
+        // battery cell's row still fits above the bar at 720 lines).
+        y += 22.0;
         let half = width / 2.0;
         for index in 0..LOADOUTS.len() {
             #[allow(clippy::cast_precision_loss)]
@@ -317,7 +319,7 @@ impl Layout {
 
     /// Where the loadouts' heading is.
     fn loadouts_heading(&self) -> f32 {
-        self.catalogue.y + 28.0 + CATALOGUE_ROW * (catalogue_parts().count() + 1) as f32 + 12.0
+        self.catalogue.y + 26.0 + CATALOGUE_ROW * (catalogue_parts().count() + 1) as f32 + 6.0
     }
 
     /// The inspector's buttons.

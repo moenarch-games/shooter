@@ -843,6 +843,20 @@ whether resupply locks movement or firing (Q2.i123.3).
   Rapier oracle (D4.3); a shared capability that is genuinely missing is filed on physics-engine,
   never solved by a duplicate solver in the shooter (D4.1). Controls build on
   `input-bindings-core`; render-engine and asset-tooling keep their ownership (D5.i46.1).
+- **D4.i181.1** (owner direction, 2026-12-04; shooter#181; tracks shooter#45, #47, #71): Robot
+  parts and loadouts are authored as typed, validated JSON catalog data, so a new variant of an
+  already supported component is a data entry (with its kit asset) and needs no simulation code.
+  `shooter_sim::robot`'s `Catalog`, `Candidate` → `Assembly` validation and stable part codes stay
+  the single semantic authority: no DSL, scripts, second catalog or new repository; genuinely new
+  behaviour stays a Rust kind. Content is parsed, normalised and validated once at its boundary
+  and reused as typed immutable data everywhere; nothing parses it in the simulation's hot paths;
+  wire and replay identity keep their meaning. **Shipped (shooter#181):**
+  `crates/shooter-sim/content/catalog.json` (part types with their label and drawing kit entry,
+  mods, build points) and `content/blueprints.json` (presets and fixtures) are checked and
+  compiled to the same constants by `shooter-sim`'s build script; the client's stand-in models
+  and part names come from them; every blueprint passes `Catalog::validate` in the tests; the
+  battery cell was added as data only. Generated builds are byte-identical to the former
+  hand-written ones.
 
 ## 5. Repository
 

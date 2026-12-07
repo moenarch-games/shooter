@@ -476,7 +476,7 @@ is drawn and heard as soon as you press; the host decides what it strikes.
 sockets, one per 20 cm surface cell (a 20 × 40 × 80 cm chassis has 28). Each part has a stable ID,
 one parent socket and an exact orientation (binary angles, stored in one canonical form); a larger
 part reserves its footprint of neighbouring cells on its parent's face, and no two parts may
-claim one cell. The catalog has three chassis sizes, each electric or combustion (#130, below), beams, mount rails, an adapter, hinge and rotor joints, a battery, a fuel tank, a generator, an engine, a sensor, a repair module, legs, wheels, tracks, an armor plate and the eight
+claim one cell. The catalog has three chassis sizes, each electric or combustion (#130, below), beams, mount rails, an adapter, hinge and rotor joints, a battery and a one-cell battery cell, a fuel tank, a generator, an engine, a sensor, a repair module, legs, wheels, tracks, an armor plate and the eight
 shipped weapons. Beams, mount rails and the adapter extend the attachment space (Atlas D2.i123.11,
 #126): they are ordinary parts on the same tree, with mass, health and build points, whose
 sockets are further hardpoints. A mount rail (20 × 40 or 20 × 80 cm, 1 or 2 points) lies flat
@@ -507,6 +507,22 @@ grapple module never, #104) and fires only what the build mounts (#92). The
 `pyro` loadout
 carries the laser and the flamethrower (#96); the tests' over-budget `ARMORY` build carries every
 weapon. You build your robot in the builder (below, **Robot builder**).
+
+**Catalog data** (#181). The part types (code, key, label, kind, cuboid, socket faces, mass,
+storage, generation, health, build points, motor drive and the kit entry that draws each part with
+its fit), the weapon mods (what they fit and their tuning), the build points and the named
+blueprints (every preset loadout and fixture) are JSON: `crates/shooter-sim/content/catalog.json`
+and `content/blueprints.json`. `shooter-sim`'s build script parses and checks them once (unknown
+fields, kinds, faces, weapons, mods or fits; codes, keys or names used twice; a drive on a part
+without motors; storage on the wrong kind; an asset key that is no part or is itself a stand-in;
+unknown or later-listed parents; more than 32 parts; anything but one root) and writes them as
+the Rust constants the simulation, the Workshop, the bots and both clients use; nothing parses
+JSON at run time, and a blueprint naming a socket its parent lacks fails the build with the
+blueprint, part and socket named. Every blueprint passes the one validation
+(`Catalog::validate`, tested). A new variant of an existing kind is a new entry: the battery
+cell (30 storage in one cell, drawn as the battery at half its length) is one, with no Rust
+change. A new behaviour is still a new `Kind` in Rust. Codes are the wire's and replays' part
+IDs, so an entry keeps its code.
 
 **Robot builder** (`shooter_client::builder`, Atlas D2.i70.11, #57). A blueprint workbench: the
 main menu's Robot Workshop opens it with no match (Done makes the build active and Back drops the
@@ -877,9 +893,10 @@ others) and `scripts/build-web.sh` puts each kit's release tar in `web/dist`, wh
 fetches in one request a kit and reads in memory. Every file is checked against the bundles' pins
 and bounds (4 MiB a file, 8 MiB a load, 16 MiB and 30 s a tar in the browser), every kit key must
 be a catalog part or mod of that kit and every catalog part and mod must be in a kit; otherwise
-the load fails, the HUD says why and the fighters stay boxes. The robot kit has no mount rail or
-adapter models yet (moritzbrantner/asset-tooling#743): a rail is drawn as the beam of its length
-laid flat, the adapter as the short beam at half its length. Each part sits where the simulation
+the load fails, the HUD says why and the fighters stay boxes. The repair module, the mount rails and
+the adapter have their own models (asset-tooling#932, #933); the parts the kit does not model yet
+are drawn with the catalog's stand-in (its `asset`: the generator as the sensor, the fuel tank,
+battery cell and engine as the battery, the combustion chassis as the electric ones). Each part sits where the simulation
 places it (`mechanics::placements`), so loadouts look different, and each mod sits on its
 weapon's anchor from the weapons kit's descriptor. Wheels and tracks turn about the axles the
 locomotion kit's descriptor (`socket-grid-kit-descriptor-v3`) puts exactly where the simulation's

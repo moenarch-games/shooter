@@ -3126,6 +3126,8 @@ dependencies = [
  "libm",
  "physics-engine",
  "rapier3d",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
