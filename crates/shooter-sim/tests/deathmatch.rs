@@ -1915,3 +1915,55 @@ fn moving_robots_shots_stray_and_standing_ones_settle() {
     }
     assert_eq!(host.fighters[0].unsteady, 0);
 }
+
+/// A report (shooter#133, `docs/captures/133`): the energy rifle's hits on a standing robot
+/// 12 m away over 1.5 s, re-aimed at its chassis every tick, while the shooter stands,
+/// crouch-walks, strafes, sprints at it or hops: movement accuracy's cost (Atlas D2.i133.1).
+#[test]
+#[ignore = "a report: run with --release --nocapture"]
+fn hit_rates_by_movement() {
+    for mode in ["stand", "crouch-walk", "walk", "sprint", "jump"] {
+        let (mut host, mut step) = duel_on(duel_arena(), STANDARD);
+        for _ in 0..60 {
+            step(&mut host, Intent::IDLE);
+        }
+        let (mut shots, mut hits) = (0, 0);
+        for tick in 0..90u32 {
+            let (yaw, pitch) = at_chassis(&host, 0, 1);
+            let side = if (tick / 30) % 2 == 0 { 1 } else { -1 };
+            let intent = Intent {
+                yaw,
+                pitch,
+                fire: true,
+                select: Some(Weapon::EnergyRifle.into()),
+                strafe: if matches!(mode, "walk" | "crouch-walk") {
+                    side
+                } else {
+                    0
+                },
+                crouch: mode == "crouch-walk",
+                forward: i8::from(mode == "sprint"),
+                sprint: mode == "sprint",
+                jump: mode == "jump",
+                ..Intent::IDLE
+            };
+            step(&mut host, intent);
+            for event in &host.events {
+                match event {
+                    Event::Fired {
+                        slot: 0,
+                        weapon: Weapon::EnergyRifle,
+                        ..
+                    } => shots += 1,
+                    Event::Hit {
+                        victim: 1,
+                        attacker: Some(0),
+                        ..
+                    } => hits += 1,
+                    _ => {}
+                }
+            }
+        }
+        println!("{mode}: {hits}/{shots} hits");
+    }
+}
