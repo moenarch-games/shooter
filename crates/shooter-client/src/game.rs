@@ -155,7 +155,8 @@ impl Game {
 
     /// Practice only: stands the local fighter's robot at `feet` (units) facing `yaw`, as a
     /// staged scene places it (the profile run's `cover`, `swing` and `salvage` scenes, shooter#102,
-    /// #104, #184), with the `salvage` scene's items laid in the match.
+    /// #104, #184), with the `salvage` scene's items laid in the match and, `lame` (the `hop`
+    /// walk, shooter#58), its first leg shot off.
     /// Online it is the host's to place: nothing happens.
     ///
     /// # Errors
@@ -166,6 +167,7 @@ impl Game {
         feet: [f32; 3],
         yaw: u16,
         salvage: &[shooter_sim::salvage::Salvage],
+        lame: bool,
     ) -> Result<(), String> {
         if let Self::Practice {
             session, snapshot, ..
@@ -173,6 +175,17 @@ impl Game {
         {
             session.fighters[0].intent.yaw = yaw;
             session.stand(0, feet).map_err(|error| error.to_string())?;
+            if lame {
+                let fighter = &mut session.fighters[0];
+                let build = fighter.build;
+                if let Some(leg) = build
+                    .parts()
+                    .iter()
+                    .position(|part| part.kind == shooter_sim::robot::parts::LEG.id)
+                {
+                    fighter.parts.hurt(&build, leg, 10_000);
+                }
+            }
             // The salvage scene's items (shooter#184).
             session.salvage.extend_from_slice(salvage);
             session.next_salvage = session

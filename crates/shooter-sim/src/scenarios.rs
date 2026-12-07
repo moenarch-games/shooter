@@ -1219,15 +1219,72 @@ impl ResupplyScene {
     }
 }
 
+/// A staged walk (shooter#58's captures): from the map's first spawn point the local fighter
+/// walks a circle about 13 m across, turning 40° a second, on its legs as they are or, `lame`,
+/// with its first leg shot off, so a biped hops (Atlas D2.i58.2). Played with `--loadout` it
+/// shows a build's walk: the loaded warden's or brawler's (`player::LEG_CAPACITY_KG`) or the
+/// robo-dog's four-legged gait.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WalkScene {
+    pub feet: [f32; 3],
+    pub yaw: u16,
+    /// Its first leg is shot off when it is staged.
+    pub lame: bool,
+}
+
+/// How far (binary yaw) the staged walk turns each tick: 40° a second.
+pub const WALK_TURN_PER_TICK: u16 = 121;
+
+impl WalkScene {
+    /// The staged walk on `map`, `lame` or not.
+    #[must_use]
+    pub fn of(map: crate::maps::MapId, lame: bool) -> Self {
+        let arena = map.arena();
+        let spawn = arena
+            .spawns
+            .first()
+            .copied()
+            .unwrap_or(crate::arena::Spawn {
+                feet: arena.spawn,
+                yaw: arena.spawn_yaw,
+            });
+        #[allow(clippy::cast_precision_loss)]
+        let feet = [
+            spawn.feet.x as f32,
+            spawn.feet.y as f32 + 1.0,
+            spawn.feet.z as f32,
+        ];
+        Self {
+            feet,
+            yaw: spawn.yaw,
+            lame,
+        }
+    }
+
+    /// Its intent at `tick`: ahead, turning steadily.
+    #[must_use]
+    pub fn intent(self, tick: u32) -> Intent {
+        #[allow(clippy::cast_possible_truncation)]
+        let turn = tick.wrapping_mul(u32::from(WALK_TURN_PER_TICK)) as u16;
+        Intent {
+            forward: 1,
+            yaw: self.yaw.wrapping_add(turn),
+            ..Intent::IDLE
+        }
+    }
+}
+
 /// A staged scene of the profile run (`--scene <name>`, `?scene=<name>`), played by the local
 /// fighter instead of the scripted person: `cover` ([`CoverShot`]), `swing` ([`HookedSwing`]),
-/// `salvage` ([`SalvageScene`]) or `resupply` ([`ResupplyScene`]).
+/// `salvage` ([`SalvageScene`]), `resupply` ([`ResupplyScene`]), or `walk` and `hop`
+/// ([`WalkScene`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Staged {
     Cover(CoverShot),
     Swing(HookedSwing),
     Salvage(SalvageScene),
     Resupply(ResupplyScene),
+    Walk(WalkScene),
 }
 
 impl Staged {
@@ -1248,6 +1305,8 @@ impl Staged {
             "resupply" => ResupplyScene::of(map)
                 .map(Self::Resupply)
                 .ok_or_else(|| format!("no resupply station on {map}")),
+            "walk" => Ok(Self::Walk(WalkScene::of(map, false))),
+            "hop" => Ok(Self::Walk(WalkScene::of(map, true))),
             other => Err(format!("unknown scene {other}")),
         }
     }
@@ -1260,6 +1319,7 @@ impl Staged {
             Self::Swing(swing) => swing.feet,
             Self::Salvage(scene) => scene.feet,
             Self::Resupply(scene) => scene.feet,
+            Self::Walk(scene) => scene.feet,
         }
     }
 
@@ -1271,7 +1331,14 @@ impl Staged {
             Self::Swing(swing) => swing.yaw,
             Self::Salvage(scene) => scene.yaw,
             Self::Resupply(scene) => scene.yaw,
+            Self::Walk(scene) => scene.yaw,
         }
+    }
+
+    /// Whether its first leg is shot off when it is staged (the `hop` walk).
+    #[must_use]
+    pub const fn lame(self) -> bool {
+        matches!(self, Self::Walk(WalkScene { lame: true, .. }))
     }
 
     /// The salvage items it lays in the match when it is staged.
@@ -1279,7 +1346,7 @@ impl Staged {
     pub fn salvage(self) -> Vec<crate::salvage::Salvage> {
         match self {
             Self::Salvage(scene) => scene.items(),
-            Self::Cover(_) | Self::Swing(_) | Self::Resupply(_) => Vec::new(),
+            Self::Cover(_) | Self::Swing(_) | Self::Resupply(_) | Self::Walk(_) => Vec::new(),
         }
     }
 
@@ -1291,6 +1358,7 @@ impl Staged {
             Self::Swing(swing) => swing.intent(tick),
             Self::Salvage(scene) => scene.intent(tick),
             Self::Resupply(scene) => scene.intent(tick),
+            Self::Walk(scene) => scene.intent(tick),
         }
     }
 }

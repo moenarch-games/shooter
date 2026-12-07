@@ -440,3 +440,46 @@ fn every_scenario_replays_exactly() {
         assert_eq!(run(*scenario), run(*scenario), "{}", scenario.name);
     }
 }
+
+/// The profile run's staged walks (shooter#58's captures, `--scene walk` and `hop`): from the
+/// yard's first spawn the standard robot walks a circle; with its first leg shot off it hops
+/// (Atlas D2.i58.2), at about a fifth of the pace.
+#[test]
+fn the_staged_walk_circles_and_the_lame_one_hops() {
+    use shooter_sim::MapId;
+    let walk = |lame: bool| {
+        let scene = scenarios::WalkScene::of(MapId::GreyboxYard, lame);
+        let mut session = Session::new(MapId::GreyboxYard.arena()).expect("arena builds");
+        session.fighters[0].intent.yaw = scene.yaw;
+        session.stand(0, scene.feet).expect("stands");
+        if lame {
+            let fighter = &mut session.fighters[0];
+            let build = fighter.build;
+            let leg = build
+                .parts()
+                .iter()
+                .position(|part| part.kind == shooter_sim::robot::parts::LEG.id)
+                .expect("the standard robot has legs");
+            fighter.parts.hurt(&build, leg, 10_000);
+        }
+        let start = session.local().feet();
+        let (mut path, mut last, mut farthest) = (0.0f32, start, 0.0f32);
+        for tick in 1..=300 {
+            session
+                .tick(session.with_preset(0, scene.intent(tick)))
+                .expect("ticks");
+            let feet = session.local().feet();
+            path += (feet[0] - last[0]).hypot(feet[2] - last[2]);
+            farthest = farthest.max((feet[0] - start[0]).hypot(feet[2] - start[2]));
+            last = feet;
+        }
+        (path, farthest, session.local().traction().hops())
+    };
+    let (path, farthest, hops) = walk(false);
+    assert!(
+        !hops && path > 1_500.0 && farthest < 1_400.0,
+        "{path} {farthest}"
+    );
+    let (hopped, _, hops) = walk(true);
+    assert!(hops && (200.0..800.0).contains(&hopped), "{hopped}");
+}
