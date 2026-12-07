@@ -157,6 +157,8 @@ fn the_catalog_is_consistent_and_its_sockets_number_each_cell_once() {
             ("robot.chassis.combustion.20x40x80", [1, 2, 4], 28),
             ("robot.chassis.combustion.40x40x80", [2, 2, 4], 40),
             ("robot.chassis.combustion.40x60x80", [2, 3, 4], 52),
+            // The flat chassis lies along x (shooter#183).
+            ("robot.chassis.80x40x20", [4, 2, 1], 28),
         ]
     );
     // Faces without sockets have none; a joint has one, on its moving side.
@@ -864,6 +866,16 @@ fn budgets_hold_exactly_at_their_limits_and_fail_one_over() {
     assert!(BETA.validate(&bare).is_ok());
 }
 
+/// How many weapons (the grapple and the blade too) preset `name` mounts.
+fn preset_weapons(name: &str) -> usize {
+    match name {
+        "standard" | "brawler" => 4,
+        "interceptor" | "bulwark" | "warden" => 3,
+        "stalker" => 2,
+        _ => panic!("no preset {name}"),
+    }
+}
+
 #[test]
 fn the_named_loadouts_are_trees_with_their_mods_on_their_weapons() {
     for (name, build) in LOADOUTS {
@@ -877,18 +889,32 @@ fn the_named_loadouts_are_trees_with_their_mods_on_their_weapons() {
         assert_eq!((budget.fuel, budget.burn), (1_000, 12), "{name}");
         assert_eq!(BETA.notices(&build), [], "{name}");
         assert!(budget.points <= budget.build_points);
-        // The original bipeds have four weapons; the alternate locomotion builds have one gun.
         let weapons: Vec<Weapon> = BETA
             .weapons(&build)
             .map(|instance| instance.weapon)
             .collect();
-        let expected = if matches!(name, "robo-dog" | "rover" | "mini-tank" | "steer-car") {
-            1
-        } else {
-            4
-        };
-        assert_eq!(weapons.len(), expected, "{name}");
+        assert_eq!(weapons.len(), preset_weapons(name), "{name}");
+        // Every role preset is armored (shooter#183): plates over what it would lose first.
+        let plates = build
+            .parts()
+            .iter()
+            .filter(|part| BETA.part_type(part.kind).unwrap().kind == Kind::Armor)
+            .count();
+        assert!(name == "standard" || plates >= 2, "{name}: {plates} plates");
     }
+    // The presets are the standard build and five roles, each on its own locomotion or weapons.
+    let names: Vec<&str> = LOADOUTS.iter().map(|(name, _)| *name).collect();
+    assert_eq!(
+        names,
+        [
+            "standard",
+            "interceptor",
+            "bulwark",
+            "stalker",
+            "warden",
+            "brawler"
+        ]
+    );
     assert_eq!(loadout(" Marksman "), Some(MARKSMAN));
     assert_eq!(loadout("sniper"), None);
     // A chassis, a sensor, two legs, four weapons (no arms since shooter#91) and on the roof a
@@ -1039,20 +1065,18 @@ fn mount_normal([x, y, z, w]: [f32; 4]) -> [f32; 3] {
 
 #[test]
 fn every_loadout_weapon_faces_the_aim_from_the_chassis() {
-    // The arm beams are gone (shooter#91): every weapon sits on the root chassis' front, its own
-    // +Z, along which the kit's muzzles and blade point, within a degree of the robot's forward
-    // (+X, the aim at rest).
+    // The arm beams are gone (shooter#91): every weapon sits on the root chassis' front (or the
+    // warden's turret, shooter#183), its own +Z, along which the kit's muzzles and blade point,
+    // within a degree of the robot's forward (+X, the aim at rest).
     let forward = 1.0_f32.to_radians().cos();
     for (name, build) in LOADOUTS {
-        if name != "robo-dog" {
-            assert!(
-                build
-                    .parts()
-                    .iter()
-                    .all(|part| !matches!(BETA.part_type(part.kind).unwrap().kind, Kind::Beam)),
-                "{name}"
-            );
-        }
+        assert!(
+            build
+                .parts()
+                .iter()
+                .all(|part| !matches!(BETA.part_type(part.kind).unwrap().kind, Kind::Beam)),
+            "{name}"
+        );
         let placed = shooter_sim::mechanics::placements(&build);
         let mut weapons = 0;
         for (part, placement) in build.parts().iter().zip(&placed) {
@@ -1061,18 +1085,17 @@ fn every_loadout_weapon_faces_the_aim_from_the_chassis() {
             }
             weapons += 1;
             let mount = part.mount.unwrap();
-            assert_eq!(mount.parent, PartId(0), "{name}: {:?}", part.id);
             let [x, ..] = mount_normal(placement.orientation);
             assert!(x > forward, "{name}: {:?} points {x}", part.id);
-            // In front of the chassis, not inside it.
-            assert!(placement.centre[0] > 0.0, "{name}: {:?}", part.id);
+            if mount.parent == PartId(0) {
+                // In front of the chassis, not inside it.
+                assert!(placement.centre[0] > 0.0, "{name}: {:?}", part.id);
+            } else {
+                // On the warden's turret: the rotor's adapter.
+                assert_eq!(name, "warden");
+            }
         }
-        let expected = if matches!(name, "robo-dog" | "rover" | "mini-tank" | "steer-car") {
-            1
-        } else {
-            4
-        };
-        assert_eq!(weapons, expected, "{name}");
+        assert_eq!(weapons, preset_weapons(name), "{name}");
     }
 }
 
@@ -1083,9 +1106,9 @@ fn the_alternative_loadouts_have_distinct_locomotion_and_valid_controls() {
     use shooter_sim::robot::Locomotion;
 
     for (name, locomotion, count, gun) in [
-        ("robo-dog", Locomotion::Leg, 4, Weapon::Shotgun),
-        ("rover", Locomotion::Wheel, 4, Weapon::EnergyRifle),
-        ("mini-tank", Locomotion::Track, 2, Weapon::RailGun),
+        ("stalker", Locomotion::Leg, 4, Weapon::Shotgun),
+        ("interceptor", Locomotion::Wheel, 4, Weapon::EnergyRifle),
+        ("bulwark", Locomotion::Track, 2, Weapon::RailGun),
     ] {
         let build = loadout(name).unwrap();
         let layout = Layout::of(&build);

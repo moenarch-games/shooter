@@ -776,3 +776,32 @@ fn the_host_refuses_switching_to_a_weapon_the_robot_does_not_have() {
     session.rebuild(1, HEAVY).unwrap();
     assert_eq!(session.fighters[1].arsenal.held.weapon, Weapon::RailGun);
 }
+
+/// The role presets' front plates (shooter#183) take a frontal rail beam first: the plate is
+/// struck before what it covers, which takes only the share that pierces it.
+#[test]
+fn the_role_presets_front_plates_intercept_a_frontal_beam() {
+    use shooter_sim::robot::{BRAWLER, BULWARK, INTERCEPTOR, WARDEN};
+    for (name, build, plate) in [
+        ("interceptor", INTERCEPTOR, PartId(9)),
+        ("bulwark", BULWARK, PartId(7)),
+        ("warden", WARDEN, PartId(8)),
+        ("brawler", BRAWLER, PartId(10)),
+    ] {
+        let mut session = duel();
+        rebuild(&mut session, 1, build);
+        let events = shoot(&mut session, Weapon::RailGun, 32_768, |session| {
+            part_center(session, 1, plate)
+        });
+        let struck = struck(&events);
+        assert_eq!(
+            struck.first().map(|(part, _)| *part),
+            Some(plate),
+            "{name}: {struck:?}"
+        );
+        assert!(
+            struck.iter().all(|(_, damage)| *damage < 85),
+            "{name}: the plate takes its share: {struck:?}"
+        );
+    }
+}

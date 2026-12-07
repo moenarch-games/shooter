@@ -216,3 +216,25 @@ fn wheels_and_tracks_drive_onto_the_bridge() {
         "up the mezzanine ramp and onto the bridge: {at:?}"
     );
 }
+
+/// The role presets (shooter#183) play the works as bots: none is stranded at its spawn or killed
+/// there, and the match finds fights.
+#[test]
+fn the_role_presets_play_without_stranding() {
+    let mut failures = Vec::new();
+    for fighters in [5, 10] {
+        let label = format!("{fighters} x Presets (seed 3)");
+        let test = playtest(fighters, Drive::Presets, 3, 90);
+        report(&label, &test);
+        if test.stranded() > 0 {
+            failures.push(format!("{label}: {} stranded", test.stranded()));
+        }
+        if test.spawn_deaths > 0 {
+            failures.push(format!("{label}: {} spawn deaths", test.spawn_deaths));
+        }
+        if test.kills == 0 {
+            failures.push(format!("{label}: no kills"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

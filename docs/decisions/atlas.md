@@ -702,6 +702,20 @@ whether resupply locks movement or firing (Q2.i123.3).
   (`destruct::stranded`: no connected locomotion or nothing to drive it), in a hint; on touch it
   names the Destruct button; a pad's Back button is bound too. The charge is drawn as the battery
   at half its length until the kit models it. The hint is not captured natively or in a browser.
+- **D2.i183.1** (owner direction, 2026-12-04, decision 2 of 2026-12-05: C; shooter#183; tracks
+  shooter#45, #58, #73, #74, #54): The pre-built blueprints are a small set of distinct, armored,
+  playable roles on the same catalog and assembly rules as player builds (no privileged bots or
+  hidden stats); armor protects through its installed position and hit geometry with the existing
+  per-part damage and penetration (#56), no parallel damage model; the dog has a horizontal
+  animal-like body on four legs, not a humanoid torso. **Shipped (shooter#183):** the presets are
+  `standard` and five roles (`interceptor` on wheels, `bulwark` on tracks, `stalker` on four legs
+  under the new flat 80 × 40 × 20 cm chassis, `warden` with a rotor turret and a repair module,
+  `brawler`), each with two or three plates and its own power plant, within 118 points, with no
+  powertrain notices and valid preset controls; a frontal rail beam strikes each front plate
+  first; the former presets stay as fixtures. Seeded bot playtests on the proving cell and the
+  assembly works strand none (`the_role_presets_play_without_stranding`); kills are slow.
+  The flat chassis is drawn as the small chassis' model laid forward until the kit models it;
+  browser captures and a coordinated quadruped gait (#58, #73) are not done.
 - **D2.i123.11** (owner, 2026-11-17; shooter#123, decision 11, B; extends D2.i70.1): Mount rails,
   adapters and structural extensions are ordinary parts on the universal socket tree that expose
   further sockets and hardpoints, with mass, health, points and detachment like any part; precise
