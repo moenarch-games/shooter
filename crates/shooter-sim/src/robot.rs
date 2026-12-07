@@ -236,6 +236,10 @@ pub enum Kind {
     /// A repair module (D2.i70.9): when the player activates it, it restores a damaged part
     /// still connected within its radius of where it is mounted ([`crate::repair`]).
     Repair,
+    /// A demolition charge (shooter#182): while connected it adds its [`PartType::blast`] to the
+    /// robot's self-destruct blast ([`crate::destruct`]). Optional: a robot self-destructs
+    /// without one, and a lost one adds nothing.
+    Demolition,
     /// Legs, wheels or tracks: optional (D2.i70.1), driven as they are mounted
     /// ([`crate::mechanics`]).
     Locomotion(Locomotion),
@@ -326,6 +330,9 @@ pub struct PartType {
     /// Fuel it burns a second at most, making [`crate::energy::ELECTRICITY_PER_FUEL`] times as
     /// much electricity (generators).
     pub burn: u16,
+    /// Blast damage it adds to its robot's self-destruct while connected (demolition charges,
+    /// [`crate::destruct`]).
+    pub blast: u16,
     /// Its component health ([`crate::damage`]): it works fully until this reaches zero, then
     /// it is destroyed.
     pub health: u16,
@@ -1438,6 +1445,7 @@ impl Kind {
             | Self::Generator
             | Self::Engine
             | Self::Sensor
+            | Self::Demolition
             | Self::Locomotion(_)
             | Self::Armor => None,
         }

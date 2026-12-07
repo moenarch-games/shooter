@@ -685,6 +685,23 @@ whether resupply locks movement or firing (Q2.i123.3).
   match arms, cancels and sets one off (`scenarios::scripted_intent`), so the cross-build hashes
   and replays cover it. Native captures only (`docs/captures/131`: the banner, the warning light,
   the blast); the browser build is compiled, not run. Numbers in Q2.i123.2.
+- **D2.i182.1** (owner direction, 2026-12-04; shooter#182; tracks shooter#45, extends D2.i123.10
+  rather than duplicating it): No surviving robot is trapped in a useless life. Every robot keeps
+  the deliberate self-destruct whatever it lost or never had (mobility, batteries or fuel,
+  armament, optional components, resources), discoverable on keyboard, rebindable controls and
+  touch with clear countdown and cancel feedback. An optional mountable demolition component
+  adds to the existing component-dependent blast while connected, under the normal mass, budget,
+  damage, detachment and asset rules; it is never a prerequisite, and losing it never prevents
+  exit. Countdown, cover, scoring, death and respawn stay D2.i123.10's; tuning is catalog data
+  and provisional. **Shipped (shooter#182):** tests prove a bare chassis, a robot with no
+  electricity or fuel, one with both legs destroyed, a wheeled one with nothing to drive its
+  wheels and one whose charge was destroyed each self-destruct and respawn as their build. The
+  demolition charge (`robot.demolition-charge`, code 38, `Kind::Demolition`, 120 blast) adds its
+  blast through `destruct::Charge` only while connected; it does not blow when destroyed. The
+  HUD names the bound key (not a fixed one) in the banner and, while a living robot is stranded
+  (`destruct::stranded`: no connected locomotion or nothing to drive it), in a hint; on touch it
+  names the Destruct button; a pad's Back button is bound too. The charge is drawn as the battery
+  at half its length until the kit models it. The hint is not captured natively or in a browser.
 - **D2.i123.11** (owner, 2026-11-17; shooter#123, decision 11, B; extends D2.i70.1): Mount rails,
   adapters and structural extensions are ordinary parts on the universal socket tree that expose
   further sockets and hardpoints, with mass, health, points and detachment like any part; precise

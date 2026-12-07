@@ -201,9 +201,9 @@ const CATALOGUE_WIDTH: f32 = 248.0;
 const INSPECTOR_WIDTH: f32 = 272.0;
 const BAR_HEIGHT: f32 = 92.0;
 const ROW: f32 = 18.0;
-/// A catalogue or loadout row: tighter than [`ROW`], so every catalogue part and loadout fits
-/// above the bar at 720 lines.
-const CATALOGUE_ROW: f32 = 15.0;
+/// A catalogue or loadout row: tighter than [`ROW`], its text's height, so every catalogue part
+/// and loadout fits above the bar at 720 lines (shooter#182: with the demolition charge).
+const CATALOGUE_ROW: f32 = 14.0;
 const CELL: f32 = 2.0;
 /// The font cell of the smaller text: a glyph cell snaps to whole pixels, so below 2 it reads no
 /// smaller at 720 lines; it stays one name for the lines that would shrink first.

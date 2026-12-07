@@ -33,8 +33,8 @@ pub const PREVIOUS: &str = "weapon.previous";
 /// part chosen there (the wheel and Q/E move through it while it is open).
 pub const REPAIR: &str = "robot.repair";
 /// Self-destruct (shooter#131, Atlas D2.i123.10): Backspace (out of the way of the movement keys,
-/// so it is pressed on purpose) arms the robot's self-destruct countdown and,
-/// pressed again during it, cancels it.
+/// so it is pressed on purpose) or a pad's Back button arms the robot's self-destruct countdown
+/// and, pressed again during it, cancels it.
 pub const SELF_DESTRUCT: &str = "robot.selfDestruct";
 /// The grapple module (shooter#104, Atlas D2.i104.2): its own key, not a weapon in the cycle.
 /// Held, the robot's mounted grapple hooks and reels; let go, the rope goes.
@@ -63,6 +63,8 @@ pub const BACK_BUTTON: u16 = 3;
 /// W3C standard gamepad layout indices.
 pub mod standard {
     pub const SOUTH: u16 = 0;
+    /// Back (or Select, View): the self-destruct, out of the way of play.
+    pub const BACK: u16 = 8;
     pub const BUTTONS: usize = 17;
     pub const LEFT_X: u8 = 0;
     pub const LEFT_Y: u8 = 1;
@@ -113,6 +115,40 @@ fn mouse_button(button: u16) -> InputStroke {
         button,
         modifiers: Modifiers::default(),
     })
+}
+
+/// The keyboard key `action` is bound to in the catalog, as the HUD names it ("Backspace",
+/// "R", "1"), so prompts follow the binding instead of naming a key of their own (shooter#182).
+#[must_use]
+pub fn key_name(action: &str) -> Option<String> {
+    action_registry()
+        .actions
+        .into_iter()
+        .find(|definition| definition.id == action)?
+        .defaults
+        .into_iter()
+        .flat_map(|binding| binding.sequence)
+        .find_map(|stroke| match stroke {
+            InputStroke::Keyboard(KeyStroke {
+                key: KeyMatch::Physical { value },
+                ..
+            }) => Some(
+                value
+                    .strip_prefix("Key")
+                    .or_else(|| value.strip_prefix("Digit"))
+                    .map_or_else(|| value.clone(), str::to_owned),
+            ),
+            _ => None,
+        })
+}
+
+/// The self-destruct's key ([`key_name`] of [`SELF_DESTRUCT`]), worked out once.
+#[must_use]
+pub fn self_destruct_key() -> &'static str {
+    static KEY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        key_name(SELF_DESTRUCT).unwrap_or_else(|| "self-destruct".to_owned())
+    });
+    &KEY
 }
 
 /// The shooter's movement and weapon catalog: id, title and default strokes.
@@ -182,7 +218,7 @@ pub fn action_registry() -> ActionRegistry {
         (
             SELF_DESTRUCT,
             "Self-destruct (press again to cancel)",
-            vec![key("Backspace")],
+            vec![key("Backspace"), pad_button(standard::BACK)],
         ),
     ];
     ActionRegistry {
@@ -955,5 +991,18 @@ mod tests {
         assert_eq!(down.sim_pitch(), -8_192);
         let [x, _, z] = Look::new(std::f32::consts::FRAC_PI_2).forward();
         assert!((x - 1.0).abs() < 1e-6 && z.abs() < 1e-6);
+    }
+
+    /// The prompts name the self-destruct's bound key, and a pad's Back button arms it too
+    /// (shooter#182).
+    #[test]
+    fn the_self_destruct_is_named_by_its_binding_and_on_the_pad() {
+        assert_eq!(self_destruct_key(), "Backspace");
+        assert_eq!(key_name(REPAIR).as_deref(), Some("R"));
+        let mut controls = Controls::new();
+        let mut pads = PadState::default();
+        pads.buttons[usize::from(standard::BACK)] = 1.0;
+        controls.poll_pads(&pads);
+        assert_eq!(controls.take_destructs(), 1);
     }
 }

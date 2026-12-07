@@ -318,7 +318,8 @@ the host's reconnect grace. A public host is described in [docs/hosting.md](docs
 Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot has a working leg
 (press again in the air to double jump under the interim drive), Shift sprints, C while sprinting slides, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
-Backspace arms the self-destruct and, pressed again, cancels it (below, **Self-destruct**). The
+Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
+**Self-destruct**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
 
@@ -476,7 +477,7 @@ is drawn and heard as soon as you press; the host decides what it strikes.
 sockets, one per 20 cm surface cell (a 20 × 40 × 80 cm chassis has 28). Each part has a stable ID,
 one parent socket and an exact orientation (binary angles, stored in one canonical form); a larger
 part reserves its footprint of neighbouring cells on its parent's face, and no two parts may
-claim one cell. The catalog has three chassis sizes, each electric or combustion (#130, below), beams, mount rails, an adapter, hinge and rotor joints, a battery and a one-cell battery cell, a fuel tank, a generator, an engine, a sensor, a repair module, legs, wheels, tracks, an armor plate and the eight
+claim one cell. The catalog has three chassis sizes, each electric or combustion (#130, below), beams, mount rails, an adapter, hinge and rotor joints, a battery and a one-cell battery cell, a fuel tank, a generator, an engine, a demolition charge (#182), a sensor, a repair module, legs, wheels, tracks, an armor plate and the eight
 shipped weapons. Beams, mount rails and the adapter extend the attachment space (Atlas D2.i123.11,
 #126): they are ordinary parts on the same tree, with mass, health and build points, whose
 sockets are further hardpoints. A mount rail (20 × 40 or 20 × 80 cm, 1 or 2 points) lies flat
@@ -698,20 +699,27 @@ detachment as events; the client's prediction takes the host's part state, repla
 and bots aim at their target's root chassis and switch off a lost gun.
 
 **Self-destruct** (`shooter_sim::destruct`, #131, Atlas D2.i123.10). Any robot can blow itself
-up: Backspace (the touch bar's Destruct button; rebindable as `robot.selfDestruct`) arms a 3 s
-countdown on the host and, pressed again during it, cancels it. It needs nothing: a robot
-stranded without electricity, fuel or legs, or in the air, arms it all the same. Dying during the
+up: Backspace (a pad's Back button, the touch bar's Destruct button; rebindable as
+`robot.selfDestruct`) arms a 3 s countdown on the host and, pressed again during it, cancels it.
+It needs nothing (#182): a bare chassis, a robot stranded without electricity, fuel, legs or
+wheels that can turn, one that lost its weapons or modules, or one in the air arms it all the
+same, and comes back after the respawn delay like any dead robot. While a living robot is
+stranded (no connected locomotion, or nothing left or makeable to drive it) its HUD says so and
+names the bound key (the Destruct button on touch). Dying during the
 countdown, or the round ending, cancels it; a dead robot cannot arm. When it ends the robot dies
 (a suicide: a frag lost) and blows up at its centre with what it still carries: 1 damage for
 every 10 fuel in its connected tanks and 1 for every unit of charge in its connected batteries
 (a full tank 100, a full battery 60; at most 300), falling off to nothing at 1.5 m plus 1 cm a
 point (a full standard build 100 within 2.5 m, a full heavy 160 within 3.1 m). A tank or battery
 lost before took its contents, a battery destroyed before has already blasted, and an empty
-robot only dies. The blast strikes every other robot's parts in reach through the part damage
+robot only dies. An optional **demolition charge** (#182; a one-cell part, 6 points, 8 kg, 30
+health, drawn as the battery at half its length until the kit models it) adds 120 to the blast
+while it is still connected, through the same blast; destroyed or cut off before, it adds
+nothing, and it never blows by itself. The blast strikes every other robot's parts in reach through the part damage
 above, except where arena geometry stands between (cover shelters), and damages placeables and
 dummies; each robot it kills is a frag for the self-destructing one (one opponent taken along
 nets nothing). Everyone sees a red light pulsing on the counting robot and hears its warning
-tone; its owner's HUD shows the seconds left, the blast it would make and how to cancel. Bots
+tone; its owner's HUD shows the seconds left, the blast it would make and the bound key to cancel. Bots
 never self-destruct. Values are provisional (Atlas Q2.i123.2).
 
 **Collisions and debris** (`shooter_sim::impact`, `shooter_sim::mechanics`, Atlas D2.i70.10,

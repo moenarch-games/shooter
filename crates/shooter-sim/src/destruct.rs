@@ -5,7 +5,7 @@
 //! **Arming** ([`crate::player::Intent::destruct`], a press sent once like a repair order): a
 //! living robot's press while the round is played arms it, and the host counts down
 //! [`COUNTDOWN_TICKS`]; another press during the countdown cancels it. Nothing else is needed:
-//! no energy, no fuel, no locomotion, no ground under it (a robot whose propulsion is gone or
+//! no energy, no fuel, no weapon, no module, no locomotion, no ground under it (a robot whose propulsion is gone or
 //! empty can still end its life, D2.i123.4). Death cancels a countdown (a robot destroyed before
 //! it goes off does not go off: the counterplay), and so does the end of the round; a dead robot
 //! or one between rounds cannot arm. The countdown is host state on the wire
@@ -21,8 +21,10 @@
 //! ([`crate::energy::Pool::shrink`]); a destroyed battery already set off its own small blast
 //! ([`crate::damage`]) and adds nothing more; the robot's own death sets off no battery blast. So
 //! a full robot blows hardest, an empty one, or one that lost its tanks and batteries, barely or
-//! not at all, and nothing is counted twice. There is no explosive module and no ammunition yet
-//! (shooter#129), so fuel and battery charge are the only volatile contents.
+//! not at all, and nothing is counted twice. An optional demolition charge
+//! ([`crate::robot::Kind::Demolition`], shooter#182) still connected then adds its catalog blast;
+//! one lost or destroyed before adds nothing, and a robot needs none to self-destruct. There is no
+//! ammunition yet (shooter#129).
 //!
 //! The blast resolves through the existing damage ([`crate::session`]): every other living
 //! robot's connected parts whose box comes within reach take the linear falloff to their
@@ -40,7 +42,7 @@
 
 use crate::TICK_HZ;
 use crate::damage::PartDamage;
-use crate::energy::{MILLI, Pool};
+use crate::energy::{MILLI, Pool, Resource};
 use crate::robot::{Assembly, BETA, Kind};
 
 /// The warning before the blast: 3 s.
@@ -63,6 +65,9 @@ pub struct Charge {
     pub fuel: u32,
     /// The electricity its connected batteries hold, milli-units: their share of the pool.
     pub electricity: u32,
+    /// The blast damage its connected demolition charges add ([`crate::robot::Kind::Demolition`],
+    /// shooter#182).
+    pub explosive: u32,
 }
 
 impl Charge {
@@ -71,14 +76,21 @@ impl Charge {
     #[must_use]
     pub fn of(build: &Assembly, parts: &PartDamage, energy: u32, fuel: u32) -> Self {
         let pool = Pool::attached(build, parts);
-        let batteries: u32 = build
-            .parts()
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| parts.attached(*index))
-            .filter_map(|(_, part)| BETA.part_type(part.kind))
+        let connected = || {
+            build
+                .parts()
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| parts.attached(*index))
+                .filter_map(|(_, part)| BETA.part_type(part.kind))
+        };
+        let batteries: u32 = connected()
             .filter(|kind| kind.kind == Kind::Battery)
             .map(|kind| u32::from(kind.capacity) * MILLI)
+            .sum();
+        let explosive: u32 = connected()
+            .filter(|kind| kind.kind == Kind::Demolition)
+            .map(|kind| u32::from(kind.blast))
             .sum();
         let electricity = if pool.capacity == 0 {
             0
@@ -90,6 +102,7 @@ impl Charge {
         Self {
             fuel: fuel.min(pool.fuel),
             electricity,
+            explosive,
         }
     }
 
@@ -98,7 +111,7 @@ impl Charge {
     pub fn damage(self) -> i32 {
         let fuel = self.fuel / (FUEL_PER_DAMAGE * MILLI);
         let electricity = self.electricity / (CHARGE_PER_DAMAGE * MILLI);
-        i32::try_from(fuel + electricity)
+        i32::try_from(fuel + electricity + self.explosive)
             .unwrap_or(MAX_DAMAGE)
             .min(MAX_DAMAGE)
     }
@@ -111,6 +124,25 @@ impl Charge {
             0 => 0,
             damage => (BASE_RADIUS_UNITS + damage).min(MAX_RADIUS_UNITS),
         }
+    }
+}
+
+/// Whether a robot `build` with `parts` connected, holding `energy` electricity and `fuel` fuel
+/// (milli-units), is stranded: it has no connected locomotion, or nothing its locomotion runs on
+/// is left or can be made (no electricity and no fuel a generator could turn into it; no fuel; a
+/// combustion chassis without an engine). Advice for the HUD's self-destruct hint (shooter#182),
+/// never a rule: any robot may self-destruct.
+#[must_use]
+pub fn stranded(build: &Assembly, parts: &PartDamage, energy: u32, fuel: u32) -> bool {
+    if !parts.mobile(build) {
+        return true;
+    }
+    let pool = Pool::attached(build, parts);
+    let fuel = fuel.min(pool.fuel);
+    match pool.drive() {
+        None => true,
+        Some(Resource::Fuel) => fuel == 0,
+        Some(Resource::Electricity) => energy == 0 && (fuel == 0 || pool.burn == 0),
     }
 }
 
@@ -135,5 +167,22 @@ mod tests {
         assert_eq!(standard.electricity, 0);
         assert_eq!(standard.damage(), 100);
         assert_eq!(standard.radius_units(), 250);
+    }
+
+    #[test]
+    fn stranded_is_no_locomotion_or_nothing_to_drive_it() {
+        let parts = PartDamage::fresh(&STANDARD);
+        let pool = Pool::of(&STANDARD);
+        assert!(!stranded(&STANDARD, &parts, pool.capacity, pool.fuel));
+        // Out of electricity, but the generator still turns fuel into more.
+        assert!(!stranded(&STANDARD, &parts, 0, pool.fuel));
+        assert!(stranded(&STANDARD, &parts, 0, 0));
+        // Both legs gone.
+        let mut legless = parts;
+        for index in [2, 3] {
+            legless.hurt(&STANDARD, index, 1_000).unwrap();
+        }
+        assert!(!legless.mobile(&STANDARD));
+        assert!(stranded(&STANDARD, &legless, pool.capacity, pool.fuel));
     }
 }
