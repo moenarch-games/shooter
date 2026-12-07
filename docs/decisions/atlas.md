@@ -1163,10 +1163,22 @@ whether resupply locks movement or firing (Q2.i123.3).
   cutter's prow onto its foredeck and up its bridge; wheels do not climb the kit's 1:4 ramps on
   any map (shooter#174; since it they climb the gantries' and the bridge's). Performance is unchanged: the simulation 0.53 → 0.55 ms a tick with 12
   bots on legs (different matches), the native client 2.45 → 2.38 ms a frame on an RTX 3060 Ti
-  (the profile run, a median of repeated runs: within their noise). Open: the kit has
-  no spacecraft props (engine nozzles, a bridge canopy, a docking clamp, hull markings) to tell
-  the ships apart beyond their silhouettes and to read as spacecraft (asset-tooling#839);
-  resupply stations wait on shooter#129; the expansive shipyard light came with per-map
+  (the profile run, a median of repeated runs: within their noise). Since asset-tooling#839's
+  spacecraft props the ships read apart and as spacecraft: the cutter's lower hull course is the
+  livery plate (the plain plate's box) and its bridge carries the window band along its corridor
+  edge (only its 30 cm sill collides: the bridge and the freighter's stern deck still see
+  18% of the floor within 40 m each); an engine nozzle cluster stands against each stern end (4 m wide
+  and 2 m deep, leaving 2.5 m to the stern lane's container) and a pair of docking clamps
+  midships against each hull in its outer lane, clear of the pads' throws and of the grapple
+  lines from the lane to every mast (at the bow mast's line a clamp, 4 m against the 2 m side,
+  caught the route fixture's fighter reeled up). They
+  are fixed props, not destruction candidates. Measured before → after on the same harness
+  (five seeds, 8 / 12 fighters): 0 → 0 stranded on legs, tracks, the steer-car and mixed
+  builds, 1 / 2 → 1 / 2 on wheels (the corridor's north spawn pair, unchanged, shooter#170); 0
+  respawns killed within 3 s; on legs 156 → 131 and 270 → 244 kills over 194 → 170 and
+  328 → 303 lives (in an earlier run with the clamps further aft 156 and 260: bot noise of
+  about a tenth), first contact median 3.2 → 3.7 s and 2.5 → 2.4 s; wheels 94 → 101 and
+  217 → 220 kills, tracks 127 → 118 and 246 → 249. Open: resupply stations wait on shooter#129; the expansive shipyard light came with per-map
   lighting (see below); the owner's own
   playtest and visual review. Captures in `docs/captures/153/`.
   Per-map lighting (shooter#151, #152, #153; presentation only, nothing in the simulation):

@@ -190,7 +190,12 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   corridor besides the gantry's top); a narrow 6 m bridge midships, 8 m long, with an 8 m ramp
   up from the foredeck at either end, the thrusters and a mast, and a 2 m bulkhead along its
   outer side (it looks over the corridor, not into the outer lane); a rib, a generator and a
-  mast on its after deck. Along each hull's corridor side runs a 4 m dock gantry with a 16 m
+  mast on its after deck. asset-tooling#839's props tell the two apart and make them read as
+  spacecraft: the cutter's lower hull course is the livery plate (a steel-blue band and a
+  registration block) and its bridge has a window band along its corridor edge (only a 30 cm
+  sill collides); an engine nozzle cluster stands against each ship's stern end, and a pair of
+  docking clamps midships against each hull in its outer lane, clear of the pads' throws and the
+  grapple's lines to the masts. Along each hull's corridor side runs a 4 m dock gantry with a 16 m
   ramp down from either end and two gangways over the shoulder onto the foredeck (the
   freighter's by its ribs with low cover along its edge, the cutter's before and beside the
   bridge with stacked crates and two barriers); behind each hull a 12 m outer lane along the

@@ -144,6 +144,14 @@ fn views(map: MapId) -> Vec<(Vec3, Vec3)> {
             // The freighter's profile from the west outer lane: its foredeck and the high stern
             // castle, the pad onto it by the container.
             (Vec3::new(-37.0, 3.0, -36.0), Vec3::new(-22.0, 4.0, 10.0)),
+            // The freighter's engine nozzles from its stern lane (asset-tooling#839).
+            (Vec3::new(-14.0, 2.0, 35.0), Vec3::new(-22.0, 2.0, 29.0)),
+            // The cutter's livery plates under its gantry, from the corridor floor.
+            (Vec3::new(8.0, 2.0, 0.0), Vec3::new(20.0, 5.5, -8.0)),
+            // The cutter's bridge and its window band, from the crane pylon's top.
+            (Vec3::new(2.5, 9.8, -2.0), Vec3::new(20.5, 6.5, -8.0)),
+            // The docking clamps midships against the cutter's hull in the east outer lane.
+            (Vec3::new(33.0, 2.2, 8.0), Vec3::new(29.0, 2.0, 0.0)),
         ],
         _ => vec![(Vec3::new(0.0, 2.0, 10.0), Vec3::new(0.0, 2.0, 0.0))],
     }

@@ -497,13 +497,19 @@ fn the_drydock_is_the_kit_built_large_map() {
             placement.module == Module::JumpPad && placement.at == pad.center
         }));
     }
-    // The ships are the kit's hull modules: decks, shoulders, sides, ribs and masts.
+    // The ships are the kit's hull modules: decks, shoulders, sides, ribs and masts, with
+    // asset-tooling#839's spacecraft props: the livery plate, the bridge canopy, the engine
+    // nozzles and the docking clamps.
     for module in [
         Module::HullDeck,
         Module::HullShoulder,
         Module::HullSide,
         Module::HullRib,
         Module::HullMast,
+        Module::HullSideMarked,
+        Module::BridgeCanopy,
+        Module::EngineNozzles,
+        Module::DockingClamp,
     ] {
         assert!(
             dock.placements.iter().any(|p| p.module == module),
