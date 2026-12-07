@@ -114,11 +114,11 @@ fn an_action_group_drives_every_motor_in_it_each_its_own_way() {
             other => panic!("{part:?}: {other:?}"),
         })
         .collect();
-    // Top rate 20 rad/s (shooter#58).
+    // Top rate 28 rad/s (shooter#170; 20 since shooter#58).
     assert_eq!(rates[0], rates[1]);
     assert_eq!(rates[2], rates[3]);
     assert_eq!(rates[0], -rates[2]);
-    assert_eq!(rates[0].abs(), 20_000);
+    assert_eq!(rates[0].abs(), 28_000);
     // D (60 %) turns one side forward and the other back: every wheel the same way.
     let motors = preset.resolve(&car, &mut BindingState::default(), held("KeyD"));
     let turning: Vec<Option<Command>> = WHEELS.iter().map(|part| motors.get(*part)).collect();
@@ -127,7 +127,7 @@ fn an_action_group_drives_every_motor_in_it_each_its_own_way() {
         "{turning:?}"
     );
     assert_eq!(
-        turning[0].map(|c| matches!(c, Command::Rate(r) if r.abs() == 12_000)),
+        turning[0].map(|c| matches!(c, Command::Rate(r) if r.abs() == 16_800)),
         Some(true)
     );
     // W and D together sum per wheel: one side at full, the other at 40 %, clamped to the top.
@@ -147,7 +147,7 @@ fn an_action_group_drives_every_motor_in_it_each_its_own_way() {
         })
         .collect();
     assert!(
-        magnitudes.contains(&20_000) && magnitudes.contains(&8_000),
+        magnitudes.contains(&28_000) && magnitudes.contains(&11_200),
         "{magnitudes:?}"
     );
 }
@@ -232,7 +232,7 @@ fn wheel_steering_uses_the_motors_not_the_turret_or_differential_drive() {
         }
         for part in STEER_WHEELS {
             assert!(
-                matches!(straight.get(part), Some(Command::Rate(rate)) if rate.abs() == 20_000)
+                matches!(straight.get(part), Some(Command::Rate(rate)) if rate.abs() == 28_000)
             );
             assert_eq!(straight.get(part), right.get(part));
             assert_eq!(straight.get(part), left.get(part));
@@ -505,8 +505,27 @@ fn drive_under(
     pressed: Pressed,
     ticks: u32,
 ) -> ([f32; 3], [f32; 3], f32) {
+    drive_from(
+        gravity,
+        statics,
+        build,
+        ([0.0; 3], [0.0, 0.0, 0.0, 1.0]),
+        pressed,
+        ticks,
+    )
+}
+
+/// [`drive_under`] with the robot spawned at `(feet, orientation)`.
+fn drive_from(
+    gravity: [f32; 3],
+    statics: &[RigidBody],
+    build: Assembly,
+    (feet, orientation): ([f32; 3], [f32; 4]),
+    pressed: Pressed,
+    ticks: u32,
+) -> ([f32; 3], [f32; 3], f32) {
     let mut world = Mechanics::with_gravity(statics, gravity).unwrap();
-    world.spawn(build, [0.0, 0.0, 0.0], 0).unwrap();
+    world.spawn_at(0, build, feet, orientation).unwrap();
     let robot = world.robots()[0].layout.clone();
     let preset = Bindings::preset(&robot);
     let mut state = BindingState::default();
@@ -575,6 +594,33 @@ fn the_presets_drive_wheels_and_legs_as_mounted_on_flat_ground_and_a_slope() {
     let (start, end, up) = drive(&floor(), fixtures::biped(), w, 300);
     assert!(end[0] - start[0] > 80.0, "{end:?}");
     assert!(up > 0.95);
+}
+
+/// From rest on a 1:4 ramp, the arena kit's grade, W takes a car up it within 6° of straight
+/// and upright (shooter#170, Atlas D2.i170.1): its wheels' traction control ramps them up as
+/// their tyres grip. Without it the light front wheels spin up at once and lose their side
+/// grip: at 28 rad/s the bare car slid half a metre sideways in 3 m and the armed one 2.3 m in
+/// 4.8 m (on main's 20 rad/s motors 0.5 and 1.8 m); now both keep within about 7 %.
+#[test]
+fn a_car_starts_from_rest_up_a_one_in_four_ramp_without_veering_or_tipping() {
+    // A ramp from 8 m behind the origin, 24 m long and 6 m up: the origin is 2 m up it.
+    let ramp = slope(-800, 2_400, 600);
+    let half = libm::atanf(0.25) / 2.0;
+    let on_it = (
+        [0.0, 205.0, 0.0],
+        [0.0, 0.0, libm::sinf(half), libm::cosf(half)],
+    );
+    for car in [fixtures::car(), fixtures::armed_car()] {
+        let (start, end, up) = drive_from(match_gravity(), &ramp, car, on_it, held("KeyW"), 360);
+        // 6 s: at least 1.5 m up it (torque-bound: the bare car about 1.8 m, the armed one,
+        // its heavier wheels gripping harder, about 3 m).
+        assert!(end[0] - start[0] > 150.0, "{end:?}");
+        assert!(
+            (end[2] - start[2]).abs() < 0.1 * (end[0] - start[0]),
+            "{end:?}"
+        );
+        assert!(up > 0.9, "{up}");
+    }
 }
 
 #[test]

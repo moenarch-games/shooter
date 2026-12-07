@@ -1069,6 +1069,35 @@ impl Layout {
     }
 }
 
+/// Traction control (shooter#170, Atlas D2.i170.1): a wheel's motor turns at most this much
+/// (radians a second) faster or slower than its hub's speed over the ground would roll it, so it
+/// ramps to its commanded rate as fast as its tyre grips instead of spinning up at once. It adds
+/// no force: the motor's torque, the robot's mass and its power still bound everything.
+pub const TRACTION_SLIP: f32 = 2.0;
+
+/// The rate (radians a second) wheel hinge `hinge` of `robot` would turn at to roll without
+/// slipping at its hub's speed: the hub's velocity along the way the wheel rolls (its axle across
+/// the world's up) over its radius. `None` for an axle near upright or a hub not a sphere.
+fn ground_rate(world: &Articulated, robot: &Robot, hinge: usize) -> Option<f32> {
+    let plan = robot.layout.hinges.get(hinge)?;
+    let Shape::Sphere(radius) = robot.layout.bodies.get(plan.b)?.children.first()?.shape else {
+        return None;
+    };
+    let parent = world.motion(robot.body(plan.a))?;
+    let origin =
+        crate::physics::articulated::origin_of(&robot.layout.bodies.get(plan.a)?.children, &parent)
+            .ok()?;
+    let axle = rotation_of(origin.orientation).apply(plan.axis);
+    // The axle across the world's up.
+    let roll = [-axle[2], axle[0]];
+    let length = (roll[0] * roll[0] + roll[1] * roll[1]).sqrt();
+    if length < 0.5 || radius <= 0.0 {
+        return None;
+    }
+    let hub = world.motion(robot.body(plan.b))?.velocity;
+    Some((hub[0] * roll[0] + hub[2] * roll[1]) / (length * radius))
+}
+
 /// The rotation of a unit quaternion.
 fn rotation_of([x, y, z, w]: [f32; 4]) -> M3 {
     M3([
@@ -2307,7 +2336,16 @@ impl Mechanics {
                     match command {
                         // A leg turns its hip so, holding its knee straight; a track's road wheels turn together.
                         Command::Rate(rate) => {
-                            let rate = (f32::from(rate) / 1000.0).clamp(-max_rate, max_rate);
+                            let mut rate = (f32::from(rate) / 1000.0).clamp(-max_rate, max_rate);
+                            // A wheel's traction control (shooter#170).
+                            if actuator.kind == Actuator::Locomotion(Locomotion::Wheel)
+                                && let Some(ground) = actuator
+                                    .hinges
+                                    .first()
+                                    .and_then(|&hinge| ground_rate(&self.world, robot, hinge))
+                            {
+                                rate = rate.clamp(ground - TRACTION_SLIP, ground + TRACTION_SLIP);
+                            }
                             let drive = MotorDrive::Rate { rate, max_torque };
                             if is_leg {
                                 vec![drive, servo(0.0)]

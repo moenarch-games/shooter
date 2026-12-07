@@ -894,8 +894,11 @@ the session (not saved yet).
 its wheels and tracks, A and D turn it differentially (a skid steer turns slowly on the spot),
 the camera turns nothing, Space does nothing unless it carries the thruster module, and the
 jump pads still throw it; its locomotion pays by its commands, so with its electricity (or, on a
-combustion chassis, its fuel) gone it stops. A car tops out at about 3.6 m/s and a tank at about
-3.5 m/s (provisional). Both climb the arena kit's 1:4 ramps (#174): a wheel's motor gives 33 N·m
+combustion chassis, its fuel) gone it stops. A car tops out at about 5 m/s and a tank at about
+3.5 m/s (provisional). A wheel's traction control (#170, Atlas D2.i170.1) holds its motor within
+2 rad/s of the rate its hub's speed over the ground would roll it, so it spins up as fast as its
+tyre grips: from rest on a 1:4 ramp a car climbs straight and upright instead of spinning its
+light front wheels and sliding off the side. Both climb the arena kit's 1:4 ramps (#174): a wheel's motor gives 33 N·m
 (#174's 60 scaled to the match's 9.84 m/s², #58) and its tyre has friction 0.8 (provisional,
 #170: enough to climb, little enough that a skid-steered car turns on the spot, 90° in about
 2 s); a track's road wheels reach 4 cm past its cuboid, so a track level with
