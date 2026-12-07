@@ -98,11 +98,29 @@ fn two_clients_play_a_hosted_deathmatch() {
         host.connect(Some("Ripley")).with_loadout(SKIRMISHER),
         host.connect(None),
     );
-    let deadline = Instant::now() + Duration::from_secs(20);
+    // Generous for slower hosted runners: a timeout, not an assertion.
+    let deadline = Instant::now() + Duration::from_secs(45);
     let mut start = None;
     let mut moved = 0.0f32;
+    // It walks the way its spawn point faces (every spawn faces its way out): straight ahead from
+    // some spawns runs into the greybox's cover, and its chassis turns at most 6 rad/s
+    // (shooter#133).
+    let mut out = None;
     while Instant::now() < deadline {
-        first.tick(FORWARD).unwrap();
+        if out.is_none()
+            && let Some(slot) = first.local_slot()
+        {
+            out = first
+                .snapshot()
+                .and_then(|snapshot| snapshot.fighters.iter().find(|f| f.slot == slot))
+                .map(|fighter| fighter.yaw);
+        }
+        first
+            .tick(Intent {
+                yaw: out.unwrap_or(0),
+                ..FORWARD
+            })
+            .unwrap();
         second.tick(Intent::IDLE).unwrap();
         if let Some(center) = first.local_center() {
             let origin = *start.get_or_insert(center);

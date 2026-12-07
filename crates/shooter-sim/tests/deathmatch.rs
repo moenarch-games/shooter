@@ -33,7 +33,8 @@ fn bot_match(seed: u64, ticks: u32) -> Session {
 
 #[test]
 fn bots_fight_score_and_respawn() {
-    // No frag limit: twelve bots reach it within the 90 s, and a fresh round clears the scores.
+    // No frag limit: twelve bots reach it within the 120 s, and a fresh round clears the scores.
+    // (Two minutes: since shooter#133 bots turn and walk slower and cross the module pads later.)
     let rules = Rules {
         frag_limit: 0,
         ..Rules::deathmatch(7)
@@ -41,7 +42,7 @@ fn bots_fight_score_and_respawn() {
     let mut session = Session::with_rules(Arena::greybox(), rules).unwrap();
     assert_eq!(session.fighters.len(), 12);
     let (mut kills, mut shots, mut spawns, mut modules, mut drops) = (0, 0, 0, 0, 0);
-    for _ in 0..90 * 60 {
+    for _ in 0..120 * 60 {
         session.step().unwrap();
         for event in &session.events {
             match event {

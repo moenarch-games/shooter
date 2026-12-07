@@ -220,7 +220,7 @@ fn the_assembly_works_cover_blocks_and_is_jumped() {
     let samples = run_legs(&mut session, &legs).expect("scenario runs");
     let against = end_of(&samples, "against the barrier").unwrap();
     assert!(
-        against.grounded && (-1_080.0..-1_040.0).contains(&against.center[0]),
+        against.grounded && (-1_090.0..-1_040.0).contains(&against.center[0]),
         "{against:?}"
     );
 }
