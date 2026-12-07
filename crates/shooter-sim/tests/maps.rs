@@ -293,6 +293,30 @@ fn the_assembly_works_is_the_kit_built_medium_map() {
             .iter()
             .all(|p| p.module.broken_proxies().is_some())
     );
+    // The assembly machinery and crane heads (asset-tooling#838, shooter#152) are in, and every
+    // crane head part reaching past its mast hangs above 8.5 m: out of the tower pad's throw.
+    for module in [
+        arena_kit::Module::AssemblyCradle,
+        arena_kit::Module::AssemblyArm,
+        arena_kit::Module::Conveyor,
+        arena_kit::Module::CraneHead,
+    ] {
+        assert!(
+            works.placements.iter().any(|p| p.module == module),
+            "{module:?}"
+        );
+    }
+    for head in works
+        .placements
+        .iter()
+        .filter(|p| p.module == arena_kit::Module::CraneHead)
+    {
+        for piece in head.pieces() {
+            let (center, half) = (piece.center(), piece.half());
+            let over_mast = (center.x - head.at.x).abs() + half.x > 50;
+            assert!(!over_mast || center.y - half.y >= 850, "{piece:?}");
+        }
+    }
     assert!(!works.repair_anchors.is_empty());
     assert!(greybox.placements.is_empty() && yard.placements.is_empty());
 }

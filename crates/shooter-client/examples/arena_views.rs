@@ -99,6 +99,11 @@ fn views(map: MapId) -> Vec<(Vec3, Vec3)> {
             (Vec3::new(19.0, 2.0, -3.0), Vec3::new(0.0, 3.5, -7.0)),
             // The bay's west doorway, from the floor west of the mezzanine ramp.
             (Vec3::new(-20.0, 2.0, -9.0), Vec3::new(-26.0, 1.5, -20.0)),
+            // The assembly line under the bridge from the south-west: the cradle, the arm
+            // reaching into it and the conveyor leading north (asset-tooling#838).
+            (Vec3::new(-6.0, 1.8, 5.0), Vec3::new(0.0, 1.0, -2.0)),
+            // The assembly arm under the north mezzanine's open end, from the floor.
+            (Vec3::new(2.0, 1.8, -10.0), Vec3::new(4.5, 1.2, -17.0)),
         ],
         MapId::ProvingCell => vec![
             // The test floor from the south-east: the stage, its north ramp and the north
