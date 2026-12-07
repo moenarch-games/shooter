@@ -1288,10 +1288,12 @@ fn bots_keep_moving_and_scoring_on_the_yard() {
 }
 
 /// The same on the assembly works (shooter#52), a smaller map of three levels: no bot is
-/// stranded on its decks, in its bays or behind its cover.
+/// stranded on its decks, in its bays or behind its cover. (14 m, was 15: since shooter#133's
+/// movement accuracy a moving bot's shots stray and its fights last longer, so one fighting in
+/// the middle of the floor got 14.5 m from its spawn.)
 #[test]
 fn bots_keep_moving_and_scoring_on_the_assembly_works() {
-    bots_keep_moving_and_scoring_on(MapId::AssemblyWorks, 1_500.0);
+    bots_keep_moving_and_scoring_on(MapId::AssemblyWorks, 1_400.0);
 }
 
 /// The same on the proving cell (shooter#53), the small map: twelve bots crowd its 32 m, and
