@@ -46,11 +46,20 @@ struct PartEntry {
     burn: u16,
     #[serde(default)]
     blast: u16,
+    magazine: Option<MagazineEntry>,
+    feeds: Option<String>,
     health: u16,
     points: u16,
     drive: Option<DriveEntry>,
     asset: Option<AssetEntry>,
     note: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MagazineEntry {
+    ammo: String,
+    capacity: u16,
 }
 
 #[derive(Deserialize)]
@@ -147,6 +156,7 @@ fn kind(name: &str) -> Option<(String, bool)> {
         "sensor" => ("Kind::Sensor", false),
         "repair" => ("Kind::Repair", false),
         "demolition" => ("Kind::Demolition", false),
+        "ammo" => ("Kind::Ammo", false),
         "locomotion.leg" => ("Kind::Locomotion(Locomotion::Leg)", true),
         "locomotion.wheel" => ("Kind::Locomotion(Locomotion::Wheel)", true),
         "locomotion.track" => ("Kind::Locomotion(Locomotion::Track)", true),
@@ -176,6 +186,14 @@ fn sockets(name: &str) -> Option<&'static str> {
         "all" => "Faces::ALL",
         "top" => "Faces::TOP",
         "exposed" => "Faces::EXPOSED",
+        _ => return None,
+    })
+}
+
+fn ammo(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "shells" => "Ammo::Shells",
+        "rockets" => "Ammo::Rockets",
         _ => return None,
     })
 }
@@ -283,6 +301,23 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         if sockets(&part.sockets).is_none() {
             errors.push(format!("{at}: unknown socket faces `{}`", part.sockets));
         }
+        if let Some(magazine) = &part.magazine
+            && (ammo(&magazine.ammo).is_none() || magazine.capacity == 0)
+        {
+            errors.push(format!(
+                "{at}: a magazine holds a known ammunition (shells, rockets) and some of it"
+            ));
+        }
+        if part.kind == "ammo" && part.magazine.is_none() {
+            errors.push(format!("{at}: an ammunition rack needs a magazine"));
+        }
+        if let Some(feeds) = &part.feeds
+            && (ammo(feeds).is_none() || !part.kind.starts_with("weapon."))
+        {
+            errors.push(format!(
+                "{at}: only a weapon is fed, with a known ammunition (shells, rockets)"
+            ));
+        }
         if part.kind == "demolition" && part.blast == 0 {
             errors.push(format!("{at}: a demolition charge needs a blast"));
         }
@@ -325,7 +360,10 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         }
     }
 
-    out.push_str("/// The catalog's part types, as constants so builds can name sockets on them\n/// ([`PartType::socket`]). Provisional values (Q2.i70.1, Q2.i70.2).\npub mod parts {\n    use super::{Asset, Drive, Faces, Fit, Joint, Kind, Locomotion, PartType, PartTypeId, Power};\n    use crate::weapons::Weapon;\n\n");
+    out.push_str("/// The catalog's part types, as constants so builds can name sockets on them\n/// ([`PartType::socket`]). Provisional values (Q2.i70.1, Q2.i70.2).\npub mod parts {\n    use super::{
+        Ammo, Asset, Drive, Faces, Fit, Joint, Kind, Locomotion, Magazine, PartType, PartTypeId,
+        Power,
+    };\n    use crate::weapons::Weapon;\n\n");
     for part in &catalog.parts {
         let Some((kind, _)) = kind(&part.kind) else {
             continue;
@@ -353,7 +391,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         doc(&mut out, "    ", part.note.as_deref());
         writeln!(
             out,
-            "    pub const {name}: PartType = PartType {{ id: PartTypeId({code}), key: {key:?}, label: {label:?}, kind: {kind}, cells: {cells:?}, sockets: {sockets}, mass: {mass}, capacity: {capacity}, fuel: {fuel}, burn: {burn}, blast: {blast}, health: {health}, points: {points}, drive: {drive}, asset: Asset {{ key: {asset_key:?}, fit: {asset_fit} }} }};",
+            "    pub const {name}: PartType = PartType {{ id: PartTypeId({code}), key: {key:?}, label: {label:?}, kind: {kind}, cells: {cells:?}, sockets: {sockets}, mass: {mass}, capacity: {capacity}, fuel: {fuel}, burn: {burn}, blast: {blast}, magazine: {magazine}, feeds: {feeds}, health: {health}, points: {points}, drive: {drive}, asset: Asset {{ key: {asset_key:?}, fit: {asset_fit} }} }};",
             name = part.name,
             code = part.code,
             key = part.key,
@@ -365,6 +403,12 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
             fuel = part.fuel,
             burn = part.burn,
             blast = part.blast,
+            magazine = part.magazine.as_ref().and_then(|magazine| Some(format!(
+                "Some(Magazine {{ ammo: {}, capacity: {} }})",
+                ammo(&magazine.ammo)?,
+                magazine.capacity
+            ))).unwrap_or_else(|| "None".to_owned()),
+            feeds = part.feeds.as_deref().and_then(ammo).map_or_else(|| "None".to_owned(), |ammo| format!("Some({ammo})")),
             health = part.health,
             points = part.points,
         )

@@ -649,6 +649,7 @@ fn part_damage_travels_in_snapshots_and_a_predictor_follows_it() {
         .unwrap();
     predictor.fighters[0].build = me.build;
     predictor.fighters[0].parts = me.parts;
+    predictor.fighters[0].ammo = me.ammo;
     predictor.fighters[0].energy = me.energy;
     let mut fired = Vec::new();
     for weapon in [Weapon::EnergyRifle, Weapon::Shotgun] {

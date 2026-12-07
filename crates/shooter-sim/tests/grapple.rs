@@ -564,6 +564,7 @@ impl Client {
         self.parts = me.parts;
         self.predictor.fighters[0].build = me.build;
         self.predictor.fighters[0].parts = me.parts;
+        self.predictor.fighters[0].ammo = me.ammo;
         self.predictor.fighters[0].carried = me.carried;
         if !self.predicting {
             self.place(snapshot);

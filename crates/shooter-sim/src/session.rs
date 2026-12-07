@@ -86,6 +86,7 @@
 //! the arena does not shelter, after the tick's shots and before the repairs.
 
 use crate::aim;
+use crate::ammo::{self, AmmoDrop};
 use crate::arena::{Arena, FIRST_DUMMY_BODY, FIRST_PLAYER_BODY, Spawn};
 use crate::bindings::{BindingState, Bindings, Pressed};
 use crate::bots::{Bot, Sight};
@@ -262,6 +263,9 @@ pub struct Fighter {
     pub energy: u32,
     /// The fuel it holds, milli-units ([`crate::energy`]; bounded likewise).
     pub fuel: u32,
+    /// The rounds of each ammunition type it holds ([`crate::ammo`]; bounded by its connected
+    /// magazines).
+    pub ammo: ammo::Rounds,
     /// What its resources did in the last tick (a report for the HUD, not state).
     pub flow: Flow,
     /// Its build's part healths and lost parts this life ([`crate::damage`]); the root
@@ -304,6 +308,7 @@ impl Fighter {
             carried: None,
             energy: 0,
             fuel: 0,
+            ammo: [0; 2],
             flow: Flow::default(),
             parts: PartDamage::default(),
             repair: None,
@@ -393,6 +398,12 @@ impl Fighter {
         Pool::attached(&self.build, &self.parts)
     }
 
+    /// What its connected magazines hold of each ammunition type ([`ammo::capacity`]).
+    #[must_use]
+    pub fn magazines(&self) -> ammo::Rounds {
+        ammo::capacity(&self.build, &self.parts)
+    }
+
     /// It is `build` this life, whole: its parts and arsenal ([`Session::rebuild`] puts its
     /// robot in the world as that build).
     fn rebuild(&mut self, build: Assembly) {
@@ -406,6 +417,8 @@ impl Fighter {
         let pool = self.pool();
         self.energy = self.energy.min(pool.capacity);
         self.fuel = self.fuel.min(pool.fuel);
+        // Its magazines come full with it (practice and scripts; shooter#185).
+        self.ammo = self.magazines();
     }
 
     /// The parts a field repair may start on now (bits by index, [`repair::eligible`]): damaged,
@@ -1064,6 +1077,14 @@ pub enum Event {
     SalvageTaken { slot: u8, id: u16, part: PartId },
     /// `slot` claimed salvage item `id` and had nowhere valid to mount it: it stays.
     SalvageRefused { slot: u8, id: u16 },
+    /// `slot` died with `rounds` left, which lie where its feet were ([`crate::ammo`]).
+    AmmoDropped { slot: u8, rounds: ammo::Rounds },
+    /// `slot` took `rounds` from what `from` dropped.
+    AmmoTaken {
+        slot: u8,
+        from: u8,
+        rounds: ammo::Rounds,
+    },
 }
 
 /// What a hitscan ray struck.
@@ -1132,6 +1153,8 @@ pub struct Session {
     pub salvage: Vec<Salvage>,
     /// The ID the next salvage item takes.
     pub next_salvage: u16,
+    /// The ammunition dead robots dropped, oldest first ([`crate::ammo`]).
+    pub ammo_drops: Vec<AmmoDrop>,
     /// What the last tick did, in order.
     pub events: Vec<Event>,
     tick: u32,
@@ -1203,6 +1226,7 @@ impl Session {
             drops: Vec::new(),
             salvage: Vec::new(),
             next_salvage: 0,
+            ammo_drops: Vec::new(),
             events: Vec::new(),
             tick: 0,
             history: VecDeque::new(),
@@ -1317,6 +1341,11 @@ impl Session {
                 }
                 continue;
             }
+            // Never more rounds than its connected magazines hold, however it lost them.
+            let magazines = fighter.magazines();
+            let fighter = &mut self.fighters[slot];
+            fighter.ammo = std::array::from_fn(|index| fighter.ammo[index].min(magazines[index]));
+            let fighter = &self.fighters[slot];
             let lost = fighter.parts.lost();
             let intact = fighter
                 .parts
@@ -1415,6 +1444,48 @@ impl Session {
         self.events.push(Event::SalvageDropped { id, from });
     }
 
+    /// One tick of the dropped ammunition, after the salvage ([`crate::ammo`]): each drop, oldest
+    /// first, goes to the living robots within reach with room for some of it, the nearest first
+    /// (then the lowest slot), each taking what fits; an emptied drop is gone, the rest lies a
+    /// tick less.
+    fn run_ammo(&mut self) {
+        let mut index = 0;
+        while index < self.ammo_drops.len() {
+            let mut takers: Vec<(i64, u8)> = self
+                .fighters
+                .iter()
+                .filter(|fighter| fighter.alive())
+                .filter_map(|fighter| {
+                    Some((
+                        self.ammo_drops[index].reach(whole(fighter.feet()))?,
+                        fighter.slot,
+                    ))
+                })
+                .collect();
+            takers.sort_unstable();
+            for (_, slot) in takers {
+                let fighter = &mut self.fighters[usize::from(slot)];
+                let capacity = fighter.magazines();
+                let drop = &mut self.ammo_drops[index];
+                let rounds = ammo::refill(&mut fighter.ammo, capacity, drop);
+                if rounds.iter().any(|moved| *moved > 0) {
+                    self.events.push(Event::AmmoTaken {
+                        slot,
+                        from: drop.from,
+                        rounds,
+                    });
+                }
+            }
+            let drop = &mut self.ammo_drops[index];
+            drop.expires_in -= 1;
+            if drop.rounds.iter().all(|left| *left == 0) || drop.expires_in == 0 {
+                self.ammo_drops.remove(index);
+            } else {
+                index += 1;
+            }
+        }
+    }
+
     /// One tick of the salvage, after the pads ([`crate::salvage`]): every living robot that
     /// pressed salvage claims its nearest item in reach; each claimed item, in list order, goes
     /// to its nearest claimant (then the lowest slot), which mounts it ([`salvage::plan`]) or is
@@ -1449,9 +1520,12 @@ impl Session {
                 continue;
             };
             let at = whole(fighter.feet());
+            let magazines = fighter.magazines();
             let fighter = &mut self.fighters[usize::from(slot)];
             fighter.build = mounted.build;
             fighter.parts = mounted.parts;
+            // A weapon let go of takes its magazine's share; one mounted brings an empty one.
+            fighter.ammo = ammo::shrink(magazines, fighter.magazines(), fighter.ammo);
             if let Some(weapon) = item.weapon()
                 && mounted.replaced.is_some()
             {
@@ -1576,6 +1650,7 @@ impl Session {
         fighter.arsenal = Arsenal::holding(fighter.first_weapon());
         fighter.energy = fighter.pool().capacity;
         fighter.fuel = fighter.pool().fuel;
+        fighter.ammo = fighter.magazines();
         fighter.respawn_at = None;
         fighter.intent = Intent {
             yaw: at.yaw,
@@ -1819,6 +1894,7 @@ impl Session {
             fighter.arsenal = Arsenal::holding(fighter.first_weapon());
             fighter.energy = fighter.pool().capacity;
             fighter.fuel = fighter.pool().fuel;
+            fighter.ammo = fighter.magazines();
         }
         true
     }
@@ -2158,6 +2234,7 @@ impl Session {
             // the fuel, the rest the electricity.
             let charge = &mut fighter.energy;
             let fuel = &mut fighter.fuel;
+            let rounds = &mut fighter.ammo;
             let held = fighter.arsenal.held;
             let select = intent
                 .select
@@ -2185,13 +2262,18 @@ impl Session {
                 self.tick,
                 |instance| tuning_of(&build, carried, instance).refire_ticks(instance.weapon),
                 |instance| {
+                    // A fed weapon needs a round left (shooter#185) and takes it only when its
+                    // energy is granted too: a refused shot takes nothing.
+                    let fed = ammo::feeds(&build, instance.part);
                     armed.contains(&instance)
+                        && fed.is_none_or(|ammo| rounds[ammo.index()] > 0)
                         && energy::pay(
                             Some(instance.weapon.resource()),
                             charge,
                             fuel,
                             tuning_of(&build, carried, instance).energy(instance.weapon),
                         )
+                        && fed.is_none_or(|ammo| ammo::take(rounds, ammo))
                 },
             );
             if let Some(grapple) = hook {
@@ -2336,6 +2418,7 @@ impl Session {
         if playing {
             self.run_pickups();
             self.run_salvage()?;
+            self.run_ammo();
         }
         let mut report = StepReport {
             fired: local_volley.shots().last().copied(),
@@ -2386,7 +2469,11 @@ impl Session {
                     eye: alive.then(|| whole(fighter.eye())),
                     chassis,
                     heading: (alive && !fighter.connected_leg()).then(|| fighter.heading()),
-                    armed: Weapon::ALL.map(|weapon| fighter.parts.armed(&fighter.build, weapon)),
+                    // A fed weapon with no rounds left counts as gone (shooter#185).
+                    armed: Weapon::ALL.map(|weapon| {
+                        fighter.parts.armed(&fighter.build, weapon)
+                            && ammo::loaded(&fighter.ammo, weapon)
+                    }),
                 }
             })
             .collect();
@@ -2510,6 +2597,7 @@ impl Session {
         // The round's drops end with it.
         self.drops.clear();
         self.salvage.clear();
+        self.ammo_drops.clear();
         // And every self-destruct still counting down.
         for fighter in &mut self.fighters {
             fighter.destruct = None;
@@ -2544,6 +2632,7 @@ impl Session {
     fn reset_pickups(&mut self) {
         self.drops.clear();
         self.salvage.clear();
+        self.ammo_drops.clear();
         self.pickups = self
             .arena
             .module_pads
@@ -2736,11 +2825,13 @@ impl Session {
         let fighter = &mut self.fighters[victim];
         let build = fighter.build;
         let before = fighter.pool();
+        let magazines = fighter.magazines();
         let Some(change) = fighter.parts.hurt(&build, blow.index, blow.damage) else {
             return;
         };
         fighter.energy = before.shrink(fighter.pool(), fighter.energy);
         fighter.fuel = before.shrink_fuel(fighter.pool(), fighter.fuel);
+        fighter.ammo = ammo::shrink(magazines, fighter.magazines(), fighter.ammo);
         // A direct hit on the part under repair, or on the module repairing it, pauses it.
         if let Some(repair) = fighter.repair.as_mut() {
             repair.struck(build.parts()[blow.index].id);
@@ -2974,6 +3065,27 @@ impl Session {
                 slot: fighter.slot,
                 carried,
             });
+        }
+        // Its rounds left lie where its feet were, while a round is played and unless it fell
+        // out of the arena (shooter#185); it holds none until it respawns.
+        let fighter = &mut self.fighters[victim];
+        let rounds = std::mem::take(&mut fighter.ammo);
+        #[allow(clippy::cast_precision_loss)]
+        if rounds.iter().any(|left| *left > 0)
+            && matches!(self.phase, Phase::Playing { .. })
+            && fighter.feet()[1] >= KILL_HEIGHT_UNITS as f32
+        {
+            let slot = fighter.slot;
+            self.ammo_drops.push(AmmoDrop {
+                at: whole(fighter.feet()),
+                rounds,
+                from: slot,
+                expires_in: ammo::DROP_LIFETIME_TICKS,
+            });
+            if self.ammo_drops.len() > ammo::MAX_DROPS {
+                self.ammo_drops.remove(0);
+            }
+            self.events.push(Event::AmmoDropped { slot, rounds });
         }
         let fighter = &mut self.fighters[victim];
         fighter.respawn_at = Some(self.tick + self.rules.respawn_ticks);

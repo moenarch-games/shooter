@@ -172,7 +172,7 @@ fn shoot(
         robots.update(&mut gpu.world, std::slice::from_ref(&view), 0.0)?;
         // From beside the robot (`aside`): no reticle, no scope, the view's own field.
         let shown = aside.is_none().then(|| reticle.clone());
-        actors.update(&mut gpu.world, &[], &[], &[], shown);
+        actors.update(&mut gpu.world, &[], &[], &[], &[], shown);
         let (from, toward) = aside.unwrap_or((camera, forward));
         let mut frame = scene::frame(from, toward, Vec::new(), &scene::Lighting::GREYBOX);
         let mut ui = Vec::new();

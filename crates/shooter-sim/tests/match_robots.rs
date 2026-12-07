@@ -276,6 +276,7 @@ fn predicted_like_the_host(lose_leg: bool) {
         let robot = me.robot.clone().unwrap();
         if tick == 30 {
             predictor.fighters[0].parts = me.parts;
+            predictor.fighters[0].ammo = me.ammo;
             predictor.fighters[0].energy = me.energy;
             predictor
                 .place(0, &robot, me.motion, me.held, me.hook)
@@ -495,6 +496,7 @@ fn a_downed_dummy_lets_robots_through_alike_on_host_client_and_replay() {
             let robot = me.robot.clone().unwrap();
             if tick == 30 {
                 predictor.fighters[0].parts = me.parts;
+                predictor.fighters[0].ammo = me.ammo;
                 predictor.fighters[0].energy = me.energy;
                 predictor
                     .place(0, &robot, me.motion, me.held, me.hook)

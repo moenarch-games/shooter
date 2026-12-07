@@ -507,6 +507,7 @@ fn a_client_predicts_a_combustion_robot_exactly() {
         assert_eq!(robot.build, STOKER);
         if tick == 30 {
             predictor.fighters[0].parts = me.parts;
+            predictor.fighters[0].ammo = me.ammo;
             predictor.fighters[0].energy = me.energy;
             predictor.fighters[0].fuel = me.fuel;
             predictor

@@ -44,6 +44,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 34: snapshots carry each fighter's rounds of each ammunition type and the ammunition dead
+/// robots dropped, and the `AmmoDropped` and `AmmoTaken` events (shooter#185).
 /// 33: an input may carry a salvage press, snapshots the salvage items and the next item ID, and
 /// the `SalvageDropped`, `SalvageTaken` and `SalvageRefused` events (shooter#184).
 /// 32: snapshots carry what is left of each fighter's intervals (every gun copy's refire, the
@@ -70,7 +72,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 33;
+pub const WIRE_VERSION: u8 = 34;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -152,6 +154,9 @@ pub struct FighterState {
     pub energy: u32,
     /// The fuel it holds, milli-units, within its connected tanks.
     pub fuel: u32,
+    /// The rounds of each ammunition type it holds, within its connected magazines
+    /// ([`crate::ammo`]).
+    pub ammo: crate::ammo::Rounds,
     /// Its part healths this life and, following from them, the parts it has lost
     /// ([`crate::damage`]); the root chassis' health is its life.
     pub parts: PartDamage,
@@ -218,6 +223,8 @@ pub struct Snapshot {
     /// them), and the ID the next one takes ([`crate::salvage`]).
     pub salvage: Vec<Salvage>,
     pub next_salvage: u16,
+    /// The ammunition dead robots dropped, oldest first, exact ([`crate::ammo`]).
+    pub ammo_drops: Vec<crate::ammo::AmmoDrop>,
     /// The arena's damaged placeables by ascending stable ID, at what health they have left (0:
     /// broken); every other one is whole ([`crate::scenery`]).
     pub scenery: Vec<PlaceableState>,
@@ -299,6 +306,7 @@ fn state_of(session: &Session, robots: &[RobotState], fighter: &Fighter) -> Opti
         carried: fighter.carried,
         energy: fighter.energy,
         fuel: fighter.fuel,
+        ammo: fighter.ammo,
         parts: fighter.parts,
         repair: fighter.repair,
         repairable: fighter.repairable(),
@@ -352,6 +360,7 @@ impl Session {
             drops: self.drops.clone(),
             salvage: self.salvage.clone(),
             next_salvage: self.next_salvage,
+            ammo_drops: self.ammo_drops.clone(),
             scenery: self.scenery.state(),
             events: self.events.clone(),
             names: self
@@ -1036,6 +1045,21 @@ fn encode_event(out: &mut Out, event: &Event) {
             out.u8(slot);
             out.u16(id);
         }
+        Event::AmmoDropped { slot, rounds } => {
+            out.u8(19);
+            out.u8(slot);
+            for left in rounds {
+                out.u16(left);
+            }
+        }
+        Event::AmmoTaken { slot, from, rounds } => {
+            out.u8(20);
+            out.u8(slot);
+            out.u8(from);
+            for moved in rounds {
+                out.u16(moved);
+            }
+        }
     }
 }
 
@@ -1140,6 +1164,15 @@ fn decode_event(input: &mut In<'_>) -> Result<Event, WireError> {
             slot: input.u8()?,
             id: input.u16()?,
         },
+        19 => Event::AmmoDropped {
+            slot: input.u8()?,
+            rounds: [input.u16()?, input.u16()?],
+        },
+        20 => Event::AmmoTaken {
+            slot: input.u8()?,
+            from: input.u8()?,
+            rounds: [input.u16()?, input.u16()?],
+        },
         _ => return Err(WireError::Malformed("unknown event")),
     })
 }
@@ -1220,6 +1253,9 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         for health in fighter.parts.health() {
             out.u16(*health);
         }
+        for left in fighter.ammo {
+            out.u16(left);
+        }
         match fighter.repair {
             Some(repair) => {
                 out.u8(1);
@@ -1287,6 +1323,17 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         out.u32(item.expires_in);
     }
     out.u16(snapshot.next_salvage);
+    out.u8(count(snapshot.ammo_drops.len()));
+    for drop in snapshot.ammo_drops.iter().take(usize::from(u8::MAX)) {
+        for axis in [drop.at.x, drop.at.y, drop.at.z] {
+            out.i32(axis);
+        }
+        for left in drop.rounds {
+            out.u16(left);
+        }
+        out.u8(drop.from);
+        out.u32(drop.expires_in);
+    }
     let scenery = &snapshot.scenery[..snapshot.scenery.len().min(usize::from(u16::MAX))];
     out.u16(u16::try_from(scenery.len()).unwrap_or(u16::MAX));
     for placeable in scenery {
@@ -1363,6 +1410,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 carried: None,
                 energy: 0,
                 fuel: 0,
+                ammo: [0; 2],
                 parts: PartDamage::default(),
                 repair: None,
                 repairable: 0,
@@ -1392,6 +1440,18 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             }
             if fighter.fuel > pool.fuel {
                 return Err(WireError::Malformed("fuel above the build's tanks"));
+            }
+            fighter.ammo = [input.u16()?, input.u16()?];
+            let magazines = crate::ammo::capacity(&fighter.build, &fighter.parts);
+            if fighter
+                .ammo
+                .iter()
+                .zip(magazines)
+                .any(|(left, room)| *left > room)
+            {
+                return Err(WireError::Malformed(
+                    "ammunition above the build's magazines",
+                ));
             }
             fighter.repair = match input.u8()? {
                 0 => None,
@@ -1511,6 +1571,22 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         })
         .collect::<Result<Vec<_>, WireError>>()?;
     let next_salvage = input.u16()?;
+    let ammo_drops = (0..input.u8()?)
+        .map(|_| {
+            let drop = crate::ammo::AmmoDrop {
+                at: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
+                rounds: [input.u16()?, input.u16()?],
+                from: input.u8()?,
+                expires_in: input.u32()?,
+            };
+            if !(1..=crate::ammo::DROP_LIFETIME_TICKS).contains(&drop.expires_in)
+                || drop.rounds.iter().all(|left| *left == 0)
+            {
+                return Err(WireError::Malformed("an ammunition drop out of range"));
+            }
+            Ok(drop)
+        })
+        .collect::<Result<Vec<_>, WireError>>()?;
     let scenery = (0..input.u16()?)
         .map(|_| {
             Ok(PlaceableState {
@@ -1542,6 +1618,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         drops,
         salvage,
         next_salvage,
+        ammo_drops,
         scenery,
         events,
         names,

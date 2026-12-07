@@ -280,6 +280,8 @@ pub struct Mounted {
     pub refire: u32,
     /// Milli-units one activation costs (a tick, for the continuous ones).
     pub cost: u32,
+    /// The rounds left of the ammunition it is fed (shooter#185); `None` for an energy weapon.
+    pub rounds: Option<u16>,
 }
 
 impl Mounted {
@@ -297,7 +299,9 @@ impl Mounted {
     pub fn readiness(&self, vitals: &Vitals) -> Readiness {
         if !self.armed {
             Readiness::Lost
-        } else if vitals.stock(self.instance.weapon.resource()) < self.cost {
+        } else if vitals.stock(self.instance.weapon.resource()) < self.cost
+            || self.rounds == Some(0)
+        {
             Readiness::LowEnergy
         } else if self.cooldown > 0 {
             #[allow(clippy::cast_precision_loss)]
@@ -374,6 +378,8 @@ impl Vitals {
                     },
                     refire: tuning.refire_ticks(instance.weapon),
                     cost: tuning.energy(instance.weapon),
+                    rounds: shooter_sim::ammo::feeds(build, instance.part)
+                        .map(|ammo| fighter.ammo[ammo.index()]),
                 }
             })
             .collect();
@@ -605,9 +611,14 @@ impl Overlay {
 /// A chip's text: the weapon's short name, numbered among its copies.
 fn chip_name(mounted: &Mounted) -> String {
     let name = short_name(mounted.instance.weapon);
-    match mounted.number() {
+    let name = match mounted.number() {
         Some(number) => format!("{name} {number}"),
         None => name.to_owned(),
+    };
+    // A fed weapon shows the rounds left of its ammunition (shooter#185).
+    match mounted.rounds {
+        Some(rounds) => format!("{name} ({rounds})"),
+        None => name,
     }
 }
 
@@ -894,6 +905,46 @@ pub fn salvage_prompt(
     let cell = painter.snap_cell(SMALL);
     let text = text_width(&line, cell);
     let top = 236.0;
+    painter.round_rect(
+        centre - text / 2.0 - 14.0,
+        top,
+        text + 28.0,
+        30.0,
+        8.0,
+        srgb(SHADOW, 0.55),
+    );
+    painter.text(
+        centre - text / 2.0,
+        top + 8.0,
+        SMALL,
+        &line,
+        srgb(PALE, 0.95),
+    );
+    painter.quads
+}
+
+/// The ammunition hint (shooter#185) for a frame `width` × `height` pixels while dropped
+/// ammunition lies within the local robot's reach that it has no room for (what fits it takes at
+/// once): a line below the salvage prompt saying what lies there and that its magazines are full.
+#[must_use]
+pub fn ammo_hint(rounds: shooter_sim::ammo::Rounds, width: u32, height: u32) -> Vec<Item> {
+    #[allow(clippy::cast_precision_loss)]
+    let (width, height) = (width as f32, height as f32);
+    let scale = height / 720.0;
+    let mut painter = Painter {
+        quads: Vec::with_capacity(48),
+        scale,
+    };
+    let centre = width / scale / 2.0;
+    let what: Vec<String> = shooter_sim::robot::Ammo::ALL
+        .iter()
+        .filter(|ammo| rounds[ammo.index()] > 0)
+        .map(|ammo| format!("{} {}", rounds[ammo.index()], ammo.name()))
+        .collect();
+    let line = format!("AMMO HERE: {}  (MAGAZINES FULL)", what.join(", "));
+    let cell = painter.snap_cell(SMALL);
+    let text = text_width(&line, cell);
+    let top = 276.0;
     painter.round_rect(
         centre - text / 2.0 - 14.0,
         top,
