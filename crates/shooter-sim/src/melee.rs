@@ -17,10 +17,12 @@ pub const DAMAGE: i32 = 50;
 pub const SWING_TICKS: u32 = 30;
 /// Ticks after a swing before the gun fires again: 0.3 s.
 pub const GUN_LOCKOUT_TICKS: u32 = 18;
-/// A struck body is shoved 6 m/s along the swing's facing...
-pub const KNOCKBACK_SUBUNITS_PER_TICK: i32 = subunits_per_tick(600);
-/// ...and lifted 2.4 m/s.
-pub const LIFT_SUBUNITS_PER_TICK: i32 = subunits_per_tick(240);
+/// A struck body is shoved 3.75 m/s along the swing's facing (6 before shooter#133's slower walk:
+/// a shove stays slower than a walk, so a loaded robot can follow it up)...
+pub const KNOCKBACK_SUBUNITS_PER_TICK: i32 = subunits_per_tick(375);
+/// ...and lifted 1.8 m/s (2.4 under the old 18 m/s², scaled with gravity's square root as the
+/// jumps were, shooter#58: about 16 cm up).
+pub const LIFT_SUBUNITS_PER_TICK: i32 = subunits_per_tick(180);
 /// How far a swing reaches across the ground (centre to centre), in units.
 pub const REACH_UNITS: i32 = 250;
 /// Half the horizontal arc a swing covers: 50° either side of the facing (yaw units: a quarter

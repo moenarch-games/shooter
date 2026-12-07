@@ -550,17 +550,26 @@ impl Fighter {
         let mut traction = Traction {
             connected: 0,
             mounted: 0,
+            legs: 0,
+            load: 1_000,
         };
         for (index, part) in self.build.parts().iter().enumerate() {
-            if BETA
-                .part_type(part.kind)
-                .is_some_and(|kind| matches!(kind.kind, Kind::Locomotion(_)))
-            {
+            let Some(kind) = BETA.part_type(part.kind) else {
+                continue;
+            };
+            if let Kind::Locomotion(locomotion) = kind.kind {
                 traction.mounted = traction.mounted.saturating_add(1);
                 if self.parts.attached(index) {
                     traction.connected = traction.connected.saturating_add(1);
+                    if locomotion == crate::robot::Locomotion::Leg {
+                        traction.legs = traction.legs.saturating_add(1);
+                    }
                 }
             }
+        }
+        if traction.legs > 0 {
+            let load = mechanics::load(&self.build, |index| self.parts.attached(index));
+            traction.load = Traction::load_permille(traction.legs, load);
         }
         traction
     }

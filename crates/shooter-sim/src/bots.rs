@@ -215,16 +215,13 @@ impl Bot {
             Some(target) => self.fight(me, (eye, target), world, copies, sights[me], tick),
             None => self.wander(center, sights[me].heading, arena),
         };
-        // Backing out: straight back on legs; on wheels or tracks turning the way it last strafed as
-        // it backs (shooter#133: straight back, a chassis wedged in a corner drove back into it).
+        // Backing out, the way it last strafed as it backs: on wheels or tracks turning (shooter#133:
+        // straight back, a chassis wedged in a corner drove back into it), on legs back and aside
+        // (shooter#58: a robot hopping on one leg wedged in a corner hopped straight back into it).
         if self.backing > 0 {
             self.backing -= 1;
             intent.forward = -1;
-            intent.strafe = if sights[me].heading.is_some() {
-                self.strafe
-            } else {
-                0
-            };
+            intent.strafe = self.strafe;
         }
         // Stuck against something while walking or strafing (within a few centimetres of where it
         // last got stuck: a robot jostles against a wall): hop (on legs), back out and head
