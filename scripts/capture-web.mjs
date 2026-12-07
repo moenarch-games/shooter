@@ -12,7 +12,8 @@
 // build hooking the map's high geometry with its grapple module and reeled up on the rope,
 // shooter#104; `resupply`, the standard build spending shells and refilling them at the map's
 // ammunition station, shooter#129; `walk` and `hop`, a build walking a circle, or hopping on
-// one leg, shooter#58). LOADOUT plays that named loadout (&loadout=<name>).
+// one leg, shooter#58; `turn` and `stand`, the camera flicking round at 360° a second or
+// still, shooter#180). LOADOUT plays that named loadout (&loadout=<name>).
 //
 // WebGPU runs on the machine's GPU (Vulkan). SHOOTER_CAPTURE_SWIFTSHADER=1 uses the profile
 // lane's SwiftShader adapter (profiles/web-client.yaml) instead: it renders, but its frames
@@ -68,6 +69,9 @@ await readFile(path.join(root, "shooter_client_bg.wasm")).catch(() => {
 await mkdir(out, { recursive: true });
 
 const args = ["--enable-unsafe-webgpu", "--disable-gpu-watchdog"];
+// The local GPU-timing shim (docs/captures/180/browser-gpu-timing.patch) reads timestamps;
+// WebGPU developer features keep them unquantized.
+if (process.env.SHOOTER_CAPTURE_GPU_TIMING) args.push("--enable-webgpu-developer-features");
 if (process.env.SHOOTER_CAPTURE_SWIFTSHADER) args.push("--use-webgpu-adapter=swiftshader");
 else args.push("--enable-features=Vulkan", "--use-angle=vulkan");
 const browser = await chromium.launch({ args });
@@ -107,7 +111,9 @@ try {
       const work = result.workMs
         ? `, work ms mean ${result.workMs.mean} p95 ${result.workMs.p95}`
         : "";
-      console.log(`${file}: ${result.frames} frames on ${result.map}${broken} (${adapter})${work}`);
+      const gpu = await page.evaluate(() => Reflect.get(window, "shooterGpu") ?? null);
+      const timing = gpu ? `, GPU ${JSON.stringify(gpu)}` : "";
+      console.log(`${file}: ${result.frames} frames on ${result.map}${broken} (${adapter})${work}${timing}`);
     }
     await page.close();
   }

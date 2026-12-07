@@ -483,3 +483,18 @@ fn the_staged_walk_circles_and_the_lame_one_hops() {
     let (hopped, _, hops) = walk(true);
     assert!(hops && (200.0..800.0).contains(&hopped), "{hopped}");
 }
+
+/// The profile run's staged camera turn (shooter#180, `--scene turn` and `stand`): the camera
+/// flicks 360° a second one way, then back, and the still run never turns.
+#[test]
+fn the_staged_turn_flicks_round_and_back() {
+    use scenarios::{FLICK_PER_TICK, TurnScene};
+    use shooter_sim::MapId;
+    let turn = TurnScene::of(MapId::AssemblyWorks, true);
+    let stand = TurnScene::of(MapId::AssemblyWorks, false);
+    let half = turn.yaw.wrapping_add(30 * FLICK_PER_TICK);
+    assert_eq!(turn.intent(30).yaw, half);
+    assert_eq!(turn.intent(90).yaw, half);
+    assert_eq!(turn.intent(120).yaw, turn.yaw);
+    assert!((0..240).all(|tick| stand.intent(tick).yaw == stand.yaw));
+}

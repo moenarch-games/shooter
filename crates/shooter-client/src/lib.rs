@@ -121,7 +121,9 @@ pub fn practice_map(requested: Option<&str>) -> Result<MapId, String> {
 /// (shooter#102's captures); or `swing`, the standard build hooking high arena geometry with its
 /// grapple module and reeled up off the floor on the rope (shooter#104's captures); `walk`,
 /// the build walking a circle from the map's first spawn, or `hop`, the same with its first leg
-/// shot off (shooter#58's captures, [`shooter_sim::scenarios::WalkScene`]).
+/// shot off (shooter#58's captures, [`shooter_sim::scenarios::WalkScene`]); `turn`, the camera
+/// flicking round at 360° a second at the map's first spawn, or `stand`, the same spot still
+/// (shooter#180's measurements, [`shooter_sim::scenarios::TurnScene`]).
 ///
 /// # Errors
 ///

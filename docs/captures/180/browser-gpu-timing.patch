@@ -1,0 +1,277 @@
+diff --git a/crates/shooter-client/src/gpu.rs b/crates/shooter-client/src/gpu.rs
+index 39cb7f7..d664aa8 100644
+--- a/crates/shooter-client/src/gpu.rs
++++ b/crates/shooter-client/src/gpu.rs
+@@ -121,7 +121,13 @@ async fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue),
+     adapter
+         .request_device(&wgpu::DeviceDescriptor {
+             label: Some("shooter"),
+-            required_features: adapter.features() & wgpu::Features::DEPTH_CLIP_CONTROL,
++            required_features: adapter.features()
++                & (wgpu::Features::DEPTH_CLIP_CONTROL
++                    | if cfg!(target_arch = "wasm32") {
++                        wgpu::Features::TIMESTAMP_QUERY
++                    } else {
++                        wgpu::Features::empty()
++                    }),
+             ..Default::default()
+         })
+         .await
+@@ -547,6 +553,24 @@ impl Gpu {
+                 for _ in 0..particle_steps {
+                     world.world.step_particles(&mut encoder, tick, None);
+                 }
++                #[cfg(target_arch = "wasm32")]
++                if self
++                    .device
++                    .features()
++                    .contains(wgpu::Features::TIMESTAMP_QUERY)
++                {
++                    crate::web_gpu_stats::with(|stats| {
++                        let stats = stats.get_or_insert_with(|| {
++                            crate::web_gpu_stats::Stats::new(&self.device, &self.queue)
++                        });
++                        let stamps = stats.begin();
++                        renderer.encode(&mut encoder, viewport, &world.world, &view, stamps);
++                        stats.encoded(&mut encoder, viewport);
++                    });
++                } else {
++                    renderer.encode(&mut encoder, viewport, &world.world, &view, None);
++                }
++                #[cfg(not(target_arch = "wasm32"))]
+                 renderer.encode(&mut encoder, viewport, &world.world, &view, None);
+             }
+             (Backend::Lite(renderer), World::Lite(world)) => {
+@@ -569,6 +593,12 @@ impl Gpu {
+             _ => unreachable!("a world is made with its renderer"),
+         }
+         self.queue.submit([encoder.finish()]);
++        #[cfg(target_arch = "wasm32")]
++        crate::web_gpu_stats::with(|stats| {
++            if let Some(stats) = stats {
++                stats.submitted();
++            }
++        });
+         match frame {
+             Some(frame) => self.queue.present(frame),
+             // Nothing presents an offscreen frame, so wait for it as presenting would.
+@@ -616,6 +646,12 @@ impl Gpu {
+             texture.size(),
+         );
+         self.queue.submit([encoder.finish()]);
++        #[cfg(target_arch = "wasm32")]
++        crate::web_gpu_stats::with(|stats| {
++            if let Some(stats) = stats {
++                stats.submitted();
++            }
++        });
+         let slice = buffer.slice(..);
+         slice.map_async(wgpu::MapMode::Read, |_| {});
+         self.device
+diff --git a/crates/shooter-client/src/lib.rs b/crates/shooter-client/src/lib.rs
+index 33f4b6a..1a3187c 100644
+--- a/crates/shooter-client/src/lib.rs
++++ b/crates/shooter-client/src/lib.rs
+@@ -25,6 +25,8 @@ pub mod robots;
+ pub mod scene;
+ pub mod touch;
+ pub mod ui;
++#[cfg(target_arch = "wasm32")]
++pub mod web_gpu_stats;
+ 
+ use shooter_sim::MapId;
+ 
+diff --git a/crates/shooter-client/src/web_gpu_stats.rs b/crates/shooter-client/src/web_gpu_stats.rs
+new file mode 100644
+index 0000000..e7f3541
+--- /dev/null
++++ b/crates/shooter-client/src/web_gpu_stats.rs
+@@ -0,0 +1,188 @@
++//! Local measurement shim for shooter#180's browser GPU timing (not committed to the shooter:
++//! `docs/captures/180/browser-gpu-timing.patch`): on WebGPU with the `timestamp-query` feature,
++//! every frame whose readback buffer is free writes render-engine's pass timestamps, reads them
++//! back asynchronously (the page cannot wait on the GPU), and keeps each pass's GPU time. The
++//! page's `window.shooterGpu` holds the frames measured, the whole frame's GPU time p50 / p95 /
++//! p99 and each pass's p50 (ms), updated every frame.
++
++use render_engine::renderer::{FrameTimestamps, Viewport};
++use render_engine::wgpu;
++use std::cell::{Cell, RefCell};
++use std::rc::Rc;
++
++const QUERIES: u32 = 128;
++const SLOTS: usize = 4;
++
++struct Slot {
++    read: wgpu::Buffer,
++    /// 0 free, 1 encoded, 2 mapping, 3 mapped.
++    state: Rc<Cell<u8>>,
++    queries: u32,
++    labels: Vec<&'static str>,
++}
++
++pub struct Stats {
++    query_set: wgpu::QuerySet,
++    resolve: wgpu::Buffer,
++    slots: Vec<Slot>,
++    period_ns: f64,
++    /// The slot this frame writes, if one was free.
++    current: Option<usize>,
++    frames: Vec<f64>,
++    passes: Vec<(&'static str, Vec<f64>)>,
++}
++
++thread_local! {
++    static STATS: RefCell<Option<Stats>> = const { RefCell::new(None) };
++}
++
++pub fn with<R>(f: impl FnOnce(&mut Option<Stats>) -> R) -> R {
++    STATS.with(|stats| f(&mut stats.borrow_mut()))
++}
++
++impl Stats {
++    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> Self {
++        let size = u64::from(QUERIES) * 8;
++        Self {
++            query_set: device.create_query_set(&wgpu::QuerySetDescriptor {
++                label: Some("gpu stats timestamps"),
++                ty: wgpu::QueryType::Timestamp,
++                count: QUERIES,
++            }),
++            resolve: device.create_buffer(&wgpu::BufferDescriptor {
++                label: Some("gpu stats resolve"),
++                size,
++                usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
++                mapped_at_creation: false,
++            }),
++            slots: (0..SLOTS)
++                .map(|_| Slot {
++                    read: device.create_buffer(&wgpu::BufferDescriptor {
++                        label: Some("gpu stats read"),
++                        size,
++                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
++                        mapped_at_creation: false,
++                    }),
++                    state: Rc::new(Cell::new(0)),
++                    queries: 0,
++                    labels: Vec::new(),
++                })
++                .collect(),
++            period_ns: f64::from(queue.get_timestamp_period()),
++            current: None,
++            frames: Vec::new(),
++            passes: Vec::new(),
++        }
++    }
++
++    /// Before `encode`: reads every mapped slot back, and claims a free one for this frame.
++    pub fn begin(&mut self) -> Option<FrameTimestamps<'_>> {
++        for at in 0..self.slots.len() {
++            if self.slots[at].state.get() == 3 {
++                self.read_back(at);
++            }
++        }
++        self.current = self.slots.iter().position(|slot| slot.state.get() == 0);
++        self.current.map(|_| FrameTimestamps {
++            query_set: &self.query_set,
++            first: 0,
++        })
++    }
++
++    /// After `encode`: resolves the frame's timestamps into its slot.
++    pub fn encoded(&mut self, encoder: &mut wgpu::CommandEncoder, viewport: &Viewport) {
++        let Some(at) = self.current else { return };
++        let queries = viewport.timestamp_queries().min(QUERIES);
++        encoder.resolve_query_set(&self.query_set, 0..queries, &self.resolve, 0);
++        let slot = &mut self.slots[at];
++        encoder.copy_buffer_to_buffer(&self.resolve, 0, &slot.read, 0, u64::from(queries) * 8);
++        slot.queries = queries;
++        slot.labels = viewport.pass_labels();
++        slot.state.set(1);
++    }
++
++    /// After `submit`: maps the frame's slot; the browser calls back once the GPU is done.
++    pub fn submitted(&mut self) {
++        let Some(at) = self.current.take() else {
++            return;
++        };
++        let slot = &self.slots[at];
++        slot.state.set(2);
++        let state = slot.state.clone();
++        slot.read.slice(0..u64::from(slot.queries) * 8).map_async(
++            wgpu::MapMode::Read,
++            move |result| {
++                state.set(if result.is_ok() { 3 } else { 0 });
++            },
++        );
++    }
++
++    fn read_back(&mut self, at: usize) {
++        let slot = &self.slots[at];
++        let bytes = u64::from(slot.queries) * 8;
++        let stamps: Vec<u64> = match slot.read.slice(0..bytes).get_mapped_range() {
++            Ok(mapped) => mapped
++                .as_chunks::<8>()
++                .0
++                .iter()
++                .map(|chunk| u64::from_le_bytes(*chunk))
++                .collect(),
++            Err(_) => Vec::new(),
++        };
++        slot.read.unmap();
++        let labels = slot.labels.clone();
++        slot.state.set(0);
++        let mut total = 0.0;
++        let mut frame: Vec<(&'static str, f64)> = Vec::new();
++        for (i, label) in labels.iter().enumerate() {
++            let (Some(a), Some(b)) = (stamps.get(2 * i), stamps.get(2 * i + 1)) else {
++                break;
++            };
++            #[allow(clippy::cast_precision_loss)]
++            let ms = b.saturating_sub(*a) as f64 * self.period_ns / 1e6;
++            total += ms;
++            match frame.iter_mut().find(|(name, _)| name == label) {
++                Some((_, sum)) => *sum += ms,
++                None => frame.push((label, ms)),
++            }
++        }
++        self.frames.push(total);
++        for (label, ms) in frame {
++            match self.passes.iter_mut().find(|(name, _)| *name == label) {
++                Some((_, times)) => times.push(ms),
++                None => self.passes.push((label, vec![ms])),
++            }
++        }
++        self.publish();
++    }
++
++    fn publish(&self) {
++        let quantile = |times: &[f64], q: f64| {
++            let mut sorted = times.to_vec();
++            sorted.sort_by(f64::total_cmp);
++            #[allow(
++                clippy::cast_possible_truncation,
++                clippy::cast_sign_loss,
++                clippy::cast_precision_loss
++            )]
++            let at = ((sorted.len() as f64 * q) as usize).min(sorted.len().saturating_sub(1));
++            sorted.get(at).copied().unwrap_or(0.0)
++        };
++        let passes = self
++            .passes
++            .iter()
++            .map(|(label, times)| format!("\"{label}\":{:.4}", quantile(times, 0.5)))
++            .collect::<Vec<_>>()
++            .join(",");
++        let json = format!(
++            "{{\"frames\":{},\"p50\":{:.4},\"p95\":{:.4},\"p99\":{:.4},\"passes\":{{{passes}}}}}",
++            self.frames.len(),
++            quantile(&self.frames, 0.5),
++            quantile(&self.frames, 0.95),
++            quantile(&self.frames, 0.99),
++        );
++        if let (Some(window), Ok(value)) = (web_sys::window(), js_sys::JSON::parse(&json)) {
++            let _ = js_sys::Reflect::set(&window, &"shooterGpu".into(), &value);
++        }
++    }
++}
