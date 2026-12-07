@@ -1,7 +1,7 @@
 {
   "release": "shooter-combat-robot",
   "tar": "https://github.com/moritzbrantner/asset-tooling/releases/download/shooter-combat-robot/shooter-combat-robot.kit.tar",
-  "sha256": "030940543709ce2a2a7ac2264e17f6f873a888bcd265f9aa9cdf0b17766ae9bf",
-  "manifestSha256": "ed2c89a33020eb31fe8cbf6055d35f6e04e6990bbccb30377f1726f8c823a53c",
-  "assetTooling": "0a0122c6f56f2abee6dfd11cbb3f64ef39275863"
+  "sha256": "86d6768566f24dcbe566d0a6f60826103dd53c242b8ea55b550189faba651070",
+  "manifestSha256": "ab896058645435cd36dbd39c3951333eaeaaff4ff1724f3b9ff0ac90e670f305",
+  "assetTooling": "5afbc547ec5d473c622ac8685abd9937faa807d7"
 }
