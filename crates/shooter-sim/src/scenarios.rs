@@ -1274,10 +1274,72 @@ impl WalkScene {
     }
 }
 
+/// A staged camera turn (shooter#180's renderer measurements): the standard build stands at the
+/// map's first spawn while the camera, `turning`, flicks round at 360° a second, the other way
+/// each second; otherwise (`stand`) it stands looking ahead, the run to compare against.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TurnScene {
+    pub feet: [f32; 3],
+    pub yaw: u16,
+    pub turning: bool,
+}
+
+/// How far (binary yaw) the staged turn flicks each tick: 360° a second.
+pub const FLICK_PER_TICK: u16 = 1_092;
+
+impl TurnScene {
+    /// The staged turn on `map`, `turning` or standing still.
+    #[must_use]
+    pub fn of(map: crate::maps::MapId, turning: bool) -> Self {
+        let arena = map.arena();
+        let spawn = arena
+            .spawns
+            .first()
+            .copied()
+            .unwrap_or(crate::arena::Spawn {
+                feet: arena.spawn,
+                yaw: arena.spawn_yaw,
+            });
+        #[allow(clippy::cast_precision_loss)]
+        let feet = [
+            spawn.feet.x as f32,
+            spawn.feet.y as f32 + 1.0,
+            spawn.feet.z as f32,
+        ];
+        Self {
+            feet,
+            yaw: spawn.yaw,
+            turning,
+        }
+    }
+
+    /// Its intent at `tick`: the camera a second round one way, a second back.
+    #[must_use]
+    pub fn intent(self, tick: u32) -> Intent {
+        let second = u32::from(crate::TICK_HZ);
+        let into = tick % (2 * second);
+        let swept = if into < second {
+            into
+        } else {
+            2 * second - into
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let turn = if self.turning {
+            swept.wrapping_mul(u32::from(FLICK_PER_TICK)) as u16
+        } else {
+            0
+        };
+        Intent {
+            yaw: self.yaw.wrapping_add(turn),
+            ..Intent::IDLE
+        }
+    }
+}
+
 /// A staged scene of the profile run (`--scene <name>`, `?scene=<name>`), played by the local
 /// fighter instead of the scripted person: `cover` ([`CoverShot`]), `swing` ([`HookedSwing`]),
-/// `salvage` ([`SalvageScene`]), `resupply` ([`ResupplyScene`]), or `walk` and `hop`
-/// ([`WalkScene`]).
+/// `salvage` ([`SalvageScene`]), `resupply` ([`ResupplyScene`]), `walk` and `hop`
+/// ([`WalkScene`]), or `turn` and `stand` ([`TurnScene`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Staged {
     Cover(CoverShot),
@@ -1285,6 +1347,7 @@ pub enum Staged {
     Salvage(SalvageScene),
     Resupply(ResupplyScene),
     Walk(WalkScene),
+    Turn(TurnScene),
 }
 
 impl Staged {
@@ -1307,6 +1370,8 @@ impl Staged {
                 .ok_or_else(|| format!("no resupply station on {map}")),
             "walk" => Ok(Self::Walk(WalkScene::of(map, false))),
             "hop" => Ok(Self::Walk(WalkScene::of(map, true))),
+            "turn" => Ok(Self::Turn(TurnScene::of(map, true))),
+            "stand" => Ok(Self::Turn(TurnScene::of(map, false))),
             other => Err(format!("unknown scene {other}")),
         }
     }
@@ -1320,6 +1385,7 @@ impl Staged {
             Self::Salvage(scene) => scene.feet,
             Self::Resupply(scene) => scene.feet,
             Self::Walk(scene) => scene.feet,
+            Self::Turn(scene) => scene.feet,
         }
     }
 
@@ -1332,6 +1398,7 @@ impl Staged {
             Self::Salvage(scene) => scene.yaw,
             Self::Resupply(scene) => scene.yaw,
             Self::Walk(scene) => scene.yaw,
+            Self::Turn(scene) => scene.yaw,
         }
     }
 
@@ -1346,7 +1413,9 @@ impl Staged {
     pub fn salvage(self) -> Vec<crate::salvage::Salvage> {
         match self {
             Self::Salvage(scene) => scene.items(),
-            Self::Cover(_) | Self::Swing(_) | Self::Resupply(_) | Self::Walk(_) => Vec::new(),
+            Self::Cover(_) | Self::Swing(_) | Self::Resupply(_) | Self::Walk(_) | Self::Turn(_) => {
+                Vec::new()
+            }
         }
     }
 
@@ -1359,6 +1428,7 @@ impl Staged {
             Self::Salvage(scene) => scene.intent(tick),
             Self::Resupply(scene) => scene.intent(tick),
             Self::Walk(scene) => scene.intent(tick),
+            Self::Turn(scene) => scene.intent(tick),
         }
     }
 }
