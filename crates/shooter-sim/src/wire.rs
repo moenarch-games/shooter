@@ -35,13 +35,17 @@ use crate::pickups::{ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop};
 use crate::player::{Intent, Motion};
 use crate::repair::{self, Order, Repair};
 use crate::robot::{
-    Assembly, AssemblyError, BETA, Candidate, MAX_PARTS, PartId, RawMount, RawPart,
+    Assembly, AssemblyError, BETA, Candidate, MAX_PARTS, ModId, PartId, PartTypeId, RawMount,
+    RawPart,
 };
+use crate::salvage::Salvage;
 use crate::scenery::PlaceableState;
 use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 33: an input may carry a salvage press, snapshots the salvage items and the next item ID, and
+/// the `SalvageDropped`, `SalvageTaken` and `SalvageRefused` events (shooter#184).
 /// 32: snapshots carry what is left of each fighter's intervals (every gun copy's refire, the
 /// rocket launchers' salvo spacing, a swing's lockout, the blade's and the grapple module's
 /// refire, the flame's ignition) in place of the grapple module's alone (shooter#163).
@@ -66,7 +70,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 32;
+pub const WIRE_VERSION: u8 = 33;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -210,6 +214,10 @@ pub struct Snapshot {
     pub pickups: Vec<PickupState>,
     /// The modules dead carriers dropped, oldest first, exact (a client predicts taking them).
     pub drops: Vec<Drop>,
+    /// The intact weapons lying on the floor, oldest first, exact (a client predicts claiming
+    /// them), and the ID the next one takes ([`crate::salvage`]).
+    pub salvage: Vec<Salvage>,
+    pub next_salvage: u16,
     /// The arena's damaged placeables by ascending stable ID, at what health they have left (0:
     /// broken); every other one is whole ([`crate::scenery`]).
     pub scenery: Vec<PlaceableState>,
@@ -342,6 +350,8 @@ impl Session {
                 })
                 .collect(),
             drops: self.drops.clone(),
+            salvage: self.salvage.clone(),
+            next_salvage: self.next_salvage,
             scenery: self.scenery.state(),
             events: self.events.clone(),
             names: self
@@ -776,6 +786,7 @@ pub fn encode_input(
     .iter()
     .filter(|(held, _)| *held)
     .fold(0, |flags, (_, flag)| flags | flag));
+    out.u8(u8::from(intent.salvage));
     out.select(intent.select);
     out.u8(match intent.repair {
         None => NONE,
@@ -814,6 +825,11 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     let yaw = input.u16()?;
     let pitch = i16::from_le_bytes(input.take()?);
     let flags = input.u8()?;
+    let salvage = match input.u8()? {
+        0 => false,
+        1 => true,
+        _ => return Err(WireError::Malformed("unknown salvage flag")),
+    };
     let select = input.select()?;
     let repair = match input.u8()? {
         NONE => None,
@@ -843,6 +859,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         edit: flags & EDIT != 0,
         grapple: flags & GRAPPLE != 0,
         destruct: flags & DESTRUCT != 0,
+        salvage,
         select,
         repair,
         motors,
@@ -1003,6 +1020,22 @@ fn encode_event(out: &mut Out, event: &Event) {
             out.i32(damage);
             out.i32(radius);
         }
+        Event::SalvageDropped { id, from } => {
+            out.u8(16);
+            out.u16(id);
+            out.u8(from);
+        }
+        Event::SalvageTaken { slot, id, part } => {
+            out.u8(17);
+            out.u8(slot);
+            out.u16(id);
+            out.u8(part.0);
+        }
+        Event::SalvageRefused { slot, id } => {
+            out.u8(18);
+            out.u8(slot);
+            out.u16(id);
+        }
     }
 }
 
@@ -1093,6 +1126,19 @@ fn decode_event(input: &mut In<'_>) -> Result<Event, WireError> {
             at: input.vec3()?,
             damage: input.i32()?,
             radius: input.i32()?,
+        },
+        16 => Event::SalvageDropped {
+            id: input.u16()?,
+            from: input.u8()?,
+        },
+        17 => Event::SalvageTaken {
+            slot: input.u8()?,
+            id: input.u16()?,
+            part: PartId(input.u8()?),
+        },
+        18 => Event::SalvageRefused {
+            slot: input.u8()?,
+            id: input.u16()?,
         },
         _ => return Err(WireError::Malformed("unknown event")),
     })
@@ -1228,6 +1274,19 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         out.u8(drop.from);
         out.u32(drop.expires_in);
     }
+    out.u8(count(snapshot.salvage.len()));
+    for item in snapshot.salvage.iter().take(usize::from(u8::MAX)) {
+        out.u16(item.id);
+        out.u8(item.kind.0);
+        out.u16(item.health);
+        out.u8(item.modification.map_or(NONE, |id| id.0));
+        for axis in [item.at.x, item.at.y, item.at.z] {
+            out.i32(axis);
+        }
+        out.u8(item.from);
+        out.u32(item.expires_in);
+    }
+    out.u16(snapshot.next_salvage);
     let scenery = &snapshot.scenery[..snapshot.scenery.len().min(usize::from(u16::MAX))];
     out.u16(u16::try_from(scenery.len()).unwrap_or(u16::MAX));
     for placeable in scenery {
@@ -1424,6 +1483,34 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             Ok(drop)
         })
         .collect::<Result<Vec<_>, WireError>>()?;
+    let salvage = (0..input.u8()?)
+        .map(|_| {
+            let item = Salvage {
+                id: input.u16()?,
+                kind: PartTypeId(input.u8()?),
+                health: input.u16()?,
+                modification: match input.u8()? {
+                    NONE => None,
+                    id => Some(ModId(id)),
+                },
+                at: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
+                from: input.u8()?,
+                expires_in: input.u32()?,
+            };
+            let catalog = BETA.part_type(item.kind).map(|kind| kind.health);
+            if item.weapon().is_none()
+                || catalog.is_none_or(|health| item.health == 0 || item.health > health)
+                || item
+                    .modification
+                    .is_some_and(|id| BETA.modification(id).is_none())
+                || !(1..=crate::salvage::LIFETIME_TICKS).contains(&item.expires_in)
+            {
+                return Err(WireError::Malformed("a salvage item out of range"));
+            }
+            Ok(item)
+        })
+        .collect::<Result<Vec<_>, WireError>>()?;
+    let next_salvage = input.u16()?;
     let scenery = (0..input.u16()?)
         .map(|_| {
             Ok(PlaceableState {
@@ -1453,6 +1540,8 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         pellets,
         pickups,
         drops,
+        salvage,
+        next_salvage,
         scenery,
         events,
         names,

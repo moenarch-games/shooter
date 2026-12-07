@@ -358,6 +358,7 @@ impl Bot {
             repair: None,
             // Bots never self-destruct (shooter#131, [`crate::destruct`]).
             destruct: false,
+            salvage: false,
             // The session resolves its build's preset from its movement ([`crate::bindings`]).
             motors: crate::bindings::Motors::REST,
         }

@@ -1,0 +1,375 @@
+//! Battlefield weapon salvage on the host (`shooter_sim::salvage`, Atlas D2.i184.1, shooter#184):
+//! intact weapons that come off a robot (support lost, or the robot destroyed) lie as items and
+//! destroyed ones do not; a press within reach mounts the nearest item on a free forward socket
+//! with its health and mod, or in place of the held weapon (which drops, never discarded), or is
+//! refused; contested claims resolve once; the mounted copy is held and fires; items expire and
+//! the round's end clears them; the wire carries presses, items and events; a match with salvage
+//! replays bit for bit.
+// The platform's floats only check results here; the simulation uses libm (clippy.toml).
+#![allow(clippy::disallowed_methods)]
+
+use shooter_sim::physics::Vec3i;
+use shooter_sim::robot::parts::{LASER, RAIL_GUN};
+use shooter_sim::robot::{BETA, BRAWLER, PartId, RAIL_RACK, STANDARD};
+use shooter_sim::salvage::{LIFETIME_TICKS, Salvage};
+use shooter_sim::weapons::Select;
+use shooter_sim::wire::{decode_input, decode_snapshot, encode_input, encode_snapshot};
+use shooter_sim::{Arena, Assembly, Event, Input, Intent, Rules, Session, Spawn};
+
+const PEOPLE: [u32; 3] = [1, 2, 3];
+/// The rail rack's long rail, carrying the rifle, shotgun, blade and grapple (parts 4 to 7).
+const LONG_RAIL: PartId = PartId(3);
+
+fn arena() -> Arena {
+    Arena {
+        half_size: 3_000,
+        pieces: Vec::new(),
+        pads: Vec::new(),
+        posts: Vec::new(),
+        spawn: Vec3i::new(0, 0, -600),
+        spawn_yaw: 0,
+        spawns: vec![
+            Spawn {
+                feet: Vec3i::new(0, 0, 600),
+                yaw: 32_768,
+            },
+            Spawn {
+                feet: Vec3i::new(-1_500, 0, 0),
+                yaw: 0,
+            },
+        ],
+        module_pads: Vec::new(),
+        waypoints: Vec::new(),
+        placements: Vec::new(),
+        repair_anchors: Vec::new(),
+    }
+}
+
+/// `slots` people, slot 1 the rail rack (weapons on a rail to cut loose), the others `build`.
+fn match_of(slots: u8, build: Assembly) -> Session {
+    let rules = Rules {
+        slots,
+        bots: false,
+        local: false,
+        seed: 0,
+        frag_limit: 0,
+        time_limit_ticks: 0,
+        intermission_ticks: 60,
+        respawn_ticks: 30,
+    };
+    let mut session = Session::with_rules(arena(), rules).unwrap();
+    for (slot, id) in PEOPLE.iter().take(usize::from(slots)).enumerate() {
+        session.join(*id).unwrap();
+        let build = if slot == 1 { RAIL_RACK } else { build };
+        session.fighters[slot].configured = build;
+        session.rebuild(u8::try_from(slot).unwrap(), build).unwrap();
+    }
+    session.stand(0, [0.0, 0.0, -800.0]).unwrap();
+    session.stand(1, [0.0, 0.0, 0.0]).unwrap();
+    if slots > 2 {
+        session.stand(2, [0.0, 0.0, 800.0]).unwrap();
+    }
+    idle(&mut session, 10);
+    session
+}
+
+fn step(session: &mut Session, intents: &[Intent]) {
+    for slot in 0..session.fighters.len() {
+        let intent = intents.get(slot).copied().unwrap_or(Intent::IDLE);
+        let sequence = session.fighters[slot].ack + 1;
+        let view_tick = session.ticks();
+        session.queue(
+            PEOPLE[slot],
+            Input {
+                sequence,
+                intent,
+                view_tick,
+            },
+        );
+    }
+    session.step().unwrap();
+}
+
+fn idle(session: &mut Session, ticks: u32) {
+    for _ in 0..ticks {
+        step(session, &[]);
+    }
+}
+
+const PRESS: Intent = Intent {
+    salvage: true,
+    ..Intent::IDLE
+};
+
+/// `slots` press salvage this tick (the others idle).
+fn press(session: &mut Session, slots: &[usize]) {
+    let mut intents = vec![Intent::IDLE; session.fighters.len()];
+    for slot in slots {
+        intents[*slot] = PRESS;
+    }
+    step(session, &intents);
+}
+
+fn index_of(build: &Assembly, part: PartId) -> usize {
+    build.parts().iter().position(|p| p.id == part).unwrap()
+}
+
+/// Slot 1's part `part` takes `amount` damage now (and whatever it carries comes off).
+fn hurt(session: &mut Session, part: PartId, amount: i32) {
+    let b = &mut session.fighters[1];
+    let build = b.build;
+    b.parts
+        .hurt(&build, index_of(&build, part), amount)
+        .unwrap();
+}
+
+/// Cuts the rail rack's long rail away: its four weapons come off whole.
+fn cut_rail(session: &mut Session) -> Vec<Salvage> {
+    hurt(session, LONG_RAIL, 1_000);
+    step(session, &[]);
+    session.salvage.clone()
+}
+
+/// Stands `slot` with its feet where `item` lies.
+fn beside(session: &mut Session, slot: u8, item: &Salvage) {
+    #[allow(clippy::cast_precision_loss)]
+    let feet = [item.at.x as f32, item.at.y as f32, item.at.z as f32];
+    session.stand(slot, feet).unwrap();
+}
+
+#[test]
+fn intact_weapons_that_come_off_lie_as_items_and_destroyed_ones_do_not() {
+    let mut session = match_of(2, STANDARD);
+    // The rifle on the rail is destroyed first: it leaves nothing.
+    hurt(&mut session, PartId(4), 1_000);
+    step(&mut session, &[]);
+    assert!(session.salvage.is_empty(), "{:?}", session.salvage);
+    let items = cut_rail(&mut session);
+    let kinds: Vec<_> = items.iter().map(|item| item.kind).collect();
+    let rack = |id| RAIL_RACK.part(PartId(id)).unwrap().kind;
+    assert_eq!(
+        kinds,
+        [rack(5), rack(6), rack(7)],
+        "the shotgun, blade and grapple"
+    );
+    for item in &items {
+        assert_eq!(item.from, 1);
+        assert_eq!(item.expires_in, LIFETIME_TICKS - 1);
+        assert_eq!(item.health, BETA.part_type(item.kind).unwrap().health);
+        assert!(item.at.y.abs() < 20, "on the floor: {:?}", item.at);
+    }
+    let dropped = session
+        .events
+        .iter()
+        .any(|event| matches!(event, Event::SalvageDropped { from: 1, .. }));
+    assert!(dropped, "announced as they came off");
+    // IDs are stable and distinct.
+    let mut ids: Vec<u16> = items.iter().map(|item| item.id).collect();
+    ids.dedup();
+    assert_eq!(ids.len(), 3);
+}
+
+#[test]
+fn a_robot_destroyed_leaves_its_intact_weapons() {
+    let mut session = match_of(2, STANDARD);
+    // The rifle is damaged first: its item keeps what it has left.
+    hurt(&mut session, PartId(4), 25);
+    // It self-destructs: everything it carries comes off with it.
+    let destruct = Intent {
+        destruct: true,
+        ..Intent::IDLE
+    };
+    step(&mut session, &[Intent::IDLE, destruct]);
+    idle(&mut session, shooter_sim::destruct::COUNTDOWN_TICKS);
+    assert!(!session.fighters[1].alive());
+    let rifle = session
+        .salvage
+        .iter()
+        .find(|item| item.kind == RAIL_RACK.part(PartId(4)).unwrap().kind)
+        .expect("the rifle lies there");
+    assert_eq!(
+        rifle.health,
+        BETA.part_type(rifle.kind).unwrap().health - 25
+    );
+    assert_eq!(session.salvage.len(), 6, "every weapon of the rack");
+}
+
+#[test]
+fn a_claim_mounts_the_weapon_with_its_health_and_it_is_held_and_fires() {
+    let mut session = match_of(2, STANDARD);
+    hurt(&mut session, PartId(5), 7);
+    let items = cut_rail(&mut session);
+    let damaged = *items
+        .iter()
+        .find(|item| item.kind == RAIL_RACK.part(PartId(5)).unwrap().kind)
+        .unwrap();
+    assert_eq!(
+        damaged.health,
+        BETA.part_type(damaged.kind).unwrap().health - 7
+    );
+    beside(&mut session, 0, &damaged);
+    idle(&mut session, 5);
+    let before = session.fighters[0].build;
+    press(&mut session, &[0]);
+    let taken = session.events.iter().find_map(|event| match *event {
+        Event::SalvageTaken { slot: 0, id, part } => Some((id, part)),
+        _ => None,
+    });
+    let (id, part) = taken.expect("A took it");
+    // The rail's weapons lie on one spot: the tie goes to the lowest ID.
+    let shotgun = *items.iter().find(|item| item.id == id).unwrap();
+    assert_eq!(id, items.iter().map(|item| item.id).min().unwrap());
+    let a = &session.fighters[0];
+    assert_eq!(a.build.parts().len(), before.parts().len() + 1);
+    let index = index_of(&a.build, part);
+    assert_eq!(a.parts.health()[index], shotgun.health);
+    assert!(a.parts.attached(index));
+    assert!(session.salvage.iter().all(|item| item.id != shotgun.id));
+    // It is A's to hold and fire, its own copy.
+    let select = Intent {
+        select: Some(Select::Part(part)),
+        ..Intent::IDLE
+    };
+    step(&mut session, &[select]);
+    assert_eq!(session.fighters[0].arsenal.held.part, part);
+    let fire = Intent {
+        fire: true,
+        ..Intent::IDLE
+    };
+    let mut fired = false;
+    for _ in 0..60 {
+        step(&mut session, &[fire]);
+        fired |= session.events.iter().any(
+            |event| matches!(event, Event::Fired { slot: 0, part: fired, .. } if *fired == part),
+        );
+    }
+    assert!(fired, "the salvaged shotgun fires");
+    // It is A's for this life only: it respawns as its configured build.
+    assert_eq!(session.fighters[0].configured, STANDARD);
+}
+
+#[test]
+fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
+    // A brawler: its front is full. A laser swaps with its held flamethrower, which drops.
+    let mut session = match_of(2, BRAWLER);
+    let mut laser = Salvage {
+        id: 900,
+        kind: LASER.id,
+        health: 30,
+        modification: None,
+        at: Vec3i::new(0, 0, -800),
+        from: 1,
+        expires_in: LIFETIME_TICKS,
+    };
+    session.salvage.push(laser);
+    let held = session.fighters[0].arsenal.held;
+    press(&mut session, &[0]);
+    let a = &session.fighters[0];
+    let index = index_of(&a.build, held.part);
+    assert_eq!(a.build.parts()[index].kind, LASER.id);
+    assert_eq!(a.parts.health()[index], 30);
+    assert_eq!(a.arsenal.held.part, held.part);
+    let dropped = session.salvage.last().expect("the held weapon lies there");
+    assert_eq!(
+        BETA.part_type(dropped.kind).unwrap().id,
+        BRAWLER.part(held.part).unwrap().kind
+    );
+    assert_eq!(dropped.from, 0);
+    // A rail gun fits nowhere: refused, and it stays.
+    let mut session = match_of(2, BRAWLER);
+    laser.kind = RAIL_GUN.id;
+    laser.health = 60;
+    session.salvage.push(laser);
+    let before = session.fighters[0].build;
+    press(&mut session, &[0]);
+    assert!(
+        session
+            .events
+            .iter()
+            .any(|event| matches!(event, Event::SalvageRefused { slot: 0, id: 900 }))
+    );
+    assert_eq!(session.fighters[0].build, before);
+    assert_eq!(session.salvage.len(), 1);
+}
+
+#[test]
+fn two_claims_on_one_item_resolve_once_to_the_nearer() {
+    let mut session = match_of(3, STANDARD);
+    let item = Salvage {
+        id: 7,
+        kind: LASER.id,
+        health: 40,
+        modification: None,
+        at: Vec3i::new(0, 0, 0),
+        from: 1,
+        expires_in: LIFETIME_TICKS,
+    };
+    // B (the rack) out of the way; A and C both in reach, C nearer.
+    session.stand(1, [1_500.0, 0.0, 1_500.0]).unwrap();
+    session.stand(0, [-120.0, 0.0, 0.0]).unwrap();
+    session.stand(2, [60.0, 0.0, 0.0]).unwrap();
+    idle(&mut session, 3);
+    session.salvage = vec![item];
+    let (a, c) = (session.fighters[0].build, session.fighters[2].build);
+    press(&mut session, &[0, 2]);
+    let taken: Vec<u8> = session
+        .events
+        .iter()
+        .filter_map(|event| match *event {
+            Event::SalvageTaken { slot, id: 7, .. } => Some(slot),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(taken, [2]);
+    assert_eq!(session.fighters[0].build, a, "A got nothing");
+    assert_ne!(session.fighters[2].build, c);
+    assert!(session.salvage.is_empty());
+}
+
+#[test]
+fn items_expire_and_the_round_end_clears_them() {
+    let mut session = match_of(2, STANDARD);
+    cut_rail(&mut session);
+    assert_eq!(
+        session.salvage.len(),
+        4,
+        "the rifle, shotgun, blade and grapple"
+    );
+    idle(&mut session, LIFETIME_TICKS);
+    assert!(session.salvage.is_empty());
+}
+
+#[test]
+fn presses_items_and_events_travel_on_the_wire() {
+    let sent = encode_input(PRESS, 3, None, None);
+    assert!(decode_input(&sent).unwrap().intent.salvage);
+    let mut session = match_of(2, STANDARD);
+    cut_rail(&mut session);
+    let snapshot = session.snapshot();
+    let decoded = decode_snapshot(&encode_snapshot(&snapshot)).unwrap();
+    assert_eq!(decoded.salvage, session.salvage);
+    assert_eq!(decoded.next_salvage, session.next_salvage);
+    // A forged item (a destroyed weapon, health 0) is refused.
+    let mut forged = snapshot.clone();
+    forged.salvage[0].health = 0;
+    assert!(decode_snapshot(&encode_snapshot(&forged)).is_err());
+}
+
+#[test]
+fn a_salvage_match_replays_bit_for_bit() {
+    let play = || {
+        let mut session = match_of(2, STANDARD);
+        let items = cut_rail(&mut session);
+        beside(&mut session, 0, &items[0]);
+        let mut bytes = Vec::new();
+        for tick in 0..120 {
+            let a = if tick % 20 == 0 { PRESS } else { Intent::IDLE };
+            step(&mut session, &[a]);
+            bytes.extend(encode_snapshot(&session.snapshot()));
+        }
+        (session.fighters[0].build, bytes)
+    };
+    let (build, bytes) = play();
+    assert_ne!(build, STANDARD, "A mounted salvage");
+    assert!(play().1 == bytes, "the match replays bit for bit");
+}

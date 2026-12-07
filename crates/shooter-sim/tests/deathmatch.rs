@@ -966,6 +966,7 @@ fn inputs_and_snapshots_round_trip() {
             shooter_sim::robot::PartId(5),
         )),
         destruct: true,
+        salvage: true,
         motors: {
             let mut motors = shooter_sim::bindings::Motors::REST;
             motors.gait = shooter_sim::mechanics::GaitChoice::Unison;

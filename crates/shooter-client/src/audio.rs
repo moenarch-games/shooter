@@ -210,6 +210,9 @@ impl Sounds {
                 | Event::ModuleSpent { .. }
                 | Event::ModuleDropped { .. }
                 | Event::DropTaken { .. }
+                | Event::SalvageDropped { .. }
+                | Event::SalvageTaken { .. }
+                | Event::SalvageRefused { .. }
                 | Event::Detached { .. } => {}
             }
         }
