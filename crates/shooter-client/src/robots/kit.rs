@@ -22,10 +22,10 @@
 //! simulation's arena modules, `shooter_sim::arena_kit::Module`); anything else fails the load
 //! loudly ([`complete`]). Some catalog parts have no model of their own yet: the catalog says
 //! which kit entry draws each part and how it is fitted to the part's cuboid (its `asset`,
-//! `content/catalog.json`, shooter#181): the generator as the sensor (moritzbrantner/asset-tooling#837),
-//! the fuel tank, the battery cell and the engine as the battery, and the combustion chassis as
-//! the chassis of their size: [`drawn_key`], [`stand_in`]. The repair module (asset-tooling#932),
-//! the mount rails and the adapter (#933) have their own models.
+//! `content/catalog.json`, shooter#181): the battery cell and the demolition charge as the battery
+//! at half its length: [`drawn_key`], [`stand_in`]. The repair module (asset-tooling#932), the
+//! mount rails and the adapter (#933), the fuel tank, the generator, the engine and the combustion
+//! chassis (#934) have their own models.
 
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::material::{Sampler, TextureData};
