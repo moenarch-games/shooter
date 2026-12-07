@@ -1,7 +1,7 @@
 {
   "release": "shooter-arena",
   "tar": "https://github.com/moritzbrantner/asset-tooling/releases/download/shooter-arena/shooter-arena.kit.tar",
-  "sha256": "ddeb9f7fab22689bbc122ca8cfa6c8428f96e6f3e81d195d75209eaec1c31866",
-  "manifestSha256": "65a5caa6bf9419aa72b088e561f4e78400fa6249bc1496420502d0b8619bbeec",
-  "assetTooling": "0e7ee59e38820a04e2475a0a000f0b9572304bd4"
+  "sha256": "ea033342d3431f3960d7441fb148fe7cb514ca9a9e35648af54bd2adfbf896c4",
+  "manifestSha256": "65d0a03048606d7ebd48d2453238f8b40cd62639a8506bc03059cfb2f2bbb8ed",
+  "assetTooling": "bb51479d6c90a4f98e9a9594c1ee972b914e1d22"
 }
