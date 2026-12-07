@@ -953,6 +953,20 @@ whether resupply locks movement or firing (Q2.i123.3).
   the run without replacing the active build; direct starts (`--connect`, `--map`) still open
   the builder on the requested loadout or the standard build. In the Workshop the help reads
   "ESC: CANCEL, DROP, BACK" and "ENTER: DONE" and the status "DONE MAKES THIS BUILD ACTIVE".
+- **D2.i170.1** (owner, 2026-12-07; shooter#170; answers Q2.i170.1 with option A; under
+  D2.i58.1's hybrid direction): Wheels get traction control on their motors, then a faster top
+  rate toward about 28 rad/s. A wheel's commanded rate ramps toward its target as fast as its
+  tyre grips; torque, mass and power still bound everything, and it adds no force, only control
+  (like the legs' automatic gait coordination). A car must start from rest on a 1:4 ramp without
+  veering or tipping. **Ships since shooter#170 (provisional):** a wheel's motor turns at most
+  `mechanics::TRACTION_SLIP` (2 rad/s) faster or slower than its hub's speed over the ground
+  would roll it (the hub's velocity along its axle across the world's up, over its radius);
+  tracks and legs are unchanged. The wheel's top rate is 28 rad/s (about 5 m/s; was 20), its
+  torque 33 N·m and its draw 2 a second at the top rate. From rest on a 1:4 ramp the bare car
+  climbs about 1.8 m in 6 s and the armed one about 3 m, each within about 7 % of straight and
+  upright (at 28 rad/s without it they slid 16 % and 48 % sideways; main's 20 rad/s motors 17 %
+  and 38 %). On flat ground the car covers 20 m in 5 s. Test:
+  `tests/bindings.rs`, `a_car_starts_from_rest_up_a_one_in_four_ramp_without_veering_or_tipping`.
 
 ## 3. Platforms
 
@@ -1336,7 +1350,13 @@ whether resupply locks movement or firing (Q2.i123.3).
   dummies and walls and veering. Measured (flat ground, from rest): rover and interceptor top
   3.6 m/s, 80 % in 1.25–1.5 s, a 90° turn on the spot in about 2 s, a 1.7 m radius at speed;
   the steer-car turns 9 m wide at speed (4 m on the 1.5 tyre); tracks 90° in 0.7 s. Wheels'
-  top rate and speed are unchanged.
+  top rate and speed are unchanged. Since D2.i170.1 (shooter#170) wheels have traction control
+  and a top rate of 28 rad/s (about 5 m/s).
+- **Q2.i170.1**: Whether wheels may get traction control to reach Q2.i58.1's 5–6 m/s
+  (shooter#170): raising their rate alone spun them up from rest on the 1:4 ramps and slid the
+  cars off. A, traction control on the motors, then a rate toward ~28 rad/s; B, chassis and
+  wheel geometry first (shooter#183); C, keep 3.6 m/s wheels. Answered 2026-12-07 by D2.i170.1
+  (A).
 - **Q2.i70.2**: The predetermined chassis sizes and their costs, and whether the 20 cm socket cell
   is final (D2.i70.1).
   Defaults in use until decided (shooter#71): a 20 cm cell; chassis sections of 20 × 40 × 80,
@@ -1454,9 +1474,9 @@ whether resupply locks movement or firing (Q2.i123.3).
   one draws electricity; the flamethrower burns 0.5 fuel a tick (its former electricity cost);
   the engine is 20 × 40 × 20 cm, 1 kg, 5 points and 60 health; the combustion chassis copy the
   electric ones' sizes, mass, points and health. Provisional (shooter#58, D2.i74.1): a wheel's top
-  rate 20 rad/s (was 12; about 3.6 m/s on its 18 cm sphere), a track's 25 rad/s and 60 N·m (were
-  12 rad/s and 40 N·m; about 3.5 m/s on road wheels of 14 cm with the 4 cm clearance), legs
-  unchanged. Provisional (shooter#131, D2.i123.10): the self-destruct counts down 3 s
+  rate 20 rad/s (was 12; about 3.6 m/s on its 18 cm sphere; 28 since D2.i170.1), a track's
+  25 rad/s and 60 N·m (were 12 rad/s and 40 N·m; about 3.5 m/s on road wheels of 14 cm with the
+  4 cm clearance), legs unchanged. Provisional (shooter#131, D2.i123.10): the self-destruct counts down 3 s
   (`destruct::COUNTDOWN_TICKS`); its blast deals 1 a 10 fuel in the connected tanks plus 1 a
   unit of charge in the connected batteries (a full tank 100, a full battery 60), at most 300,
   at its centre, falling off linearly to nothing at 1.5 m plus 1 cm a point of damage (at most

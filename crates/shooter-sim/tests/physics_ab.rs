@@ -478,7 +478,7 @@ fn the_proving_cell_routes_land_alike_on_the_rapier_oracle() {
 /// Wheels climb the arena kit's 1:4 ramps (shooter#174): on each backend the armed car, steered
 /// as the bots steer, drives up the proving cell's stage ramp onto its 2 m stage and up the
 /// gallery's ramp onto its 3 m deck (before shooter#174 it got about half a metre up and
-/// rolled back), ending within half a metre of where the other backend's ends.
+/// rolled back), ending within 1.3 m of where the other backend's ends.
 #[test]
 fn wheels_climb_the_proving_cell_ramps_on_both_backends() {
     use shooter_sim::mechanics::fixtures;
@@ -518,9 +518,12 @@ fn wheels_climb_the_proving_cell_ramps_on_both_backends() {
         for at in [engine, rapier] {
             assert!(at[1] > (top - 30) as f32, "onto the {top} top: {at:?}");
         }
-        // (58 cm apart across the ramp's top on the 0.8 tyre, shooter#170.)
+        // (58 cm apart across the ramp's top on the 0.8 tyre, shooter#170; about 1 m since its
+        // traction control, at 20 rad/s as at 28: the rate it allows follows each backend's own
+        // hub speed, so their small contact differences take the car up the gallery ramp on lines
+        // a metre apart. Without it at 28 rad/s Rapier's car slid back off that ramp.)
         let gap = libm::hypotf(engine[0] - rapier[0], engine[2] - rapier[2]);
-        assert!(gap < 75.0, "{engine:?} {rapier:?}");
+        assert!(gap < 130.0, "{engine:?} {rapier:?}");
     }
 }
 
