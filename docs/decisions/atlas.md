@@ -626,7 +626,10 @@ whether resupply locks movement or firing (Q2.i123.3).
   (D2.i58.1) a robot carried by the interim drive walks 4.5 m/s (was 7.2, the top of Q2.i58.1's
   legged targets), sprints 6 (was 10.5) and slides from 9 (was 15), losing 6.75 m/s a second
   (was 9); its jump, air jump, air control (capped at the slower wished speed) and the world
-  devices are unchanged, so a running jump carries about 40 % less far. A bot that is stuck
+  devices are unchanged, so a running jump carries about 40 % less far. Since shooter#133's aim slice the
+  drive turns a legged robot to face the aim at most 6 rad/s (was 16): a half turn takes about
+  half a second, so its chassis' guns trail a fast camera turn, their own marks showing where
+  they point (provisional; precision aim, weapons and bots unchanged). A bot that is stuck
   walking or strafing backs out for 0.75 s (after its hop, on legs) as wheeled ones did.
   Wheels and tracks keep their motors' pace (about 3.5 m/s). **Not yet:** aim and weapon
   handling, the native and browser measurements and captures, and whether sprint, slide and

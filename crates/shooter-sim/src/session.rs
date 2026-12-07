@@ -809,9 +809,11 @@ fn steer(orientation: [f32; 4], yaw: u16) -> [f32; 3] {
     }
 }
 
-/// The fastest the movement drive turns a robot (radians a second): a half turn in a fifth of
-/// a second.
-const MAX_TURN_RATE: f32 = 16.0;
+/// The fastest the movement drive turns a robot (radians a second): a half turn in about half a
+/// second (shooter#133's more deliberate aim, Atlas D2.i123.7; it was 16, a half turn in a fifth
+/// of a second). Its chassis' guns trail a fast camera turn by that much, their own marks
+/// showing where they point. Provisional.
+const MAX_TURN_RATE: f32 = 6.0;
 
 /// How far (units) below its feet a robot still counts as standing, and the fastest it may be
 /// rising then (units a second): its legs' give lifts it off the ground for a tick now and

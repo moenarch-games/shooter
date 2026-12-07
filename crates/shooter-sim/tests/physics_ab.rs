@@ -174,9 +174,10 @@ fn flat_ground_moves_match_the_rapier_oracle() {
         println!("one leg lost {lose_leg}: worst path gap {worst:.3} units");
         // On one leg the robot rocks on that leg's one foot: the backends part a little more,
         // and more since shooter#74 (the default layout strides that leg on through the sprint
-        // and the slide while W is held: about 34 units at worst, against 24 before).
+        // and the slide while W is held: about 34 units at worst, against 24 before), and since
+        // shooter#133 (the drive rights and turns it at most 6 rad/s: about 39).
         let tolerance = if lose_leg {
-            6.0 * PATH_TOLERANCE_UNITS
+            7.0 * PATH_TOLERANCE_UNITS
         } else {
             PATH_TOLERANCE_UNITS
         };

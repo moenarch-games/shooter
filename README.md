@@ -948,7 +948,8 @@ motion); each change rebuilds the world from its exact state, so the host, a pre
 a replay hold the same world. A robot without a connected leg moves on its own actuators (above);
 for a robot with a connected leg the fast-movement rules (sprint, slide, jumps, jump pads, air
 control, the grapple's rope) give the velocity a movement drive sets on the whole robot's centre
-of mass, and the drive keeps it upright and turns it to face the aim (at most 16 rad/s). Its legs
+of mass, and the drive keeps it upright and turns it to face the aim (at most 6 rad/s, a half
+turn in about half a second, #133: its guns trail a fast camera turn). Its legs
 stride and its wheels and tracks roll as its control layout tells them (above, **Control layouts**; until #74 at the rate its speed gave them), and
 its motors pay first in the tick: its locomotion for the walk the drive carries it on, by speed
 and load (the standard robot's two legs: about 4.7 a second walking, 6.7 sprinting, nothing

@@ -620,7 +620,7 @@ pub const CELL_GALLERY: Scenario = Scenario {
         walk("along the gallery", EAST, 147),
         stand("on the gallery", 10),
         walk("off the edge", SOUTH, 64),
-        stand("below", 60),
+        stand("below", 75),
     ],
 };
 

@@ -122,11 +122,12 @@ fn shoot(
         select: Some(weapon.into()),
         ..Intent::IDLE
     };
-    // A quarter second at least: B turns to face `b_yaw` meanwhile.
+    // Two thirds of a second at least: B turns to face `b_yaw` meanwhile (a half turn takes it
+    // about half a second since shooter#133).
     for waited in 0..120 {
         step(session, take, facing(b_yaw));
         let held = session.fighters[0].arsenal.held.weapon == weapon;
-        if waited >= 15 && held && session.fighters[0].energy == session.fighters[0].pool().capacity
+        if waited >= 40 && held && session.fighters[0].energy == session.fighters[0].pool().capacity
         {
             break;
         }
