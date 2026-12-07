@@ -77,15 +77,16 @@ pub const LEGS: &[Leg] = &[
     walk("up the south ramp", NORTH, 130),
     stand("on the platform", 10),
     jump("jump on the platform", NORTH, 0),
-    stand("airborne and landing", 60),
+    stand("airborne and landing", 80),
     // West down the west ramp (x -4 m to -12 m), then into the west wall's face at x = -20 m.
     walk("down the west ramp", WEST, 110),
     walk("into the west wall", WEST, 60),
     // Back east to the crate's line (x = -12 m) and south against its north face (z = 11.6 m).
     walk("back east", EAST, 64),
     walk("against the crate", SOUTH, 100),
-    // A step back, still facing it (a robot's legs stop against it while its body leans over
-    // the top), then a running jump onto it, then stop on top.
+    // A short step back, still facing it (a robot's legs stop against it while its body leans
+    // over the top), then a jump that rises along its face and carries over the top, and a stop
+    // there (a longer run-up carries a jump under 9.84 m/s² right over the 80 cm crate).
     hold(
         "back off",
         Intent {
@@ -93,10 +94,10 @@ pub const LEGS: &[Leg] = &[
             yaw: SOUTH,
             ..Intent::IDLE
         },
-        8,
+        3,
     ),
     jump("jump at the crate", SOUTH, 1),
-    walk("over the edge", SOUTH, 14),
+    walk("over the edge", SOUTH, 24),
     stand("on the crate", 40),
 ];
 

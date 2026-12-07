@@ -526,7 +526,7 @@ fn a_steered_car_turns_on_its_steering_servos() {
 #[test]
 fn a_steered_car_backs_up_and_stands_as_a_car() {
     let mut session = steer_car();
-    let (turned, moved) = hold(&mut session, keys(-1, 0), 90);
+    let (turned, moved) = hold(&mut session, keys(-1, 0), 105);
     assert!(moved > 300.0 && turned.abs() < 1_000, "{turned} {moved}");
     assert!(
         servos(&session).iter().all(|angle| angle.abs() < 0.15),
@@ -534,7 +534,7 @@ fn a_steered_car_backs_up_and_stands_as_a_car() {
         servos(&session)
     );
     let mut session = steer_car();
-    let (turned, moved) = hold(&mut session, keys(-1, 1), 60);
+    let (turned, moved) = hold(&mut session, keys(-1, 1), 75);
     assert!(turned > 2_000 && moved > 150.0, "{turned} {moved}");
 
     let mut session = steer_car();

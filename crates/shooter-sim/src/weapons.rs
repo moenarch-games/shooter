@@ -300,9 +300,10 @@ pub const ROCKET_LIFETIME_TICKS: u32 = 240;
 pub const SPLASH_RADIUS_UNITS: i32 = 300;
 /// Splash damage at the blast's centre.
 pub const SPLASH_DAMAGE: i32 = 100;
-/// Knockback at the blast's centre: 15 m/s. A rocket at a standing player's feet (0.9 m from
-/// its centre) throws it up at 10.5 m/s, about 3 m.
-pub const SPLASH_KNOCKBACK_UNITS_PER_SECOND: i32 = 1_500;
+/// Knockback at the blast's centre: 11.1 m/s (15 m/s under the old 18 m/s², scaled with gravity's
+/// square root, shooter#58). A rocket at a standing player's feet (0.9 m from its centre) throws
+/// it up at 7.8 m/s, about 3 m.
+pub const SPLASH_KNOCKBACK_UNITS_PER_SECOND: i32 = 1_110;
 pub const SPLASH_KNOCKBACK_SUBUNITS_PER_TICK: i32 =
     subunits_per_tick(SPLASH_KNOCKBACK_UNITS_PER_SECOND);
 /// Pitch steps (`crate::trig` angle units) of straight up; straight down is the negative.

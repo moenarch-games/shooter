@@ -36,11 +36,13 @@ pub const SLIDE_ENTRY_SUBUNITS_PER_TICK: i32 =
 /// A slide loses 9 m/s every second and ends at walking speed (about 0.9 s from a standing
 /// sprint, 9.6 m).
 pub const SLIDE_FRICTION_SUBUNITS_PER_TICK: i32 = subunits_per_tick_squared(900);
-/// Air control: 18 m/s² toward the wished direction, never past the faster of the current
-/// speed and the wished speed.
-pub const AIR_ACCEL_SUBUNITS_PER_TICK: i32 = subunits_per_tick_squared(1_800);
-/// Upward velocity a grounded jump sets: 6 m/s, a 1 m jump under [`GRAVITY`].
-pub const JUMP_VELOCITY_UNITS_PER_SECOND: i32 = 600;
+/// Air control: as strong as [`GRAVITY`] (9.84 m/s²) toward the wished direction, never past the
+/// faster of the current speed and the wished speed; it scales with gravity, so a flight bends as
+/// far as it did under the old 18 m/s² (shooter#58).
+pub const AIR_ACCEL_SUBUNITS_PER_TICK: i32 = -GRAVITY.y;
+/// Upward velocity a grounded jump sets: 4.5 m/s, a 1.03 m jump under [`GRAVITY`] (Atlas
+/// Q2.i58.1's ~1 m natural jump).
+pub const JUMP_VELOCITY_UNITS_PER_SECOND: i32 = 450;
 pub const JUMP_VELOCITY_SUBUNITS_PER_TICK: i32 = subunits_per_tick(JUMP_VELOCITY_UNITS_PER_SECOND);
 /// Jumps a player may make in the air before touching ground again.
 pub const AIR_JUMPS: u8 = 1;
@@ -49,8 +51,10 @@ pub const AIR_JUMPS: u8 = 1;
 /// wait for it to stop (nor its throw hang on which way the bob went that tick); a body a pad
 /// or a jump threw rises at metres a second.
 pub const PAD_RISE_SUBUNITS_PER_TICK: i32 = subunits_per_tick(60);
-/// Arena gravity, 18 m/s²: heavier than Earth's for short, snappy jumps.
-pub const GRAVITY: Vec3i = Vec3i::new(0, subunits_per_tick_squared(-1_800), 0);
+/// Arena gravity, 70 subunits per tick² down: 9.84 m/s², the exact fixed-point value nearest Earth's
+/// 9.81 m/s² (Atlas Q2.i58.1, shooter#58; it was 18 m/s²). Jumps, pads, thrusters, the grapple and
+/// the impact threshold are scaled with it so their arcs and landings stay where they were.
+pub const GRAVITY: Vec3i = Vec3i::new(0, -70, 0);
 /// Step-up: a grounded player running into a ledge up to 35 cm high, with at least 20 cm of
 /// room on top, climbs it without jumping (stairs, kerbs, low lips). Crates (80 cm) and cover
 /// (1.2 m) stay jumps.

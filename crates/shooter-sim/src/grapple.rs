@@ -23,17 +23,19 @@
 //! Everything is integer: positions and velocities in subunits, lengths integer square roots.
 
 use crate::arena::FIRST_PLAYER_BODY;
-use crate::fixed::{subunits_per_tick, subunits_per_tick_squared};
+use crate::fixed::subunits_per_tick;
 use crate::physics::{BodyId, SUBUNITS_PER_UNIT, Vec3i, World};
 use crate::trig;
 use crate::weapons::{self, subunits};
 
 /// The hook reaches 30 m.
 pub const RANGE_UNITS: i32 = 3_000;
-/// The reel pulls at 45 m/s², two and a half times gravity.
-pub const PULL_SUBUNITS_PER_TICK: i32 = subunits_per_tick_squared(4_500);
-/// The pull never takes the player past 24 m/s (swings may carry more from a fall).
-pub const MAX_PULL_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(2_400);
+/// The reel pulls at two and a half times [`crate::player::GRAVITY`]: 24.6 m/s² (scaled with
+/// gravity, shooter#58, so a reel and a swing follow the paths they did under 18 m/s²).
+pub const PULL_SUBUNITS_PER_TICK: i32 = -crate::player::GRAVITY.y * 5 / 2;
+/// The pull never takes the player past 17.7 m/s (swings may carry more from a fall): 24 m/s
+/// under 18 m/s² scaled with gravity's square root.
+pub const MAX_PULL_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(1_770);
 /// The reel stops 1 m from the anchor; the player hangs there until they let go.
 pub const MIN_LENGTH_UNITS: i32 = 100;
 

@@ -220,18 +220,18 @@ impl Arena {
             block([1_400, 60, 0], [30, 60, 250]),
             block([0, 60, -1_400], [250, 60, 30]),
         ];
-        // Both pads throw 12 m/s up (a 4 m apex) and 6 m/s toward the platform: about 1.1 s in
-        // the air and 6.8 m across, landing on the platform's near half.
+        // Both pads throw 8.85 m/s up (a 4 m apex) and 4.5 m/s toward the platform: about 1.5 s in
+        // the air and 6.9 m across, landing on the platform's near half.
         let pads = vec![
             JumpPad {
                 center: Vec3i::new(1_000, 0, 0),
                 half: [80, 80],
-                launch: Vec3i::new(-600, 1_200, 0),
+                launch: Vec3i::new(-450, 885, 0),
             },
             JumpPad {
                 center: Vec3i::new(0, 0, -1_000),
                 half: [80, 80],
-                launch: Vec3i::new(0, 1_200, 600),
+                launch: Vec3i::new(0, 885, 450),
             },
         ];
         // Deathmatch spawns round the hall, each facing the platform: the north, east and west
@@ -353,18 +353,18 @@ impl Arena {
         ];
         pieces.extend(north);
         pieces.extend(north.iter().map(turned_half));
-        // Two pads beside the walkway, each throwing 12 m/s up (a 4 m apex) and 6 m/s toward it:
+        // Two pads beside the walkway, each throwing 8.85 m/s up (a 4 m apex) and 4.5 m/s toward it:
         // over its edge and down on its deck.
         let pads = vec![
             JumpPad {
                 center: Vec3i::new(-1_200, 0, -500),
                 half: [80, 80],
-                launch: Vec3i::new(0, 1_200, 600),
+                launch: Vec3i::new(0, 885, 450),
             },
             JumpPad {
                 center: Vec3i::new(1_200, 0, 500),
                 half: [80, 80],
-                launch: Vec3i::new(0, 1_200, -600),
+                launch: Vec3i::new(0, 885, -450),
             },
         ];
         // Each spawn point sheltered by walls, the platforms, the container or the tower from

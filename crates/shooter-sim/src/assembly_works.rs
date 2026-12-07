@@ -248,18 +248,18 @@ impl Arena {
             .chain(north.iter().map(|placement| placement.turned_half()))
             .collect();
         let pieces = arena_kit::pieces(&placements);
-        // Beside the bridge, 12 m/s up and 6 m/s toward it: over its edge onto its middle. At the
-        // crane tower's foot, 15 m/s up (a 6.25 m apex) and 6 m/s toward it: onto its top.
+        // Beside the bridge, 8.85 m/s up and 4.5 m/s toward it: over its edge onto its middle. At the
+        // crane tower's foot, 11.1 m/s up (a 6.26 m apex) and 4.5 m/s toward it: onto its top.
         let north_pads = [
             JumpPad {
                 center: Vec3i::new(-600, 0, -300),
                 half: [80, 80],
-                launch: Vec3i::new(600, 1_200, 0),
+                launch: Vec3i::new(450, 885, 0),
             },
             JumpPad {
                 center: Vec3i::new(2_200, 0, -1_500),
                 half: [80, 80],
-                launch: Vec3i::new(0, 1_500, -600),
+                launch: Vec3i::new(0, 1_110, -450),
             },
         ];
         let pads = north_pads

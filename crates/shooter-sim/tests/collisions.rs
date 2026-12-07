@@ -23,6 +23,7 @@ use shooter_sim::mechanics::{
 use shooter_sim::physics::Vec3i;
 use shooter_sim::robot::parts::{ARMOR_PLATE, BATTERY, BEAM_LONG};
 use shooter_sim::robot::{BETA, Face, PartId, RawMount, RawPart, STANDARD};
+use shooter_sim::session::match_gravity;
 use shooter_sim::wire::{decode_mechanics, decode_snapshot, encode_mechanics, encode_snapshot};
 use shooter_sim::{Arena, Assembly, Event, Input, Intent, Piece, Rules, Session};
 
@@ -30,8 +31,6 @@ use shooter_sim::{Arena, Assembly, Event, Input, Intent, Piece, Rules, Session};
 const NORTH: u16 = 0;
 /// The front-most part of the standard robot: its weapons tie, the rifle has the lowest ID.
 const RIFLE: PartId = PartId(7);
-/// The match's gravity in the fixtures (m/s²).
-const GRAVITY: [f32; 3] = [0.0, -18.0, 0.0];
 
 type Blows = Vec<(u8, PartId, i32)>;
 
@@ -484,7 +483,7 @@ fn debris_stays_within_its_budget_oldest_first_and_continues_exactly() {
     // 20 standard robots in a row, each losing its four weapons whole (each at least 12 kg
     // becomes debris) a tick apart.
     let statics = arena(false).statics();
-    let mut mechanics = Mechanics::for_match(&statics, GRAVITY).unwrap();
+    let mut mechanics = Mechanics::for_match(&statics, match_gravity()).unwrap();
     for slot in 0..20u8 {
         let x = f32::from(slot) * 200.0 - 2_000.0;
         mechanics
@@ -507,7 +506,7 @@ fn debris_stays_within_its_budget_oldest_first_and_continues_exactly() {
     // all, through the pieces' landing and retirement.
     let state = decode_mechanics(&encode_mechanics(&mechanics.state())).unwrap();
     assert_eq!(state, mechanics.state());
-    let mut copy = Mechanics::restore_for_match(&statics, GRAVITY, &state).unwrap();
+    let mut copy = Mechanics::restore_for_match(&statics, match_gravity(), &state).unwrap();
     for _ in 0..400 {
         for world in [&mut mechanics, &mut copy] {
             world.retire_debris().unwrap();
@@ -581,7 +580,7 @@ fn twelve_robots_shedding_debris_a_tick() {
     };
     let weapons: u32 = (4..8).map(|index| 1 << index).sum();
     let run = |debris: bool| {
-        let mut mechanics = Mechanics::for_match(&statics, GRAVITY).unwrap();
+        let mut mechanics = Mechanics::for_match(&statics, match_gravity()).unwrap();
         for slot in 0..12u8 {
             mechanics
                 .spawn_at(slot, STANDARD, ring(slot), [0.0, 0.0, 0.0, 1.0])
@@ -641,7 +640,7 @@ mod interactions {
         // The mechanic repairs its worn left leg, then falls far enough that the leg, its
         // lowest part, takes a blow it survives: the repair pauses, as for a weapon's hit.
         let mut paused = None;
-        for height in (900u16..=1_400).step_by(25) {
+        for height in (1_900u16..=2_600).step_by(25) {
             let mut session = match_of(&[MECHANIC], false);
             place(&mut session, 0, [0.0, 0.0, 0.0], NORTH);
             for _ in 0..10 {
@@ -665,7 +664,7 @@ mod interactions {
                 NORTH,
             );
             let mut blows = Vec::new();
-            for _ in 0..90 {
+            for _ in 0..180 {
                 step(&mut session, &[facing(NORTH)]);
                 blows.extend(impacts(&session.events));
                 if !blows.is_empty() {
@@ -828,7 +827,7 @@ fn a_legless_robot_resting_on_its_body_stays_put_when_steered() {
     for feet in [[0.0, 40.0, 90.0], [0.0, 0.0, 400.0]] {
         let mut session = by_a_block(legless());
         place(&mut session, 0, feet, SOUTH);
-        run(&mut session, &[facing(SOUTH)], 120);
+        run(&mut session, &[facing(SOUTH)], 240);
         let rest = session.fighters[0].feet();
         run(&mut session, &[steer], 120);
         let moved = session.fighters[0].feet();

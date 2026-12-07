@@ -621,7 +621,7 @@ fn per_second(velocity: Vec3i) -> [f32; 3] {
         .map(|axis| (axis * i32::from(crate::TICK_HZ)) as f32 / SUBUNITS_PER_UNIT as f32)
 }
 
-/// The match's gravity in m/s² ([`GRAVITY`], 18 m/s² down): what its robots' mechanics fall
+/// The match's gravity in m/s² ([`GRAVITY`], 9.84 m/s² down): what its robots' mechanics fall
 /// under ([`Mechanics::for_match`]), and what their motors are tuned for (Atlas Q2.i70.1; a
 /// mechanics world of its own falls at Earth's, [`Mechanics::new`]).
 #[must_use]

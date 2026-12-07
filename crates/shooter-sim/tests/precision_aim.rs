@@ -274,7 +274,7 @@ fn a_turret_turns_at_its_servos_speed_not_at_once() {
     for pair in hinge.windows(2) {
         assert!((pair[1] - pair[0]).abs() < 3.0 / 60.0 + 0.01, "{hinge:?}");
     }
-    assert!(hinge[10].abs() < 0.5, "not there at once: {hinge:?}");
+    assert!(hinge[8].abs() < 0.5, "not there at once: {hinge:?}");
     assert!(hinge.last().unwrap().abs() > 0.5, "it turned: {hinge:?}");
 }
 

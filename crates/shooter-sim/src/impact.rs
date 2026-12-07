@@ -19,13 +19,12 @@
 //! what the drive put in this tick toward the contact (walking or driving into a wall, leaning on
 //! another robot) is not an impact. What is left must reach [`IMPACT_SPEED`] to do any damage, so
 //! walking, sprinting, sliding (15 m/s) into a wall, jump and pad landings, the drops of the
-//! shipped maps, small bumps and resting contact (gravity's share a tick, about 30 units a
+//! shipped maps, small bumps and resting contact (gravity's share a tick, about 16 units a
 //! second) never damage, and a robot lying still is never hurt again tick after tick: the
 //! measure is the change of one step, so a contact that goes on changes nothing once it has
-//! stopped the robot. Only the grapple's pull (up to 24 m/s) is faster than the threshold among
-//! the shipped moves: reeled into a wall at nearly its top speed, a robot takes a little damage.
-//! A hard impact's change mostly lands within one step (a 12 m fall: about 24 m/s in its first
-//! step, 2 in the next); one that spreads over steps counts each step's share alone.
+//! stopped the robot. The grapple's pull (up to 17.7 m/s) stays below the threshold.
+//! A hard impact's change mostly lands within one step (a 20 m fall: about 19 m/s in its first
+//! step, the rest in the next); one that spreads over steps counts each step's share alone.
 //!
 //! **Where it lands.** The impact strikes the robot's part reaching furthest toward what it hit
 //! (against `Δv`; ties within [`TIE_UNITS`] by part ID, so the choice does not depend on the order
@@ -38,9 +37,10 @@
 use crate::damage::{Blow, Hitboxes};
 
 /// The change of velocity (units a second) a robot's contacts must give it in one step, beyond
-/// what only takes back its drive, before it is damaged: 20 m/s, above a slide's 15 and the
-/// bots' landings in the shipped maps (at most about 18 m/s measured), about an 11 m fall
-/// (Atlas Q2.i70.5, provisional).
+/// what only takes back its drive, before it is damaged: 20 m/s, above a slide's 15, the grapple's pull and the
+/// bots' landings in the shipped maps, about a 20 m fall under the match's 9.84 m/s² (an 11 m one under the
+/// old 18 m/s²; kept so rams hurt as they did and no shipped drop does, shooter#58; Atlas
+/// Q2.i70.5, provisional).
 pub const IMPACT_SPEED: f32 = 2_000.0;
 /// Damage a unit a second of `Δv` above [`IMPACT_SPEED`] deals, in hundredths: 20 a metre a
 /// second (Atlas Q2.i70.5, provisional).

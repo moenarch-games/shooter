@@ -50,7 +50,7 @@ fn walking_reaches_the_platform_and_the_wall() {
         (1_130.0..1_180.0).contains(&blocked.center[2]) && blocked.center[1] < half + 20.0,
         "{blocked:?}"
     );
-    // After a step back, a running jump carries its feet over the top.
+    // After a short step back, a jump carries its feet over the top.
     let over = samples.iter().any(|sample| {
         ["over the edge", "on the crate"].contains(&sample.leg)
             && (-1_240.0..-1_160.0).contains(&sample.center[0])
