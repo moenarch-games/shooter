@@ -565,6 +565,7 @@ fn a_client_predicts_taking_a_drop_as_the_host_does() {
     let me = snapshot.of_player(A).unwrap().clone();
     let mut predictor = Session::new(duel_arena(Vec::new())).unwrap();
     predictor.fighters[0].parts = me.parts;
+    predictor.fighters[0].ammo = me.ammo;
     predictor
         .place(0, me.robot.as_ref().unwrap(), me.motion, me.held, me.hook)
         .unwrap();

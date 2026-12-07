@@ -262,6 +262,7 @@ fn predicts_exactly(build: Assembly) {
         let robot = me.robot.clone().unwrap();
         if tick == 30 {
             predictor.fighters[0].parts = me.parts;
+            predictor.fighters[0].ammo = me.ammo;
             predictor.fighters[0].energy = me.energy;
             predictor.fighters[0].fuel = me.fuel;
             predictor

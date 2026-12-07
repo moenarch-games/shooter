@@ -240,6 +240,8 @@ pub enum Kind {
     /// robot's self-destruct blast ([`crate::destruct`]). Optional: a robot self-destructs
     /// without one, and a lost one adds nothing.
     Demolition,
+    /// An ammunition rack or box (shooter#185): stores its [`PartType::magazine`] and nothing else.
+    Ammo,
     /// Legs, wheels or tracks: optional (D2.i70.1), driven as they are mounted
     /// ([`crate::mechanics`]).
     Locomotion(Locomotion),
@@ -333,6 +335,11 @@ pub struct PartType {
     /// Blast damage it adds to its robot's self-destruct while connected (demolition charges,
     /// [`crate::destruct`]).
     pub blast: u16,
+    /// The ammunition it stores while connected (shooter#185, [`crate::ammo`]).
+    pub magazine: Option<Magazine>,
+    /// The ammunition a shot of this weapon takes, one round a shot (shooter#185); energy weapons
+    /// take none.
+    pub feeds: Option<Ammo>,
     /// Its component health ([`crate::damage`]): it works fully until this reaches zero, then
     /// it is destroyed.
     pub health: u16,
@@ -501,6 +508,42 @@ pub struct Catalog {
     pub parts: &'static [PartType],
     pub mods: &'static [Mod],
     pub build_points: u16,
+}
+
+/// A physical ammunition type (shooter#185): what the weapons that need ammunition fire and
+/// what magazines hold. Energy weapons need none; provisional categories (Q2.i123.2).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
+pub enum Ammo {
+    /// The shotgun's.
+    Shells,
+    /// The rocket launcher's.
+    Rockets,
+}
+
+impl Ammo {
+    pub const ALL: [Self; 2] = [Self::Shells, Self::Rockets];
+
+    /// Its index in [`Ammo::ALL`] (and in a robot's rounds).
+    #[must_use]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    /// Its name in feedback.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Shells => "shells",
+            Self::Rockets => "rockets",
+        }
+    }
+}
+
+/// The ammunition a part stores while it is connected ([`crate::ammo`]).
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Magazine {
+    pub ammo: Ammo,
+    pub capacity: u16,
 }
 
 /// How a part is drawn (shooter#181): the kit entry whose model draws it and how that model is
@@ -1450,6 +1493,7 @@ impl Kind {
             | Self::Engine
             | Self::Sensor
             | Self::Demolition
+            | Self::Ammo
             | Self::Locomotion(_)
             | Self::Armor => None,
         }

@@ -658,6 +658,7 @@ fn a_client_predicts_the_countdown_and_the_blast_like_the_host() {
             // The predictor resumes from the host's word: robot, parts, resources, countdown.
             predictor.fighters[0].build = me.build;
             predictor.fighters[0].parts = me.parts;
+            predictor.fighters[0].ammo = me.ammo;
             predictor.fighters[0].energy = me.energy;
             predictor.fighters[0].fuel = me.fuel;
             predictor

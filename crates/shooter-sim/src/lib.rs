@@ -6,6 +6,7 @@
 //! [`physics`] (Rapier only as the A/B oracle under the `physics-ab` feature).
 
 pub mod aim;
+pub mod ammo;
 pub mod arena;
 pub mod arena_kit;
 pub mod assembly_works;

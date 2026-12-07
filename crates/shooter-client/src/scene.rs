@@ -420,6 +420,10 @@ pub struct Actors {
     module_materials: [MaterialId; ArenaModule::ALL.len()],
     /// Modules on their pads, reused frame to frame (hidden when unused).
     modules: Vec<InstanceId>,
+    /// Dropped ammunition (shooter#185): small amber boxes, reused frame to frame (hidden when
+    /// unused).
+    ammo: Vec<InstanceId>,
+    ammo_material: MaterialId,
     reticle: InstanceId,
     /// Where the muzzle's shot really stops when cover beside the robot blocks it.
     blocked: InstanceId,
@@ -520,6 +524,8 @@ impl Actors {
             module_materials: ArenaModule::ALL
                 .map(|module| world.add_material(&glowing(module_tint(module), 4_000.0))),
             modules: Vec::new(),
+            ammo: Vec::new(),
+            ammo_material: world.add_material(&glowing(Vec3::new(1.0, 0.62, 0.12), 3_000.0)),
             reticle,
             blocked,
             gun_marks: Vec::new(),
@@ -555,6 +561,7 @@ impl Actors {
         fighters: &[FighterView],
         rockets: &[Vec3],
         modules: &[(Vec3, ArenaModule)],
+        ammo: &[Vec3],
         reticle: Option<camera::Reticle>,
     ) {
         let cables: Vec<(Vec3, Vec3)> = fighters
@@ -696,6 +703,21 @@ impl Actors {
                         )
                     });
             Self::place(world, *instance, self.module_mesh, material, at);
+        }
+        while self.ammo.len() < ammo.len() {
+            let instance = world.add_instance(Instance {
+                mesh: self.module_mesh,
+                material: self.ammo_material,
+                world_from_local: HIDDEN,
+                skin: None,
+            });
+            self.ammo.push(instance);
+        }
+        for (index, instance) in self.ammo.iter().enumerate() {
+            let at = ammo.get(index).map_or(HIDDEN, |at| {
+                Mat4::from_translation(*at + Vec3::Y * 0.12) * Mat4::from_scale(Vec3::splat(0.5))
+            });
+            Self::place(world, *instance, self.module_mesh, self.ammo_material, at);
         }
         for (instance, at) in [
             (self.reticle, reticle.as_ref().map(|reticle| reticle.at)),

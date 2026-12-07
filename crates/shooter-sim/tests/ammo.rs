@@ -1,0 +1,275 @@
+//! Typed ammunition (`shooter_sim::ammo`, Atlas D2.i185.1, shooter#185): the fed weapons take one
+//! round of their type a granted shot and none when refused, energy weapons and the blade take
+//! none, every copy draws on one pool, a lost magazine takes its share, the wrong ammunition
+//! feeds nothing, a dead robot drops what it held and the living take what fits (the nearest
+//! first), and the wire, a predictor and a replay carry it.
+// The platform's floats only check results here; the simulation uses libm (clippy.toml).
+#![allow(clippy::disallowed_methods)]
+
+use shooter_sim::aim;
+use shooter_sim::ammo::{AmmoDrop, DROP_LIFETIME_TICKS, capacity};
+use shooter_sim::physics::Vec3i;
+use shooter_sim::robot::parts::ROCKET_RACK;
+use shooter_sim::robot::{
+    Ammo, BETA, Face, HEAVY, PartId, ROCKET_POD, RawMount, RawPart, STANDARD,
+};
+use shooter_sim::weapons::{Triggers, Weapon};
+use shooter_sim::wire::{decode_snapshot, encode_snapshot};
+use shooter_sim::{Arena, Assembly, Event, Input, Intent, Rules, Session, Spawn};
+
+const PEOPLE: [u32; 3] = [1, 2, 3];
+const SHELLS: usize = Ammo::Shells.index();
+const ROCKETS: usize = Ammo::Rockets.index();
+
+/// A (slot 0, `a`) faces B (slot 1, `b`) 12 m apart on an open floor; a third (`c`) beside A
+/// when given.
+fn duel(a: Assembly, b: Assembly, c: Option<Assembly>) -> Session {
+    let arena = Arena {
+        half_size: 2_000,
+        pieces: Vec::new(),
+        pads: Vec::new(),
+        posts: Vec::new(),
+        spawn: Vec3i::new(0, 0, -600),
+        spawn_yaw: 0,
+        spawns: vec![Spawn {
+            feet: Vec3i::new(0, 0, 600),
+            yaw: 32_768,
+        }],
+        module_pads: Vec::new(),
+        waypoints: Vec::new(),
+        placements: Vec::new(),
+        repair_anchors: Vec::new(),
+    };
+    let builds: Vec<Assembly> = [Some(a), Some(b), c].into_iter().flatten().collect();
+    let rules = Rules {
+        slots: u8::try_from(builds.len()).unwrap(),
+        bots: false,
+        local: false,
+        seed: 0,
+        frag_limit: 0,
+        time_limit_ticks: 0,
+        intermission_ticks: 60,
+        respawn_ticks: 30,
+    };
+    let mut session = Session::with_rules(arena, rules).unwrap();
+    for (slot, build) in builds.into_iter().enumerate() {
+        session.join(PEOPLE[slot]).unwrap();
+        session.fighters[slot].configured = build;
+        session.rebuild(u8::try_from(slot).unwrap(), build).unwrap();
+    }
+    session.stand(0, [0.0, 0.0, -600.0]).unwrap();
+    session.stand(1, [0.0, 0.0, 600.0]).unwrap();
+    if session.fighters.len() > 2 {
+        session.stand(2, [300.0, 0.0, -600.0]).unwrap();
+    }
+    for _ in 0..10 {
+        step(&mut session, &[]);
+    }
+    session
+}
+
+fn step(session: &mut Session, intents: &[Intent]) {
+    for slot in 0..session.fighters.len() {
+        let intent = intents.get(slot).copied().unwrap_or(Intent::IDLE);
+        let sequence = session.fighters[slot].ack + 1;
+        let view_tick = session.ticks();
+        session.queue(
+            PEOPLE[slot],
+            Input {
+                sequence,
+                intent,
+                view_tick,
+            },
+        );
+    }
+    session.step().unwrap();
+}
+
+/// A's intent with its reticle on B's chassis, asking parts `ids` to fire.
+fn at_b(session: &Session, ids: &[u8]) -> Intent {
+    let b = &session.fighters[1];
+    let index = b
+        .build
+        .parts()
+        .iter()
+        .position(|part| part.id == PartId(0))
+        .unwrap();
+    let target = b
+        .hitboxes()
+        .get(index)
+        .map_or([0.0, 100.0, 600.0], |chassis| chassis.center);
+    let (yaw, pitch) = aim::at(Some(&session.world), session.fighters[0].eye(), target);
+    Intent {
+        yaw,
+        pitch,
+        triggers: ids.iter().copied().map(PartId).collect::<Triggers>(),
+        ..Intent::IDLE
+    }
+}
+
+/// A's shots of `weapon` in the last tick.
+fn shots(session: &Session, weapon: Weapon) -> usize {
+    session
+        .events
+        .iter()
+        .filter(|event| matches!(event, Event::Fired { slot: 0, weapon: fired, .. } if *fired == weapon))
+        .count()
+}
+
+/// A fires parts `ids` for `ticks`, its electricity topped up each tick (only the rounds limit
+/// it): how many `weapon` shots it fired.
+fn fire_for(session: &mut Session, ids: &[u8], weapon: Weapon, ticks: u32) -> usize {
+    let mut fired = 0;
+    for _ in 0..ticks {
+        let a = &mut session.fighters[0];
+        a.energy = a.pool().capacity;
+        let intent = at_b(session, ids);
+        step(session, &[intent]);
+        fired += shots(session, weapon);
+    }
+    fired
+}
+
+#[test]
+fn every_copy_draws_on_one_pool_and_each_shot_takes_one_round() {
+    // The rocket pod's four launchers share 24 rockets: exactly 24 go, then every request is
+    // refused, and a refused shot spends no energy.
+    let mut session = duel(ROCKET_POD, STANDARD, None);
+    assert_eq!(session.fighters[0].ammo, [0, 24]);
+    let fired = fire_for(&mut session, &[7, 8, 9, 10], Weapon::RocketLauncher, 900);
+    assert_eq!(fired, 24);
+    assert_eq!(session.fighters[0].ammo, [0, 0]);
+    let a = &mut session.fighters[0];
+    a.energy = a.pool().capacity;
+    let full = a.energy;
+    let intent = at_b(&session, &[7, 8, 9, 10]);
+    step(&mut session, &[intent]);
+    assert_eq!(shots(&session, Weapon::RocketLauncher), 0);
+    assert!(
+        session.fighters[0].energy >= full,
+        "a refused rocket costs nothing"
+    );
+}
+
+#[test]
+fn energy_weapons_take_no_rounds_and_the_shotgun_its_shells() {
+    // The standard build: the rifle (part 7) fires on electricity alone, the shotgun (part 10)
+    // takes a shell a blast.
+    let mut session = duel(STANDARD, STANDARD, None);
+    assert_eq!(session.fighters[0].ammo, [16, 0]);
+    let rifle = fire_for(&mut session, &[7], Weapon::EnergyRifle, 120);
+    assert!(rifle > 3);
+    assert_eq!(session.fighters[0].ammo, [16, 0]);
+    let blasts = fire_for(&mut session, &[10], Weapon::Shotgun, 240);
+    assert!(blasts > 1);
+    assert_eq!(usize::from(session.fighters[0].ammo[SHELLS]), 16 - blasts);
+}
+
+#[test]
+fn the_wrong_ammunition_feeds_nothing_and_a_lost_magazine_takes_its_share() {
+    // A rocket rack on the standard build's back: rockets, but the shotgun needs shells.
+    let mut candidate = STANDARD.candidate();
+    candidate.parts.push(RawPart {
+        id: 11,
+        kind: ROCKET_RACK.id.0,
+        mount: Some(RawMount {
+            parent: 0,
+            socket: BETA
+                .part_type(STANDARD.parts()[0].kind)
+                .unwrap()
+                .socket(Face::NegX, 0, 0)
+                .unwrap()
+                .0,
+            ..RawMount::default()
+        }),
+        modification: None,
+    });
+    let racked = BETA.validate(&candidate).unwrap();
+    let mut session = duel(racked, STANDARD, None);
+    assert_eq!(session.fighters[0].ammo, [16, 8]);
+    session.fighters[0].ammo[SHELLS] = 0;
+    assert_eq!(fire_for(&mut session, &[10], Weapon::Shotgun, 120), 0);
+    assert_eq!(session.fighters[0].ammo, [0, 8]);
+    // The pod loses a launcher: a quarter of its rockets go with its magazine.
+    let mut session = duel(ROCKET_POD, STANDARD, None);
+    let a = &mut session.fighters[0];
+    let build = a.build;
+    let index = build
+        .parts()
+        .iter()
+        .position(|p| p.id == PartId(7))
+        .unwrap();
+    a.parts.hurt(&build, index, 1_000).unwrap();
+    step(&mut session, &[]);
+    let a = &session.fighters[0];
+    assert_eq!(capacity(&a.build, &a.parts), [0, 18]);
+    assert_eq!(a.ammo, [0, 18]);
+}
+
+#[test]
+fn a_dead_robots_rounds_drop_and_the_nearest_takes_what_fits() {
+    // A drop of B's 6 rockets lies between A (the pod, 3 short) and C (the heavy, 6 short),
+    // as near to both: A, the lower slot, takes 3, C the other 3, and the drop is gone.
+    let mut session = duel(ROCKET_POD, HEAVY, Some(HEAVY));
+    session.fighters[0].ammo[ROCKETS] = 21;
+    session.fighters[2].ammo[ROCKETS] = 0;
+    let drop = AmmoDrop {
+        at: Vec3i::new(25, 0, -600),
+        rounds: [0, 6],
+        from: 1,
+        expires_in: DROP_LIFETIME_TICKS,
+    };
+    session.stand(2, [60.0, 0.0, -600.0]).unwrap();
+    session.ammo_drops.push(drop);
+    step(&mut session, &[]);
+    let taken: Vec<(u8, [u16; 2])> = session
+        .events
+        .iter()
+        .filter_map(|event| match *event {
+            Event::AmmoTaken { slot, rounds, .. } => Some((slot, rounds)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(taken, [(0, [0, 3]), (2, [0, 3])]);
+    assert_eq!(session.fighters[0].ammo[ROCKETS], 24);
+    assert_eq!(session.fighters[2].ammo[ROCKETS], 3);
+    assert!(session.ammo_drops.is_empty());
+
+    // A robot that dies drops what it held, once: it holds none until it respawns.
+    let mut session = duel(STANDARD, HEAVY, None);
+    let destruct = Intent {
+        destruct: true,
+        ..Intent::IDLE
+    };
+    step(&mut session, &[Intent::IDLE, destruct]);
+    for _ in 0..shooter_sim::destruct::COUNTDOWN_TICKS {
+        step(&mut session, &[]);
+    }
+    assert!(!session.fighters[1].alive());
+    assert_eq!(session.fighters[1].ammo, [0, 0]);
+    let drops: Vec<[u16; 2]> = session.ammo_drops.iter().map(|drop| drop.rounds).collect();
+    assert_eq!(drops, [[0, 6]]);
+}
+
+#[test]
+fn rounds_and_drops_travel_on_the_wire_and_a_match_replays() {
+    let play = || {
+        let mut session = duel(ROCKET_POD, STANDARD, None);
+        let mut bytes = Vec::new();
+        for _ in 0..120 {
+            let intent = at_b(&session, &[7, 8, 9, 10]);
+            step(&mut session, &[intent]);
+            bytes.extend(encode_snapshot(&session.snapshot()));
+        }
+        (session, bytes)
+    };
+    let (session, bytes) = play();
+    assert!(session.fighters[0].ammo[ROCKETS] < 24);
+    assert!(play().1 == bytes, "the match replays bit for bit");
+    let mut snapshot = session.snapshot();
+    let decoded = decode_snapshot(&encode_snapshot(&snapshot)).unwrap();
+    assert_eq!(decoded.fighters[0].ammo, session.fighters[0].ammo);
+    // More rounds than its magazines hold are refused.
+    snapshot.fighters[0].ammo[ROCKETS] = 25;
+    assert!(decode_snapshot(&encode_snapshot(&snapshot)).is_err());
+}

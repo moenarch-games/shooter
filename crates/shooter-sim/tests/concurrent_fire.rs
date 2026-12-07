@@ -501,6 +501,7 @@ fn requests_travel_on_the_wire_and_a_predictor_follows() {
             .unwrap();
         predictor.fighters[0].build = me.build;
         predictor.fighters[0].parts = me.parts;
+        predictor.fighters[0].ammo = me.ammo;
         predictor.fighters[0].energy = me.energy;
         let (mut on_host, mut predicted) = (Vec::new(), Vec::new());
         for tick in 0..200 {

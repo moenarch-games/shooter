@@ -736,6 +736,20 @@ whether resupply locks movement or firing (Q2.i123.3).
   lowest slot, once. Instant on the press, during combat; the mount search is the simplest
   deterministic choice pending the open placement UX. Wire 33, replay format 26; tests in
   `tests/salvage.rs`; native captures of the staged `salvage` scene in `docs/captures/184`.
+- **D2.i185.1** (owner direction, 2026-12-04; shooter#185; tracks shooter#45, #128, #129, #125,
+  #131, #184): Typed physical ammunition only for the weapons that need it (energy weapons keep
+  electricity and fuel), obtainable from defeated robots or stations; consumption and capacity
+  are catalog data; carried ammunition lives in connected components and drops without
+  duplication; a shot consumes its pool once, a denied one none, melee none; counts, depletion
+  and nearby pickups shown; stations integrate shooter#129's; no resource framework outside
+  `shooter-sim`. **Shipped (shooter#185, `shooter_sim::ammo`):** shells (the shotgun) and rockets
+  (the rocket launcher), one round a granted shot beside its energy; magazines on the fed weapons
+  and on two new catalog racks (`robot.ammo-rack.rockets`, `robot.ammo-box.shells`, drawn as the
+  battery until the kit models them); a lost part takes its share; a dead robot's rounds drop and
+  the living in reach take what fits, the nearest first (then the lowest slot); bots skip an empty
+  weapon; the HUD chips show the rounds and a full robot is told what lies in reach. Wire 34,
+  replay format 27; tests in `tests/ammo.rs`. Not done: stations (shooter#129 is not built),
+  bullets (no weapon fires them), a self-destruct contribution, browser captures.
 - **D2.i123.11** (owner, 2026-11-17; shooter#123, decision 11, B; extends D2.i70.1): Mount rails,
   adapters and structural extensions are ordinary parts on the universal socket tree that expose
   further sockets and hardpoints, with mass, health, points and detachment like any part; precise

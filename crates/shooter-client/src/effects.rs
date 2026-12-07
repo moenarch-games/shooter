@@ -547,6 +547,8 @@ impl Effects {
                 | Event::SalvageDropped { .. }
                 | Event::SalvageTaken { .. }
                 | Event::SalvageRefused { .. }
+                | Event::AmmoDropped { .. }
+                | Event::AmmoTaken { .. }
                 | Event::Detached { .. } => {}
             }
         }
