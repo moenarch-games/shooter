@@ -429,6 +429,8 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             profile: None,
         };
+        // The rebound controls kept in Settings (shooter#74).
+        app.controls.set_keymap(app.menu.prefs.keys.clone());
         app.restore_active();
         app
     }
@@ -658,6 +660,8 @@ impl App {
     /// last match left over; `label` says what it is.
     fn start_match(&mut self, game: Game, label: String) {
         let game = game.with_loadout(self.active);
+        // Settings may have rebound controls since (shooter#74).
+        self.controls.set_keymap(self.menu.prefs.keys.clone());
         self.reset_match();
         let yaw = game.map().map_or(0, |map| map.arena().spawn_yaw);
         self.look = Look::new(radians(yaw));
@@ -921,6 +925,8 @@ impl App {
             captured: false,
             driver: Driver::default(),
         };
+        // The rebound controls kept in Settings (shooter#74).
+        app.controls.set_keymap(app.menu.prefs.keys.clone());
         app.restore_active();
         app.attach(gpu);
         app
@@ -1393,6 +1399,12 @@ impl App {
         }
         for key in changes.pressed {
             self.controls.key_down(key, false);
+        }
+        for action in changes.actions_released {
+            self.controls.press_action(action, false);
+        }
+        for action in changes.actions_pressed {
+            self.controls.press_action(action, true);
         }
         match changes.fire {
             Some(true) => self.controls.mouse_down(PRIMARY_BUTTON),
@@ -2267,10 +2279,13 @@ impl App {
         let touching = self.touch.on();
         #[cfg(not(target_arch = "wasm32"))]
         let touching = false;
+        let destruct_label = self.controls.key_label(crate::controls::SELF_DESTRUCT);
+        let salvage_label = self.controls.key_label(crate::controls::SALVAGE);
+        let resupply_label = self.controls.key_label(crate::controls::RESUPPLY);
         let destruct_key = if touching {
             "Destruct"
         } else {
-            crate::controls::self_destruct_key()
+            &destruct_label
         };
         if let Some((ticks, damage)) = destruct {
             ui.extend(crate::overlay::destruct_warning(
@@ -2289,11 +2304,7 @@ impl App {
         if let Some(item) = claimable {
             ui.extend(crate::overlay::salvage_prompt(
                 &item,
-                if touching {
-                    "Salvage"
-                } else {
-                    crate::controls::salvage_key()
-                },
+                if touching { "Salvage" } else { &salvage_label },
                 width,
                 height,
             ));
@@ -2306,7 +2317,7 @@ impl App {
                 if touching {
                     "Resupply"
                 } else {
-                    crate::controls::resupply_key()
+                    &resupply_label
                 },
                 width,
                 height,
@@ -2449,6 +2460,15 @@ impl ApplicationHandler<GpuReady> for App {
                 if button == MouseButton::Left {
                     let choice = self.menu.mouse(state == ElementState::Pressed);
                     self.menu_choice(choice);
+                } else if state == ElementState::Pressed {
+                    // Another button: the key the Controls page may wait for (shooter#74).
+                    self.menu.mouse_button(match button {
+                        MouseButton::Middle => 1,
+                        MouseButton::Right => 2,
+                        MouseButton::Back => 3,
+                        MouseButton::Forward => 4,
+                        MouseButton::Left | MouseButton::Other(_) => u16::MAX,
+                    });
                 }
             }
             // A finger is the left button: a tap acts.

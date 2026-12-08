@@ -22,6 +22,7 @@
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use crate::controls::{REBINDABLE, Stroke};
 use crate::gfx::{TextureId, World};
 use crate::overlay::palette::{GRAPHITE, MUTED, ORANGE, PALE, RED, SHADOW, STEEL};
 use crate::overlay::{Painter, srgb, text_width};
@@ -175,6 +176,8 @@ pub enum Screen {
     Main,
     Practice,
     Settings,
+    /// Settings' rebound controls (shooter#74).
+    Controls,
 }
 
 /// A clickable item.
@@ -201,6 +204,12 @@ pub enum Target {
     Url,
     Certificate,
     Connect,
+    /// Settings' Controls page.
+    Controls,
+    /// Rebinds an action, by its index in [`REBINDABLE`]: the next key or button pressed.
+    Rebind(usize),
+    /// Every action back on its default keys.
+    ResetKeys,
 }
 
 impl Target {
@@ -208,6 +217,7 @@ impl Target {
     fn name(self) -> String {
         match self {
             Self::Map(index) => format!("Map:{}", PRACTICE_MAPS[index]),
+            Self::Rebind(index) => format!("Rebind:{}", REBINDABLE[index]),
             other => format!("{other:?}"),
         }
     }
@@ -348,6 +358,34 @@ pub fn match_items(
 const NARROW: f32 = 760.0;
 /// Below this many, Practice lists its maps as rows instead of cards side by side.
 const CARDS: f32 = 1_040.0;
+/// From this many, the Controls page lists its actions in two columns.
+const KEY_COLUMNS: f32 = 1_100.0;
+
+/// An action's name on the Controls page (shorter than the catalog's title).
+fn key_title(action: &str) -> &'static str {
+    use crate::controls::{
+        AIM, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE, SELECT,
+        SELF_DESTRUCT, SPRINT,
+    };
+    match action {
+        JUMP => "Jump",
+        SPRINT => "Sprint",
+        CROUCH => "Crouch",
+        MELEE => "Energy blade",
+        GRAPPLE => "Grapple hook",
+        AIM => "Precision aim (hold)",
+        NEXT => "Next weapon",
+        PREVIOUS => "Previous weapon",
+        REPAIR => "Repair",
+        SALVAGE => "Salvage a weapon",
+        RESUPPLY => "Resupply (hold)",
+        SELF_DESTRUCT => "Self-destruct",
+        _ => SELECT
+            .iter()
+            .position(|select| *select == action)
+            .map_or("Action", |index| crate::controls::title(SELECT[index])),
+    }
+}
 
 const ENTRY_HEIGHT: f32 = 62.0;
 const ENTRY_GAP: f32 = 12.0;
@@ -391,6 +429,9 @@ pub struct Menu {
     size: (u32, u32),
     /// The item the pointer went down on: it acts when the pointer comes up on it too (a tap).
     pressed: Option<Target>,
+    /// The action the Controls page waits for a key or button for, by its index in
+    /// [`REBINDABLE`].
+    capturing: Option<usize>,
 }
 
 impl Menu {
@@ -419,6 +460,7 @@ impl Menu {
             window: None,
             size: (1280, 720),
             pressed: None,
+            capturing: None,
         }
     }
 
@@ -427,7 +469,7 @@ impl Menu {
     pub fn backdrop(&self) -> MapId {
         match self.screen {
             Screen::Practice => PRACTICE_MAPS[self.selected],
-            Screen::Main | Screen::Settings => PLAY_ONLINE_MAP,
+            Screen::Main | Screen::Settings | Screen::Controls => PLAY_ONLINE_MAP,
         }
     }
 
@@ -568,16 +610,59 @@ impl Menu {
                     Rect::new(faster.x + 170.0, faster.y, 48.0, 48.0),
                     Target::Faster,
                 ));
-                targets.push((rows.control(2, 340.0), Target::Advanced));
+                targets.push((rows.control(2, 340.0), Target::Controls));
+                targets.push((rows.control(3, 340.0), Target::Advanced));
                 if self.advanced {
                     let wide = rows.room.min(520.0);
-                    targets.push((rows.control(3, wide), Target::Url));
-                    targets.push((rows.control(4, wide), Target::Certificate));
-                    targets.push((rows.control(5, 220.0), Target::Connect));
+                    targets.push((rows.control(4, wide), Target::Url));
+                    targets.push((rows.control(5, wide), Target::Certificate));
+                    targets.push((rows.control(6, 220.0), Target::Connect));
                 }
                 targets
             }
+            Screen::Controls => {
+                let mut targets = vec![(self.back(), Target::Back)];
+                targets.extend(
+                    (0..REBINDABLE.len())
+                        .map(|index| (self.key_row(index).1, Target::Rebind(index))),
+                );
+                let (_, last) = self.key_row(REBINDABLE.len() - 1);
+                let columns = self.key_columns();
+                let y = if columns == 1 {
+                    last.y + last.height + 14.0
+                } else {
+                    self.key_row(REBINDABLE.len().div_ceil(2) - 1).1.y + 48.0
+                };
+                targets.push((Rect::new(left, y, 260.0, 40.0), Target::ResetKeys));
+                targets
+            }
         }
+    }
+
+    /// How many columns the Controls page lists its actions in.
+    fn key_columns(&self) -> usize {
+        if self.width() < KEY_COLUMNS { 1 } else { 2 }
+    }
+
+    /// Where the Controls page draws `index`'s title (its top left) and its key button.
+    #[allow(clippy::cast_precision_loss)]
+    fn key_row(&self, index: usize) -> (Vec2, Rect) {
+        let left = self.left();
+        let columns = self.key_columns();
+        let per_column = REBINDABLE.len().div_ceil(columns);
+        let (column, row) = (index / per_column, index % per_column);
+        let (top, step, height, title, key) = if columns == 1 {
+            let room = self.width() - 2.0 * left;
+            (112.0, 27.0, 24.0, (room - 150.0).clamp(150.0, 300.0), 150.0)
+        } else {
+            (128.0, 44.0, 36.0, 300.0, 180.0)
+        };
+        let x = left + column as f32 * (title + key + 48.0);
+        let y = top + row as f32 * step;
+        (
+            Vec2::new(x, y + (height - 16.0) / 2.0),
+            Rect::new(x + title, y, key, height),
+        )
     }
 
     /// The Back button of Practice and Settings.
@@ -650,6 +735,10 @@ impl Menu {
         let target = self.target();
         if pressed {
             self.pressed = target;
+            // A click off the actions stops waiting for a key (the primary button is Fire's).
+            if !matches!(target, Some(Target::Rebind(_))) {
+                self.capturing = None;
+            }
             // A click elsewhere ends typing, keeping what was typed.
             if self.editing.is_some()
                 && !matches!(
@@ -668,9 +757,43 @@ impl Menu {
         }
     }
 
-    /// A key went down, typing `text` (natively): typing into a field, else Escape goes back a
-    /// page, and Enter starts what the page offers.
+    /// Another mouse button than the primary went down (its W3C index): the key the Controls
+    /// page waits for, if it waits.
+    pub fn mouse_button(&mut self, button: u16) {
+        if self.capturing.is_some() {
+            self.rebind(Stroke::Mouse(button));
+        }
+    }
+
+    /// Binds the action the Controls page waits for to `stroke` and keeps it, or says why not
+    /// (and waits on).
+    fn rebind(&mut self, stroke: Stroke) {
+        let Some(index) = self.capturing else {
+            return;
+        };
+        match self.prefs.keys.bind(REBINDABLE[index], stroke) {
+            Ok(()) => {
+                self.capturing = None;
+                self.notice = None;
+                self.save();
+            }
+            Err(refused) => self.notice = Some(format!("{}: {refused}", stroke.label())),
+        }
+    }
+
+    /// A key went down, typing `text` (natively): typing into a field, the key the Controls
+    /// page waits for (Escape stops waiting), else Escape goes back a page, and Enter starts
+    /// what the page offers.
     pub fn key(&mut self, code: KeyCode, text: Option<&str>) -> Option<Choice> {
+        if self.capturing.is_some() {
+            if code == KeyCode::Escape {
+                self.capturing = None;
+                self.notice = None;
+            } else {
+                self.rebind(Stroke::Key(code));
+            }
+            return None;
+        }
         if self.editing.is_some() {
             match code {
                 KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Tab => self.commit(),
@@ -695,7 +818,7 @@ impl Menu {
             KeyCode::Enter | KeyCode::NumpadEnter => match self.screen {
                 Screen::Main => self.act(Target::PlayOnline),
                 Screen::Practice => self.act(Target::Start),
-                Screen::Settings => None,
+                Screen::Settings | Screen::Controls => None,
             },
             KeyCode::ArrowLeft if self.screen == Screen::Practice => {
                 self.act(Target::Map(self.selected.saturating_sub(1)))
@@ -729,6 +852,8 @@ impl Menu {
             // Not available yet: nothing to do.
             Target::PrivateMatch => {}
             Target::Settings => self.open(Screen::Settings),
+            // Controls is a page of Settings.
+            Target::Back if self.screen == Screen::Controls => self.open(Screen::Settings),
             Target::Back => self.open(Screen::Main),
             Target::Map(index) => self.selected = index.min(PRACTICE_MAPS.len() - 1),
             Target::Fewer | Target::More => {
@@ -758,6 +883,15 @@ impl Menu {
             }
             Target::Advanced => self.advanced = !self.advanced,
             Target::Connect => return self.connect(),
+            Target::Controls => self.open(Screen::Controls),
+            Target::Rebind(index) => {
+                self.capturing = Some(index.min(REBINDABLE.len() - 1));
+                self.notice = None;
+            }
+            Target::ResetKeys => {
+                self.prefs.keys.reset();
+                self.save();
+            }
         }
         None
     }
@@ -766,6 +900,7 @@ impl Menu {
         self.commit();
         self.screen = screen;
         self.notice = None;
+        self.capturing = None;
     }
 
     fn save(&mut self) {
@@ -868,6 +1003,11 @@ impl Menu {
             "name": self.prefs.name,
             "sensitivity": self.prefs.sensitivity,
             "advanced": self.advanced,
+            "keys": REBINDABLE
+                .iter()
+                .map(|action| ((*action).to_owned(), self.prefs.keys.label(action).into()))
+                .collect::<serde_json::Map<String, serde_json::Value>>(),
+            "capturing": self.capturing.map(|index| REBINDABLE[index]),
             "notice": self.notice,
             "robot": self.robot,
             "targets": targets,
@@ -894,6 +1034,7 @@ impl Menu {
             Screen::Main => self.draw_main(&mut painter, hovered),
             Screen::Practice => self.draw_practice(&mut painter, hovered, previews),
             Screen::Settings => self.draw_settings(&mut painter, hovered),
+            Screen::Controls => self.draw_controls(&mut painter, hovered),
         }
         let left = self.left();
         let bottom = 720.0 - 40.0;
@@ -947,7 +1088,7 @@ impl Menu {
                 Target::PrivateMatch => ("Private Match", "Not available yet", Look::Disabled),
                 _ => (
                     "Settings",
-                    "Name, mouse, developer connection",
+                    "Name, mouse, controls, developer connection",
                     Look::Normal,
                 ),
             };
@@ -1125,8 +1266,17 @@ impl Menu {
                     );
                 }
                 Target::Faster => button(painter, rect, "+", lit, false),
+                Target::Controls => {
+                    rows.label(painter, 2, "Controls");
+                    let rebound = if self.prefs.keys.is_default() {
+                        "Keys and buttons"
+                    } else {
+                        "Keys and buttons (changed)"
+                    };
+                    button(painter, rect, rebound, lit, false);
+                }
                 Target::Advanced => {
-                    rows.label(painter, 2, "Advanced");
+                    rows.label(painter, 3, "Advanced");
                     let label = if self.advanced {
                         "Hide developer connection"
                     } else {
@@ -1135,7 +1285,7 @@ impl Menu {
                     button(painter, rect, label, lit, false);
                 }
                 Target::Url => {
-                    rows.label(painter, 3, "Match URL");
+                    rows.label(painter, 4, "Match URL");
                     let url = (!self.url.is_empty()).then_some(self.url.as_str());
                     self.field(
                         painter,
@@ -1147,7 +1297,7 @@ impl Menu {
                     );
                 }
                 Target::Certificate => {
-                    rows.label(painter, 4, "Certificate");
+                    rows.label(painter, 5, "Certificate");
                     let placeholder = if cfg!(target_arch = "wasm32") {
                         "SHA-256 of a development host's (optional)"
                     } else {
@@ -1173,6 +1323,52 @@ impl Menu {
                         "Joins a match on a host you run (scripts/dev.sh)",
                         srgb(MUTED, 1.0),
                     );
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Settings' Controls page (shooter#74): every rebindable action and the key or button it is
+    /// on, one waiting for a key while it is chosen, and the way back to the defaults.
+    fn draw_controls(&self, painter: &mut Painter, hovered: Option<Target>) {
+        let column = if self.key_columns() == 1 {
+            self.width()
+        } else {
+            1_080.0
+        };
+        self.shade(painter, column);
+        self.header(painter, hovered, "Controls");
+        let notes: &[&str] = if self.key_columns() == 1 {
+            &["Click one, press its new key or button"]
+        } else {
+            &[
+                "Click an action, then press its new key or mouse button (Escape keeps it).",
+                "Moving and firing are the robot's own controls: K in the Workshop.",
+            ]
+        };
+        for (line, note) in notes.iter().enumerate() {
+            #[allow(clippy::cast_precision_loss)]
+            let y = 80.0 + line as f32 * 18.0;
+            painter.text(self.left(), y, 1.6, note, srgb(MUTED, 1.0));
+        }
+        for (rect, target) in self.targets() {
+            let lit = hovered == Some(target);
+            match target {
+                Target::Rebind(index) => {
+                    let action = REBINDABLE[index];
+                    let (at, _) = self.key_row(index);
+                    painter.text(at.x, at.y, 1.8, key_title(action), srgb(PALE, 1.0));
+                    let waiting = self.capturing == Some(index);
+                    let label = if waiting {
+                        "Press a key".to_owned()
+                    } else {
+                        self.prefs.keys.label(action)
+                    };
+                    button(painter, rect, &label, lit, waiting);
+                }
+                Target::ResetKeys => {
+                    button(painter, rect, "Reset to defaults", lit, false);
                 }
                 _ => {}
             }
@@ -1539,11 +1735,53 @@ mod tests {
         );
     }
 
+    /// Settings → Controls (shooter#74): a click waits for a key, the key or mouse button
+    /// pressed binds the action and is kept, a taken one is refused with the reason (and it
+    /// waits on), Escape keeps the old key, and Reset brings every default back.
+    #[test]
+    fn controls_rebind_an_action_to_the_next_key_and_keep_it() {
+        use crate::controls::{AIM, SALVAGE};
+        let store = Rc::new(MemoryPrefs::default());
+        let mut menu = Menu::new(store.clone());
+        menu.frame(1280, 720, None, None);
+        click(&mut menu, Target::Settings);
+        click(&mut menu, Target::Controls);
+        assert_eq!(menu.screen, Screen::Controls);
+        let salvage = REBINDABLE.iter().position(|id| *id == SALVAGE).unwrap();
+        let aim = REBINDABLE.iter().position(|id| *id == AIM).unwrap();
+        click(&mut menu, Target::Rebind(salvage));
+        assert!(menu.readout().contains("\"capturing\":\"robot.salvage\""));
+        // R is the repair's: refused, still waiting.
+        assert_eq!(menu.key(KeyCode::KeyR, Some("r")), None);
+        assert!(menu.notice.as_deref().unwrap().contains("already bound"));
+        menu.key(KeyCode::KeyH, Some("h"));
+        assert_eq!(menu.notice, None);
+        assert_eq!(menu.prefs.keys.label(SALVAGE), "H");
+        // A mouse button binds too; Escape keeps the old one.
+        click(&mut menu, Target::Rebind(aim));
+        menu.mouse_button(4);
+        assert_eq!(menu.prefs.keys.label(AIM), "Mouse 5");
+        click(&mut menu, Target::Rebind(aim));
+        menu.key(KeyCode::Escape, None);
+        assert_eq!(menu.screen, Screen::Controls);
+        assert_eq!(menu.prefs.keys.label(AIM), "Mouse 5");
+        // Kept: a new menu (and the next match) plays them.
+        let again = Menu::new(store.clone());
+        assert_eq!(again.prefs.keys.label(SALVAGE), "H");
+        assert!(again.readout().contains("\"robot.salvage\":\"H\""));
+        click(&mut menu, Target::ResetKeys);
+        assert!(menu.prefs.keys.is_default());
+        assert!(Prefs::load(store.as_ref()).keys.is_default());
+        // Back to Settings, then the main page.
+        menu.key(KeyCode::Escape, None);
+        assert_eq!(menu.screen, Screen::Settings);
+    }
+
     #[test]
     fn a_narrow_screen_stacks_the_menu_inside_it() {
         for (width, height) in [(390, 844), (844, 390), (1024, 768), (1920, 1080)] {
             let mut menu = Menu::new(Rc::new(MemoryPrefs::default()));
-            for screen in [Target::Practice, Target::Settings] {
+            for screen in [Target::Practice, Target::Settings, Target::Controls] {
                 menu.reopen();
                 menu.frame(width, height, None, None);
                 menu.act(screen);

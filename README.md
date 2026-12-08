@@ -79,7 +79,15 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   look pad), kept natively in the config directory's `shooter/` and in the browser's
   `localStorage`; under Advanced, the developer connection: a hosted match's URL and a
   development host's certificate (natively its PEM file, in the browser its SHA-256), typed in
-  place natively and into the page's prompts in the browser, then Connect.
+  place natively and into the page's prompts in the browser, then Connect. **Controls**
+  (#74) rebinds every action but moving and firing (jump, sprint, crouch, the blade, the
+  grapple, precision aim, the weapon cycle and select keys, repair, salvage, resupply and the
+  self-destruct): click one and press its new key or mouse button (Escape keeps the old one); a
+  key another action already holds is refused with its name, and Reset brings the defaults
+  back. The rebinding replaces the action's main key; its pad button and second key stay. It is
+  kept with the preferences, the HUD's prompts name the new key, and the touch buttons press
+  whatever their action is on. Moving and firing are the robot's control layout (K in the
+  Workshop).
 
 A match started from the menu plays your active build: the robot you last readied (the
 Workshop's Done or a match's Ready), kept across restarts with your settings (natively the config

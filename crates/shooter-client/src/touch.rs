@@ -28,20 +28,27 @@ pub mod bit {
     pub const RESUPPLY: u32 = 1 << 13;
 }
 
-/// The keys the buttons hold, by bit.
-const KEYS: [(u32, KeyCode); 11] = [
-    (bit::JUMP, KeyCode::Space),
-    (bit::SPRINT, KeyCode::ShiftLeft),
-    (bit::CROUCH, KeyCode::KeyC),
-    (bit::MELEE, KeyCode::KeyV),
-    (bit::GRAPPLE, KeyCode::KeyF),
-    (bit::NEXT, KeyCode::KeyE),
-    (bit::PREVIOUS, KeyCode::KeyQ),
-    (bit::REPAIR, KeyCode::KeyR),
-    (bit::DESTRUCT, KeyCode::Backspace),
-    (bit::SALVAGE, KeyCode::KeyG),
-    (bit::RESUPPLY, KeyCode::KeyX),
-];
+/// The actions the buttons hold, by bit: each pressed through whatever key or button it is
+/// bound to now ([`crate::controls::Controls::press_action`], shooter#74).
+const ACTIONS: [(u32, &str); 11] = {
+    use crate::controls::{
+        CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE, SELF_DESTRUCT,
+        SPRINT,
+    };
+    [
+        (bit::JUMP, JUMP),
+        (bit::SPRINT, SPRINT),
+        (bit::CROUCH, CROUCH),
+        (bit::MELEE, MELEE),
+        (bit::GRAPPLE, GRAPPLE),
+        (bit::NEXT, NEXT),
+        (bit::PREVIOUS, PREVIOUS),
+        (bit::REPAIR, REPAIR),
+        (bit::DESTRUCT, SELF_DESTRUCT),
+        (bit::SALVAGE, SALVAGE),
+        (bit::RESUPPLY, RESUPPLY),
+    ]
+};
 
 /// How far the move stick leans (of its radius) before it holds a direction's key.
 const STICK_THRESHOLD: f32 = 0.35;
@@ -64,11 +71,11 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// The keys this frame holds: the stick's directions and the buttons'.
+    /// The keys this frame's stick holds: its directions (the robot's layout reads W, A, S, D).
     #[must_use]
     pub fn keys(&self) -> Vec<KeyCode> {
         let [x, y] = self.stick;
-        let mut keys: Vec<KeyCode> = [
+        [
             (y < -STICK_THRESHOLD, KeyCode::KeyW),
             (y > STICK_THRESHOLD, KeyCode::KeyS),
             (x < -STICK_THRESHOLD, KeyCode::KeyA),
@@ -76,21 +83,29 @@ impl Frame {
         ]
         .into_iter()
         .filter_map(|(held, key)| held.then_some(key))
-        .collect();
-        keys.extend(
-            KEYS.iter()
-                .filter(|(bit, _)| self.held & bit != 0)
-                .map(|(_, key)| *key),
-        );
-        keys
+        .collect()
+    }
+
+    /// The actions this frame's buttons hold.
+    #[must_use]
+    pub fn actions(&self) -> Vec<&'static str> {
+        ACTIONS
+            .iter()
+            .filter(|(bit, _)| self.held & bit != 0)
+            .map(|(_, action)| *action)
+            .collect()
     }
 }
 
 /// What changed since the last frame, for the client to press and release.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Changes {
+    /// The stick's keys.
     pub pressed: Vec<KeyCode>,
     pub released: Vec<KeyCode>,
+    /// The buttons' actions, for the client to press through their bound keys.
+    pub actions_pressed: Vec<&'static str>,
+    pub actions_released: Vec<&'static str>,
     /// The fire button went down (`Some(true)`) or up (`Some(false)`): the primary mouse button.
     pub fire: Option<bool>,
     /// The edit button was tapped: Edit Robot, when dead.
@@ -116,7 +131,23 @@ impl Touch {
     pub fn update(&mut self, frame: &Frame) -> Changes {
         let keys = if frame.on { frame.keys() } else { Vec::new() };
         let held = if frame.on { frame.held } else { 0 };
+        let actions = Frame { held, ..*frame }.actions();
+        let was = Frame {
+            held: self.held,
+            ..*frame
+        }
+        .actions();
         let changes = Changes {
+            actions_pressed: actions
+                .iter()
+                .filter(|action| !was.contains(action))
+                .copied()
+                .collect(),
+            actions_released: was
+                .iter()
+                .filter(|action| !actions.contains(action))
+                .copied()
+                .collect(),
             pressed: keys
                 .iter()
                 .filter(|key| !self.keys.contains(key))
@@ -172,11 +203,11 @@ mod tests {
             ..Frame::default()
         };
         let changes = touch.update(&jump);
-        assert_eq!(changes.pressed, vec![KeyCode::Space]);
+        assert_eq!(changes.actions_pressed, vec![crate::controls::JUMP]);
         assert_eq!(changes.fire, Some(true));
         assert_eq!(touch.update(&jump), Changes::default());
         let changes = touch.update(&Frame::default());
-        assert_eq!(changes.released, vec![KeyCode::Space]);
+        assert_eq!(changes.actions_released, vec![crate::controls::JUMP]);
         assert_eq!(changes.fire, Some(false));
     }
 
