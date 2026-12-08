@@ -1027,6 +1027,11 @@ whether resupply locks movement or firing (Q2.i123.3).
   hosted match takes `SHOOTER_HANDLING`; replays record it (format 29, `shooter-replay record
   --handling`); the menu's Practice page picks it for Practice and Play Online, kept with the
   preferences. Tests: `tests/handling.rs`, the replay's `a_replay_keeps_its_handling`.
+  Since shooter#223's panel (`shooter_client::tuning`): F7 in a match in this process opens a
+  panel that steps each knob (leg speed, jump and spread 5 %, load and damage slowdown 10 %, turn
+  1 rad/s), puts a preset back, and saves the knobs as the Custom handling (`custom-handling` in
+  the preferences, a `name=value` line each), which Practice then offers as a fourth choice; a
+  change plays for everyone in the match from the next tick. A hosted match ignores it.
 - **D2.i170.1** (owner, 2026-12-07; shooter#170; answers Q2.i170.1 with option A; under
   D2.i58.1's hybrid direction): Wheels get traction control on their motors, then a faster top
   rate toward about 28 rad/s. A wheel's commanded rate ramps toward its target as fast as its

@@ -103,6 +103,28 @@ impl Game {
         matches!(self, Self::Practice { .. })
     }
 
+    /// The match's handling (shooter#223), once known (online: the host's snapshots).
+    #[must_use]
+    pub fn handling(&self) -> Option<Handling> {
+        match self {
+            Self::Practice { session, .. } => Some(session.rules.handling),
+            Self::Online(_) => self.snapshot().map(|snapshot| snapshot.handling),
+        }
+    }
+
+    /// Plays `handling` from the next tick, for everyone in the match: the handling panel's
+    /// live tuning ([`crate::tuning`]). Only a match in this process takes it; a hosted one is
+    /// the host's.
+    pub fn set_handling(&mut self, handling: Handling) -> bool {
+        match self {
+            Self::Practice { session, .. } => {
+                session.rules.handling = handling.clamped();
+                true
+            }
+            Self::Online(_) => false,
+        }
+    }
+
     /// Plays as `build` (a named loadout, `shooter_sim::robot::LOADOUTS`) from the start, called
     /// before the first tick ([`Game::configure`] before the robot has played).
     #[must_use]

@@ -116,6 +116,68 @@ impl Handling {
     pub const MAX_PERMILLE: u16 = 4_000;
     pub const MAX_TURN: u16 = 40_000;
 
+    /// The knobs' names, in [`Self::values`]' order (a saved handling's text, a panel's rows).
+    pub const NAMES: [&'static str; 6] = ["speed", "turn", "load", "damage", "jump", "spread"];
+
+    /// Its knobs in [`Self::NAMES`]' order.
+    #[must_use]
+    pub const fn values(self) -> [u16; 6] {
+        [
+            self.speed,
+            self.turn,
+            self.load,
+            self.damage,
+            self.jump,
+            self.spread,
+        ]
+    }
+
+    /// The handling of `values` (in [`Self::NAMES`]' order), within bounds.
+    #[must_use]
+    pub fn from_values([speed, turn, load, damage, jump, spread]: [u16; 6]) -> Self {
+        Self {
+            speed,
+            turn,
+            load,
+            damage,
+            jump,
+            spread,
+        }
+        .clamped()
+    }
+
+    /// Its text: a `name=value` line a knob (a saved custom handling, shooter#223).
+    #[must_use]
+    pub fn text(self) -> String {
+        Self::NAMES
+            .iter()
+            .zip(self.values())
+            .map(|(name, value)| format!("{name}={value}\n"))
+            .collect()
+    }
+
+    /// Inverse of [`Self::text`]: knobs it does not name keep the simulation's value, lines it
+    /// cannot read are skipped, values are bounded; none if it names no knob at all.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let mut values = Self::SIMULATION.values();
+        let mut named = false;
+        for line in text.lines() {
+            let Some((name, value)) = line.trim().split_once('=') else {
+                continue;
+            };
+            let (Some(at), Ok(value)) = (
+                Self::NAMES.iter().position(|known| *known == name.trim()),
+                value.trim().parse::<u16>(),
+            ) else {
+                continue;
+            };
+            values[at] = value;
+            named = true;
+        }
+        named.then(|| Self::from_values(values))
+    }
+
     /// The preset these knobs are, if they are one.
     #[must_use]
     pub fn preset(self) -> Option<Preset> {
@@ -182,6 +244,23 @@ mod tests {
             (bounded.speed, bounded.turn, bounded.load),
             (4_000, 40_000, 1_000)
         );
+        // Saved as text and read back; a partial or garbled text keeps what it can.
+        let tuned = Handling {
+            turn: 13_000,
+            load: 300,
+            ..Handling::ARCADE
+        };
+        assert_eq!(Handling::parse(&tuned.text()), Some(tuned));
+        assert_eq!(
+            Handling::parse("turn = 9000\nnonsense\nspeed=fast\nload=99999\n"),
+            Some(Handling {
+                turn: 9_000,
+                load: 1_000,
+                ..Handling::SIMULATION
+            })
+        );
+        assert_eq!(Handling::parse("nothing here"), None);
+        assert_eq!(Handling::from_values(tuned.values()), tuned);
         assert_eq!(Handling::scale(450, 1_330), 598);
         assert_eq!(Handling::scale(-450, 500), -225);
         assert_eq!(Handling::soften(250, 500), 125);

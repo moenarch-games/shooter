@@ -233,6 +233,50 @@ fn main() -> Result<(), String> {
     )?;
     run.shoot("practice-match")?;
 
+    // The handling panel (shooter#223): F7 opens it over the practice match; its buttons play
+    // a new handling at once; Save keeps it as the Custom handling Practice then offers.
+    {
+        use shooter_client::tuning::Target;
+        use shooter_sim::handling::{Handling, Preset};
+        run.app.press(KeyCode::F7);
+        run.frames(2)?;
+        let click_panel = |run: &mut Run, target: Target| -> Result<(), String> {
+            let at = run.app.panel_at(target).ok_or("no handling panel")?;
+            run.app.click(at.x, at.y);
+            run.frames(2)
+        };
+        click_panel(&mut run, Target::Preset(Preset::Arcade))?;
+        run.check(
+            run.app.match_handling() == Some(Handling::ARCADE),
+            "the panel's Arcade plays at once",
+        )?;
+        click_panel(&mut run, Target::Down(1))?;
+        run.check(
+            run.app.match_handling().map(|handling| handling.turn) == Some(19_000),
+            "a knob's - turns the match's turn rate down a step",
+        )?;
+        click_panel(&mut run, Target::Save)?;
+        run.frames(30)?;
+        run.shoot("handling-panel")?;
+        let leave = run.app.leave_at().ok_or("no Leave button")?;
+        run.app.click(leave.x, leave.y);
+        run.frames(2)?;
+        run.click("Practice")?;
+        run.check(
+            run.menu()?["handling"] == "custom",
+            "Practice offers and chose the saved Custom handling",
+        )?;
+        run.click("Handling:simulation")?;
+        run.click("Back")?;
+        run.click("Practice")?;
+        run.click("Start")?;
+        run.frames(2)?;
+        run.check(
+            run.app.match_handling() == Some(Handling::SIMULATION),
+            "Simulation chosen again plays the simulation handling",
+        )?;
+    }
+
     // The Workshop's active build (shooter#155): the marksman loadout on the bench, saved as
     // SCOUT and made active with Done, all without a match or a connection.
     let leave = run.app.leave_at().ok_or("no Leave button")?;

@@ -208,6 +208,8 @@ pub enum Target {
     More,
     /// A handling preset for the match, by its index in [`Preset::ALL`] (shooter#223).
     Handling(usize),
+    /// The Custom handling saved from the handling panel ([`crate::tuning`]).
+    CustomHandling,
     Start,
     Name,
     Slower,
@@ -275,7 +277,7 @@ pub struct Rect {
 }
 
 impl Rect {
-    const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
+    pub(crate) const fn new(x: f32, y: f32, width: f32, height: f32) -> Self {
         Self {
             x,
             y,
@@ -302,7 +304,7 @@ impl Rect {
         Vec2::new(self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
 
-    fn scaled(self, scale: f32) -> Self {
+    pub(crate) fn scaled(self, scale: f32) -> Self {
         Self::new(
             self.x * scale,
             self.y * scale,
@@ -616,12 +618,19 @@ impl Menu {
                 targets.push((start, Target::Start));
                 // The handling the match is played with (shooter#223), under the count.
                 let row = if width >= CARDS { y + 110.0 } else { y + 172.0 };
+                // A fourth, Custom, once the handling panel saved one ([`crate::tuning`]).
+                let choices: Vec<Target> = (0..Preset::ALL.len())
+                    .map(Target::Handling)
+                    .chain(self.prefs.custom.map(|_| Target::CustomHandling))
+                    .collect();
                 let room = (width - 2.0 * left).min(470.0);
-                let each = (room - 20.0) / 3.0;
-                targets.extend(Preset::ALL.iter().enumerate().map(|(index, _)| {
+                #[allow(clippy::cast_precision_loss)]
+                let count = choices.len() as f32;
+                let each = (room - 10.0 * (count - 1.0)) / count;
+                targets.extend(choices.into_iter().enumerate().map(|(index, target)| {
                     #[allow(clippy::cast_precision_loss)]
                     let x = left + index as f32 * (each + 10.0);
-                    (Rect::new(x, row, each, 40.0), Target::Handling(index))
+                    (Rect::new(x, row, each, 40.0), target)
                 }));
                 targets
             }
@@ -870,7 +879,7 @@ impl Menu {
                     map: PLAY_ONLINE_MAP,
                     fighters: PLAY_ONLINE_FIGHTERS,
                     online: true,
-                    handling: self.prefs.handling.handling(),
+                    handling: self.prefs.match_handling(),
                 });
             }
             Target::Practice => self.open(Screen::Practice),
@@ -897,11 +906,16 @@ impl Menu {
                     map: PRACTICE_MAPS[self.selected],
                     fighters: self.fighters(),
                     online: false,
-                    handling: self.prefs.handling.handling(),
+                    handling: self.prefs.match_handling(),
                 });
             }
             Target::Handling(index) => {
                 self.prefs.handling = Preset::ALL[index.min(Preset::ALL.len() - 1)];
+                self.prefs.custom_chosen = false;
+                self.save();
+            }
+            Target::CustomHandling => {
+                self.prefs.custom_chosen = self.prefs.custom.is_some();
                 self.save();
             }
             Target::Name => self.edit(Field::Name),
@@ -1033,7 +1047,11 @@ impl Menu {
             "range": [info.fewest, info.most],
             "name": self.prefs.name,
             "sensitivity": self.prefs.sensitivity,
-            "handling": self.prefs.handling.as_str(),
+            "handling": if self.prefs.custom_chosen && self.prefs.custom.is_some() {
+                "custom"
+            } else {
+                self.prefs.handling.as_str()
+            },
             "advanced": self.advanced,
             "keys": REBINDABLE
                 .iter()
@@ -1263,9 +1281,16 @@ impl Menu {
                         *rect,
                         preset_name(preset),
                         hovered == Some(*target),
-                        self.prefs.handling == preset,
+                        !self.prefs.custom_chosen && self.prefs.handling == preset,
                     );
                 }
+                Target::CustomHandling => button(
+                    painter,
+                    *rect,
+                    "Custom",
+                    hovered == Some(*target),
+                    self.prefs.custom_chosen,
+                ),
                 Target::Start => button(
                     painter,
                     *rect,
@@ -1553,7 +1578,7 @@ fn entry(painter: &mut Painter, rect: Rect, title: &str, detail: &str, lit: bool
 }
 
 /// A button: `strong` filled orange.
-fn button(painter: &mut Painter, rect: Rect, label: &str, lit: bool, strong: bool) {
+pub(crate) fn button(painter: &mut Painter, rect: Rect, label: &str, lit: bool, strong: bool) {
     let fill = match (strong, lit) {
         (true, true) => srgb(ORANGE, 1.0),
         (true, false) => srgb(ORANGE, 0.88),
@@ -1728,6 +1753,28 @@ mod tests {
         ));
         click(&mut menu, Target::Handling(2));
         assert_eq!(menu.prefs.handling, Preset::Simulation);
+        // A Custom handling saved from the handling panel (crate::tuning) is a fourth choice.
+        assert!(
+            !menu
+                .targets()
+                .iter()
+                .any(|(_, target)| *target == Target::CustomHandling)
+        );
+        let tuned = Handling {
+            turn: 9_000,
+            ..Handling::ASSISTED
+        };
+        menu.prefs.custom = Some(tuned);
+        click(&mut menu, Target::CustomHandling);
+        assert!(menu.readout().contains("\"handling\":\"custom\""));
+        assert!(matches!(
+            click(&mut menu, Target::Start),
+            Some(Choice::Play { handling, .. }) if handling == tuned
+        ));
+        let kept = Prefs::load(menu.store.as_ref());
+        assert!(kept.custom_chosen && kept.match_handling() == tuned);
+        click(&mut menu, Target::Handling(2));
+        assert_eq!(menu.prefs.match_handling(), Handling::SIMULATION);
         assert_eq!(menu.key(KeyCode::Escape, None), None);
         assert_eq!(menu.screen, Screen::Main);
         // Greybox maps are not offered.
