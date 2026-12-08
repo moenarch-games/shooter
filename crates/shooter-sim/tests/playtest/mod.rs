@@ -10,6 +10,7 @@
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
+use shooter_sim::handling::{Handling, Preset};
 use shooter_sim::maps::MapId;
 use shooter_sim::mechanics::fixtures;
 use shooter_sim::physics::Vec3i;
@@ -102,6 +103,27 @@ pub struct Playtest {
     pub early_from: Vec<(usize, [f32; 3])>,
     /// Ticks alive fighters spent in each 4 m square (by its south-west corner, in metres).
     pub cells: BTreeMap<(i32, i32), u32>,
+    /// The tick each fighter first got [`TRAVERSAL_UNITS`] from where it first spawned, in the
+    /// order they did (shooter#223's traversal comparison).
+    pub crossed: Vec<u32>,
+}
+
+/// How far from its first spawn a fighter has crossed the map (units): 20 m.
+pub const TRAVERSAL_UNITS: f32 = 2_000.0;
+
+/// The handling the playtests (and the A/B routes and bot checks that share them) run under:
+/// `SHOOTER_HANDLING=arcade|assisted|simulation` (shooter#223), the simulation's by default.
+///
+/// # Panics
+///
+/// If the variable names no preset.
+#[must_use]
+pub fn handling() -> Handling {
+    std::env::var("SHOOTER_HANDLING").map_or(Handling::SIMULATION, |name| {
+        Preset::parse(&name)
+            .unwrap_or_else(|| panic!("SHOOTER_HANDLING: {name:?} is no handling preset"))
+            .handling()
+    })
 }
 
 impl Playtest {
@@ -111,6 +133,19 @@ impl Playtest {
         sorted
             .get(sorted.len() / 2)
             .map(|ticks| *ticks as f32 / HZ as f32)
+    }
+
+    /// The median seconds a fighter took to get [`TRAVERSAL_UNITS`] from its first spawn, and
+    /// how many of them did.
+    pub fn median_crossing(&self) -> (Option<f32>, usize) {
+        let mut sorted = self.crossed.clone();
+        sorted.sort_unstable();
+        (
+            sorted
+                .get(sorted.len() / 2)
+                .map(|ticks| *ticks as f32 / HZ as f32),
+            sorted.len(),
+        )
     }
 
     pub fn hit_early(&self) -> u32 {
@@ -209,10 +244,25 @@ pub fn playtest(
     seed: u64,
     seconds: u32,
 ) -> Playtest {
+    playtest_under(map, zone, fighters, drive, seed, seconds, handling())
+}
+
+/// [`playtest`] under `handling` (shooter#223).
+#[allow(clippy::too_many_arguments)]
+pub fn playtest_under(
+    map: MapId,
+    zone: fn([f32; 3]) -> &'static str,
+    fighters: u8,
+    drive: Drive,
+    seed: u64,
+    seconds: u32,
+    handling: Handling,
+) -> Playtest {
     let rules = Rules {
         slots: fighters,
         frag_limit: 0,
         time_limit_ticks: 0,
+        handling,
         ..Rules::deathmatch(seed)
     };
     let mut session = Session::on_map(map, rules).unwrap();
@@ -320,7 +370,11 @@ pub fn playtest(
                     (feet[2] / 400.0).floor() as i32 * 4,
                 );
                 *out.cells.entry(cell).or_default() += 1;
+                let before = out.farthest[slot];
                 out.farthest[slot] = out.farthest[slot].max(flat(feet, starts[slot]));
+                if before < TRAVERSAL_UNITS && out.farthest[slot] >= TRAVERSAL_UNITS {
+                    out.crossed.push(tick);
+                }
                 if let Some(life) = lives[slot].as_mut() {
                     life.farthest = life.farthest.max(flat(feet, life.at));
                 }
@@ -404,7 +458,11 @@ pub fn drive_route(
         spawns: Vec::<Spawn>::new(),
         ..arena
     };
-    let mut session = Session::with_rules(arena, Rules::solo()).unwrap();
+    let rules = Rules {
+        handling: handling(),
+        ..Rules::solo()
+    };
+    let mut session = Session::with_rules(arena, rules).unwrap();
     assert!(session.configure(LOCAL_PLAYER, build));
     let mut next = 0;
     let mut highest = f32::MIN;

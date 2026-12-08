@@ -4,6 +4,8 @@
 // The platform's floats only check results here; the simulation uses libm (clippy.toml).
 #![allow(clippy::disallowed_methods)]
 
+mod playtest;
+
 use shooter_sim::aim;
 use shooter_sim::damage::PartDamage;
 use shooter_sim::melee;
@@ -1321,6 +1323,8 @@ fn bots_keep_moving_and_scoring_on_the_drydock() {
 fn bots_keep_moving_and_scoring_on(map: MapId, roams: f32) {
     let rules = Rules {
         frag_limit: 0,
+        // Under the preset `SHOOTER_HANDLING` names (shooter#223), the simulation's by default.
+        handling: playtest::handling(),
         ..Rules::deathmatch(8)
     };
     let mut session = Session::on_map(map, rules).unwrap();
