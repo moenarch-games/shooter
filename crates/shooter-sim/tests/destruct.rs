@@ -765,6 +765,7 @@ fn root_only() -> Assembly {
             mount: None,
             modification: None,
         }],
+        root_turn: (0, 0, 0),
     })
     .unwrap()
 }

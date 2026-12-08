@@ -525,6 +525,7 @@ fn rifle_on(face: Face) -> Assembly {
             },
             raw(7, &kit::ENERGY_RIFLE, Some((chassis, face, 1))),
         ],
+        root_turn: (0, 0, 0),
     })
     .expect("a valid build")
 }

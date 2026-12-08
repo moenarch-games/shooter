@@ -61,7 +61,7 @@ fn yawed(mut part: RawPart, yaw: u16) -> RawPart {
 }
 
 fn valid(parts: Vec<RawPart>) -> Assembly {
-    BETA.validate(&Candidate { parts })
+    BETA.validate(&Candidate::of(parts))
         .expect("a fixture is a valid build")
 }
 

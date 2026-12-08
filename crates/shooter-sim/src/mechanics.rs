@@ -389,18 +389,21 @@ fn frames(build: &Assembly) -> Vec<(PartId, Frame)> {
     let index = |id: PartId| parts.iter().position(|part| part.id == id);
     fn resolve(
         at: usize,
-        parts: &[Part],
+        build: &Assembly,
         frames: &mut [Option<Frame>],
         index: &dyn Fn(PartId) -> Option<usize>,
     ) -> Frame {
         if let Some(frame) = frames[at] {
             return frame;
         }
+        let parts = build.parts();
         let part = &parts[at];
         let frame = match part.mount {
             None => {
-                // The root's +Z is up and its +Y the robot's left; it is centred on the origin.
-                let rotation = M3([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]]);
+                // Upright, the root's +Z is up and its +Y the robot's left; it is turned in that
+                // frame by its orientation (shooter#73) and centred on the origin.
+                let rotation = M3([[1.0, 0.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
+                    .then(turn(build.root_turn()));
                 let centre = scale(size(cells_of(part)), 0.5);
                 Frame {
                     rotation,
@@ -409,7 +412,7 @@ fn frames(build: &Assembly) -> Vec<(PartId, Frame)> {
             }
             Some(mount) => {
                 let parent_at = index(mount.parent).expect("validated parents exist");
-                let parent = resolve(parent_at, parts, frames, index);
+                let parent = resolve(parent_at, build, frames, index);
                 mounted(
                     parent,
                     &parts[parent_at],
@@ -424,7 +427,7 @@ fn frames(build: &Assembly) -> Vec<(PartId, Frame)> {
         frame
     }
     (0..parts.len())
-        .map(|at| (parts[at].id, resolve(at, parts, &mut frames, &index)))
+        .map(|at| (parts[at].id, resolve(at, build, &mut frames, &index)))
         .collect()
 }
 

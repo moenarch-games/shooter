@@ -715,6 +715,7 @@ mod tests {
                     modification: None,
                 },
             ],
+            root_turn: (0, 0, 0),
         };
         let build_bytes = {
             // The wire encoding of the raw parts: count, then id, kind, flags.

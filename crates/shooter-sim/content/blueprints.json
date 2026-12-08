@@ -202,6 +202,19 @@
         { "id": 10, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [1, 0] },
         { "id": 11, "part": "robot.generator", "parent": 10, "face": "+z", "cell": [0, 0] }
       ] },
+    { "name": "hound",
+      "note": "A four-legged animal on a turned root (shooter#73): the 40 × 40 × 80 chassis pitched a quarter turn lies along the robot's forward axis, its +x face underneath with a leg at each corner, its +z face the front with the shotgun (turned a quarter to stand upright) and its -x face the back with a sensor and the power plant.",
+      "parts": [
+        { "id": 0, "part": "robot.chassis.40x40x80", "pitch": 16384 },
+        { "id": 1, "part": "robot.leg", "parent": 0, "face": "+x", "cell": [0, 0] },
+        { "id": 2, "part": "robot.leg", "parent": 0, "face": "+x", "cell": [1, 0] },
+        { "id": 3, "part": "robot.leg", "parent": 0, "face": "+x", "cell": [0, 3] },
+        { "id": 4, "part": "robot.leg", "parent": 0, "face": "+x", "cell": [1, 3] },
+        { "id": 5, "part": "weapon.shotgun", "parent": 0, "face": "+z", "cell": [0, 0], "yaw": 16384 },
+        { "id": 6, "part": "robot.sensor", "parent": 0, "face": "-x", "cell": [3, 0] },
+        { "id": 7, "part": "robot.fuel-tank", "parent": 0, "face": "-x", "cell": [0, 1] },
+        { "id": 8, "part": "robot.generator", "parent": 7, "face": "+z", "cell": [0, 0] }
+      ] },
     { "name": "rover",
       "note": "A four-wheel differential-drive rover, with the match-tested car's wheel geometry, a forward rifle and a roof-mounted power plant.",
       "parts": [

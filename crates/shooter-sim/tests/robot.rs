@@ -65,7 +65,7 @@ fn modded(mut part: RawPart, id: ModId) -> RawPart {
 }
 
 fn build(parts: Vec<RawPart>) -> Candidate {
-    Candidate { parts }
+    Candidate::of(parts)
 }
 
 /// The standard loadout's raw parts, to tamper with.
@@ -2027,4 +2027,94 @@ fn the_battery_cell_is_catalog_data() {
         BETA.budget(&build).capacity,
         BETA.budget(&STANDARD).capacity + 30
     );
+}
+
+/// A turned root (shooter#73): the hound's chassis, pitched a quarter turn, lies along the
+/// robot's forward axis with its legs hanging below it at its four corners and its shotgun
+/// pointing ahead, centred on the robot's origin like an upright one; its turn reaches the
+/// wire and comes back through the validation; and an unturned copy of the same tree stands
+/// upright.
+#[test]
+fn a_turned_root_lays_its_chassis_and_everything_on_it_along_the_robot() {
+    use shooter_sim::mechanics::{Layout, placements};
+    use shooter_sim::wire::{decode_build, encode_build};
+    let near = |a: [f32; 3], b: [f32; 3]| (0..3).all(|i| (a[i] - b[i]).abs() < 1e-3);
+    let hound = loadout("hound").unwrap();
+    assert_eq!(hound.root_turn(), Orientation::canonical(0, QUARTER, 0));
+    let placed = placements(&hound);
+    let root = placed[0];
+    // Its long side (its own Z, 80 cm) points ahead, its centre stays on the origin.
+    assert!(near(
+        rotate(root.orientation, [0.0, 0.0, 1.0]),
+        [1.0, 0.0, 0.0]
+    ));
+    assert!(near(root.centre, [0.0, 0.0, 0.0]));
+    let bottom = -root.half_extents[0];
+    let legs: Vec<_> = hound
+        .parts()
+        .iter()
+        .zip(&placed)
+        .filter(|(part, _)| part.kind == LEG.id)
+        .map(|(_, placement)| placement.centre)
+        .collect();
+    assert_eq!(legs.len(), 4);
+    for leg in &legs {
+        assert!(leg[1] < bottom, "a leg hangs below the body: {leg:?}");
+    }
+    // Two legs ahead of the centre and two behind, two on either side: an animal's stance.
+    assert_eq!(legs.iter().filter(|leg| leg[0] > 0.0).count(), 2);
+    assert_eq!(legs.iter().filter(|leg| leg[2] > 0.0).count(), 2);
+    let shotgun = hound
+        .parts()
+        .iter()
+        .position(|part| part.kind == SHOTGUN.id)
+        .unwrap();
+    assert!(placed[shotgun].centre[0] > root.half_extents[2] - 1.0);
+    // Its barrel (its own +Z) points ahead and its top (+Y) up, as the standard build's does.
+    let standard = STANDARD
+        .parts()
+        .iter()
+        .position(|part| part.kind == SHOTGUN.id)
+        .unwrap();
+    for (build, at) in [(hound, shotgun), (STANDARD, standard)] {
+        let turned = placements(&build)[at].orientation;
+        assert!(near(rotate(turned, [0.0, 0.0, 1.0]), [1.0, 0.0, 0.0]));
+        assert!(near(rotate(turned, [0.0, 1.0, 0.0]), [0.0, 1.0, 0.0]));
+    }
+    // It suggests the quadruped gait from its legs' places, as an upright four-legged robot.
+    assert_eq!(
+        Layout::of(&hound).suggested_gait(),
+        Some(shooter_sim::mechanics::Gait::Quadruped)
+    );
+
+    // The wire carries the turn and the validation restores the same build.
+    let back = decode_build(&encode_build(&hound)).unwrap();
+    assert_eq!(back.root_turn, hound.root_turn().raw());
+    assert_eq!(BETA.validate(&back), Ok(hound));
+    // Any triple folds into the one canonical turn, as a mounted part's does.
+    let folded = BETA
+        .validate(&Candidate {
+            root_turn: (0, 65_535 - QUARTER + 1, 0),
+            ..hound.candidate()
+        })
+        .unwrap();
+    assert_eq!(
+        folded.root_turn(),
+        Orientation::canonical(0, 65_535 - QUARTER + 1, 0)
+    );
+
+    // Unturned, the same tree stands upright: the chassis' long side is up again.
+    let upright = BETA
+        .validate(&Candidate {
+            root_turn: (0, 0, 0),
+            ..hound.candidate()
+        })
+        .unwrap();
+    assert_eq!(upright.root_turn(), Orientation::IDENTITY);
+    assert_ne!(upright, hound);
+    let root = placements(&upright)[0];
+    assert!(near(
+        rotate(root.orientation, [0.0, 0.0, 1.0]),
+        [0.0, 1.0, 0.0]
+    ));
 }

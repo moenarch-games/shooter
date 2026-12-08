@@ -608,7 +608,7 @@ fn mini_tank() -> Assembly {
         on(3, &ROTOR, 0, &CHASSIS_L, Face::PosZ, 0, 0),
         on(4, &ROCKET_LAUNCHER, 3, &ROTOR, Face::PosZ, 0, 3 * quarter),
     ];
-    BETA.validate(&Candidate { parts })
+    BETA.validate(&Candidate::of(parts))
         .expect("the mini-tank is a valid build")
 }
 

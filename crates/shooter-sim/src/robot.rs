@@ -45,6 +45,15 @@
 //! binary turns are exact; a builder's snaps (shooter#57) choose among them. The socket frame of
 //! each face is fixed ([`Face::grid`]): `u` × `v` is the outward normal.
 //!
+//! **The root's turn** (shooter#73). The root chassis has no socket, but it has an orientation
+//! too ([`Assembly::root_turn`]): the same three angles, applied in the root's own upright frame
+//! (its +Z up, its +X forward) about its centre, which stays on the robot's origin. A chassis
+//! pitched a quarter turn lies along the robot's forward axis, the horizontal body of a
+//! four-legged animal. Everything mounted on it turns with it, since a child's place is always
+//! its parent's frame and the socket; the robot's own frame (+X forward, +Y up), which its
+//! movement, aim and gaits refer to, does not turn. So a turned root changes where the parts are
+//! and nothing else: footprints are per face and stay as they were.
+//!
 //! **Seating** (shooter#124). A part turns about the centre of its first cell (the cube standing
 //! on the socket cell) and then rests on the face: [`crate::mechanics`] lifts it along the normal
 //! until its lowest corner touches the face, so a pitched or rolled part lies or leans on the face
@@ -740,19 +749,41 @@ pub struct RawMount {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Candidate {
     pub parts: Vec<RawPart>,
+    /// The root's turn as raw `(yaw, pitch, roll)` angles ([`Assembly::root_turn`]).
+    pub root_turn: (u16, u16, u16),
 }
 
-/// A validated robot build: its parts in [`PartId`] order. At most [`MAX_PARTS`] parts, held
-/// inline so a build copies like the rest of a fighter's state.
+impl Candidate {
+    /// `parts` on an unturned root.
+    #[must_use]
+    pub const fn of(parts: Vec<RawPart>) -> Self {
+        Self {
+            parts,
+            root_turn: (0, 0, 0),
+        }
+    }
+}
+
+/// A validated robot build: its parts in [`PartId`] order and its root's turn. At most
+/// [`MAX_PARTS`] parts, held inline so a build copies like the rest of a fighter's state.
 #[derive(Clone, Copy, Eq, PartialEq, Hash)]
 pub struct Assembly {
     parts: [Part; MAX_PARTS],
     len: u8,
+    root_turn: Orientation,
 }
 
 impl fmt::Debug for Assembly {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.debug_list().entries(self.parts()).finish()
+        if self.root_turn == Orientation::IDENTITY {
+            formatter.debug_list().entries(self.parts()).finish()
+        } else {
+            formatter
+                .debug_struct("Assembly")
+                .field("root_turn", &self.root_turn)
+                .field("parts", &self.parts())
+                .finish()
+        }
     }
 }
 
@@ -763,6 +794,7 @@ const fn authored(parts: &[Part]) -> Assembly {
     let mut assembly = Assembly {
         parts: [Part::EMPTY; MAX_PARTS],
         len: parts.len() as u8,
+        root_turn: Orientation::IDENTITY,
     };
     let mut index = 0;
     while index < parts.len() {
@@ -806,6 +838,22 @@ impl Default for Assembly {
 }
 
 impl Assembly {
+    /// The root chassis' turn in the robot's frame (see the module's notes): identity for an
+    /// upright root.
+    #[must_use]
+    pub const fn root_turn(&self) -> Orientation {
+        self.root_turn
+    }
+
+    /// This build with its root turned `yaw`, `pitch` and `roll` binary angles
+    /// ([`Orientation::canonical`]): the blueprints' form of a turned root.
+    const fn root_turned(self, yaw: u16, pitch: u16, roll: u16) -> Self {
+        Self {
+            root_turn: Orientation::canonical(yaw, pitch, roll),
+            ..self
+        }
+    }
+
     /// Its parts, in ID order.
     #[must_use]
     pub fn parts(&self) -> &[Part] {
@@ -847,6 +895,7 @@ impl Assembly {
                     modification: part.modification.map(|id| id.0),
                 })
                 .collect(),
+            root_turn: self.root_turn.raw(),
         }
     }
 }
@@ -1313,7 +1362,8 @@ impl Catalog {
         if let Some(pair) = parts.windows(2).find(|pair| pair[0].id == pair[1].id) {
             return Err(AssemblyError::DuplicateId(pair[0].id));
         }
-        let assembly = authored(&parts);
+        let (yaw, pitch, roll) = candidate.root_turn;
+        let assembly = authored(&parts).root_turned(yaw, pitch, roll);
         let type_of = |part: &Part| {
             self.part_type(part.kind)
                 .expect("validated part types are in the catalog")
