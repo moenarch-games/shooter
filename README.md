@@ -114,9 +114,10 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   self-destruct): click one and press its new key or mouse button (Escape keeps the old one); a
   key another action already holds is refused with its name, and Reset brings the defaults
   back. The rebinding replaces the action's main key; its pad button and second key stay. It is
-  kept with the preferences, the HUD's prompts name the new key, and the touch buttons press
-  whatever their action is on. Moving and firing are the robot's control layout (K in the
-  Workshop).
+  kept with the preferences, the HUD's prompts name the new key, the touch buttons press
+  whatever their action is on, and a robot's turrets track wherever precision aim is bound
+  (the control layout's tracking button follows it). Moving and firing are the robot's control
+  layout (K in the Workshop).
 
 A match started from the menu plays your active build: the robot you last readied (the
 Workshop's Done or a match's Ready), kept across restarts with your settings (natively the config
@@ -138,9 +139,11 @@ developer connection into a running host), checking what plays at each step;
 **On a phone or tablet.** The Pages build plays on a touch screen with a WebGPU browser (current
 Chrome on Android, Safari on iOS 26), best in landscape: the page shows touch controls instead of
 the keyboard help (`?touch=1` forces them, `?touch=0` keeps them off). The left thumb drags a move
-stick wherever it lands, dragging the rest of the screen (or Fire and Hook while held) looks, and
-buttons stand in for fire, jump, sprint (a toggle), crouch, the energy blade, the grapple, the
-weapon cycle, the scores, field repair and Edit Robot; ❚❚ pauses. The page keeps what they hold
+stick wherever it lands, dragging the rest of the screen (or Fire, All and Hook while held)
+looks, and buttons stand in for fire, jump, sprint (a toggle), crouch, the energy blade, the
+grapple, the weapon cycle, precision aim (Aim, a toggle: the view zooms and turrets track the
+reticle), every gun at once (All, the layout's middle-button group), the scores, field repair
+and Edit Robot; ❚❚ pauses. The page keeps what they hold
 in `window.shooterTouch` and the client presses the same keys and mouse buttons a keyboard and
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
 new. In the builder a finger is the left mouse button (tap Ready to start).

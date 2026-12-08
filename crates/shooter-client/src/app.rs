@@ -213,6 +213,9 @@ pub struct App {
     follow: Follow,
     /// Precision aim's zoom (shooter#132): held, the view narrows and the mouse slows.
     precision: camera::Precision,
+    /// The last input the local fighter sent (the page's match readout reads it).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    sent: Intent,
     /// The robot builder while it is open: before the match (nothing plays) or between lives
     /// (the robot dead, its respawn held until Ready).
     builder: Option<Builder>,
@@ -423,6 +426,7 @@ impl App {
             eye: EYE,
             follow: Follow::default(),
             precision: camera::Precision::default(),
+            sent: Intent::IDLE,
             builder: None,
             #[cfg(target_arch = "wasm32")]
             builder_shown: false,
@@ -990,6 +994,7 @@ impl App {
             eye: EYE,
             follow: Follow::default(),
             precision: camera::Precision::default(),
+            sent: Intent::IDLE,
             builder: None,
             #[cfg(target_arch = "wasm32")]
             builder_shown: false,
@@ -1453,6 +1458,20 @@ impl App {
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>(),
             "targets": leave.into_iter().collect::<Vec<_>>(),
+            // The controls as played (shooter#74's browser checks): the mouse captured (pointer
+            // locked, or the touch controls playing), precision aim held and its zoom, the mouse
+            // buttons the control layout reads, the drawn size, and what the last input sent.
+            "captured": self.captured,
+            "aim": self.controls.aim_held(),
+            "zoom": self.precision.zoom(),
+            "buttons": self.controls.pressed([0, 0]).buttons,
+            "size": self.gpu.as_ref().map(|gpu| { let (w, h) = gpu.size(); [w, h] }),
+            "sent": {
+                "jump": self.sent.jump,
+                "fire": self.sent.fire,
+                "tracking": self.sent.motors.tracking(),
+                "triggers": self.sent.triggers.parts().len(),
+            },
         })
         .to_string()
     }
@@ -1508,6 +1527,12 @@ impl App {
         match changes.fire {
             Some(true) => self.controls.mouse_down(PRIMARY_BUTTON),
             Some(false) => self.controls.mouse_up(PRIMARY_BUTTON),
+            None => {}
+        }
+        let all_guns = u16::from(shooter_sim::bindings::ALL_GUNS_BUTTON);
+        match changes.all_guns {
+            Some(true) => self.controls.mouse_down(all_guns),
+            Some(false) => self.controls.mouse_up(all_guns),
             None => {}
         }
         if changes.edit && self.local_dead() {
@@ -1695,6 +1720,7 @@ impl App {
         let Some(game) = self.game.as_mut() else {
             return true;
         };
+        self.sent = intent;
         let tick = match game.tick(intent) {
             Ok(tick) => tick,
             Err(error) => {
