@@ -564,6 +564,7 @@ impl Fighter {
             mounted: 0,
             legs: 0,
             load: 1_000,
+            stride: Some(0),
         };
         for (index, part) in self.build.parts().iter().enumerate() {
             let Some(kind) = BETA.part_type(part.kind) else {
@@ -582,6 +583,8 @@ impl Fighter {
         if traction.legs > 0 {
             let load = mechanics::load(&self.build, |index| self.parts.attached(index));
             traction.load = Traction::load_permille(traction.legs, load);
+            traction.stride =
+                mechanics::stride_offset(&self.build, |index| self.parts.attached(index));
         }
         traction
     }

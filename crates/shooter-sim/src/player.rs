@@ -193,6 +193,11 @@ pub struct Traction {
     pub legs: u8,
     /// Its speed for its load, in thousandths ([`Traction::load_permille`]).
     pub load: u16,
+    /// Which way its connected legs stride, a yaw offset from its forward
+    /// ([`crate::mechanics::stride_offset`]; shooter#73, Atlas D2.i73.2): the walk and the hop
+    /// go that way from the wished move, so legs turned a quarter walk sideways and legs turned
+    /// half walk backward. `None`: the legs' directions cancel out and they carry it nowhere.
+    pub stride: Option<u16>,
 }
 
 /// What a leg carries at full speed (kg, provisional, shooter#58): a robot heavier than its
@@ -210,6 +215,7 @@ impl Traction {
         mounted: 1,
         legs: 2,
         load: 1_000,
+        stride: Some(0),
     };
 
     /// Its speed for carrying `load_kg` on `legs` legs, in thousandths: all of it within
@@ -384,7 +390,14 @@ impl Motion {
             vertical = launch.y;
             moves.launched = true;
         } else if grounded {
-            horizontal = wish_direction(intent).map_or([0, 0], |direction| {
+            // The legs carry it the way they stride (Atlas D2.i73.2), or nowhere.
+            let striding = traction.stride.and_then(|offset| {
+                wish_direction(Intent {
+                    yaw: intent.yaw.wrapping_add(offset),
+                    ..intent
+                })
+            });
+            horizontal = striding.map_or([0, 0], |direction| {
                 scale(direction, traction.scale(wish_speed(intent), handling))
             });
             if landed {
@@ -395,7 +408,7 @@ impl Motion {
                 // On one leg it hops where it means to go, each hop from the ground (Atlas
                 // D2.i74.1, D2.i58.2).
                 horizontal = [0, 0];
-                if let Some(direction) = wish_direction(intent) {
+                if let Some(direction) = striding {
                     horizontal = scale(direction, HOP_SPEED_SUBUNITS_PER_TICK);
                     vertical = vertical.max(HOP_RISE_SUBUNITS_PER_TICK);
                 }

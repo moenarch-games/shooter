@@ -336,6 +336,38 @@ pub fn load(build: &Assembly, attached: impl Fn(usize) -> bool) -> u32 {
         .sum()
 }
 
+/// Which way `build`'s connected legs (those `attached` says are) stride, as the legged assist
+/// carries the robot (shooter#73, Atlas D2.i73.2): the binary yaw offset, in the robot's frame,
+/// of the sum of their level stride directions (a forward stride pushes a leg's robot along the
+/// leg's own +Y, [`leg_targets`]), as [`crate::player::wish_direction`] offsets a move: 0 for
+/// legs mounted to walk forward, a quarter turn either way for legs turned a quarter, a half
+/// for legs turned half. Each leg counts as a unit direction rounded to 1/4096. `None` when the
+/// directions cancel out: their sum is shorter than half one leg's, or there is no leg.
+#[must_use]
+#[allow(clippy::cast_possible_truncation)]
+pub fn stride_offset(build: &Assembly, attached: impl Fn(usize) -> bool) -> Option<u16> {
+    const ONE: f32 = 4_096.0;
+    let (mut forward, mut right) = (0_i32, 0_i32);
+    for (index, ((_, frame), part)) in frames(build).into_iter().zip(build.parts()).enumerate() {
+        let leg = part_type(part).kind == Kind::Locomotion(Locomotion::Leg);
+        if !leg || !attached(index) {
+            continue;
+        }
+        let [x, _, z] = frame.direction([0.0, 1.0, 0.0]);
+        let level = libm::sqrtf(x * x + z * z);
+        if level <= f32::EPSILON {
+            continue;
+        }
+        forward += (x / level * ONE).round() as i32;
+        right += (z / level * ONE).round() as i32;
+    }
+    if crate::trig::xz_length(forward, right) < u64::from(ONE as u32 / 2) {
+        return None;
+    }
+    // Robot-frame +X is the move's yaw 0 and its right (+Z) a quarter turn back.
+    crate::trig::yaw_from_vector(-right, forward)
+}
+
 /// How hard `command` works an actuator of `kind` turning at most `drive`'s top rate, in
 /// thousandths: a stride's length (a leg's), a rate against the top rate, a servo's angle away
 /// from centre against a quarter turn; nothing idle or at rest.

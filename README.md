@@ -1053,7 +1053,9 @@ shots start and what they hit. A dead robot topples over until it
 respawns (procedural: a dead fighter has no mechanical robot). A legged robot the legged assist
 carries straight sideways steps in place (#54, Atlas D2.i54.1): its legs swing only fore and aft,
 so the simulation lifts each foot on the gait's timing without sweeping the hip, and both clients
-draw the legs where those bodies are. Parts a robot has
+draw the legs where those bodies are. The assist carries a robot the way its legs stride (#73,
+Atlas D2.i73.2): legs mounted a quarter turn round walk it sideways, as a strafer's wheels roll
+it, legs turned half walk it backward, and legs whose strides cancel out carry it nowhere. Parts a robot has
 lost (from the host's per-part state in each snapshot) fall from where they came off to the floor
 with their weapons and mods and lie there until it respawns (the ones the host keeps as physical
 debris are drawn where the snapshot has them and vanish when it retires them), while the rest of it stays on its
