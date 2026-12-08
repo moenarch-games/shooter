@@ -32,6 +32,7 @@ use render_engine::glam::{Vec2, Vec4};
 use render_engine::material::{Sampler, TextureData};
 use render_engine::wgpu;
 use shooter_sim::MapId;
+use shooter_sim::handling::{Handling, Preset};
 use shooter_sim::session::DEATHMATCH_SLOTS;
 use winit::keyboard::KeyCode;
 
@@ -51,6 +52,16 @@ pub const fn map_name(map: MapId) -> &'static str {
         MapId::AssemblyWorks => "Assembly Works",
         MapId::ProvingCell => "Proving Cell",
         MapId::Drydock => "Drydock",
+    }
+}
+
+/// A handling preset's name for people (shooter#223).
+#[must_use]
+pub const fn preset_name(preset: Preset) -> &'static str {
+    match preset {
+        Preset::Arcade => "Arcade",
+        Preset::Assisted => "Assisted",
+        Preset::Simulation => "Simulation",
     }
 }
 
@@ -195,6 +206,8 @@ pub enum Target {
     Map(usize),
     Fewer,
     More,
+    /// A handling preset for the match, by its index in [`Preset::ALL`] (shooter#223).
+    Handling(usize),
     Start,
     Name,
     Slower,
@@ -218,6 +231,7 @@ impl Target {
         match self {
             Self::Map(index) => format!("Map:{}", PRACTICE_MAPS[index]),
             Self::Rebind(index) => format!("Rebind:{}", REBINDABLE[index]),
+            Self::Handling(index) => format!("Handling:{}", Preset::ALL[index].as_str()),
             other => format!("{other:?}"),
         }
     }
@@ -241,6 +255,8 @@ pub enum Choice {
         map: MapId,
         fighters: u8,
         online: bool,
+        /// The match's handling (shooter#223).
+        handling: Handling,
     },
     /// The robot builder, no match.
     Workshop,
@@ -598,6 +614,15 @@ impl Menu {
                     Rect::new(left, y + 76.0, (width - 2.0 * left).min(360.0), 56.0)
                 };
                 targets.push((start, Target::Start));
+                // The handling the match is played with (shooter#223), under the count.
+                let row = if width >= CARDS { y + 110.0 } else { y + 172.0 };
+                let room = (width - 2.0 * left).min(470.0);
+                let each = (room - 20.0) / 3.0;
+                targets.extend(Preset::ALL.iter().enumerate().map(|(index, _)| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let x = left + index as f32 * (each + 10.0);
+                    (Rect::new(x, row, each, 40.0), Target::Handling(index))
+                }));
                 targets
             }
             Screen::Settings => {
@@ -845,6 +870,7 @@ impl Menu {
                     map: PLAY_ONLINE_MAP,
                     fighters: PLAY_ONLINE_FIGHTERS,
                     online: true,
+                    handling: self.prefs.handling.handling(),
                 });
             }
             Target::Practice => self.open(Screen::Practice),
@@ -871,7 +897,12 @@ impl Menu {
                     map: PRACTICE_MAPS[self.selected],
                     fighters: self.fighters(),
                     online: false,
+                    handling: self.prefs.handling.handling(),
                 });
+            }
+            Target::Handling(index) => {
+                self.prefs.handling = Preset::ALL[index.min(Preset::ALL.len() - 1)];
+                self.save();
             }
             Target::Name => self.edit(Field::Name),
             Target::Url => self.edit(Field::Url),
@@ -1002,6 +1033,7 @@ impl Menu {
             "range": [info.fewest, info.most],
             "name": self.prefs.name,
             "sensitivity": self.prefs.sensitivity,
+            "handling": self.prefs.handling.as_str(),
             "advanced": self.advanced,
             "keys": REBINDABLE
                 .iter()
@@ -1215,6 +1247,25 @@ impl Menu {
                     );
                 }
                 Target::More => button(painter, *rect, "+", hovered == Some(*target), false),
+                Target::Handling(index) => {
+                    let preset = Preset::ALL[*index];
+                    if *index == 0 {
+                        painter.text(
+                            left,
+                            rect.y - 22.0,
+                            2.0,
+                            "Handling (everyone in the match)",
+                            srgb(MUTED, 1.0),
+                        );
+                    }
+                    button(
+                        painter,
+                        *rect,
+                        preset_name(preset),
+                        hovered == Some(*target),
+                        self.prefs.handling == preset,
+                    );
+                }
                 Target::Start => button(
                     painter,
                     *rect,
@@ -1601,6 +1652,7 @@ mod tests {
                 map: MapId::AssemblyWorks,
                 fighters: 12,
                 online: true,
+                handling: Handling::SIMULATION,
             })
         );
         // The same from the keyboard.
@@ -1610,6 +1662,7 @@ mod tests {
                 map: MapId::AssemblyWorks,
                 fighters: 12,
                 online: true,
+                handling: Handling::SIMULATION,
             })
         );
     }
@@ -1652,12 +1705,29 @@ mod tests {
                     map: info.map,
                     fighters: info.most - 1,
                     online: false,
+                    handling: Handling::SIMULATION,
                 })
             );
         }
         // Each map keeps its own count; Escape goes back.
         click(&mut menu, Target::Map(0));
         assert_eq!(menu.fighters(), 5);
+        // The handling (shooter#223): Arcade is played by Start and Play Online, and kept.
+        click(&mut menu, Target::Handling(0));
+        assert_eq!(menu.prefs.handling, Preset::Arcade);
+        assert!(menu.readout().contains("\"handling\":\"arcade\""));
+        assert!(matches!(
+            click(&mut menu, Target::Start),
+            Some(Choice::Play { handling, .. }) if handling == Handling::ARCADE
+        ));
+        let store = menu.store.clone();
+        assert_eq!(Prefs::load(store.as_ref()).handling, Preset::Arcade);
+        assert!(matches!(
+            menu.act(Target::PlayOnline),
+            Some(Choice::Play { handling, online: true, .. }) if handling == Handling::ARCADE
+        ));
+        click(&mut menu, Target::Handling(2));
+        assert_eq!(menu.prefs.handling, Preset::Simulation);
         assert_eq!(menu.key(KeyCode::Escape, None), None);
         assert_eq!(menu.screen, Screen::Main);
         // Greybox maps are not offered.

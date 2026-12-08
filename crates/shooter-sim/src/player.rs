@@ -10,6 +10,7 @@
 
 use crate::arena::Arena;
 use crate::fixed::subunits_per_tick;
+use crate::handling::Handling;
 use crate::physics::{StepUp, Vec3i};
 use crate::trig;
 use crate::weapons::{Select, Triggers};
@@ -226,11 +227,26 @@ impl Traction {
         self.legs == 1
     }
 
-    const fn scale(self, speed: i32) -> i32 {
+    /// `speed` at the match's `handling` (shooter#223): its speed knob, then the share of its
+    /// locomotion it still has and its load, each slowing it by the knob's part of its full
+    /// slowdown. In the simulation preset exactly the shipped rule.
+    const fn scale(self, speed: i32, handling: Handling) -> i32 {
         if self.mounted == 0 {
             return 0;
         }
-        speed * self.connected as i32 / self.mounted as i32 * self.load as i32 / 1_000
+        let speed = Handling::scale(speed, handling.speed);
+        let speed = if handling.damage == 1_000 {
+            speed * self.connected as i32 / self.mounted as i32
+        } else {
+            let lost = 1_000 * (self.mounted - self.connected) as u32 / self.mounted as u32;
+            speed * (1_000 - Handling::soften(lost, handling.damage)) as i32 / 1_000
+        };
+        let load = if handling.load == 1_000 {
+            self.load as i32
+        } else {
+            1_000 - Handling::soften(1_000 - self.load as u32, handling.load) as i32
+        };
+        speed * load / 1_000
     }
 }
 
@@ -331,13 +347,15 @@ impl Motion {
     ///
     /// - A jump pad under a grounded body throws it with the pad's velocity.
     /// - On ground: walking or sprinting sets the horizontal velocity outright (at the share of
-    ///   its locomotion it still has, [`Traction`]). A jump keeps the horizontal velocity.
+    ///   its locomotion it still has, [`Traction`], at the match's `handling`, shooter#223). A jump
+    ///   keeps the horizontal velocity.
     /// - In the air: air control steers. There is no air jump and no slide (shooter#133, Atlas
     ///   D2.i133.2): a jump module or the world's devices give a robot more than its legs' jump.
     /// - On a grapple's rope (`hooked`), it moves as in the air even on ground: the rope's pull
     ///   drags it along instead of the feet stopping it.
     /// - A jump leaves upward at `jump_velocity` (subunits per tick:
     ///   [`JUMP_VELOCITY_SUBUNITS_PER_TICK`], or more with thrusters, [`crate::pickups`]).
+    #[allow(clippy::too_many_arguments)] // each is one of the movement rules' inputs
     pub fn drive(
         &mut self,
         arena: &Arena,
@@ -346,6 +364,7 @@ impl Motion {
         hooked: bool,
         jump_velocity: i32,
         traction: Traction,
+        handling: Handling,
     ) -> (Vec3i, Moves) {
         let current = footing.velocity;
         let grounded = footing.grounded && !hooked;
@@ -366,7 +385,7 @@ impl Motion {
             moves.launched = true;
         } else if grounded {
             horizontal = wish_direction(intent).map_or([0, 0], |direction| {
-                scale(direction, traction.scale(wish_speed(intent)))
+                scale(direction, traction.scale(wish_speed(intent), handling))
             });
             if landed {
                 // Touching down: the legs' give does not bounce it back up.

@@ -8,6 +8,7 @@ use crate::interpolation::Interpolation;
 use crate::robots::Frames;
 use crate::scene::METRES_PER_UNIT;
 use render_engine::glam::Vec3;
+use shooter_sim::handling::Handling;
 use shooter_sim::physics::World;
 use shooter_sim::session::{Fighter, LOCAL_PLAYER};
 use shooter_sim::{Assembly, Event, Intent, MapId, Rules, Session, Snapshot, StepReport};
@@ -50,11 +51,12 @@ impl Game {
     ///
     /// If the map's arena does not build.
     #[must_use]
-    pub fn bot_match(map: MapId, fighters: u8) -> Self {
+    pub fn bot_match(map: MapId, fighters: u8, handling: Handling) -> Self {
         Self::with_rules(
             map,
             Rules {
                 slots: fighters.clamp(1, map.max_slots()),
+                handling,
                 ..Rules::practice(PRACTICE_SEED)
             },
         )
@@ -459,6 +461,10 @@ pub mod online {
                     Some(Session::on_map(map, Rules::solo()).map_err(|error| error.to_string())?);
                 self.predicting = false;
                 self.pending.clear();
+            }
+            // It predicts with the host's handling (shooter#223).
+            if let Some(predictor) = &mut self.predictor {
+                predictor.rules.handling = snapshot.handling;
             }
             Ok(())
         }

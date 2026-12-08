@@ -888,6 +888,7 @@ fn a_client_predicts_its_turret_exactly_and_tampered_commands_change_nothing() {
         time_limit_ticks: 0,
         intermission_ticks: 60,
         respawn_ticks: 30,
+        handling: shooter_sim::handling::Handling::SIMULATION,
     };
     let play = |tampered: bool| {
         let mut host = Session::with_rules(open_floor(), rules).unwrap();

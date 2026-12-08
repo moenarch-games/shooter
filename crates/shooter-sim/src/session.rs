@@ -95,6 +95,7 @@ use crate::destruct;
 use crate::dummies::Dummy;
 use crate::energy::{self, Flow, Pool};
 use crate::grapple::Hook;
+use crate::handling::Handling;
 use crate::maps::MapId;
 use crate::mechanics::{self, Controls, Footing as RobotFooting, Mechanics, RobotState};
 use crate::melee;
@@ -162,6 +163,8 @@ pub struct Rules {
     pub time_limit_ticks: u32,
     pub intermission_ticks: u32,
     pub respawn_ticks: u32,
+    /// How realistic the handling is (shooter#223): the same for everyone in the match.
+    pub handling: Handling,
 }
 
 impl Rules {
@@ -177,6 +180,7 @@ impl Rules {
             time_limit_ticks: 0,
             intermission_ticks: 0,
             respawn_ticks: RESPAWN_TICKS,
+            handling: Handling::SIMULATION,
         }
     }
 
@@ -192,6 +196,7 @@ impl Rules {
             time_limit_ticks: TIME_LIMIT_TICKS,
             intermission_ticks: INTERMISSION_TICKS,
             respawn_ticks: RESPAWN_TICKS,
+            handling: Handling::SIMULATION,
         }
     }
 
@@ -802,7 +807,9 @@ fn upright(orientation: [f32; 4]) -> bool {
 /// The angular velocity (radians a second) that turns a robot's frame from `orientation`
 /// halfway to upright and facing `yaw` in a tick: the movement drive's balance and aim.
 /// Arithmetic only (no transcendental functions), so every platform agrees.
-fn steer(orientation: [f32; 4], yaw: u16) -> [f32; 3] {
+fn steer(orientation: [f32; 4], yaw: u16, handling: Handling) -> [f32; 3] {
+    // At most the match's turn (shooter#223): 6 rad/s in its simulation preset.
+    let max_turn = f32::from(handling.turn) / 1_000.0;
     let target = mechanics::facing(yaw);
     let [qx, qy, qz, qw] = orientation;
     let (cx, cy, cz, cw) = (-qx, -qy, -qz, qw);
@@ -818,18 +825,12 @@ fn steer(orientation: [f32; 4], yaw: u16) -> [f32; 3] {
     let rate = sign * f32::from(crate::TICK_HZ);
     let spin = [error[0] * rate, error[1] * rate, error[2] * rate];
     let speed = (spin[0] * spin[0] + spin[1] * spin[1] + spin[2] * spin[2]).sqrt();
-    if speed > MAX_TURN_RATE {
-        spin.map(|axis| axis * (MAX_TURN_RATE / speed))
+    if speed > max_turn {
+        spin.map(|axis| axis * (max_turn / speed))
     } else {
         spin
     }
 }
-
-/// The fastest the movement drive turns a robot (radians a second): a half turn in about half a
-/// second (shooter#133's more deliberate aim, Atlas D2.i123.7; it was 16, a half turn in a fifth
-/// of a second). Its chassis' guns trail a fast camera turn by that much, their own marks
-/// showing where they point. Provisional.
-const MAX_TURN_RATE: f32 = 6.0;
 
 /// How far (units) below its feet a robot still counts as standing, and the fastest it may be
 /// rising then (units a second): its legs' give lifts it off the ground for a tick now and
@@ -2245,6 +2246,12 @@ impl Session {
             motors[slot] = controls;
             // A thruster jump is the tick's next request.
             let (jump_velocity, boosted) = pickups::jump(fighter.carried, fighter.energy);
+            // The legs' own jump at the match's strength (shooter#223); thrusters are their own.
+            let jump_velocity = if boosted {
+                jump_velocity
+            } else {
+                Handling::scale(jump_velocity, self.rules.handling.jump)
+            };
             let origin = stance.origin;
             let traction = fighter.traction();
             let (velocity, moved) = fighter.motion.drive(
@@ -2254,6 +2261,7 @@ impl Session {
                 hooked,
                 jump_velocity,
                 traction,
+                self.rules.handling,
             );
             // Resting on its body rather than its feet (its legs shot off, tipped over), it lies
             // where it is: the movement drive is all that slides a robot over the ground. One
@@ -2270,7 +2278,7 @@ impl Session {
             };
             let velocity = step_up(&self.world, intent, stance.feet(), velocity);
             let velocity = per_second(velocity);
-            let angular_velocity = steer(origin.orientation, intent.yaw);
+            let angular_velocity = steer(origin.orientation, intent.yaw, self.rules.handling);
             self.mechanics.drive(id, velocity, angular_velocity)?;
             if moved.jumped
                 && boosted
@@ -3415,6 +3423,7 @@ impl Session {
                         shooter.tube(instance),
                         shooter.feet().map(|axis| axis.round() as i32),
                     ),
+                    self.rules.handling.spread,
                 )
             }
             _ => (intent.yaw, intent.pitch),

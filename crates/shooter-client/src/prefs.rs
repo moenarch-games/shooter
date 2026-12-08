@@ -10,6 +10,7 @@
 //! only loses the memory: the defaults play.
 
 use crate::controls::Keymap;
+use shooter_sim::handling::Preset;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -141,6 +142,7 @@ pub const SENSITIVITY_DEFAULT: u16 = 100;
 const NAME: &str = "name";
 const SENSITIVITY: &str = "sensitivity";
 const KEYS: &str = "keys";
+const HANDLING: &str = "handling";
 
 /// What the person set.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -152,6 +154,8 @@ pub struct Prefs {
     pub sensitivity: u16,
     /// The actions rebound in Settings → Controls (shooter#74).
     pub keys: Keymap,
+    /// The handling preset the menu's matches are played with (shooter#223).
+    pub handling: Preset,
 }
 
 impl Default for Prefs {
@@ -160,6 +164,7 @@ impl Default for Prefs {
             name: None,
             sensitivity: SENSITIVITY_DEFAULT,
             keys: Keymap::default(),
+            handling: Preset::Simulation,
         }
     }
 }
@@ -181,6 +186,10 @@ impl Prefs {
             keys: store
                 .read(KEYS)
                 .map_or_else(Keymap::default, |text| Keymap::parse(&text)),
+            handling: store
+                .read(HANDLING)
+                .and_then(|name| Preset::parse(&name))
+                .unwrap_or(Preset::Simulation),
         }
     }
 
@@ -192,6 +201,10 @@ impl Prefs {
     pub fn save(&self, store: &dyn PrefStore) -> Result<(), String> {
         store.write(NAME, self.name.as_deref())?;
         store.write(KEYS, self.keys.text().as_deref())?;
+        store.write(
+            HANDLING,
+            (self.handling != Preset::Simulation).then_some(self.handling.as_str()),
+        )?;
         let sensitivity = self.sensitivity.to_string();
         store.write(
             SENSITIVITY,

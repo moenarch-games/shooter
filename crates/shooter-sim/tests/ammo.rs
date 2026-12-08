@@ -51,6 +51,7 @@ fn duel(a: Assembly, b: Assembly, c: Option<Assembly>) -> Session {
         time_limit_ticks: 0,
         intermission_ticks: 60,
         respawn_ticks: 30,
+        handling: shooter_sim::handling::Handling::SIMULATION,
     };
     let mut session = Session::with_rules(arena, rules).unwrap();
     for (slot, build) in builds.into_iter().enumerate() {

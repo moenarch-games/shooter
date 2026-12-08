@@ -9,7 +9,8 @@
 //! tick. Nothing here comes from real players.
 //!
 //! A file is `SHRP`, a format byte, the bot seed (u64 big-endian), the slot count (a byte), the
-//! map ID (a length byte and its [`MapId::as_str`]) and the game-server log. A file naming a map
+//! map ID (a length byte and its [`MapId::as_str`]), the handling (six u16 knobs, big-endian,
+//! shooter#223) and the game-server log. A file naming a map
 //! this build does not know is rejected.
 //! [`crate::promote`] turns a replay into fixtures for the foundation crates.
 
@@ -18,6 +19,7 @@ use game_server::{
     GameSimulation, MatchRuntime, RECONNECT_TOKEN_BYTES, ReconnectToken, ReplayError, ReplayLog,
     ReplayRecord, ReplayVerification, SimulationError, verify_replay,
 };
+use shooter_sim::handling::Handling;
 use shooter_sim::scenarios::{scripted_build, scripted_intent};
 use shooter_sim::session::DEATHMATCH_SLOTS;
 use shooter_sim::wire::encode_input;
@@ -25,6 +27,8 @@ use shooter_sim::{MapId, Session};
 use std::fmt;
 
 const MAGIC: &[u8; 4] = b"SHRP";
+/// 29: the match's handling (shooter#223) follows the map ID: six u16 knobs, big-endian; the
+/// logged commands are wire-39 inputs and the digests cover wire-39 snapshots.
 /// 28: the logged commands are wire-35 inputs (resupply held) and the digests cover wire-35
 /// snapshots (the station serving each fighter, shooter#129).
 /// 27: the logged commands are wire-34 inputs and the digests cover wire-34 snapshots (each
@@ -71,9 +75,23 @@ const MAGIC: &[u8; 4] = b"SHRP";
 /// robot's part healths, part hits and detachments); 7 carried wire 12 (shared energy charge,
 /// batteries, no heat), 6 wire 11 (robot builds as socket-grid component trees), 5 wire 10
 /// (module pickups), 4 wire 9 (robot builds with weapon mods).
-const FORMAT: u8 = 28;
-/// The magic, the format byte, the seed and the slot count; the map follows.
+const FORMAT: u8 = 29;
+/// The magic, the format byte, the seed and the slot count; the map and the handling follow.
 const HEADER_BYTES: usize = MAGIC.len() + 1 + 8 + 1;
+/// The handling's knobs in the header, each a u16 big-endian (shooter#223).
+const KNOBS: usize = 6;
+
+/// `handling`'s knobs in the header's order.
+const fn knobs(handling: Handling) -> [u16; KNOBS] {
+    [
+        handling.speed,
+        handling.turn,
+        handling.load,
+        handling.damage,
+        handling.jump,
+        handling.spread,
+    ]
+}
 
 /// How a scripted match is played.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -91,6 +109,8 @@ pub struct Script {
     /// How many ticks behind the host the scripted clients see the match: their shots rewind
     /// this far (lag compensation).
     pub latency_ticks: u32,
+    /// The match's handling (shooter#223).
+    pub handling: Handling,
 }
 
 impl Script {
@@ -102,6 +122,7 @@ impl Script {
         ticks: 30 * 60,
         people: 2,
         latency_ticks: 6,
+        handling: Handling::SIMULATION,
     };
 
     /// The tick person `index` joins.
@@ -130,6 +151,8 @@ pub struct Replay {
     pub map: MapId,
     pub slots: u8,
     pub seed: u64,
+    /// The match's handling (shooter#223).
+    pub handling: Handling,
     pub log: ReplayLog,
 }
 
@@ -178,7 +201,8 @@ fn rejected(error: impl fmt::Display) -> Error {
 ///
 /// If the arena does not build or game-server rejects a step.
 pub fn record(script: Script) -> Result<Replay, Error> {
-    let host = DeathmatchHost::new(script.map, script.slots, script.seed)?;
+    let host =
+        DeathmatchHost::new(script.map, script.slots, script.seed)?.with_handling(script.handling);
     let mut runtime = MatchRuntime::new_with_replay_capture(host, RECONNECT_GRACE_TICKS);
     let mut leases = vec![None; usize::from(script.people)];
     let mut sequences = vec![0_u32; usize::from(script.people)];
@@ -224,6 +248,7 @@ pub fn record(script: Script) -> Result<Replay, Error> {
         map: script.map,
         slots: script.slots,
         seed: script.seed,
+        handling: script.handling,
         log,
     })
 }
@@ -243,6 +268,9 @@ impl Replay {
         let map = self.map.as_str().as_bytes();
         bytes.push(u8::try_from(map.len()).map_err(|_| Error::Format("map ID too long"))?);
         bytes.extend_from_slice(map);
+        for knob in knobs(self.handling) {
+            bytes.extend_from_slice(&knob.to_be_bytes());
+        }
         bytes.extend_from_slice(&self.log.encode()?);
         Ok(bytes)
     }
@@ -262,17 +290,35 @@ impl Replay {
         let slots = bytes[HEADER_BYTES - 1];
         let rest = &bytes[HEADER_BYTES..];
         let (&length, rest) = rest.split_first().ok_or(Error::Format("no map ID"))?;
-        let (map, log) = rest
+        let (map, rest) = rest
             .split_at_checked(usize::from(length))
             .ok_or(Error::Format("no map ID"))?;
         let map = std::str::from_utf8(map)
             .map_err(|_| Error::Format("map ID is not UTF-8"))?
             .parse()
             .map_err(Error::Map)?;
+        let (handling, log) = rest
+            .split_at_checked(2 * KNOBS)
+            .ok_or(Error::Format("no handling"))?;
+        let mut values = handling
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u16::from_be_bytes(*pair));
+        let mut next = || values.next().unwrap_or_default();
+        let handling = Handling {
+            speed: next(),
+            turn: next(),
+            load: next(),
+            damage: next(),
+            jump: next(),
+            spread: next(),
+        };
         Ok(Self {
             map,
             slots,
             seed: u64::from_be_bytes(seed),
+            handling,
             log: ReplayLog::decode(log)?,
         })
     }
@@ -294,7 +340,8 @@ impl Replay {
         until: u64,
         mut observe: impl FnMut(&Session) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let mut host = DeathmatchHost::new(self.map, self.slots, self.seed)?;
+        let mut host =
+            DeathmatchHost::new(self.map, self.slots, self.seed)?.with_handling(self.handling);
         for record in self.log.records() {
             match record {
                 ReplayRecord::PlayerAdmitted { player_id, .. } => host.add_player(*player_id)?,
@@ -331,7 +378,7 @@ impl Replay {
 /// If the arena does not build or any tick diverges.
 pub fn verify(replay: &Replay) -> Result<ReplayVerification, Error> {
     Ok(verify_replay(
-        DeathmatchHost::new(replay.map, replay.slots, replay.seed)?,
+        DeathmatchHost::new(replay.map, replay.slots, replay.seed)?.with_handling(replay.handling),
         &replay.log,
     )?)
 }
@@ -347,6 +394,26 @@ mod tests {
             ticks: 600,
             ..Script::DEFAULT
         }
+    }
+
+    /// A match played under another handling (shooter#223) keeps it in its file and replays
+    /// under it.
+    #[test]
+    fn a_replay_keeps_its_handling() {
+        let script = Script {
+            ticks: 300,
+            handling: Handling::ARCADE,
+            ..Script::DEFAULT
+        };
+        let replay = record(script).unwrap();
+        assert_eq!(replay.handling, Handling::ARCADE);
+        let back = Replay::decode(&replay.encode().unwrap()).unwrap();
+        assert_eq!(back, replay);
+        assert_eq!(verify(&back).unwrap().checkpoints_verified, 300);
+        // Under the simulation handling the same log diverges.
+        let mut wrong = back;
+        wrong.handling = Handling::SIMULATION;
+        assert!(verify(&wrong).is_err());
     }
 
     #[test]

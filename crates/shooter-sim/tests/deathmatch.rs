@@ -156,6 +156,7 @@ fn duel_rules() -> Rules {
         time_limit_ticks: 0,
         intermission_ticks: 60,
         respawn_ticks: 30,
+        handling: shooter_sim::handling::Handling::SIMULATION,
     }
 }
 

@@ -52,10 +52,14 @@ pub fn seed(yaw: u16, pitch: i16, part: PartId, tube: u8, feet: [i32; 3]) -> u64
 }
 
 /// The aim (`yaw`, `pitch`) a shot leaves along when its robot is `unsteady` (thousandths):
-/// turned by up to [`MAX_SPREAD`] times the unsteadiness each way, by `seed`.
+/// turned by up to [`MAX_SPREAD`] times the unsteadiness each way, by `seed`, in the match's
+/// `handling` thousandths of it ([`crate::handling::Handling::spread`], shooter#223).
 #[must_use]
-pub fn stray(yaw: u16, pitch: i16, unsteady: u16, seed: u64) -> (u16, i16) {
-    let spread = MAX_SPREAD * i32::from(unsteady.min(1_000)) / 1_000;
+pub fn stray(yaw: u16, pitch: i16, unsteady: u16, seed: u64, handling: u16) -> (u16, i16) {
+    let spread = crate::handling::Handling::scale(
+        MAX_SPREAD * i32::from(unsteady.min(1_000)) / 1_000,
+        handling,
+    );
     if spread == 0 {
         return (yaw, pitch);
     }
@@ -95,7 +99,7 @@ mod tests {
 
     #[test]
     fn a_steady_shot_goes_where_it_is_aimed_and_an_unsteady_one_strays_within_the_spread() {
-        assert_eq!(stray(1_000, 50, 0, 7), (1_000, 50));
+        assert_eq!(stray(1_000, 50, 0, 7, 1_000), (1_000, 50));
         let mut strayed = 0;
         for shot in 0..200i32 {
             let (yaw, pitch) = stray(
@@ -103,12 +107,18 @@ mod tests {
                 50,
                 1_000,
                 seed(1_000, 50, PartId(7), 0, [shot, 0, 7]),
+                1_000,
             );
             let dyaw = i32::from(yaw.wrapping_sub(1_000) as i16);
             assert!(dyaw.abs() <= MAX_SPREAD && (i32::from(pitch) - 50).abs() <= MAX_SPREAD);
             strayed += i32::from(dyaw != 0);
         }
         assert!(strayed > 150);
-        assert_eq!(stray(1_000, 50, 600, 99), stray(1_000, 50, 600, 99));
+        assert_eq!(
+            stray(1_000, 50, 600, 99, 1_000),
+            stray(1_000, 50, 600, 99, 1_000)
+        );
+        // A match without movement inaccuracy (shooter#223) shoots straight however it moves.
+        assert_eq!(stray(1_000, 50, 1_000, 99, 0), (1_000, 50));
     }
 }
