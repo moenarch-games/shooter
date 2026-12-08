@@ -621,19 +621,27 @@ impl App {
                 map,
                 fighters,
                 online,
+                handling,
             }) => {
+                // Named when it is not the default (shooter#223).
+                let handled = handling
+                    .preset()
+                    .filter(|preset| *preset != shooter_sim::handling::Preset::Simulation)
+                    .map_or_else(String::new, |preset| {
+                        format!(" · {} handling", crate::menu::preset_name(preset))
+                    });
                 let label = if online {
                     format!(
-                        "Play Online: bot match, offline for now · {} · {fighters} fighters",
+                        "Play Online: bot match, offline for now · {} · {fighters} fighters{handled}",
                         crate::menu::map_name(map)
                     )
                 } else {
                     format!(
-                        "Practice · {} · {fighters} fighters",
+                        "Practice · {} · {fighters} fighters{handled}",
                         crate::menu::map_name(map)
                     )
                 };
-                self.start_match(Game::bot_match(map, fighters), label);
+                self.start_match(Game::bot_match(map, fighters, handling), label);
             }
             Some(Choice::Workshop) => {
                 self.builder = Some(self.builder_on(self.active, Stage::Workshop));

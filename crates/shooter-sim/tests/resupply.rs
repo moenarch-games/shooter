@@ -72,6 +72,7 @@ fn cell(stations: Vec<Station>, builds: &[Assembly], time_limit_ticks: u32) -> S
         time_limit_ticks,
         intermission_ticks: 60,
         respawn_ticks: 30,
+        handling: shooter_sim::handling::Handling::SIMULATION,
     };
     let mut session = Session::with_rules(arena, rules).unwrap();
     for (slot, build) in builds.iter().enumerate() {

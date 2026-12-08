@@ -24,6 +24,7 @@ use crate::bindings::{
 use crate::damage::PartDamage;
 use crate::energy::Pool;
 use crate::grapple::Hook;
+use crate::handling::Handling;
 use crate::maps::MapId;
 use crate::mechanics::{
     Command as MechCommand, Controls, DebrisState, Gait, GaitChoice, Layout, MAX_DEBRIS,
@@ -44,6 +45,7 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 39: snapshots carry the match's handling (shooter#223): six u16 knobs after the frag limit.
 /// 38: a build's root part may be turned (shooter#73): its angles follow its flags like a
 /// mounted part's ([`crate::robot::Assembly::root_turn`]).
 /// 37: snapshots carry each fighter's unsteadiness for aiming (shooter#133).
@@ -79,7 +81,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 38;
+pub const WIRE_VERSION: u8 = 39;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -225,6 +227,8 @@ pub struct Snapshot {
     pub map: Option<MapId>,
     pub phase: Phase,
     pub frag_limit: i32,
+    /// The match's handling (shooter#223): a client predicts with it.
+    pub handling: crate::handling::Handling,
     pub fighters: Vec<FighterState>,
     pub rockets: Vec<RocketState>,
     pub pellets: Vec<PelletState>,
@@ -341,6 +345,7 @@ impl Session {
             map: self.map,
             phase: self.phase,
             frag_limit: self.rules.frag_limit,
+            handling: self.rules.handling,
             fighters: self
                 .fighters
                 .iter()
@@ -1227,6 +1232,17 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         }
     }
     out.i32(snapshot.frag_limit);
+    let handling = snapshot.handling;
+    for knob in [
+        handling.speed,
+        handling.turn,
+        handling.load,
+        handling.damage,
+        handling.jump,
+        handling.spread,
+    ] {
+        out.u16(knob);
+    }
     out.u8(count(snapshot.fighters.len()));
     for fighter in snapshot.fighters.iter().take(usize::from(u8::MAX)) {
         out.u8(fighter.slot);
@@ -1407,6 +1423,15 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         _ => return Err(WireError::Malformed("unknown phase")),
     };
     let frag_limit = input.i32()?;
+    let handling = Handling {
+        speed: input.u16()?,
+        turn: input.u16()?,
+        load: input.u16()?,
+        damage: input.u16()?,
+        jump: input.u16()?,
+        spread: input.u16()?,
+    }
+    .clamped();
     let fighters = (0..input.u8()?)
         .map(|_| {
             let mut fighter = FighterState {
@@ -1656,6 +1681,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         map,
         phase,
         frag_limit,
+        handling,
         fighters,
         rockets,
         pellets,

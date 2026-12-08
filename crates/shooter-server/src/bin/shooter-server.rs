@@ -7,6 +7,7 @@
 //! | `SHOOTER_MATCH_IDS` | `dm` | comma-separated matches, one deathmatch each: `<id>` (on the greybox) or `<id>=<map>`, either with `:<slots>` (default 12, at most one per map spawn point) |
 //! | `SHOOTER_ROUTE_PREFIX` | `/shooter` | matches are at `<prefix>/matches/<id>` |
 //! | `SHOOTER_ALLOWED_ORIGINS` | none | comma-separated browser origins (unset: any client) |
+//! | `SHOOTER_HANDLING` | `simulation` | every match's handling preset: `arcade`, `assisted` or `simulation` (shooter#223) |
 //!
 //! `scripts/dev.sh` makes a development certificate and runs this with a native client.
 
@@ -15,6 +16,7 @@ use game_server::{
     MatchHostWebTransportConfig,
 };
 use shooter_server::{MatchSpec, build_host};
+use shooter_sim::handling::Preset;
 use std::env;
 use std::error::Error;
 use std::path::PathBuf;
@@ -37,9 +39,16 @@ fn list(value: &str) -> Vec<String> {
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn Error>> {
     let port: u16 = setting("SHOOTER_PORT", "4433").parse()?;
+    let handling = setting("SHOOTER_HANDLING", "simulation");
+    let handling = Preset::parse(&handling)
+        .ok_or_else(|| format!("SHOOTER_HANDLING: {handling:?} is no handling preset"))?
+        .handling();
     let matches = list(&setting("SHOOTER_MATCH_IDS", "dm"))
         .iter()
-        .map(|spec| spec.parse())
+        .map(|spec| {
+            spec.parse::<MatchSpec>()
+                .map(|spec| MatchSpec { handling, ..spec })
+        })
         .collect::<Result<Vec<MatchSpec>, _>>()?;
     let prefix = setting("SHOOTER_ROUTE_PREFIX", "/shooter");
     let origins = list(&setting("SHOOTER_ALLOWED_ORIGINS", ""));

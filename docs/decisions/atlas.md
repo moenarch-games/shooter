@@ -996,6 +996,26 @@ whether resupply locks movement or firing (Q2.i123.3).
   the run without replacing the active build; direct starts (`--connect`, `--map`) still open
   the builder on the requested loadout or the standard build. In the Workshop the help reads
   "ESC: CANCEL, DROP, BACK" and "ENTER: DONE" and the status "DONE MAKES THIS BUILD ACTIVE".
+- **D2.i223.1** (owner, 2026-12-08; shooter#223; under D2.i58.1's hybrid direction): The
+  owner fears the handling became too slow and complicated to manoeuvre; settings adjust how
+  realistic the controls are, to find where the game is most fun. **Per match, with presets:**
+  the match (a lobby host, or an offline practice or bot match) picks a handling level that
+  everyone in it shares, so it stays fair and deterministic, and replays and bots record and
+  follow it. Presets Arcade, Assisted and Simulation are named sets of knobs (data, not code
+  branches); Simulation is the shipped handling and stays the default until the owner picks
+  another. An experiment panel for live tuning in practice and a traversal comparison per
+  preset follow (shooter#223's split). **Ships since shooter#223's first part
+  (`shooter_sim::handling`, provisional values):** the knobs are a legged robot's ground speed
+  (thousandths of the walk and sprint), the legged assist's turn cap (milliradians a second), how
+  much of the load slowdown and of the lost-locomotion slowdown apply (thousandths), the legs'
+  jump strength and the movement inaccuracy (thousandths of the spread). Simulation is 1 000,
+  6 000, 1 000, 1 000, 1 000 and 1 000 (exactly the rules before: the same matches); Assisted
+  1 150, 10 000, 500, 500, 1 100 and 600; Arcade 1 330 (6 m/s walks), 20 000, 0, 0, 1 200 and 250.
+  A robot on its last leg hops under every preset; wheels and tracks are unchanged. The handling
+  is in the match's rules; snapshots carry it (wire 39) and a predicting client adopts it; a
+  hosted match takes `SHOOTER_HANDLING`; replays record it (format 29, `shooter-replay record
+  --handling`); the menu's Practice page picks it for Practice and Play Online, kept with the
+  preferences. Tests: `tests/handling.rs`, the replay's `a_replay_keeps_its_handling`.
 - **D2.i170.1** (owner, 2026-12-07; shooter#170; answers Q2.i170.1 with option A; under
   D2.i58.1's hybrid direction): Wheels get traction control on their motors, then a faster top
   rate toward about 28 rad/s. A wheel's commanded rate ramps toward its target as fast as its

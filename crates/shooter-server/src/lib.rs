@@ -12,6 +12,7 @@ use game_server::{
     GameSimulation, HostError, MatchHost, MatchId, MatchIdError, MatchRuntime, PlayerId,
     SimulationError, SimulationSnapshot,
 };
+use shooter_sim::handling::Handling;
 use shooter_sim::session::DEATHMATCH_SLOTS;
 use shooter_sim::wire::{decode_input, encode_snapshot};
 use shooter_sim::{Input, MapId, Rules, Session, TICK_HZ, UnknownMap};
@@ -52,6 +53,14 @@ impl DeathmatchHost {
         Session::on_map(map, rules)
             .map(|session| Self { session })
             .map_err(failed)
+    }
+
+    /// This match played with `handling` (shooter#223): everyone in it shares it, and its
+    /// snapshots carry it to the clients.
+    #[must_use]
+    pub fn with_handling(mut self, handling: Handling) -> Self {
+        self.session.rules.handling = handling.clamped();
+        self
     }
 
     #[must_use]
@@ -137,6 +146,9 @@ pub struct MatchSpec {
     pub id: String,
     pub map: MapId,
     pub slots: u8,
+    /// Its handling (shooter#223): the simulation preset unless the host says otherwise
+    /// (`SHOOTER_HANDLING`).
+    pub handling: Handling,
 }
 
 /// A match spec that does not parse.
@@ -180,6 +192,7 @@ impl std::str::FromStr for MatchSpec {
             id: id.to_owned(),
             map,
             slots,
+            handling: Handling::SIMULATION,
         })
     }
 }
@@ -216,7 +229,8 @@ pub fn build_host(
     for spec in matches {
         let route = MatchId::new(spec.id.clone()).map_err(BuildError::MatchId)?;
         let simulation = DeathmatchHost::new(spec.map, spec.slots, seed_of(&spec.id))
-            .map_err(BuildError::Simulation)?;
+            .map_err(BuildError::Simulation)?
+            .with_handling(spec.handling);
         host.insert(route, MatchRuntime::new(simulation, reconnect_grace_ticks))
             .map_err(|failure| BuildError::Host(failure.into_parts().0))?;
     }
@@ -308,6 +322,7 @@ mod tests {
                 id: "dm".to_owned(),
                 map: MapId::DEFAULT,
                 slots: DEATHMATCH_SLOTS,
+                handling: Handling::SIMULATION,
             })
         );
         assert_eq!(spec(" arena = greybox ").unwrap().map, MapId::Greybox);
@@ -318,6 +333,7 @@ mod tests {
                 id: "dm".to_owned(),
                 map: MapId::DEFAULT,
                 slots: 4,
+                handling: Handling::SIMULATION,
             })
         );
         assert_eq!(

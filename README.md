@@ -67,6 +67,13 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   assembly works (4 to 12) and the drydock (8 to 12), each starting at its most (6, 12, 12).
   Pick one and the count (you included; never beyond the map's spawn points) and Start. The
   greybox maps are test fixtures, not on the menu: `--map` / `?map=` still plays them.
+  **Handling** (#223) picks how realistic the match moves, for everyone in it (bots too), and
+  Play Online's bot match uses the same choice: **Simulation** (the default, the full physical
+  handling), **Assisted** or **Arcade**. Arcade's legged robots walk a third faster
+  (6 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
+  hops), jump a fifth higher and their moving shots barely stray; Assisted is between the two.
+  The values are provisional starting points for tuning (`shooter_sim::handling`, Atlas
+  D2.i223.1). The choice is kept with the preferences.
 - **Robot Workshop** opens the robot builder (below) with no match and no connection: build and
   edit, and save, load and delete named builds in its builds panel (B). Done (Enter) makes the
   valid build on the bench, with its control layout, your active build: the menu's matches play
@@ -264,7 +271,10 @@ The recommended capacity never changes the slot count (12 unless the host sets a
 match, at most one per spawn point). The host picks each match's map
 (`SHOOTER_MATCH_IDS=dm=greybox-yard`, [docs/hosting.md](docs/hosting.md)) and its snapshots name it,
 so a joining client builds and predicts on that map; practice takes `--map <id>` natively or
-`?map=<id>` in the browser. Replays record their map and restore it; an unknown map ID is
+`?map=<id>` in the browser. A hosted match's handling is `SHOOTER_HANDLING=arcade|assisted|simulation`
+(default simulation, #223); its snapshots carry it, so a joining client predicts with it, and
+`shooter-replay record --handling PRESET` records a match under it. Replays record their map and
+handling and restore them; an unknown map ID is
 refused everywhere.
 
 **Arena destruction** (shooter#60). On a kit-built map the placements its map marks as
