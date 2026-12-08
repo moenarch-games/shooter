@@ -143,6 +143,16 @@
         right: calc(env(safe-area-inset-right) + 18px);
         bottom: 212px;
       }
+      /* Precision aim (a toggle: turrets track the reticle) and every gun at once (held). */
+      #touch .aim {
+        right: calc(env(safe-area-inset-right) + 214px);
+        bottom: 186px;
+      }
+      #touch .all-guns {
+        right: calc(env(safe-area-inset-right) + 150px);
+        bottom: 246px;
+        background: rgb(200 60 60 / 30%);
+      }
       #touch .previous,
       #touch .next {
         width: 46px;
@@ -318,8 +328,9 @@
         </span>
         <span id="touch-help">
           Best in landscape. Left thumb anywhere on the left to move · drag the rest of the screen
-          to look (also while holding Fire) · Sprint toggles · ‹ › cycle the weapons · Edit rebuilds the robot when
-          destroyed
+          to look (also while holding Fire) · Sprint toggles · ‹ › cycle the weapons · Aim toggles
+          precision aim (turrets track the reticle) · All fires every gun · Edit rebuilds the robot
+          when destroyed
         </span>
         <button id="touch-play" type="button">Tap to play</button>
       </div>
@@ -337,6 +348,8 @@
       <button class="grapple" data-bit="32" data-look aria-label="Grapple">HOOK</button>
       <button class="next" data-bit="64" aria-label="Next weapon">›</button>
       <button class="previous" data-bit="128" aria-label="Previous weapon">‹</button>
+      <button class="aim" data-bit="16384" data-toggle aria-label="Precision aim (tap again to stop); turrets track the reticle">AIM</button>
+      <button class="all-guns" data-bit="32768" data-look aria-label="Fire every gun">ALL</button>
       <div id="touch-bar">
         <button class="pause" aria-label="Pause">❚❚</button>
         <button class="board" data-bit="512" aria-label="Scores">Scores</button>

@@ -8,7 +8,10 @@
 // what the page's readout (`window.shooterMenu`: the menu's page, its choice and where its items
 // are, or the match's map, fighters and label) says against what the step should do, and
 // screenshots the page into OUT. Nothing connects anywhere: the page makes no network request
-// beyond its own files.
+// beyond its own files. Then (shooter#74, `controlsInMatch`; alone with SHOOTER_MENU_ONLY=controls)
+// rebound keys, precision aim's turret tracking, the all-guns group, pointer lock through a
+// resize and a second match, and the touch AIM and ALL buttons on an emulated phone, each
+// checked against what the match readout says the client sent.
 //
 // Usage (after scripts/build-web.sh): node scripts/menu-web.mjs OUT
 // e.g. node scripts/menu-web.mjs docs/captures/154
@@ -77,15 +80,22 @@ const browser = await chromium.launch({
 });
 const server = await serve();
 const { port } = server.address();
-const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
 const logs = [];
-page.on("console", (message) => logs.push(message.text()));
-page.on("pageerror", (error) => logs.push(`page error: ${error.message}`));
 // Every request stays on the page's own server: no host, no connection attempt.
 const foreign = [];
-page.on("request", (request) => {
-  if (!request.url().startsWith(`http://127.0.0.1:${port}/`)) foreign.push(request.url());
-});
+/** A fresh page (its own storage) watched for logs and requests off the page's server. */
+async function open(options) {
+  const context = await browser.newContext(options);
+  const opened = await context.newPage();
+  opened.on("console", (message) => logs.push(message.text()));
+  opened.on("pageerror", (error) => logs.push(`page error: ${error.message}`));
+  opened.on("request", (request) => {
+    if (!request.url().startsWith(`http://127.0.0.1:${port}/`)) foreign.push(request.url());
+  });
+  return opened;
+}
+// The helpers below drive whichever page is current; the controls checks open their own.
+let page = await open({ viewport: { width: 1280, height: 720 } });
 
 let shots = 0;
 function check(condition, what, state) {
@@ -139,7 +149,165 @@ const settle = (frames = 30) =>
     frames,
   );
 
+/** Holds `key` down until the match readout says `ready`, then lets go. */
+async function holding(key, ready, what) {
+  await page.keyboard.down(key);
+  const state = await until(ready, what);
+  await page.keyboard.up(key);
+  return state;
+}
+
+/**
+ * shooter#74 in a match (Settings → Controls, the control layout, the touch buttons): on the
+ * warden (`?loadout=warden`, its roof turret on a rotor), jump rebound to J and precision aim to
+ * Z in Settings → Controls play in a practice match; Z zooms and holds the layout's tracking
+ * button, so the turret tracks (the input sent says so); the middle button fires the all-guns
+ * group; the pointer lock survives a window resize, the drawn size follows it; Escape frees the
+ * pointer, Leave and a second Start play the rebound keys again. Then on an emulated phone
+ * (`?touch=1`, touch input) the AIM button toggles precision aim and tracking and ALL held fires
+ * every gun.
+ */
+async function controlsInMatch() {
+  page = await open({ viewport: { width: 1280, height: 720 } });
+  const renderer = process.env.SHOOTER_MENU_RENDERER ? `&renderer=${process.env.SHOOTER_MENU_RENDERER}` : "";
+  await page.goto(`http://127.0.0.1:${port}/?loadout=warden${renderer}`, { waitUntil: "load" });
+  let state = await until((s) => s.screen === "Main", "the page opens on the main menu (the warden)");
+  await click(state, "Settings");
+  state = await until((s) => s.screen === "Settings", "Settings opens");
+  await click(state, "Controls");
+  state = await until((s) => s.screen === "Controls", "Settings → Controls opens");
+  for (const [action, key, label] of [
+    ["move.jump", "KeyJ", "J"],
+    ["weapon.aim", "KeyZ", "Z"],
+  ]) {
+    await click(state, `Rebind:${action}`);
+    state = await until((s) => s.capturing === action, `${action} waits for a key`);
+    await page.keyboard.press(key);
+    state = await until((s) => s.capturing === null && s.keys[action] === label, `${action} is rebound to ${label}`);
+  }
+  await settle();
+  await shoot("controls-rebound");
+  check(
+    /move\.jump=KeyJ/.test((await page.evaluate(() => localStorage.getItem("shooter.keys"))) ?? ""),
+    "the rebinding is kept in the page's storage",
+  );
+  await click(state, "Back");
+  state = await until((s) => s.screen === "Settings", "Back to Settings");
+  await click(state, "Back");
+  state = await until((s) => s.screen === "Main", "Back to the menu");
+
+  const start = async (what) => {
+    await click(state, "Practice");
+    state = await until((s) => s.screen === "Practice", "Practice opens");
+    await click(state, "Map:proving-cell");
+    state = await until((s) => s.map === "proving-cell", "the proving cell is chosen");
+    await click(state, "Start");
+    state = await until((s) => s.screen === "Match" && s.inProcess && s.size, what);
+    await page.waitForTimeout(1_500);
+    // The click that captures the pointer (as a person clicks into the game).
+    const [width, height] = [page.viewportSize().width, page.viewportSize().height];
+    await page.mouse.click(width / 2, height / 2);
+    state = await until((s) => s.captured, "a click locks the pointer");
+    check(
+      await page.evaluate(() => document.pointerLockElement?.tagName === "CANVAS"),
+      "the canvas holds the pointer lock",
+    );
+  };
+  await start("a practice match plays on the warden");
+  state = await holding("KeyJ", (s) => s.sent.jump, "J (rebound) jumps in the match");
+  await page.keyboard.down("Space");
+  await page.waitForTimeout(300);
+  state = await read();
+  check(!state.sent.jump, "Space (no longer jump) does not", state);
+  await page.keyboard.up("Space");
+  await page.keyboard.down("KeyZ");
+  state = await until(
+    (s) => s.aim && s.zoom > 0.95 && (s.buttons & 4) !== 0 && s.sent.tracking,
+    "Z (rebound precision aim) zooms and the warden's turret tracks",
+  );
+  await page.waitForTimeout(500);
+  await shoot("match-rebound-aim");
+  await page.keyboard.up("KeyZ");
+  state = await until((s) => !s.aim && !s.sent.tracking, "letting go of Z stops tracking");
+  await page.mouse.down({ button: "middle" });
+  state = await until((s) => s.sent.triggers >= 2, "the middle button fires the all-guns group");
+  await page.mouse.up({ button: "middle" });
+
+  // A window resize: the drawn size follows and the pointer stays locked.
+  const before = state.size;
+  await page.setViewportSize({ width: 960, height: 600 });
+  state = await until(
+    (s) => s.size && (s.size[0] !== before[0] || s.size[1] !== before[1]),
+    "the drawn size follows a resize",
+  );
+  check(state.captured, "the pointer stays locked through the resize", state);
+  await holding("KeyZ", (s) => s.aim && s.sent.tracking, "precision aim still tracks after the resize");
+  await page.waitForTimeout(300);
+  await shoot("match-resized");
+
+  // Escape frees the pointer; Leave, and a second match plays the rebound keys again.
+  await page.keyboard.press("Escape");
+  state = await until((s) => !s.captured && s.targets.some((t) => t.name === "Leave"), "Escape frees the pointer");
+  check(!(await page.evaluate(() => document.pointerLockElement)), "no pointer lock once freed");
+  await click(state, "Leave");
+  state = await until((s) => s.screen === "Main", "Leave returns to the menu");
+  await start("a second practice match starts");
+  await holding("KeyJ", (s) => s.sent.jump, "J still jumps in the next match");
+  await holding("KeyZ", (s) => s.aim && s.sent.tracking, "Z still tracks in the next match");
+  await page.keyboard.press("Escape");
+  state = await until((s) => s.targets.some((t) => t.name === "Leave"), "the match offers Leave");
+  await click(state, "Leave");
+  await until((s) => s.screen === "Main", "Leave returns to the menu");
+  await page.context().close();
+
+  // An emulated phone in landscape: the touch controls' AIM and ALL buttons.
+  page = await open({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
+  await page.goto(`http://127.0.0.1:${port}/?loadout=warden&touch=1${renderer}`, { waitUntil: "load" });
+  state = await until((s) => s.screen === "Main", "the phone opens on the main menu");
+  const tap = async (name) => {
+    const target = state.targets.find((item) => item.name === name);
+    check(target, `${name} is on the ${state.screen} page`, state);
+    const ratio = await page.evaluate(() => devicePixelRatio);
+    await page.touchscreen.tap(target.at[0] / ratio, target.at[1] / ratio);
+  };
+  await tap("Practice");
+  state = await until((s) => s.screen === "Practice", "a tap opens Practice");
+  await tap("Map:proving-cell");
+  state = await until((s) => s.map === "proving-cell", "the proving cell is chosen");
+  await tap("Start");
+  state = await until((s) => s.screen === "Match" && s.inProcess, "a tap starts the match");
+  await page.waitForTimeout(1_500);
+  await page.locator("#touch-play").tap();
+  state = await until((s) => s.captured, "Tap to play starts the touch controls");
+  const centre = async (selector) => {
+    const box = await page.locator(selector).boundingBox();
+    check(box, `${selector} is shown`);
+    return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  };
+  const aim = await centre("#touch .aim");
+  await page.touchscreen.tap(aim.x, aim.y);
+  state = await until((s) => s.aim && s.zoom > 0.95 && s.sent.tracking, "AIM toggles precision aim on: the turret tracks");
+  await page.waitForTimeout(300);
+  await shoot("touch-aim");
+  await page.touchscreen.tap(aim.x, aim.y);
+  state = await until((s) => !s.aim && !s.sent.tracking, "AIM again toggles it off");
+  // ALL held: a finger down on it (CDP touch events), then lifted.
+  const all = await centre("#touch .all-guns");
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: all.x, y: all.y }] });
+  state = await until((s) => (s.buttons & 2) !== 0 && s.sent.triggers >= 2, "ALL held fires the all-guns group");
+  await shoot("touch-all");
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  state = await until((s) => (s.buttons & 2) === 0 && s.sent.triggers === 0, "letting go of ALL stops it");
+  await page.context().close();
+}
+
 try {
+  // SHOOTER_MENU_ONLY=controls: only the controls checks (shooter#74).
+  if (process.env.SHOOTER_MENU_ONLY === "controls") {
+    await controlsInMatch();
+    check(foreign.length === 0, `no request left the page's server (${foreign.join(", ")})`);
+  } else {
   const renderer = process.env.SHOOTER_MENU_RENDERER ? `?renderer=${process.env.SHOOTER_MENU_RENDERER}` : "";
   await page.goto(`http://127.0.0.1:${port}/${renderer}`, { waitUntil: "load" });
   const adapter = await page.evaluate(async () => {
@@ -338,6 +506,36 @@ try {
     await shoot("hosted-match");
     await click(state, "Leave");
     state = await until((s) => s.screen === "Main", "Leave ends the hosted match");
+    // Rejoined (shooter#74): the connection again from Settings, the pointer locked by a click,
+    // and precision aim and the fire-all group playing on the hosted match.
+    await click(state, "Settings");
+    state = await until((s) => s.screen === "Settings", "Settings opens again");
+    if (!state.targets.some((t) => t.name === "Connect")) {
+      await click(state, "Advanced");
+      state = await until((s) => s.targets.some((t) => t.name === "Connect"), "Advanced again");
+    }
+    await click(state, "Connect");
+    state = await until(
+      (s) => s.screen === "Match" && !s.inProcess && s.map !== null && s.fighters > 0,
+      "the connection rejoins the host",
+    );
+    await page.waitForTimeout(1_500);
+    await page.mouse.click(640, 360);
+    state = await until((s) => s.captured, "a click locks the pointer in the rejoined match");
+    await page.mouse.down({ button: "right" });
+    state = await until((s) => s.aim && s.zoom > 0.95, "precision aim zooms in the rejoined match");
+    await page.mouse.up({ button: "right" });
+    await page.mouse.down({ button: "middle" });
+    state = await until((s) => s.sent.triggers >= 1, "the all-guns group fires in the rejoined match");
+    await page.mouse.up({ button: "middle" });
+    await page.keyboard.press("Escape");
+    state = await until((s) => s.targets.some((t) => t.name === "Leave"), "the rejoined match offers Leave");
+    await page.waitForTimeout(1_000);
+    await shoot("hosted-rejoined");
+    await click(state, "Leave");
+    state = await until((s) => s.screen === "Main", "Leave ends the rejoined match");
+  }
+  await controlsInMatch();
   }
 } catch (error) {
   console.error(String(error.message ?? error));
