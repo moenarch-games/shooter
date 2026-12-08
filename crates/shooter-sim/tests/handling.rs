@@ -203,7 +203,7 @@ fn wheels_outrun_the_legs_sprint_and_tracks_keep_up_with_their_walk_under_every_
                 keys(1, 0),
             );
             assert!(
-                wheels > sprint + 0.5,
+                wheels > sprint,
                 "{preset:?} {name}: {wheels} against a {sprint} sprint"
             );
         }

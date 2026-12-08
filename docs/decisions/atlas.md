@@ -1217,20 +1217,20 @@ whether resupply locks movement or firing (Q2.i123.3).
   theirs, more makes them veer off a ramp), the steering servos' angle (thousandths of the
   layout's command; the presets' lock is `bindings::STEER`) and the upright assist (milliradians
   a second; 0 off). Arcade 1 900, 1 800, 2 000, 1 500 and 20 000; Assisted 1 600, 1 550, 1 750,
-  1 500 and 10 000; Simulation 1 400, 1 350, 1 000, 1 000 and 0 (its torque stays the part's: at 1 500 a car let off at speed spun as its wheels braked). The assist acts once a robot
+  1 500 and 10 000; Simulation 1 230, 1 320, 1 000, 1 000 and 0 (its torque stays the part's: at 1 500 a car let off at speed spun as its wheels braked; faster wheels and tracks than these sent the bot-steered steer-car and tank off the assembly works' loading ramp and deck, `tests/assembly_works.rs`). The assist acts once a robot
   without a connected leg leans past 25° (`handling::UPRIGHT_LEAN`; a 1:4 ramp leans it 14°):
   each tick before the step its tipping spin is replaced by one back toward upright, the lean's
   excess times 60 a second up to the knob, its spin about the up kept (`session::righting`). A
   mechanics world outside a match drives the parts as authored (`Handling::AUTHORED`). Measured
   (`tests/wheel_gate.rs`): the wheeled loadouts top 9.6 m/s in Arcade (sprint 8), 8.1 in
-  Assisted (6.9) and 7.1 in Simulation (6; 5.0 before), reaching 80 % in 2.25 to 2.75 s
+  Assisted (6.9) and 6.2 in Simulation (6; 5.0 before), reaching 80 % in 2.25 to 2.75 s
   (2 s to 5.0 before); the skid-steered ones turn 90° from rest in 0.7 to 0.9 s in Arcade and Assisted (1.8 to 2.0 in Simulation, as
-  before); the tracked ones top 6.3, 5.4 and 4.7 m/s (walks 6, 5.2 and 4.5; 3.5 before). A
+  before); the tracked ones top 6.3, 5.4 and 4.6 m/s (walks 6, 5.2 and 4.5; 3.5 before). A
   grip knob for the traction control's slip was tried and dropped: the wheels are torque- and
   tyre-bound, it changed nothing. **Not met yet:** the steer-car turns 90° from rest in 2.9 s in Simulation but 4.1 to
   4.5 s in Assisted and Arcade (3.2 before: it understeers at their higher speed), and on an open slalom (the traversal's
-  open course) a bot-style driver gets the rover round no faster than the legs (about 4 m/s
-  under every preset), overshooting the points at speed and circling back; a cornering or
+  open course) a bot-style driver gets the rover round slower than the legs (about 4 m/s
+  in Arcade and Assisted, 3.4 in Simulation), overshooting the points at speed and circling back; a cornering or
   stability control is a follow-up. Tests: `tests/handling.rs`'s
   `wheels_outrun_the_legs_sprint_and_tracks_keep_up_with_their_walk_under_every_preset`,
   `only_simulation_lets_wheels_and_tracks_tumble` (a full-lock turn at top speed, a drive off a

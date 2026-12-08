@@ -55,8 +55,8 @@ pub struct Handling {
 pub const UPRIGHT_LEAN: f32 = 0.906;
 
 // The wheel and track knobs of Arcade, Assisted and Simulation (provisional, shooter#238).
-const WHEEL: [u16; 3] = [1_900, 1_600, 1_400];
-const TRACK: [u16; 3] = [1_800, 1_550, 1_350];
+const WHEEL: [u16; 3] = [1_900, 1_600, 1_230];
+const TRACK: [u16; 3] = [1_800, 1_550, 1_320];
 const TORQUE: [u16; 3] = [2_000, 1_750, 1_000];
 const STEER: [u16; 3] = [1_500, 1_500, 1_000];
 const UPRIGHT: [u16; 3] = [20_000, 10_000, 0];
