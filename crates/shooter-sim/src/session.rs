@@ -90,6 +90,7 @@ use crate::ammo::{self, AmmoDrop};
 use crate::arena::{Arena, FIRST_DUMMY_BODY, FIRST_PLAYER_BODY, Spawn};
 use crate::bindings::{BindingState, Bindings, Pressed};
 use crate::bots::{Bot, Sight};
+use crate::control::{self, ControlPoint, Mode};
 use crate::damage::{BATTERY_BLAST_DAMAGE, BATTERY_BLAST_RADIUS_UNITS, Blow, Hitboxes, PartDamage};
 use crate::destruct;
 use crate::dummies::Dummy;
@@ -165,6 +166,8 @@ pub struct Rules {
     pub respawn_ticks: u32,
     /// How realistic the handling is (shooter#223): the same for everyone in the match.
     pub handling: Handling,
+    /// Deathmatch or the control point (shooter#59, [`crate::control`]).
+    pub mode: Mode,
 }
 
 impl Rules {
@@ -181,6 +184,7 @@ impl Rules {
             intermission_ticks: 0,
             respawn_ticks: RESPAWN_TICKS,
             handling: Handling::SIMULATION,
+            mode: Mode::Deathmatch,
         }
     }
 
@@ -197,6 +201,7 @@ impl Rules {
             intermission_ticks: INTERMISSION_TICKS,
             respawn_ticks: RESPAWN_TICKS,
             handling: Handling::SIMULATION,
+            mode: Mode::Deathmatch,
         }
     }
 
@@ -208,6 +213,12 @@ impl Rules {
             ..Self::deathmatch(seed)
         }
     }
+
+    /// These rules played as `mode` (shooter#59).
+    #[must_use]
+    pub const fn in_mode(self, mode: Mode) -> Self {
+        Self { mode, ..self }
+    }
 }
 
 /// Where the round is.
@@ -215,7 +226,8 @@ impl Rules {
 pub enum Phase {
     /// Fighting; the round ends at `ends_at` (if there is a time limit) or at the frag limit.
     Playing { ends_at: Option<u32> },
-    /// The round is over: `winner` had the most frags; the next starts at `restarts_at`.
+    /// The round is over: `winner` had the most frags (in a control-point match `None`: the
+    /// winning team is [`ControlPoint::won`]); the next starts at `restarts_at`.
     Intermission {
         winner: Option<u8>,
         restarts_at: u32,
@@ -1177,6 +1189,8 @@ pub struct Session {
     pub mechanics: Mechanics,
     pub rules: Rules,
     pub phase: Phase,
+    /// The control point's zone and the teams' scores in a control-point match (shooter#59).
+    pub control: Option<ControlPoint>,
     /// One per slot, in slot order.
     pub fighters: Vec<Fighter>,
     pub dummies: Vec<Dummy>,
@@ -1221,11 +1235,18 @@ impl Session {
     pub fn on_map(map: MapId, rules: Rules) -> Result<Self, PhysicsError> {
         let mut session = Self::with_rules(map.arena(), rules)?;
         session.map = Some(map);
+        if let Some(control) = &mut session.control {
+            control.zone = control::zone_of(Some(map));
+        }
         Ok(session)
     }
 
-    /// A match in `arena`, outside the catalog (the scripted moves and test arenas).
-    pub fn with_rules(arena: Arena, rules: Rules) -> Result<Self, PhysicsError> {
+    /// A match in `arena`, outside the catalog (the scripted moves and test arenas). A
+    /// control-point match has at most [`control::MAX_SLOTS`].
+    pub fn with_rules(arena: Arena, mut rules: Rules) -> Result<Self, PhysicsError> {
+        if rules.mode == Mode::ControlPoint {
+            rules.slots = rules.slots.min(control::MAX_SLOTS);
+        }
         let scenery = Scenery::of(&arena);
         let statics = scenery.statics(&arena);
         let mut world = World::new(GRAVITY);
@@ -1256,6 +1277,8 @@ impl Session {
             phase: Phase::Playing {
                 ends_at: (rules.time_limit_ticks > 0).then_some(rules.time_limit_ticks),
             },
+            control: (rules.mode == Mode::ControlPoint)
+                .then(|| ControlPoint::new(control::zone_of(None))),
             fighters,
             dummies: Vec::new(),
             rockets: Vec::new(),
@@ -1289,6 +1312,24 @@ impl Session {
     #[must_use]
     pub fn local(&self) -> &Fighter {
         &self.fighters[0]
+    }
+
+    /// `slot`'s team in a control-point match ([`control::team_of`]); `None` in a deathmatch.
+    #[must_use]
+    pub fn team(&self, slot: u8) -> Option<u8> {
+        self.control.map(|_| control::team_of(slot))
+    }
+
+    /// Whether `attacker`'s strikes spare `victim`: a teammate's (friendly fire is off in a
+    /// control-point match, shooter#59); a robot's own always land.
+    fn spared(&self, victim: usize, attacker: Option<usize>) -> bool {
+        let (Ok(victim), Some(Ok(attacker))) = (u8::try_from(victim), attacker.map(u8::try_from))
+        else {
+            return false;
+        };
+        victim != attacker
+            && self.team(victim).is_some()
+            && self.team(victim) == self.team(attacker)
     }
 
     /// The slot person `id` holds.
@@ -2550,6 +2591,7 @@ impl Session {
             self.run_salvage()?;
             self.run_ammo();
             self.run_resupply();
+            self.run_control();
         } else {
             for fighter in &mut self.fighters {
                 fighter.resupply = None;
@@ -2615,9 +2657,11 @@ impl Session {
                         fighter.parts.armed(&fighter.build, weapon)
                             && ammo::loaded(&fighter.ammo, weapon)
                     }),
+                    team: self.control.map(|_| control::team_of(fighter.slot)),
                 }
             })
             .collect();
+        let goal = self.control.map(|control| control.zone);
         let tick = self.tick;
         for (slot, fighter) in self.fighters.iter_mut().enumerate() {
             match &mut fighter.pilot {
@@ -2654,7 +2698,7 @@ impl Session {
                         let copies: Vec<Instance> =
                             fighter.parts.instances(&fighter.build).collect();
                         fighter.intent =
-                            bot.think(slot, &sights, &self.world, &self.arena, &copies, tick);
+                            bot.think(slot, &sights, &self.world, &self.arena, &copies, goal, tick);
                         // Steering servos turn the chassis only while it rolls (shooter#170).
                         if self
                             .mechanics
@@ -2716,21 +2760,31 @@ impl Session {
         let Phase::Playing { ends_at } = self.phase else {
             return;
         };
-        let limit = self.rules.frag_limit;
-        let fragged = limit > 0 && self.fighters.iter().any(|f| f.frags >= limit);
         let timed_out = ends_at.is_some_and(|at| self.tick >= at);
-        if !(fragged || timed_out) {
-            return;
-        }
-        let winner = self
-            .fighters
-            .iter()
-            .filter(|fighter| fighter.pilot != Pilot::Open)
-            .fold(None::<&Fighter>, |best, fighter| match best {
-                Some(best) if best.frags >= fighter.frags => Some(best),
-                _ => Some(fighter),
-            })
-            .map(|fighter| fighter.slot);
+        let winner = if let Some(control) = &mut self.control {
+            // A control-point round ends at the target or the time limit, never the frag limit:
+            // the team at the target, or ahead on points, wins; equal points are a draw.
+            let reached = control.reached();
+            if reached.is_none() && !timed_out {
+                return;
+            }
+            control.won = reached.or_else(|| control.ahead());
+            None
+        } else {
+            let limit = self.rules.frag_limit;
+            let fragged = limit > 0 && self.fighters.iter().any(|f| f.frags >= limit);
+            if !(fragged || timed_out) {
+                return;
+            }
+            self.fighters
+                .iter()
+                .filter(|fighter| fighter.pilot != Pilot::Open)
+                .fold(None::<&Fighter>, |best, fighter| match best {
+                    Some(best) if best.frags >= fighter.frags => Some(best),
+                    _ => Some(fighter),
+                })
+                .map(|fighter| fighter.slot)
+        };
         self.phase = Phase::Intermission {
             winner,
             restarts_at: self.tick + self.rules.intermission_ticks,
@@ -2746,6 +2800,24 @@ impl Session {
         self.events.push(Event::RoundOver { winner });
     }
 
+    /// One tick of the control point while a round is played ([`crate::control`]): which teams
+    /// have a living robot standing in the zone, and the holder scores.
+    fn run_control(&mut self) {
+        let Some(control) = &mut self.control else {
+            return;
+        };
+        let mut present = [false; control::TEAMS];
+        for fighter in &self.fighters {
+            if fighter.alive()
+                && fighter.stance.is_some()
+                && control.zone.holds(whole(fighter.feet()))
+            {
+                present[usize::from(control::team_of(fighter.slot))] = true;
+            }
+        }
+        control.tick(present);
+    }
+
     /// A fresh round: scores cleared, everyone back at their spawn point, no rockets.
     fn restart(&mut self) -> Result<(), PhysicsError> {
         for fighter in &mut self.fighters {
@@ -2758,6 +2830,10 @@ impl Session {
         self.rockets.clear();
         self.pellets.clear();
         self.reset_pickups();
+        // The teams start the round from nothing.
+        if let Some(control) = &mut self.control {
+            *control = ControlPoint::new(control.zone);
+        }
         // Every placeable comes back whole for the new round.
         self.scenery.restore();
         let changed = self.settle_scenery()?;
@@ -2954,7 +3030,7 @@ impl Session {
         blow: Blow,
         weapon: Option<Weapon>,
     ) {
-        if !self.fighters[victim].alive() {
+        if !self.fighters[victim].alive() || self.spared(victim, attacker) {
             return;
         }
         // Where its parts are before this blow (a destroyed battery blasts where it was).

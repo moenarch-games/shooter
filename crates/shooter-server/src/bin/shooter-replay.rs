@@ -1,7 +1,7 @@
 //! Records, verifies and promotes deterministic match replays (docs/foundation-data.md).
 //!
 //! ```text
-//! shooter-replay record [--map ID] [--slots N] [--seed N] [--ticks N] [--people N] [--latency N] [--handling PRESET] [-o FILE]
+//! shooter-replay record [--map ID] [--slots N] [--seed N] [--ticks N] [--people N] [--latency N] [--handling PRESET] [--mode MODE] [-o FILE]
 //! shooter-replay verify FILE
 //! shooter-replay promote FILE --target game-server|physics|render [--from T] [--to T] -o OUT
 //! ```
@@ -12,6 +12,7 @@
 
 use shooter_server::promote;
 use shooter_server::replay::{Replay, Script, record, verify};
+use shooter_sim::Mode;
 use shooter_sim::handling::Preset;
 use std::collections::HashMap;
 use std::error::Error;
@@ -20,7 +21,7 @@ use std::time::Instant;
 use std::{env, fs};
 
 const USAGE: &str =
-    "usage: shooter-replay record [--map ID] [--slots N] [--seed N] [--ticks N] [--people N] [--latency N] [--handling PRESET] [-o FILE]
+    "usage: shooter-replay record [--map ID] [--slots N] [--seed N] [--ticks N] [--people N] [--latency N] [--handling PRESET] [--mode MODE] [-o FILE]
        shooter-replay verify FILE
        shooter-replay promote FILE --target game-server|physics|render [--from T] [--to T] -o OUT";
 
@@ -86,6 +87,12 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .ok_or_else(|| format!("--handling: {name:?} is no handling preset"))?
                         .handling(),
                     None => Script::DEFAULT.handling,
+                },
+                mode: match args.flags.get("mode") {
+                    Some(name) => {
+                        Mode::parse(name).ok_or_else(|| format!("--mode: {name:?} is no mode"))?
+                    }
+                    None => Script::DEFAULT.mode,
                 },
             };
             let started = Instant::now();

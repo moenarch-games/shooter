@@ -10,6 +10,7 @@
 //! only loses the memory: the defaults play.
 
 use crate::controls::Keymap;
+use shooter_sim::Mode;
 use shooter_sim::handling::{Handling, Preset};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -144,6 +145,7 @@ const SENSITIVITY: &str = "sensitivity";
 const KEYS: &str = "keys";
 const HANDLING: &str = "handling";
 const CUSTOM_HANDLING: &str = "custom-handling";
+const MODE: &str = "mode";
 /// The `handling` key's value while the Custom handling is chosen.
 const CUSTOM: &str = "custom";
 
@@ -164,6 +166,8 @@ pub struct Prefs {
     pub custom: Option<Handling>,
     /// The menu's matches play the Custom handling rather than [`Self::handling`].
     pub custom_chosen: bool,
+    /// The mode Practice's matches are played in (shooter#59).
+    pub mode: Mode,
 }
 
 impl Default for Prefs {
@@ -175,6 +179,7 @@ impl Default for Prefs {
             handling: Preset::Simulation,
             custom: None,
             custom_chosen: false,
+            mode: Mode::Deathmatch,
         }
     }
 }
@@ -208,6 +213,10 @@ impl Prefs {
                 && store
                     .read(HANDLING)
                     .is_some_and(|name| name.trim() == CUSTOM),
+            mode: store
+                .read(MODE)
+                .and_then(|name| Mode::parse(name.trim()))
+                .unwrap_or_default(),
         }
     }
 
@@ -227,6 +236,10 @@ impl Prefs {
         store.write(HANDLING, chosen)?;
         let custom = self.custom.map(Handling::text);
         store.write(CUSTOM_HANDLING, custom.as_deref())?;
+        store.write(
+            MODE,
+            (self.mode != Mode::Deathmatch).then_some(self.mode.as_str()),
+        )?;
         let sensitivity = self.sensitivity.to_string();
         store.write(
             SENSITIVITY,

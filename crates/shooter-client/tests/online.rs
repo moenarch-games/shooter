@@ -1,7 +1,7 @@
 //! The online path end to end on loopback: a game-server host with the deathmatch, and client
 //! sessions (`game::online`) that connect over WebTransport, take slots from bots, move with
 //! predicted movement, see each other in the snapshots and resume their slot after a lost
-//! connection.
+//! connection, and a hosted control-point match's state reaching them.
 #![cfg(not(target_arch = "wasm32"))]
 
 use game_server::{BrowserRoutePrefix, MatchHostServer, MatchHostWebTransportConfig};
@@ -26,6 +26,11 @@ struct Host {
 impl Host {
     /// `lane` keeps parallel tests on their own ports and files.
     fn start(lane: u16) -> Self {
+        Self::serving(lane, "dm=greybox".parse().unwrap())
+    }
+
+    /// A host on lane `lane` serving `spec` (its route ID must be `dm`).
+    fn serving(lane: u16, spec: shooter_server::MatchSpec) -> Self {
         let dir =
             std::env::temp_dir().join(format!("shooter-online-{}-{lane}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -48,8 +53,7 @@ impl Host {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(async {
                 // A 5 s reconnect grace, on the greybox fixture: this checks networking, not a map.
-                let host =
-                    shooter_server::build_host(&["dm=greybox".parse().unwrap()], 300).unwrap();
+                let host = shooter_server::build_host(&[spec], 300).unwrap();
                 MatchHostServer::new(host, config)
                     .shutdown(requests)
                     .serve()
@@ -344,4 +348,47 @@ fn the_builder_s_builds_reach_the_host_before_the_match_and_between_lives() {
         me(game).is_some_and(|me| me.alive)
     });
     assert_eq!(me(&game).unwrap().build, HEAVY);
+}
+
+/// A hosted control-point match on the assembly works (shooter#59): two clients take slots on
+/// the teams their slots give, and both see the host's control point (zone, scores, holder) from
+/// its snapshots, the same as the host's for the same tick.
+#[test]
+fn two_clients_see_a_hosted_control_point() {
+    let spec = shooter_server::MatchSpec {
+        mode: shooter_sim::Mode::ControlPoint,
+        .."dm=assembly-works".parse().unwrap()
+    };
+    let host = Host::serving(4, spec);
+    let (mut first, mut second) = (host.connect(None), host.connect(None));
+    let deadline = Instant::now() + Duration::from_secs(45);
+    // Until the bots have scored for a while: the scores travel, not only the zone.
+    let scored = |game: &Game| {
+        game.snapshot()
+            .and_then(|snapshot| snapshot.control)
+            .is_some_and(|control| control.held[0] + control.held[1] > 0)
+    };
+    while Instant::now() < deadline {
+        first.tick(Intent::IDLE).unwrap();
+        second.tick(Intent::IDLE).unwrap();
+        if first.local_slot().is_some() && second.local_slot().is_some() && scored(&first) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert!(first.status().is_none(), "{:?}", first.status());
+    let (a, b) = (first.local_slot().unwrap(), second.local_slot().unwrap());
+    let (one, two) = (first.snapshot().unwrap(), second.snapshot().unwrap());
+    let (x, y) = (one.control.unwrap(), two.control.unwrap());
+    let zone = shooter_sim::control::zone_of(Some(MapId::AssemblyWorks));
+    assert_eq!((x.zone, y.zone), (zone, zone));
+    assert!(scored(&first), "{x:?}");
+    if one.tick == two.tick {
+        assert_eq!(x, y);
+    }
+    // Teams alternate by slot: the first two people take slots 0 and 1 (in whichever order they
+    // connect), one Blue and one Red.
+    let mut teams = [a, b].map(shooter_sim::control::team_of);
+    teams.sort_unstable();
+    assert_eq!(teams, [0, 1], "slots {a} and {b}");
 }

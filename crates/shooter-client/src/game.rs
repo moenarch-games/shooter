@@ -11,7 +11,7 @@ use render_engine::glam::Vec3;
 use shooter_sim::handling::Handling;
 use shooter_sim::physics::World;
 use shooter_sim::session::{Fighter, LOCAL_PLAYER};
-use shooter_sim::{Assembly, Event, Intent, MapId, Rules, Session, Snapshot, StepReport};
+use shooter_sim::{Assembly, Event, Intent, MapId, Mode, Rules, Session, Snapshot, StepReport};
 
 /// The practice match's bot seed.
 pub const PRACTICE_SEED: u64 = 1;
@@ -40,7 +40,17 @@ impl Game {
     /// If the map's arena does not build.
     #[must_use]
     pub fn practice(map: MapId) -> Self {
-        Self::with_rules(map, Rules::practice(PRACTICE_SEED))
+        Self::practice_in(map, Mode::Deathmatch)
+    }
+
+    /// [`Game::practice`] played as `mode` (shooter#59: `--mode`, `?mode=`).
+    ///
+    /// # Panics
+    ///
+    /// If the map's arena does not build.
+    #[must_use]
+    pub fn practice_in(map: MapId, mode: Mode) -> Self {
+        Self::with_rules(map, Rules::practice(PRACTICE_SEED).in_mode(mode))
     }
 
     /// An in-process deathmatch on `map` with `fighters` slots, the local player in slot 0 and
@@ -51,12 +61,13 @@ impl Game {
     ///
     /// If the map's arena does not build.
     #[must_use]
-    pub fn bot_match(map: MapId, fighters: u8, handling: Handling) -> Self {
+    pub fn bot_match(map: MapId, fighters: u8, handling: Handling, mode: Mode) -> Self {
         Self::with_rules(
             map,
             Rules {
                 slots: fighters.clamp(1, map.max_slots()),
                 handling,
+                mode,
                 ..Rules::practice(PRACTICE_SEED)
             },
         )

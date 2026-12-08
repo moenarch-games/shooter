@@ -21,6 +21,7 @@
 use crate::bindings::{
     Binding, Bindings, MAX_BINDINGS, MAX_GROUP, MAX_MOTORS, Mode, Motors, Output, Source, Target,
 };
+use crate::control::{self, ControlPoint, Holder, Zone};
 use crate::damage::PartDamage;
 use crate::energy::Pool;
 use crate::grapple::Hook;
@@ -45,6 +46,9 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 40: snapshots carry the control point (shooter#59) after the handling: a presence byte, then
+/// its zone (base x, y, z, radius and height as i32s), target (u16), the teams' ticks held (two
+/// u32s), holder byte (0 nobody, 1 Blue, 2 Red, 3 contested) and the round's winning team.
 /// 39: snapshots carry the match's handling (shooter#223): six u16 knobs after the frag limit.
 /// 38: a build's root part may be turned (shooter#73): its angles follow its flags like a
 /// mounted part's ([`crate::robot::Assembly::root_turn`]).
@@ -81,7 +85,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 39;
+pub const WIRE_VERSION: u8 = 40;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -229,6 +233,9 @@ pub struct Snapshot {
     pub frag_limit: i32,
     /// The match's handling (shooter#223): a client predicts with it.
     pub handling: crate::handling::Handling,
+    /// The control point in a control-point match (shooter#59): what the HUD and the world's
+    /// zone show.
+    pub control: Option<crate::control::ControlPoint>,
     pub fighters: Vec<FighterState>,
     pub rockets: Vec<RocketState>,
     pub pellets: Vec<PelletState>,
@@ -346,6 +353,7 @@ impl Session {
             phase: self.phase,
             frag_limit: self.rules.frag_limit,
             handling: self.rules.handling,
+            control: self.control,
             fighters: self
                 .fighters
                 .iter()
@@ -1243,6 +1251,7 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
     ] {
         out.u16(knob);
     }
+    encode_control(&mut out, snapshot.control.as_ref());
     out.u8(count(snapshot.fighters.len()));
     for fighter in snapshot.fighters.iter().take(usize::from(u8::MAX)) {
         out.u8(fighter.slot);
@@ -1432,6 +1441,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         spread: input.u16()?,
     }
     .clamped();
+    let control = decode_control(&mut input)?;
     let fighters = (0..input.u8()?)
         .map(|_| {
             let mut fighter = FighterState {
@@ -1682,6 +1692,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         phase,
         frag_limit,
         handling,
+        control,
         fighters,
         rockets,
         pellets,
@@ -1695,6 +1706,68 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         names,
         debris,
     })
+}
+
+/// The control point (shooter#59), or a zero byte in a deathmatch.
+fn encode_control(out: &mut Out, control: Option<&ControlPoint>) {
+    let Some(control) = control else {
+        out.u8(0);
+        return;
+    };
+    out.u8(1);
+    let zone = control.zone;
+    for value in [
+        zone.base.x,
+        zone.base.y,
+        zone.base.z,
+        zone.radius,
+        zone.height,
+    ] {
+        out.i32(value);
+    }
+    out.u16(control.target);
+    for held in control.held {
+        out.u32(held);
+    }
+    out.u8(match control.holder {
+        Holder::Empty => 0,
+        Holder::Team(team) => 1 + team.min(1),
+        Holder::Contested => 3,
+    });
+    out.option(control.won);
+}
+
+fn decode_control(input: &mut In<'_>) -> Result<Option<ControlPoint>, WireError> {
+    match input.u8()? {
+        0 => return Ok(None),
+        1 => {}
+        _ => return Err(WireError::Malformed("unknown mode")),
+    }
+    let zone = Zone {
+        base: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
+        radius: input.i32()?,
+        height: input.i32()?,
+    };
+    let target = input.u16()?;
+    let held = [input.u32()?, input.u32()?];
+    let holder = match input.u8()? {
+        0 => Holder::Empty,
+        1 => Holder::Team(0),
+        2 => Holder::Team(1),
+        3 => Holder::Contested,
+        _ => return Err(WireError::Malformed("unknown zone holder")),
+    };
+    let won = input.option()?;
+    if won.is_some_and(|team| usize::from(team) >= control::TEAMS) {
+        return Err(WireError::Malformed("unknown team"));
+    }
+    Ok(Some(ControlPoint {
+        zone,
+        target,
+        held,
+        holder,
+        won,
+    }))
 }
 
 const GAIT_SUGGESTED: u8 = 0;

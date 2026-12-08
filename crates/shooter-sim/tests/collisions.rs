@@ -71,6 +71,7 @@ fn match_of(builds: &[Assembly], wall: bool) -> Session {
         intermission_ticks: 60,
         respawn_ticks: 600,
         handling: shooter_sim::handling::Handling::SIMULATION,
+        mode: shooter_sim::Mode::Deathmatch,
     };
     let mut session = Session::with_rules(arena(wall), rules).unwrap();
     for (slot, build) in builds.iter().enumerate() {
@@ -726,6 +727,7 @@ mod interactions {
             intermission_ticks: 60,
             respawn_ticks: 600,
             handling: shooter_sim::handling::Handling::SIMULATION,
+            mode: shooter_sim::Mode::Deathmatch,
         };
         let mut session = Session::with_rules(arena, rules).unwrap();
         // A battery's worth of debris dropped onto the crate (80 units tall).

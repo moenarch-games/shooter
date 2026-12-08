@@ -146,6 +146,8 @@ pub struct App {
     drawn: Option<MapId>,
     /// The drawn map's resupply stations (shooter#129), for the prompt and their lights.
     stations: Vec<shooter_sim::resupply::Station>,
+    /// The control point's zone ring while a match has one (shooter#59).
+    zone_marker: Option<scene::ZoneMarker>,
     backdrop: Backdrop,
     /// Its instances; its kit-built modules drawn as the match's snapshots say they stand
     /// (broken or whole).
@@ -379,6 +381,7 @@ impl App {
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
             stations: Vec::new(),
+            zone_marker: None,
             backdrop: Backdrop::default(),
             arena: None,
             #[cfg(target_arch = "wasm32")]
@@ -625,6 +628,7 @@ impl App {
                 fighters,
                 online,
                 handling,
+                mode,
             }) => {
                 // Named when it is not the default (shooter#223).
                 let handled = handling
@@ -640,11 +644,16 @@ impl App {
                     )
                 } else {
                     format!(
-                        "Practice · {} · {fighters} fighters{handled}",
-                        crate::menu::map_name(map)
+                        "Practice · {}{} · {fighters} fighters{handled}",
+                        crate::menu::map_name(map),
+                        if mode == shooter_sim::Mode::ControlPoint {
+                            " · Control Point"
+                        } else {
+                            ""
+                        }
                     )
                 };
-                self.start_match(Game::bot_match(map, fighters, handling), label);
+                self.start_match(Game::bot_match(map, fighters, handling, mode), label);
             }
             Some(Choice::Workshop) => {
                 self.builder = Some(self.builder_on(self.active, Stage::Workshop));
@@ -949,6 +958,7 @@ impl App {
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
             stations: Vec::new(),
+            zone_marker: None,
             backdrop: Backdrop::default(),
             arena: None,
             controls: Controls::new(),
@@ -1159,6 +1169,8 @@ impl App {
     /// The GPU is up: the effects and actors go into its world (and the arena, once known).
     fn attach(&mut self, mut gpu: Gpu) {
         self.effects = Some(Effects::new(&mut gpu.world));
+        // A new world has no ring yet.
+        self.zone_marker = None;
         self.actors = Some(Actors::new(&mut gpu.world));
         self.previews = Previews::new(&mut gpu.world)
             .inspect_err(|error| crate::log(error))
@@ -1305,6 +1317,8 @@ impl App {
         let Some(gpu) = &mut self.gpu else {
             return;
         };
+        // No zone ring under the menu (shooter#59).
+        self.zone_marker = scene::ZoneMarker::follow(self.zone_marker.take(), &mut gpu.world, None);
         if let Some(window) = &self.window {
             let size = window.inner_size();
             self.menu.resize(size.width, size.height);
@@ -2347,13 +2361,24 @@ impl App {
         let tuning = game
             .handling()
             .filter(|_| self.panel.open && game.in_process());
+        // The control point's scores and zone (shooter#59), from the shared snapshot.
+        let control = game.snapshot().and_then(|snapshot| snapshot.control);
+        let mine = game
+            .local_slot()
+            .filter(|_| control.is_some())
+            .map(shooter_sim::control::team_of);
         let pointer = self.pointer_pixels();
         let Some(gpu) = &mut self.gpu else {
             return true;
         };
+        self.zone_marker =
+            scene::ZoneMarker::follow(self.zone_marker.take(), &mut gpu.world, control.as_ref());
         let (width, height) = gpu.size();
         let mut ui = crate::overlay::scope(width, height, self.precision.zoom());
         ui.extend(self.overlay.draw(vitals.as_ref(), width, height, seconds));
+        if let Some(control) = &control {
+            ui.extend(crate::overlay::control_point(control, mine, width, height));
+        }
         if let Some(repair) = &repair {
             ui.extend(repair_panel(repair, height));
         }

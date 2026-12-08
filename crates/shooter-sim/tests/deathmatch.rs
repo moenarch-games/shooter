@@ -159,6 +159,7 @@ fn duel_rules() -> Rules {
         intermission_ticks: 60,
         respawn_ticks: 30,
         handling: shooter_sim::handling::Handling::SIMULATION,
+        mode: shooter_sim::Mode::Deathmatch,
     }
 }
 
@@ -1325,6 +1326,7 @@ fn bots_keep_moving_and_scoring_on(map: MapId, roams: f32) {
         frag_limit: 0,
         // Under the preset `SHOOTER_HANDLING` names (shooter#223), the simulation's by default.
         handling: playtest::handling(),
+        mode: shooter_sim::Mode::Deathmatch,
         ..Rules::deathmatch(8)
     };
     let mut session = Session::on_map(map, rules).unwrap();

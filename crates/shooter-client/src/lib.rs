@@ -59,6 +59,13 @@ fn game(
         }
     };
     #[cfg(not(target_arch = "wasm32"))]
+    let mode = args.mode.as_deref();
+    #[cfg(target_arch = "wasm32")]
+    let mode = web::query("mode");
+    #[cfg(target_arch = "wasm32")]
+    let mode = mode.as_deref();
+    let mode = match_mode(mode);
+    #[cfg(not(target_arch = "wasm32"))]
     let requested = args.loadout;
     #[cfg(target_arch = "wasm32")]
     let requested = web::query("loadout");
@@ -68,7 +75,7 @@ fn game(
             trust,
             name.as_deref(),
         )))),
-        None => map.map(game::Game::practice),
+        None => map.map(|map| game::Game::practice_in(map, mode)),
     };
     match loadout(requested.as_deref()) {
         Ok(build) => (game, build),
@@ -101,6 +108,17 @@ pub fn loadout(requested: Option<&str>) -> Result<Option<shooter_sim::Assembly>,
             })
         })
         .transpose()
+}
+
+/// A directly started practice match's mode (shooter#59): natively `--mode <mode>`, in the
+/// browser `?mode=<mode>`, else a deathmatch; a name that is no mode is said and ignored.
+fn match_mode(requested: Option<&str>) -> shooter_sim::Mode {
+    requested.map_or(shooter_sim::Mode::Deathmatch, |name| {
+        shooter_sim::Mode::parse(name).unwrap_or_else(|| {
+            fail(&format!("{name:?} is no mode (deathmatch, control-point)"));
+            shooter_sim::Mode::Deathmatch
+        })
+    })
 }
 
 /// The practice and profile-run map: natively `--map <id>`, in the browser `?map=<id>`, else
@@ -155,6 +173,9 @@ struct Args {
     capture: Option<std::path::PathBuf>,
     /// `--scene <name>`: the offscreen run plays a staged scene ([`scene`]).
     scene: Option<String>,
+    /// `--mode <mode>`: a directly started practice match's mode (`deathmatch` or `control-point`,
+    /// shooter#59).
+    mode: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -172,6 +193,7 @@ impl Args {
                 "--frames" => parsed.frames = args.next().and_then(|n| n.parse().ok()),
                 "--capture" => parsed.capture = args.next().map(std::path::PathBuf::from),
                 "--scene" => parsed.scene = args.next(),
+                "--mode" => parsed.mode = args.next(),
                 other => log(&format!("unknown argument {other}")),
             }
         }
@@ -219,6 +241,7 @@ pub fn write_ppm(
 pub fn offscreen(
     frames: u32,
     map: MapId,
+    mode: shooter_sim::Mode,
     build: Option<shooter_sim::Assembly>,
     stage: Option<shooter_sim::scenarios::Staged>,
     capture: Option<&std::path::Path>,
@@ -228,7 +251,7 @@ pub fn offscreen(
     let game = if stage.is_some() {
         game::Game::staged(map)
     } else {
-        game::Game::practice(map)
+        game::Game::practice_in(map, mode)
     };
     let game = match build {
         Some(build) => game.with_loadout(build),
@@ -372,7 +395,8 @@ pub fn run() {
             fail(&error);
             std::process::exit(2);
         });
-        if let Err(error) = offscreen(frames, map, build, stage, args.capture.as_deref()) {
+        let mode = match_mode(args.mode.as_deref());
+        if let Err(error) = offscreen(frames, map, mode, build, stage, args.capture.as_deref()) {
             fail(&error);
             std::process::exit(1);
         }
@@ -781,6 +805,38 @@ mod tests {
         assert!(
             !standard.contains("mods") && !standard.contains("Energy rifle"),
             "{standard}"
+        );
+    }
+
+    /// A control-point practice match (shooter#59) shows the teams' points, the zone and the
+    /// local robot's team from its snapshot; a deathmatch shows the frag limit instead.
+    #[test]
+    fn the_hud_shows_the_control_point_from_the_snapshot() {
+        use crate::game::Game;
+        use crate::hud::Hud;
+        use shooter_sim::Mode;
+        let text = |mode| {
+            let game = Game::practice_in(shooter_sim::MapId::AssemblyWorks, mode);
+            Hud::default().text(game.snapshot(), game.local_slot(), None, true, 0.0)
+        };
+        let control = text(Mode::ControlPoint);
+        assert!(
+            control
+                .status
+                .starts_with("Blue 0 · Red 0 (to 120) · zone empty   you: Blue"),
+            "{}",
+            control.status
+        );
+        let board = control.board.unwrap();
+        assert!(
+            board.iter().any(|line| line.contains("[Red] ")),
+            "{board:?}"
+        );
+        let deathmatch = text(Mode::Deathmatch);
+        assert!(
+            deathmatch.status.contains("frags (to 15)") && !deathmatch.status.contains("Blue"),
+            "{}",
+            deathmatch.status
         );
     }
 }

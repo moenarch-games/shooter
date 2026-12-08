@@ -31,9 +31,9 @@ use crate::ui::Item;
 use render_engine::glam::{Vec2, Vec4};
 use render_engine::material::{Sampler, TextureData};
 use render_engine::wgpu;
-use shooter_sim::MapId;
 use shooter_sim::handling::{Handling, Preset};
 use shooter_sim::session::DEATHMATCH_SLOTS;
+use shooter_sim::{MapId, Mode};
 use winit::keyboard::KeyCode;
 
 /// Play Online's map while it is a bot match.
@@ -62,6 +62,15 @@ pub const fn preset_name(preset: Preset) -> &'static str {
         Preset::Arcade => "Arcade",
         Preset::Assisted => "Assisted",
         Preset::Simulation => "Simulation",
+    }
+}
+
+/// A mode's name for people (shooter#59).
+#[must_use]
+pub const fn mode_name(mode: Mode) -> &'static str {
+    match mode {
+        Mode::Deathmatch => "Deathmatch",
+        Mode::ControlPoint => "Control Point",
     }
 }
 
@@ -210,6 +219,8 @@ pub enum Target {
     Handling(usize),
     /// The Custom handling saved from the handling panel ([`crate::tuning`]).
     CustomHandling,
+    /// The match's mode, by its index in [`Mode::ALL`] (shooter#59).
+    Mode(usize),
     Start,
     Name,
     Slower,
@@ -234,6 +245,7 @@ impl Target {
             Self::Map(index) => format!("Map:{}", PRACTICE_MAPS[index]),
             Self::Rebind(index) => format!("Rebind:{}", REBINDABLE[index]),
             Self::Handling(index) => format!("Handling:{}", Preset::ALL[index].as_str()),
+            Self::Mode(index) => format!("Mode:{}", Mode::ALL[index].as_str()),
             other => format!("{other:?}"),
         }
     }
@@ -259,6 +271,8 @@ pub enum Choice {
         online: bool,
         /// The match's handling (shooter#223).
         handling: Handling,
+        /// The match's mode (shooter#59): Play Online's is always a deathmatch.
+        mode: Mode,
     },
     /// The robot builder, no match.
     Workshop,
@@ -632,6 +646,14 @@ impl Menu {
                     let x = left + index as f32 * (each + 10.0);
                     (Rect::new(x, row, each, 40.0), target)
                 }));
+                // The mode Start plays (shooter#59), under the handling.
+                let row = row + 66.0;
+                let each = (room - 10.0) / 2.0;
+                targets.extend((0..Mode::ALL.len()).map(|index| {
+                    #[allow(clippy::cast_precision_loss)]
+                    let x = left + index as f32 * (each + 10.0);
+                    (Rect::new(x, row, each, 40.0), Target::Mode(index))
+                }));
                 targets
             }
             Screen::Settings => {
@@ -880,6 +902,7 @@ impl Menu {
                     fighters: PLAY_ONLINE_FIGHTERS,
                     online: true,
                     handling: self.prefs.match_handling(),
+                    mode: Mode::Deathmatch,
                 });
             }
             Target::Practice => self.open(Screen::Practice),
@@ -907,6 +930,7 @@ impl Menu {
                     fighters: self.fighters(),
                     online: false,
                     handling: self.prefs.match_handling(),
+                    mode: self.prefs.mode,
                 });
             }
             Target::Handling(index) => {
@@ -916,6 +940,10 @@ impl Menu {
             }
             Target::CustomHandling => {
                 self.prefs.custom_chosen = self.prefs.custom.is_some();
+                self.save();
+            }
+            Target::Mode(index) => {
+                self.prefs.mode = Mode::ALL[index.min(Mode::ALL.len() - 1)];
                 self.save();
             }
             Target::Name => self.edit(Field::Name),
@@ -1052,6 +1080,7 @@ impl Menu {
             } else {
                 self.prefs.handling.as_str()
             },
+            "mode": self.prefs.mode.as_str(),
             "advanced": self.advanced,
             "keys": REBINDABLE
                 .iter()
@@ -1291,6 +1320,19 @@ impl Menu {
                     hovered == Some(*target),
                     self.prefs.custom_chosen,
                 ),
+                Target::Mode(index) => {
+                    let mode = Mode::ALL[*index];
+                    if *index == 0 {
+                        painter.text(left, rect.y - 22.0, 2.0, "Mode", srgb(MUTED, 1.0));
+                    }
+                    button(
+                        painter,
+                        *rect,
+                        mode_name(mode),
+                        hovered == Some(*target),
+                        self.prefs.mode == mode,
+                    );
+                }
                 Target::Start => button(
                     painter,
                     *rect,
@@ -1678,6 +1720,7 @@ mod tests {
                 fighters: 12,
                 online: true,
                 handling: Handling::SIMULATION,
+                mode: Mode::Deathmatch,
             })
         );
         // The same from the keyboard.
@@ -1688,6 +1731,7 @@ mod tests {
                 fighters: 12,
                 online: true,
                 handling: Handling::SIMULATION,
+                mode: Mode::Deathmatch,
             })
         );
     }
@@ -1731,6 +1775,7 @@ mod tests {
                     fighters: info.most - 1,
                     online: false,
                     handling: Handling::SIMULATION,
+                    mode: Mode::Deathmatch,
                 })
             );
         }
@@ -1775,6 +1820,32 @@ mod tests {
         assert!(kept.custom_chosen && kept.match_handling() == tuned);
         click(&mut menu, Target::Handling(2));
         assert_eq!(menu.prefs.match_handling(), Handling::SIMULATION);
+        // The mode (shooter#59): Control Point is played by Start and kept; Play Online stays a
+        // deathmatch.
+        assert!(
+            menu.targets()
+                .iter()
+                .any(|(_, target)| *target == Target::Mode(1))
+        );
+        click(&mut menu, Target::Mode(1));
+        assert!(menu.readout().contains("\"mode\":\"control-point\""));
+        assert!(matches!(
+            click(&mut menu, Target::Start),
+            Some(Choice::Play {
+                mode: Mode::ControlPoint,
+                ..
+            })
+        ));
+        assert_eq!(Prefs::load(menu.store.as_ref()).mode, Mode::ControlPoint);
+        assert!(matches!(
+            menu.act(Target::PlayOnline),
+            Some(Choice::Play {
+                mode: Mode::Deathmatch,
+                ..
+            })
+        ));
+        click(&mut menu, Target::Mode(0));
+        assert_eq!(Prefs::load(menu.store.as_ref()).mode, Mode::Deathmatch);
         assert_eq!(menu.key(KeyCode::Escape, None), None);
         assert_eq!(menu.screen, Screen::Main);
         // Greybox maps are not offered.
