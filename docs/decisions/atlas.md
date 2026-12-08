@@ -1100,6 +1100,22 @@ whether resupply locks movement or firing (Q2.i123.3).
   Tests: `tests/control_point.rs` (scores, contest, target, time limit and draw, the next round,
   friendly fire, respawn, snapshots, bots contesting on the assembly works over 90 s, exact
   replay) and `shooter-server`'s `a_control_point_replay_keeps_its_mode`.
+- **D2.i73.2** (owner, 2026-12-08; shooter#73; answers Q2.i73.2 with option A; refines
+  D2.i58.2): The legged assist moves a robot along its legs' average stride direction, so leg
+  mounting is authoritative as it is for wheels: legs turned a quarter about the vertical walk
+  sideways (as the strafer's wheels roll it), legs turned half walk backward, and if the legs'
+  directions cancel out the assist does not move the robot. Correctly built robots and strafing
+  (D2.i54.1) are unchanged. **Ships since shooter#73's turned legs:** each connected leg's stride
+  direction is its own +Y (a forward stride's stance sweep pushes the robot that way) in the
+  robot frame, levelled and rounded to a unit of 1/4096; their sum's yaw offset from the robot's
+  forward (`mechanics::stride_offset`, `player::Traction::stride`) turns the wished walk and the
+  one-leg hop, and a sum shorter than half one leg's means the legs cancel and the assist carries
+  nothing (air control is not the legs' and is unchanged). Every shipped blueprint's legs stride
+  ahead. Holding W for 3 s through the preset layout, the robo-dog walks 13.5 m ahead as before;
+  its legs turned a quarter now walk it sideways instead of ahead, turned half backward, and two
+  legs turned half against the other two leave it in place. Test: `tests/match_robots.rs`,
+  `the_legged_assist_walks_the_way_the_legs_stride` (also the turned dog predicted exactly from
+  the host's snapshots).
 
 ## 3. Platforms
 
@@ -1590,6 +1606,11 @@ whether resupply locks movement or firing (Q2.i123.3).
   up, and bipeds topple within about 2 s. Options: A, keep the shipped drive as the hybrid
   assist, gated and scaled by the actual legs; B, a chassis uprighting torque only; C, keep
   D2.i74.1 strictly and research gaits. Answered 2026-12-07 by D2.i58.2 (A).
+- **Q2.i73.2**: Whether the legged assist should follow the way the legs are mounted (shooter#73):
+  a robo-dog with every leg turned a quarter walked straight ahead at full speed, as if mounted
+  right. Options: A, move along the legs' average stride direction (cancelling legs carry
+  nothing); B, scale the assist by how well the legs' strides line up with forward; C, accept
+  that leg yaw does not matter to the assist. Answered 2026-12-08 by D2.i73.2 (A).
 - **Q2.i60.1**: Arena destruction balance: which placeables of each map break, their health, what
   damages them and how much, and whether a broken one ever comes back within a round (D2.i46.11;
   shooter#60 leaves pieces and thresholds to map and content balance).

@@ -741,3 +741,97 @@ fn legged_robots_step_in_place_while_they_move_sideways() {
         println!("{stepping} rad in place, {walking} walking, {striding} diagonally, {across} m");
     }
 }
+
+/// [`fixtures::dog`] with its legs turned `yaws` (binary, about their mount normals) in part
+/// order.
+fn dog_with_legs(yaws: [u16; 4]) -> shooter_sim::Assembly {
+    let mut candidate = fixtures::dog(false).candidate();
+    let mut yaws = yaws.into_iter();
+    for part in &mut candidate.parts {
+        if part.kind == LEG.id.0 {
+            part.mount.as_mut().unwrap().yaw = yaws.next().unwrap();
+        }
+    }
+    shooter_sim::robot::BETA.validate(&candidate).unwrap()
+}
+
+/// The legged assist carries a robot the way its legs stride (shooter#73, Atlas D2.i73.2):
+/// holding W through the preset layout facing yaw 0 (+Z), the dog with its legs mounted right
+/// walks ahead, with every leg turned a quarter it walks sideways (as the strafer's wheels roll
+/// it), with every leg turned half it walks backward, and with two legs turned half against the
+/// other two it stays put. The strafer rolls sideways as before, and a client predicts the
+/// turned dog bit for bit.
+#[test]
+fn the_legged_assist_walks_the_way_the_legs_stride() {
+    use shooter_sim::mechanics::stride_offset;
+    use shooter_sim::robot::Orientation;
+    const QUARTER: u16 = Orientation::QUARTER;
+    // Every shipped blueprint's legs stride ahead, so none of them moves differently.
+    let legged =
+        |build: &shooter_sim::Assembly| build.parts().iter().any(|part| part.kind == LEG.id);
+    for blueprint in shooter_sim::robot::BLUEPRINTS
+        .iter()
+        .filter(|blueprint| legged(&blueprint.build))
+    {
+        assert_eq!(
+            stride_offset(&blueprint.build, |_| true),
+            Some(0),
+            "{}",
+            blueprint.name
+        );
+    }
+    assert_eq!(
+        stride_offset(&fixtures::dog(true), |_| true),
+        Some(3 * QUARTER)
+    );
+    // Metres ahead (+Z) and to the side (|X|) after 3 s of W, and whether it stayed upright.
+    let run = |build: shooter_sim::Assembly| {
+        let mut session = Session::with_rules(floor(), Rules::solo()).unwrap();
+        assert!(session.configure(LOCAL_PLAYER, build));
+        for _ in 0..30 {
+            session.tick(session.with_preset(0, Intent::IDLE)).unwrap();
+        }
+        let start = session.local().feet();
+        for _ in 0..180 {
+            let intent = session.with_preset(
+                0,
+                Intent {
+                    forward: 1,
+                    ..Intent::IDLE
+                },
+            );
+            session.tick(intent).unwrap();
+        }
+        let end = session.local().feet();
+        let [x, _, z, _] = session.mechanics.root(0).unwrap().orientation;
+        (
+            (end[2] - start[2]) / 100.0,
+            (end[0] - start[0]).abs() / 100.0,
+            1.0 - 2.0 * (x * x + z * z) > 0.9,
+        )
+    };
+    let (ahead, aside, upright) = run(fixtures::dog(false));
+    assert!(
+        ahead > 10.0 && aside < 1.0 && upright,
+        "dog: {ahead} {aside}"
+    );
+    let (ahead, aside, upright) = run(fixtures::dog(true));
+    assert!(
+        ahead.abs() < 1.0 && aside > 8.0 && upright,
+        "quarter-turned legs: {ahead} {aside}"
+    );
+    assert_eq!(dog_with_legs([QUARTER; 4]), fixtures::dog(true));
+    let (ahead, aside, upright) = run(dog_with_legs([2 * QUARTER; 4]));
+    assert!(
+        ahead < -8.0 && aside < 1.0 && upright,
+        "half-turned legs: {ahead} {aside}"
+    );
+    let (ahead, aside, _) = run(dog_with_legs([0, 0, 2 * QUARTER, 2 * QUARTER]));
+    assert!(
+        ahead.abs() < 0.5 && aside < 0.5,
+        "opposed legs: {ahead} {aside}"
+    );
+    let (ahead, aside, _) = run(fixtures::strafer());
+    assert!(ahead.abs() < 1.0 && aside > 8.0, "strafer: {ahead} {aside}");
+    predicted_like_the_host(fixtures::dog(true), false);
+}
