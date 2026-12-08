@@ -1065,6 +1065,12 @@ whether resupply locks movement or firing (Q2.i123.3).
   `tests/match_robots.rs`, `robots_on_turned_roots_walk_roll_and_are_predicted_exactly` (the
   hound walking on the legged assist and a pitched wheeled chassis on its wheels, upright, and
   predicted exactly from snapshots, the hound also on three legs).
+- **D2.i60.1** (owner, 2026-12-08; shooter#60; answers Q2.i60.1 with option A): The shipped
+  destruction defaults are the decided balance: each kit-built map's marked candidates break (low
+  cover 150, a barrier 250, a crate 60, a door 200 when a map places one), a candidate another
+  module rests on carries it and does not break, every weapon damages them as it damages the robot
+  part it meets first (a battery's blast does not), and broken stays broken for the round until a
+  new round restores every placeable. Revisions from playtests go through a new issue.
 
 ## 3. Platforms
 
@@ -1550,7 +1556,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   it stops on, a blade swing that strikes no robot, a rocket's blast by the nearest point of its
   pieces with the robots' falloff (100 at the blast, nothing at 3 m); a battery's blast does
   not. Broken is final for the round (deaths and respawns keep it); a new round restores every
-  placeable.
+  placeable. Answered 2026-12-08 by D2.i60.1 (A, the defaults as decided).
 - **Q2.i123.1**: The builder's rotation UI (the owner's Question 12 on shooter#123): a visible
   three-axis gizmo, or a keyboard, numeric and auto-align workflow (D2.i123.11). That snapping
   must be reliable and parts rotatable about all three axes is decided; the presentation is not.
