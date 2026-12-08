@@ -464,3 +464,90 @@ fn one_host_serves_the_three_kit_built_arenas() {
         assert_eq!(bots, usize::from(map.capacity().max) - 1, "{id}");
     }
 }
+
+/// Play Online against the deployed public host (shooter#156), over the network: its match list
+/// reads, the match it leads to admits this client into a slot of its own while bots hold the
+/// others, on the map the list named, and a lost connection rejoins that slot. Needs the network
+/// and the deployed host, so it runs only when asked:
+/// `cargo test -p shooter-client --test online -- --ignored public_host`
+/// (`SHOOTER_PUBLIC_HOST=https://host:port/<prefix>` points it at another publicly trusted host).
+#[test]
+#[ignore = "needs the network and the deployed public host"]
+fn the_public_host_admits_play_online_and_resumes_a_lost_connection() {
+    use shooter_client::public::{Lookup, host};
+    let read = || {
+        let mut lookup = Lookup::start(host());
+        let deadline = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(outcome) = lookup.poll() {
+                break outcome.expect("the public host's match list");
+            }
+            assert!(Instant::now() < deadline, "no match list in time");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let found = read();
+    println!("joining {} ({:?})", found.url, found.listed);
+    let mut game = Game::Online(Box::new(Online::connect(
+        found.url.clone(),
+        None,
+        Some("Probe"),
+    )));
+    let play = |game: &mut Game, until: &dyn Fn(&Game) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline && !until(game) {
+            game.tick(Intent::IDLE).unwrap();
+            std::thread::sleep(Duration::from_millis(16));
+        }
+    };
+    play(&mut game, &|game| game.local_center().is_some());
+    let slot = game
+        .local_slot()
+        .unwrap_or_else(|| panic!("{:?}", game.status()));
+    let snapshot = game.snapshot().unwrap();
+    assert_eq!(
+        snapshot.map,
+        Some(found.listed.map),
+        "the host's map is the listed one"
+    );
+    assert_eq!(snapshot.fighters.len(), usize::from(found.listed.slots));
+    let people = snapshot
+        .fighters
+        .iter()
+        .filter(|fighter| matches!(fighter.controller, Controller::Human(_)))
+        .count();
+    let bots = snapshot
+        .fighters
+        .iter()
+        .filter(|fighter| matches!(fighter.controller, Controller::Bot))
+        .count();
+    println!(
+        "{people} people, {bots} bots in {} slots",
+        found.listed.slots
+    );
+    assert!(people >= 1 && people + bots == usize::from(found.listed.slots));
+    // The list counts this client now.
+    let listed = read();
+    if listed.listed.id == found.listed.id {
+        assert!(listed.listed.people > found.listed.people);
+    }
+
+    let Game::Online(online) = &game else {
+        unreachable!()
+    };
+    let player = online.player_id().unwrap();
+    online.sever();
+    let resumed = |game: &Game| match game {
+        Game::Online(online) => online.resumed(),
+        Game::Practice { .. } => 0,
+    };
+    play(&mut game, &|game| {
+        resumed(game) == 1 && game.status().is_none() && game.local_center().is_some()
+    });
+    assert_eq!(resumed(&game), 1, "{:?}", game.status());
+    let Game::Online(online) = &game else {
+        unreachable!()
+    };
+    assert_eq!(online.player_id(), Some(player));
+    assert_eq!(game.local_slot(), Some(slot));
+}

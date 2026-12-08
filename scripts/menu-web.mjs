@@ -1,7 +1,9 @@
 // The main menu clicked through in a real browser (shooter#154): serves web/dist on loopback,
 // opens the page with no query (the main menu) in headless Chromium at 1280x720 on WebGPU and
 // drives it with the mouse as a person would: Practice on each of its three arenas, a fighter
-// count chosen and the match started, Leave back to the menu, Play Online's bot match and back,
+// count chosen and the match started, Leave back to the menu, Play Online unable to join (its public
+// host is the page's own server) and Play Offline's bot match and back (SHOOTER_MENU_PUBLIC=1: Play
+// Online joins the deployed public host, shooter#156),
 // the Robot Workshop and its Back, the Workshop's active build (shooter#155: a loadout saved as
 // SCOUT, made active with Done, an edit dropped with Back, still active after a reload and played
 // by a practice match), and Settings with the developer connection. Every step checks
@@ -85,16 +87,33 @@ const browser = await chromium.launch({
 const server = await serve();
 const { port } = server.address();
 const logs = [];
+// SHOOTER_MENU_PUBLIC=1: Play Online against the deployed public host (shooter#156). The menu
+// page is then this build served as if from the Pages origin (each request under `pages` answered
+// from the local server), the one browser origin the public host admits.
+const publicHost = process.env.SHOOTER_MENU_PUBLIC ? "https://moenarch.com:4433/shooter/" : null;
+const pages = "https://moenarch-games.github.io/shooter/";
 // Every request stays on the page's own server: no host, no connection attempt.
 const foreign = [];
 /** A fresh page (its own storage) watched for logs and requests off the page's server. */
 async function open(options) {
   const context = await browser.newContext(options);
+  if (publicHost) {
+    await context.route(`${pages}**`, async (route) => {
+      const url = new URL(route.request().url());
+      const local = `http://127.0.0.1:${port}/${url.pathname.slice(new URL(pages).pathname.length)}${url.search}`;
+      await route.fulfill({ response: await route.fetch({ url: local }) });
+    });
+  }
   const opened = await context.newPage();
   opened.on("console", (message) => logs.push(message.text()));
   opened.on("pageerror", (error) => logs.push(`page error: ${error.message}`));
   opened.on("request", (request) => {
-    if (!request.url().startsWith(`http://127.0.0.1:${port}/`)) foreign.push(request.url());
+    const url = request.url();
+    // With SHOOTER_MENU_PUBLIC=1 Play Online asks the deployed public host.
+    const allowed =
+      url.startsWith(`http://127.0.0.1:${port}/`) ||
+      (publicHost && (url.startsWith(publicHost) || url.startsWith(pages)));
+    if (!allowed) foreign.push(url);
   });
   return opened;
 }
@@ -312,8 +331,11 @@ try {
     await controlsInMatch();
     check(foreign.length === 0, `no request left the page's server (${foreign.join(", ")})`);
   } else {
-  const renderer = process.env.SHOOTER_MENU_RENDERER ? `?renderer=${process.env.SHOOTER_MENU_RENDERER}` : "";
-  await page.goto(`http://127.0.0.1:${port}/${renderer}`, { waitUntil: "load" });
+  const query = new URLSearchParams();
+  if (process.env.SHOOTER_MENU_RENDERER) query.set("renderer", process.env.SHOOTER_MENU_RENDERER);
+  if (!publicHost) query.set("publicHost", `http://127.0.0.1:${port}/no-public-host`);
+  const base = publicHost ? pages : `http://127.0.0.1:${port}/`;
+  await page.goto(`${base}?${query}`, { waitUntil: "load" });
   const adapter = await page.evaluate(async () => {
     const info = (await navigator.gpu?.requestAdapter())?.info;
     return info ? `${info.vendor} ${info.architecture} ${info.description}`.trim() : "no WebGPU";
@@ -371,21 +393,52 @@ try {
   await click(state, "Leave");
   state = await until((s) => s.screen === "Main", "Leave returns to the main menu");
 
-  // 5. Play Online: at once a 12-fighter bot match on the assembly works, labelled offline.
+  // 5. Play Online (shooter#156): with SHOOTER_MENU_PUBLIC=1 it joins a match on the deployed
+  // public host; otherwise its public host is the page's own server, which lists no matches, so
+  // the menu says it could not join and offers Play Offline: a 12-fighter bot match on the
+  // assembly works in the page, labelled as not online.
   await click(state, "PlayOnline");
-  state = await until(
-    (s) => s.screen === "Match" && s.map === "assembly-works" && s.fighters === 12 && s.inProcess,
-    "Play Online is an in-page 12-fighter match on the assembly works",
-  );
-  check(/offline/i.test(state.label ?? ""), "it says it is an offline bot match", state);
-  check(
-    /offline/i.test(await page.evaluate(() => document.getElementById("mode")?.textContent ?? "")),
-    "the page's click-to-play line says so too",
-  );
-  await page.waitForTimeout(2_000);
-  await shoot("play-online");
-  await click(state, "Leave");
-  state = await until((s) => s.screen === "Main", "Leave returns to the main menu again");
+  if (publicHost) {
+    state = await until(
+      (s) => s.screen === "Match" && !s.inProcess && s.map !== null && s.fighters > 0,
+      "Play Online joins a public match (its map and slots arrive)",
+    );
+    console.log(`   public: ${state.map}, ${state.fighters} slots, ${state.people} people`);
+    check(/public match/i.test(state.label ?? ""), "it says it is a public match", state);
+    await page.waitForTimeout(2_000);
+    await shoot("play-online-public");
+    state = await until((s) => s.targets.some((t) => t.name === "Leave"), "the public match offers Leave");
+    await click(state, "Leave");
+    state = await until((s) => s.screen === "Main", "Leave ends the public match");
+    // And Play Online again joins again.
+    await click(state, "PlayOnline");
+    state = await until(
+      (s) => s.screen === "Match" && !s.inProcess && s.map !== null && s.fighters > 0,
+      "Play Online joins a public match again",
+    );
+    state = await until((s) => s.targets.some((t) => t.name === "Leave"), "the public match offers Leave");
+    await click(state, "Leave");
+    state = await until((s) => s.screen === "Main", "Leave ends it again");
+  } else {
+    state = await until((s) => s.online === "failed", "Play Online says it could not join");
+    check(/^Could not join a public match/.test(state.notice ?? ""), "it says why", state);
+    await settle();
+    await shoot("play-online-failed");
+    await click(state, "PlayOffline");
+    state = await until(
+      (s) => s.screen === "Match" && s.map === "assembly-works" && s.fighters === 12 && s.inProcess,
+      "Play Offline is an in-page 12-fighter match on the assembly works",
+    );
+    check(/not online/i.test(state.label ?? ""), "it says it is not online", state);
+    check(
+      /not online/i.test(await page.evaluate(() => document.getElementById("mode")?.textContent ?? "")),
+      "the page's click-to-play line says so too",
+    );
+    await page.waitForTimeout(2_000);
+    await shoot("play-offline");
+    await click(state, "Leave");
+    state = await until((s) => s.screen === "Main", "Leave returns to the main menu again");
+  }
 
   // 6. The Robot Workshop: the builder with no match, and Back.
   await click(state, "Workshop");

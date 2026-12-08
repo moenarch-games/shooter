@@ -20,6 +20,7 @@ pub mod menu;
 pub mod net;
 pub mod overlay;
 pub mod prefs;
+pub mod public;
 pub mod repair_menu;
 pub mod robots;
 pub mod scene;

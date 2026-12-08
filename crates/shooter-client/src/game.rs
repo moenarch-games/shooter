@@ -338,6 +338,16 @@ impl Game {
         }
     }
 
+    /// A hosted match's session that ended (or never started): why, and whether the host had
+    /// admitted the local fighter.
+    #[must_use]
+    pub fn ended(&self) -> Option<(&str, bool)> {
+        match self {
+            Self::Practice { .. } => None,
+            Self::Online(online) => online.ended().map(|reason| (reason, online.admitted())),
+        }
+    }
+
     /// A line about the connection while there is something to say.
     #[must_use]
     pub fn status(&self) -> Option<&str> {
@@ -423,6 +433,8 @@ pub mod online {
         others: Interpolation,
         events: Vec<Event>,
         status: Option<String>,
+        /// Why the session ended (or never started), once it has: it is not resumed.
+        ended: Option<String>,
         /// Lost sessions resumed so far.
         resumed: u32,
     }
@@ -468,6 +480,7 @@ pub mod online {
                 others: Interpolation::new(ONLINE_DELAY_TICKS),
                 events: Vec::new(),
                 status: Some(status),
+                ended: None,
                 resumed: 0,
             }
         }
@@ -586,6 +599,16 @@ pub mod online {
 
         pub fn status(&self) -> Option<&str> {
             self.status.as_deref()
+        }
+
+        /// Why the session ended (or never started), once it has.
+        pub fn ended(&self) -> Option<&str> {
+            self.ended.as_deref()
+        }
+
+        /// Whether the host admitted the local fighter (at some point).
+        pub const fn admitted(&self) -> bool {
+            self.player_id.is_some()
         }
 
         pub fn local_center(&self) -> Option<[f32; 3]> {
@@ -819,6 +842,7 @@ pub mod online {
                         self.pending.clear();
                     }
                     NetEvent::Closed(reason) => {
+                        self.ended = Some(reason.clone());
                         self.status = Some(format!("disconnected: {reason}"));
                         self.predicting = false;
                     }

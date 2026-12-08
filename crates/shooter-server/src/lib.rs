@@ -7,6 +7,7 @@
 
 pub mod promote;
 pub mod replay;
+pub mod status;
 
 use game_server::{
     GameSimulation, HostError, MatchHost, MatchId, MatchIdError, MatchRuntime, PlayerId,

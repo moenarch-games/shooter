@@ -4,9 +4,11 @@
 //! over a live view of a real arena and the robot the person plays, the same on either renderer
 //! and on a touch screen (a tap is a click), with the same choices natively and in the browser:
 //!
-//! - **Play Online**: for now an in-process deathmatch against bots on the assembly works with
-//!   [`PLAY_ONLINE_FIGHTERS`] fighters, labelled as the offline bot match it is (no public host
-//!   exists yet; the owner's temporary choice, 2026-11-25).
+//! - **Play Online**: a public match on the deployed host (shooter#156, [`crate::public`]): the
+//!   app reads the host's match list and joins the match it chooses; while it looks the entry says
+//!   so, and if it cannot join, the menu says why and offers **Play Offline**, an in-process
+//!   deathmatch against bots on the assembly works with [`PLAY_ONLINE_FIGHTERS`] fighters,
+//!   labelled as the offline match it is.
 //! - **Practice**: one of [`PRACTICE_MAPS`] (the small, medium and large kit-built arenas; the
 //!   greybox maps stay test fixtures, reachable with `--map` / `?map`), previewed by a render of
 //!   the real arena, and how many fighters (the person included) within the map's capacity from
@@ -36,9 +38,9 @@ use shooter_sim::session::DEATHMATCH_SLOTS;
 use shooter_sim::{MapId, Mode};
 use winit::keyboard::KeyCode;
 
-/// Play Online's map while it is a bot match.
+/// Play Offline's map (Play Online's fallback, a bot match).
 pub const PLAY_ONLINE_MAP: MapId = MapId::AssemblyWorks;
-/// Play Online's fighters: the person and eleven bots, the default deathmatch's slots.
+/// Play Offline's fighters: the person and eleven bots, the default deathmatch's slots.
 pub const PLAY_ONLINE_FIGHTERS: u8 = DEATHMATCH_SLOTS;
 /// The maps Practice offers: small, medium and large.
 pub const PRACTICE_MAPS: [MapId; 3] = [MapId::ProvingCell, MapId::AssemblyWorks, MapId::Drydock];
@@ -204,6 +206,8 @@ pub enum Screen {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
     PlayOnline,
+    /// Play Online's fallback, offered once it could not join: a bot match in this process.
+    PlayOffline,
     Practice,
     Workshop,
     /// Shown, not available yet.
@@ -263,12 +267,14 @@ pub enum Field {
 /// What the person chose.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Choice {
+    /// Play Online: join the public match the public host's list leads to ([`crate::public`]).
+    PlayOnline,
     /// An in-process deathmatch against bots on `map` with `fighters` fighters, the person one of
-    /// them: Play Online's bot match (`online`) or a practice match.
+    /// them: Play Online's offline fallback (`fallback`) or a practice match.
     Play {
         map: MapId,
         fighters: u8,
-        online: bool,
+        fallback: bool,
         /// The match's handling (shooter#223).
         handling: Handling,
         /// The match's mode (shooter#59): Play Online's is always a deathmatch.
@@ -344,7 +350,7 @@ pub fn leave_button(width: u32, height: u32) -> Rect {
 
 /// What a match draws of the menu on a `width` × `height` frame: the Leave button (`leave`:
 /// where, in the frame's pixels, and whether the pointer is on it) and under it the match's
-/// `label` (what it is: Play Online's bot match says it is offline).
+/// `label` (what it is: Play Offline's bot match says it is not online).
 #[must_use]
 pub fn match_items(
     width: u32,
@@ -435,6 +441,17 @@ const ENTRIES: [Target; 5] = [
     Target::Settings,
 ];
 
+/// Where Play Online is (shooter#156).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum Online {
+    #[default]
+    Idle,
+    /// Reading the public host's match list, or joining the match it chose.
+    Finding,
+    /// It could not join, and why: Play Offline is offered.
+    Failed(String),
+}
+
 /// The main menu: its page, what Practice has chosen, the preferences and the pointer.
 pub struct Menu {
     pub screen: Screen,
@@ -452,6 +469,8 @@ pub struct Menu {
     draft: String,
     /// The last thing refused or gone wrong (a connection that ended, a field left empty).
     pub notice: Option<String>,
+    /// Where Play Online is: looking for a public match, or why it could not join one.
+    online: Online,
     /// The robot the next match is played with, for the main page.
     robot: String,
     /// The pointer (the window's pixels), the window's size (the pointer's space, once known)
@@ -487,6 +506,7 @@ impl Menu {
             editing: None,
             draft: String::new(),
             notice: None,
+            online: Online::Idle,
             robot: String::new(),
             cursor: Vec2::ZERO,
             window: None,
@@ -527,6 +547,25 @@ impl Menu {
         self.screen = Screen::Main;
         self.editing = None;
         self.pressed = None;
+    }
+
+    /// Where Play Online is.
+    #[must_use]
+    pub const fn online(&self) -> &Online {
+        &self.online
+    }
+
+    /// Play Online found its match (or the person left it): the entry is as before.
+    pub fn online_settled(&mut self) {
+        self.online = Online::Idle;
+    }
+
+    /// Play Online could not join a public match, `reason` saying why: the menu says so and
+    /// offers Play Offline.
+    pub fn online_failed(&mut self, reason: &str) {
+        self.reopen();
+        self.online = Online::Failed(reason.to_owned());
+        self.notice = Some(format!("Could not join a public match: {reason}"));
     }
 
     /// The window is `width` × `height` pixels: the space the pointer arrives in.
@@ -598,8 +637,13 @@ impl Menu {
         match self.screen {
             Screen::Main => {
                 let column = (width - 2.0 * left).min(420.0);
+                // Play Offline under Play Online once that could not join.
+                let failed = matches!(self.online, Online::Failed(_));
                 ENTRIES
                     .iter()
+                    .take(1)
+                    .chain(failed.then_some(&Target::PlayOffline))
+                    .chain(ENTRIES.iter().skip(1))
                     .enumerate()
                     .map(|(index, target)| {
                         #[allow(clippy::cast_precision_loss)]
@@ -896,11 +940,20 @@ impl Menu {
     pub fn act(&mut self, target: Target) -> Option<Choice> {
         let infos = practice_maps();
         match target {
+            // Once at a time.
+            Target::PlayOnline if self.online == Online::Finding => {}
             Target::PlayOnline => {
+                self.online = Online::Finding;
+                self.notice = None;
+                return Some(Choice::PlayOnline);
+            }
+            Target::PlayOffline => {
+                self.online = Online::Idle;
+                self.notice = None;
                 return Some(Choice::Play {
                     map: PLAY_ONLINE_MAP,
                     fighters: PLAY_ONLINE_FIGHTERS,
-                    online: true,
+                    fallback: true,
                     handling: self.prefs.match_handling(),
                     mode: Mode::Deathmatch,
                 });
@@ -928,7 +981,7 @@ impl Menu {
                 return Some(Choice::Play {
                     map: PRACTICE_MAPS[self.selected],
                     fighters: self.fighters(),
-                    online: false,
+                    fallback: false,
                     handling: self.prefs.match_handling(),
                     mode: self.prefs.mode,
                 });
@@ -1088,6 +1141,11 @@ impl Menu {
                 .collect::<serde_json::Map<String, serde_json::Value>>(),
             "capturing": self.capturing.map(|index| REBINDABLE[index]),
             "notice": self.notice,
+            "online": match &self.online {
+                Online::Idle => "idle",
+                Online::Finding => "finding",
+                Online::Failed(_) => "failed",
+            },
             "robot": self.robot,
             "targets": targets,
         })
@@ -1118,7 +1176,13 @@ impl Menu {
         let left = self.left();
         let bottom = 720.0 - 40.0;
         if let Some(notice) = &self.notice {
-            painter.label(left, bottom - 26.0, 2.0, notice, srgb(RED, 1.0));
+            // On the main page under the robot line.
+            let y = if self.screen == Screen::Main {
+                bottom + 4.0
+            } else {
+                bottom - 26.0
+            };
+            painter.label(left, y, 2.0, notice, srgb(RED, 1.0));
         }
         if let Some(note) = note {
             painter.label_right(self.width() - 24.0, bottom, 1.6, note, srgb(MUTED, 1.0));
@@ -1151,13 +1215,19 @@ impl Menu {
         painter.text(left, 64.0, 6.0, "Shooter", srgb(PALE, 1.0));
         painter.rect(left, 118.0, 56.0, 4.0, srgb(ORANGE, 1.0));
         painter.text(left, 132.0, 2.0, "Robot arena deathmatch", srgb(MUTED, 1.0));
-        let online = format!(
-            "Bot match · {} · {PLAY_ONLINE_FIGHTERS} fighters · offline for now",
+        let online = match &self.online {
+            Online::Idle => "Public match on moenarch.com · bots fill empty slots",
+            Online::Finding => "Finding a public match...",
+            Online::Failed(_) => "Could not join · try again, or play offline below",
+        };
+        let offline = format!(
+            "Not online · bots only · {} · {PLAY_ONLINE_FIGHTERS} fighters",
             map_name(PLAY_ONLINE_MAP)
         );
         for (rect, target) in targets {
             let (title, detail, look) = match target {
-                Target::PlayOnline => ("Play Online", online.as_str(), Look::Strong),
+                Target::PlayOnline => ("Play Online", online, Look::Strong),
+                Target::PlayOffline => ("Play Offline", offline.as_str(), Look::Normal),
                 Target::Practice => (
                     "Practice",
                     "Proving Cell, Assembly Works or Drydock vs bots",
@@ -1711,29 +1781,54 @@ mod tests {
     }
 
     #[test]
-    fn play_online_is_a_twelve_fighter_bot_match_on_the_assembly_works() {
+    fn play_online_looks_for_a_public_match_and_offers_play_offline_when_it_cannot_join() {
         let mut menu = menu();
+        let entries = |menu: &Menu| -> Vec<Target> {
+            menu.targets()
+                .into_iter()
+                .map(|(_, target)| target)
+                .collect()
+        };
+        assert!(
+            !entries(&menu).contains(&Target::PlayOffline),
+            "nothing failed yet"
+        );
         assert_eq!(
             click(&mut menu, Target::PlayOnline),
-            Some(Choice::Play {
-                map: MapId::AssemblyWorks,
-                fighters: 12,
-                online: true,
-                handling: Handling::SIMULATION,
-                mode: Mode::Deathmatch,
-            })
+            Some(Choice::PlayOnline)
         );
-        // The same from the keyboard.
+        assert_eq!(*menu.online(), Online::Finding);
+        assert!(menu.readout().contains("\"online\":\"finding\""));
+        // Once at a time, from the keyboard too.
+        assert_eq!(menu.key(KeyCode::Enter, None), None);
+        // It could not join: the menu says why and offers the offline bot match, never claiming
+        // it is online.
+        menu.online_failed("cannot reach moenarch.com:4433");
+        assert!(
+            menu.notice
+                .as_deref()
+                .unwrap()
+                .contains("cannot reach moenarch.com:4433")
+        );
         assert_eq!(
-            menu.key(KeyCode::Enter, None),
+            entries(&menu)[..2],
+            [Target::PlayOnline, Target::PlayOffline],
+            "Play Offline right under Play Online"
+        );
+        assert_eq!(
+            click(&mut menu, Target::PlayOffline),
             Some(Choice::Play {
                 map: MapId::AssemblyWorks,
                 fighters: 12,
-                online: true,
+                fallback: true,
                 handling: Handling::SIMULATION,
                 mode: Mode::Deathmatch,
             })
         );
+        assert_eq!(*menu.online(), Online::Idle);
+        assert_eq!(menu.notice, None);
+        // Play Online can be tried again.
+        assert_eq!(menu.key(KeyCode::Enter, None), Some(Choice::PlayOnline));
     }
 
     #[test]
@@ -1773,7 +1868,7 @@ mod tests {
                 Some(Choice::Play {
                     map: info.map,
                     fighters: info.most - 1,
-                    online: false,
+                    fallback: false,
                     handling: Handling::SIMULATION,
                     mode: Mode::Deathmatch,
                 })
@@ -1782,7 +1877,8 @@ mod tests {
         // Each map keeps its own count; Escape goes back.
         click(&mut menu, Target::Map(0));
         assert_eq!(menu.fighters(), 5);
-        // The handling (shooter#223): Arcade is played by Start and Play Online, and kept.
+        // The handling (shooter#223): Arcade is played by Start and Play Offline, and kept (a public
+        // match is played with its host's).
         click(&mut menu, Target::Handling(0));
         assert_eq!(menu.prefs.handling, Preset::Arcade);
         assert!(menu.readout().contains("\"handling\":\"arcade\""));
@@ -1793,8 +1889,8 @@ mod tests {
         let store = menu.store.clone();
         assert_eq!(Prefs::load(store.as_ref()).handling, Preset::Arcade);
         assert!(matches!(
-            menu.act(Target::PlayOnline),
-            Some(Choice::Play { handling, online: true, .. }) if handling == Handling::ARCADE
+            menu.act(Target::PlayOffline),
+            Some(Choice::Play { handling, fallback: true, .. }) if handling == Handling::ARCADE
         ));
         click(&mut menu, Target::Handling(2));
         assert_eq!(menu.prefs.handling, Preset::Simulation);
@@ -1820,8 +1916,8 @@ mod tests {
         assert!(kept.custom_chosen && kept.match_handling() == tuned);
         click(&mut menu, Target::Handling(2));
         assert_eq!(menu.prefs.match_handling(), Handling::SIMULATION);
-        // The mode (shooter#59): Control Point is played by Start and kept; Play Online stays a
-        // deathmatch.
+        // The mode (shooter#59): Control Point is played by Start and kept; Play Offline stays
+        // a deathmatch.
         assert!(
             menu.targets()
                 .iter()
@@ -1838,7 +1934,7 @@ mod tests {
         ));
         assert_eq!(Prefs::load(menu.store.as_ref()).mode, Mode::ControlPoint);
         assert!(matches!(
-            menu.act(Target::PlayOnline),
+            menu.act(Target::PlayOffline),
             Some(Choice::Play {
                 mode: Mode::Deathmatch,
                 ..

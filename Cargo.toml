@@ -27,6 +27,10 @@ game-server = { git = "https://github.com/moritzbrantner/game-server.git", branc
 # Native clients and the host binary only; game-server pins wtransport (and tokio) itself.
 tokio = { version = "1.53.1", features = ["macros", "rt-multi-thread", "signal", "sync", "time"] }
 wtransport = { version = "=0.7.2", default-features = false, features = ["quinn", "ring"] }
+# The public match list over HTTPS (`shooter_server::status`, shooter#156): served by the host and
+# read by the native client, on the same rustls (ring) as wtransport.
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+rustls-native-certs = "0.8.5"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
