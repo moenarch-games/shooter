@@ -1034,7 +1034,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   jump strength and the movement inaccuracy (thousandths of the spread). Simulation is 1 000,
   6 000, 1 000, 1 000, 1 000 and 1 000 (exactly the rules before: the same matches); Assisted
   1 150, 10 000, 500, 500, 1 100 and 600; Arcade 1 330 (6 m/s walks), 20 000, 0, 0, 1 200 and 250.
-  A robot on its last leg hops under every preset; wheels and tracks are unchanged. The handling
+  A robot on its last leg hops under every preset; wheels and tracks are unchanged (until
+  D2.i238.1: the presets cover them too, Simulation's values included). The handling
   is in the match's rules; snapshots carry it (wire 39) and a predicting client adopts it; a
   hosted match takes `SHOOTER_HANDLING`; replays record it (format 29, `shooter-replay record
   --handling`); the menu's Practice page picks it for Practice and Play Online, kept with the
@@ -1198,6 +1199,43 @@ whether resupply locks movement or firing (Q2.i123.3).
   `a_private_match_is_made_joined_by_code_filled_and_closed`; `menu_views` and `menu-web.mjs` walk
   the refusals, and against a running host (`SHOOTER_MENU_PRIVATE_HOST`) a room created, joined
   by its invitation and full.
+- **D2.i238.1** (owner correction, 2026-12-08; shooter#238; refines D2.i223.1 and D2.i170.1):
+  The handling presets were meant to make **every** locomotion easier to drive, not only legs.
+  The owner's words: "Right now it is super hard to get anything done with a wheeled robot. The
+  wheels are super bad and way slower than a legged robot, which shouldn't be. They also tumble
+  very easily. My hope was that tumbling would only happen in the simulation mode." **Outcome:**
+  under every preset wheels roll faster than the legs sprint at that preset and accelerate and
+  turn well enough to be the fast way round; tracks are at least as quick as a legged walk and
+  stay the slow, sure option; only Simulation lets a robot tumble: under Arcade and Assisted an
+  upright assist, applied as control like traction control and the legged assist (it adds no
+  push), keeps a robot on its own wheels and tracks upright through driving, turning at speed,
+  ramps, collisions and blasts. All of it is `Handling` knobs (data), in the F7 panel and the
+  Custom handling. Simulation stays the default and its wheel and track numbers change so wheels
+  beat legs there too. **Ships since shooter#238 (provisional, tunable from F7):** five knobs
+  join the six (wire 41, replay format 31): a wheel's top rate and a track's (thousandths of the
+  part's, its full command scaled alike), a wheel motor's torque (thousandths; tracks keep
+  theirs, more makes them veer off a ramp), the steering servos' angle (thousandths of the
+  layout's command; the presets' lock is `bindings::STEER`) and the upright assist (milliradians
+  a second; 0 off). Arcade 1 900, 1 800, 2 000, 1 500 and 20 000; Assisted 1 600, 1 550, 1 750,
+  1 500 and 10 000; Simulation 1 400, 1 350, 1 000, 1 000 and 0 (its torque stays the part's: at 1 500 a car let off at speed spun as its wheels braked). The assist acts once a robot
+  without a connected leg leans past 25° (`handling::UPRIGHT_LEAN`; a 1:4 ramp leans it 14°):
+  each tick before the step its tipping spin is replaced by one back toward upright, the lean's
+  excess times 60 a second up to the knob, its spin about the up kept (`session::righting`). A
+  mechanics world outside a match drives the parts as authored (`Handling::AUTHORED`). Measured
+  (`tests/wheel_gate.rs`): the wheeled loadouts top 9.6 m/s in Arcade (sprint 8), 8.1 in
+  Assisted (6.9) and 7.1 in Simulation (6; 5.0 before), reaching 80 % in 2.25 to 2.75 s
+  (2 s to 5.0 before); the skid-steered ones turn 90° from rest in 0.7 to 0.9 s in Arcade and Assisted (1.8 to 2.0 in Simulation, as
+  before); the tracked ones top 6.3, 5.4 and 4.7 m/s (walks 6, 5.2 and 4.5; 3.5 before). A
+  grip knob for the traction control's slip was tried and dropped: the wheels are torque- and
+  tyre-bound, it changed nothing. **Not met yet:** the steer-car turns 90° from rest in 2.9 s in Simulation but 4.1 to
+  4.5 s in Assisted and Arcade (3.2 before: it understeers at their higher speed), and on an open slalom (the traversal's
+  open course) a bot-style driver gets the rover round no faster than the legs (about 4 m/s
+  under every preset), overshooting the points at speed and circling back; a cornering or
+  stability control is a follow-up. Tests: `tests/handling.rs`'s
+  `wheels_outrun_the_legs_sprint_and_tracks_keep_up_with_their_walk_under_every_preset`,
+  `only_simulation_lets_wheels_and_tracks_tumble` (a full-lock turn at top speed, a drive off a
+  2 m ledge and a hard hit: Arcade and Assisted never lean past 60° and end upright, the hit
+  turns every loadout over under Simulation) and the prediction on wheels and tracks.
 
 ## 3. Platforms
 

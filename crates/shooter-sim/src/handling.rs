@@ -3,8 +3,11 @@
 //! in snapshots for the clients' prediction and kept in replays. It is a set of named knobs, plain
 //! data the movement rules read, not code branches; the presets ([`Preset`]) are named sets of
 //! them, from the forgiving [`Preset::Arcade`] through [`Preset::Assisted`] to
-//! [`Preset::Simulation`], which is the handling the game had before the setting and stays the
-//! default.
+//! [`Preset::Simulation`], which is the handling the game had before the setting (but for its
+//! faster wheels and tracks, shooter#238) and stays the default. The presets cover every
+//! locomotion (shooter#238, Atlas D2.i238.1): wheels roll faster than legs sprint under each,
+//! tracks at least as fast as legs walk, and outside Simulation the upright assist keeps a robot
+//! on its own wheels and tracks from tumbling.
 //!
 //! Every knob is an integer (thousandths, or milliradians a second), so native and `wasm32`
 //! builds agree bit for bit. The Arcade and Assisted values are provisional starting points
@@ -30,7 +33,33 @@ pub struct Handling {
     pub jump: u16,
     /// How far moving shots stray, in thousandths of [`crate::accuracy::MAX_SPREAD`].
     pub spread: u16,
+    /// A wheel's top rate, in thousandths of its part's (shooter#238): its motor turns this much
+    /// faster at full command (28 rad/s, about 5 m/s on its 18 cm sphere, at 1 000).
+    pub wheel_speed: u16,
+    /// A track's top rate, in thousandths of its part's (25 rad/s, about 3.5 m/s, at 1 000).
+    pub track_speed: u16,
+    /// A wheel motor's torque, in thousandths of its part's (33 N·m at 1 000): how hard it pulls
+    /// away and climbs. Tracks keep theirs (more makes them veer off a ramp).
+    pub wheel_torque: u16,
+    /// The steering servos' angle, in thousandths of what the control layout commands
+    /// ([`crate::bindings::STEER`] in the presets): a steered chassis' lock.
+    pub steer: u16,
+    /// The upright assist (shooter#238): how fast, at most, a robot on its own wheels and tracks
+    /// is turned back toward upright once it leans past [`UPRIGHT_LEAN`], milliradians a second
+    /// (0: none, it tips over as physics has it).
+    pub upright: u16,
 }
+
+/// How far a robot on its own locomotion leans before the upright assist acts: the height of its
+/// up axis, `cos 25°` (a 1:4 ramp leans it 14°, so it climbs and turns on one untouched).
+pub const UPRIGHT_LEAN: f32 = 0.906;
+
+// The wheel and track knobs of Arcade, Assisted and Simulation (provisional, shooter#238).
+const WHEEL: [u16; 3] = [1_900, 1_600, 1_400];
+const TRACK: [u16; 3] = [1_800, 1_550, 1_350];
+const TORQUE: [u16; 3] = [2_000, 1_750, 1_000];
+const STEER: [u16; 3] = [1_500, 1_500, 1_000];
+const UPRIGHT: [u16; 3] = [20_000, 10_000, 0];
 
 /// The named handling presets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -84,7 +113,8 @@ impl Default for Handling {
 }
 
 impl Handling {
-    /// The handling the game had before the setting.
+    /// The handling the game had before the setting, but for its wheels and tracks
+    /// (shooter#238): wheels roll faster than the legs sprint, tracks about as fast as they walk.
     pub const SIMULATION: Self = Self {
         speed: 1_000,
         turn: 6_000,
@@ -92,8 +122,14 @@ impl Handling {
         damage: 1_000,
         jump: 1_000,
         spread: 1_000,
+        wheel_speed: WHEEL[2],
+        track_speed: TRACK[2],
+        wheel_torque: TORQUE[2],
+        steer: STEER[2],
+        upright: UPRIGHT[2],
     };
-    /// Provisional: walks 5.2 m/s, turns 10 rad/s, half the load and damage slowdown.
+    /// Provisional: walks 5.2 m/s, turns 10 rad/s, half the load and damage slowdown; wheels
+    /// and tracks faster, and kept upright.
     pub const ASSISTED: Self = Self {
         speed: 1_150,
         turn: 10_000,
@@ -101,8 +137,14 @@ impl Handling {
         damage: 500,
         jump: 1_100,
         spread: 600,
+        wheel_speed: WHEEL[1],
+        track_speed: TRACK[1],
+        wheel_torque: TORQUE[1],
+        steer: STEER[1],
+        upright: UPRIGHT[1],
     };
-    /// Provisional: walks 6 m/s, turns 20 rad/s, no load or damage slowdown.
+    /// Provisional: walks 6 m/s, turns 20 rad/s, no load or damage slowdown; wheels and tracks
+    /// fastest, and kept upright.
     pub const ARCADE: Self = Self {
         speed: 1_330,
         turn: 20_000,
@@ -110,18 +152,50 @@ impl Handling {
         damage: 0,
         jump: 1_200,
         spread: 250,
+        wheel_speed: WHEEL[0],
+        track_speed: TRACK[0],
+        wheel_torque: TORQUE[0],
+        steer: STEER[0],
+        upright: UPRIGHT[0],
+    };
+    /// The parts as authored: their motors' own top rates and torque, the steering angle the
+    /// layout commands, and no upright assist. Not a preset: what a mechanics world outside a match drives
+    /// ([`crate::mechanics::Mechanics`]), so its fixtures measure the parts themselves.
+    pub const AUTHORED: Self = Self {
+        wheel_speed: 1_000,
+        track_speed: 1_000,
+        wheel_torque: 1_000,
+        steer: 1_000,
+        upright: 0,
+        ..Self::SIMULATION
     };
     /// The most a knob in thousandths may be (four times), and the fastest turn (milliradians a
     /// second): beyond them a match would not be playable.
     pub const MAX_PERMILLE: u16 = 4_000;
     pub const MAX_TURN: u16 = 40_000;
 
-    /// The knobs' names, in [`Self::values`]' order (a saved handling's text, a panel's rows).
-    pub const NAMES: [&'static str; 6] = ["speed", "turn", "load", "damage", "jump", "spread"];
+    /// How many knobs there are.
+    pub const KNOBS: usize = 11;
+
+    /// The knobs' names, in [`Self::values`]' order (a saved handling's text, a panel's rows,
+    /// the wire's and a replay's order).
+    pub const NAMES: [&'static str; Self::KNOBS] = [
+        "speed",
+        "turn",
+        "load",
+        "damage",
+        "jump",
+        "spread",
+        "wheel_speed",
+        "track_speed",
+        "wheel_torque",
+        "steer",
+        "upright",
+    ];
 
     /// Its knobs in [`Self::NAMES`]' order.
     #[must_use]
-    pub const fn values(self) -> [u16; 6] {
+    pub const fn values(self) -> [u16; Self::KNOBS] {
         [
             self.speed,
             self.turn,
@@ -129,12 +203,31 @@ impl Handling {
             self.damage,
             self.jump,
             self.spread,
+            self.wheel_speed,
+            self.track_speed,
+            self.wheel_torque,
+            self.steer,
+            self.upright,
         ]
     }
 
     /// The handling of `values` (in [`Self::NAMES`]' order), within bounds.
     #[must_use]
-    pub fn from_values([speed, turn, load, damage, jump, spread]: [u16; 6]) -> Self {
+    pub fn from_values(
+        [
+            speed,
+            turn,
+            load,
+            damage,
+            jump,
+            spread,
+            wheel_speed,
+            track_speed,
+            wheel_torque,
+            steer,
+            upright,
+        ]: [u16; Self::KNOBS],
+    ) -> Self {
         Self {
             speed,
             turn,
@@ -142,6 +235,11 @@ impl Handling {
             damage,
             jump,
             spread,
+            wheel_speed,
+            track_speed,
+            wheel_torque,
+            steer,
+            upright,
         }
         .clamped()
     }
@@ -197,7 +295,18 @@ impl Handling {
             damage: self.damage.min(1_000),
             jump: permille(self.jump),
             spread: permille(self.spread),
+            wheel_speed: permille(self.wheel_speed),
+            track_speed: permille(self.track_speed),
+            wheel_torque: permille(self.wheel_torque),
+            steer: permille(self.steer),
+            upright: self.upright.min(Self::MAX_TURN),
         }
+    }
+
+    /// `value` scaled by `permille` thousandths, in floats (the motors' rates and torques).
+    #[must_use]
+    pub fn scaled(value: f32, permille: u16) -> f32 {
+        value * f32::from(permille) / 1_000.0
     }
 
     /// `value` scaled by `permille` thousandths, rounding toward zero.

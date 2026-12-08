@@ -82,8 +82,11 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   handling), **Assisted** or **Arcade**. Arcade's legged robots walk a third faster
   (6 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
   hops), jump a fifth higher and their moving shots barely stray; Assisted is between the two.
-  The values are provisional starting points for tuning (`shooter_sim::handling`, Atlas
-  D2.i223.1). The choice is kept with the preferences. In a practice or offline bot match **F7**
+  Every preset covers wheels and tracks too (#238): wheels roll faster than the legs sprint
+  (about 7, 8 and 9.5 m/s in Simulation, Assisted and Arcade), tracks at least as fast as the
+  legs walk, and outside Simulation an upright assist keeps a robot on its own wheels and
+  tracks from tumbling (Simulation keeps tipping). The values are provisional starting points
+  for tuning (`shooter_sim::handling`, Atlas D2.i223.1, D2.i238.1). The choice is kept with the preferences. In a practice or offline bot match **F7**
   opens the handling panel ([capture](docs/captures/223/handling-panel.jpg)): the three presets
   and each knob a step down or up, played by everyone in the match from the next tick (orange:
   not the simulation's value), and **Save as Custom**, which keeps it with the preferences and
