@@ -433,6 +433,22 @@ fn the_proving_cell_is_the_kit_built_small_map() {
     };
     assert_eq!(over_stage(arena_kit::Module::Pillar), 4);
     assert_eq!(over_stage(arena_kit::Module::Ceiling), 9);
+    // asset-tooling#838's assembly props (shooter#151): an assembly line at two corners of the
+    // stage, a railing on each gallery and the rig's hoists, twinned.
+    for module in [
+        arena_kit::Module::AssemblyCradle,
+        arena_kit::Module::AssemblyArm,
+        arena_kit::Module::Conveyor,
+        arena_kit::Module::Railing,
+        arena_kit::Module::CraneHead,
+    ] {
+        let placed = cell
+            .placements
+            .iter()
+            .filter(|p| p.module == module)
+            .count();
+        assert!(placed >= 2, "{module:?}");
+    }
     // Its own layout, not a copy of the works.
     assert_ne!(cell.placements, works.placements);
 }

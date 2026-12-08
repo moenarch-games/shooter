@@ -1290,6 +1290,21 @@ whether resupply locks movement or firing (Q2.i123.3).
   other (a skid-steered chassis turns in place slowly, shooter#170); resupply stations came with
   shooter#129 (D2.i123.6). Its white and amber light came with per-map lighting (see below). Captures in
   `docs/captures/151/`.
+  **Kit props (owner decision 2026-12-08 on shooter#151: rework the layout so asset-tooling#838's
+  props fit rather than skip them):** the container by each of the stage's two corners became an
+  assembly line in the same place, the 2 m assembly cradle meeting the stage's corner as the
+  container's top did, an assembly arm against it reaching over it and a 1 m conveyor feeding the
+  arm (all face to face: with 40 cm slots between them a tracked robot stranded at the lee's spawn
+  point), and a second conveyor filling the 1 m slot between the cradle and the stage's ramp (a
+  bot stood 6 s in it); a railing guards each gallery's edge at the head of its ramp, and a gantry
+  crane head on the rig's canopy over two of its pillars is its hoist (7 m up, out of play). A bot
+  point lies west of each assembly line. The ship parts (asset-tooling#839) stay the drydock's:
+  none fits the test cell without displacing its tuned cover. Measured before → after (five
+  seeds of 120 s): stranded 0 → 0 on every drive; respawns hit within 2 s 11 → 10 (six on legs),
+  8 → 9 (wheels), 4 → 4 (steered), 8 → 12 (tracks); first contact median 5.1 → 5.5 s (two on
+  legs) and 2.0 → 1.8 s (six); kills by six on legs 84 → 96, the open floor 50% → 44% of them and
+  the ramps and raised places 21% → 27%; no position other than the floor makes most of the
+  kills. Captures `overview-props.jpg` and `view-assembly-line.jpg`.
   Since shooter#152 the assembly works, the menu's flagship (D2.i154.1), is tuned the same way
   (`crates/shooter-sim/tests/assembly_works.rs`, on the harness the proving cell's playtests
   now share, `tests/playtest`: 4 and 12 fighters on the named legged loadouts, the armed car,

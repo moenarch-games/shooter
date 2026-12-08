@@ -5,34 +5,36 @@
 //! A 32 m square cell inside 10 m walls, point-symmetric (every placement in the north half has a
 //! twin turned half a turn round the centre in the south), on three levels:
 //!
-//! - **Ground:** the test floor round the stage, with a 2 m barrier, a 2 m container (its top
-//!   meets the stage's corner) and crates; a control booth in the north-east (and the south-west)
-//!   corner, a 7 m room with a doorway on each inner side, a blast screen across each doorway's
-//!   line into the back corner and the test rig's generator (its console) there; a test bay, a
-//!   2 m wide and 4 m deep alcove, in the east (and the west) wall behind a blast screen of its
-//!   own, open north and south along it; and under each gallery a 2.6 m high passage from behind
-//!   the gallery's ramp to the booth's west doorway.
+//! - **Ground:** the test floor round the stage, with a 2 m barrier, an assembly line (a 2 m
+//!   cradle meeting the stage's corner, an assembly arm and a conveyor; shooter#151) and crates;
+//!   a control booth in the north-east (and the south-west) corner, a 7 m room with a doorway on
+//!   each inner side, a blast screen across each doorway's line into the back corner and the
+//!   test rig's generator (its console) there; a test bay, a 2 m wide and 4 m deep alcove, in the
+//!   east (and the west) wall behind a blast screen of its own, open north and south along it;
+//!   and under each gallery a 2.6 m high passage from behind the gallery's ramp to the booth's
+//!   west doorway.
 //! - **2 m:** the test stage in the middle, a 6 m dais with the rail capacitor at its centre and
 //!   staggered low cover on it, under the test rig: a 4 m pillar at each corner carrying a lit
 //!   canopy at 6 m, the cell's landmark. An 8 m ramp climbs the stage from the north and from the
-//!   south, and a double jump reaches it (or the container) from the floor.
+//!   south, and a double jump reaches it (or the cradle) from the floor. A gantry crane head on
+//!   the canopy over the north-east (and the south-west) pillar is the rig's hoist.
 //! - **3 m:** an observation gallery along the north (and the south) wall, 4 m deep, with low
-//!   cover at its edge, instrument pipes on the wall behind it and thrusters on it: a 12 m ramp
-//!   climbs it along the side wall, a jump pad in front of it throws a fighter onto it, and the
-//!   grapple reaches it by the wall above it.
+//!   cover and a railing at its edge, instrument pipes on the wall behind it and thrusters on it:
+//!   a 12 m ramp climbs it along the side wall, a jump pad in front of it throws a fighter onto
+//!   it, and the grapple reaches it by the wall above it.
 //!
-//! The cell is small and its lines are short: the stage, the container, the booths and the ramps
-//! cut the sightlines over the floor, and nothing is more than a few seconds' sprint away. The
-//! booths have two doorways, the passages under the galleries open along their whole length and
-//! the stage has two ramps, so no fight is forced down a one-way corridor; the high ground is
+//! The cell is small and its lines are short: the stage, the assembly lines, the booths and the
+//! ramps cut the sightlines over the floor, and nothing is more than a few seconds' sprint away.
+//! The booths have two doorways, the passages under the galleries open along their whole length
+//! and the stage has two ramps, so no fight is forced down a one-way corridor; the high ground is
 //! reached by a ramp, a jump pad and the grapple each, and tracks climb both ramps. The booths',
 //! the test bays' and the passages' ways out are at least 2.4 m wide, so a wheeled or tracked
 //! robot spawned there drives out (shooter#151).
 //!
 //! Twelve spawn points (one per default slot), none in sight of another: in the booths behind
 //! their screens, at the passages' screened ends, in the test bays, under the galleries, between
-//! a gallery and a booth and in the container's lee. Bot waypoints at the ramps, the stage, the
-//! galleries, the passages, the bays and the booths. Repair anchors (shooter#61) lie in the
+//! a gallery and a booth and in the assembly line's lee. Bot waypoints at the ramps, the stage,
+//! the galleries, the passages, the bays and the booths. Repair anchors (shooter#61) lie in the
 //! booths' open corners between their doorways; the floor, stage and gallery low cover, the
 //! open-floor barrier and the crates are destruction candidates (shooter#60). The blast screens
 //! stay intact: the spawn points behind them rely on them.
@@ -145,6 +147,18 @@ fn north() -> Vec<Placement> {
     out.push(place(Module::CoverLow, -500, DECK_TOP, -1_230, Turn::None).destructible());
     out.push(place(Module::CoverLow, 200, DECK_TOP, -1_230, Turn::None).destructible());
     out.push(place(Module::Pipes, -300, DECK_TOP, -1_575, Turn::None));
+    // A railing on the deck's edge at the head of its ramp, over the passage's way in
+    // (asset-tooling#838).
+    out.push(place(Module::Railing, -1_100, DECK_TOP, -1_205, Turn::None));
+    // The test rig's hoist: a gantry crane head on the canopy over the rig's north-east pillar,
+    // its jib reaching north over the stage's ramp, 7 m up (asset-tooling#838).
+    out.push(place(
+        Module::CraneHead,
+        260,
+        CANOPY + 20,
+        -260,
+        Turn::Quarter,
+    ));
 
     // The stage's north ramp, 4 m wide, rising south onto the stage from under the gallery's
     // edge, and low cover on the stage's east edge between the rig's pillars.
@@ -172,8 +186,8 @@ fn north() -> Vec<Placement> {
 
     // The test floor's north half: a barrier east of the stage, a test bay in the east wall (a
     // 2 m wide, 4 m deep alcove) behind a blast screen of its own (shooter#151: the open floor
-    // no longer looks into it; it opens north and south along the screen), a container west of
-    // the stage (its top meets the stage's corner) and crates by the stage's ramp.
+    // no longer looks into it; it opens north and south along the screen), the assembly line
+    // west of the stage and crates by the stage's ramp.
     out.push(place(Module::Barrier, 600, 0, -500, Turn::Quarter).destructible());
     for z in [-270, -530] {
         for x in [1_300, 1_500] {
@@ -181,7 +195,19 @@ fn north() -> Vec<Placement> {
         }
     }
     out.push(place(Module::Barrier, 950, 0, -400, Turn::Quarter));
-    out.push(place(Module::Container, -700, 0, -450, Turn::None));
+    // The assembly line west of the stage (shooter#151, asset-tooling#838), where the container
+    // stood: the 2 m assembly cradle meeting the stage's corner (as the container's top did; a
+    // double jump still reaches it), an assembly arm west of it reaching east over it, and a
+    // 1 m conveyor feeding the arm from the west. The conveyor is no step onto the cradle: the
+    // arm stands between them. The three stand face to face, no slot between them for a track
+    // or a wheel to catch in (a tracked robot stranded at the lee's spawn point with 40 cm
+    // slots).
+    out.push(place(Module::AssemblyCradle, -400, 0, -400, Turn::None));
+    out.push(place(Module::AssemblyArm, -560, 0, -400, Turn::Quarter));
+    out.push(place(Module::Conveyor, -720, 0, -400, Turn::None));
+    // A second conveyor in the 1 m slot between the cradle and the stage's ramp, feeding the
+    // cradle from the ramp's side: a bot wandered into the slot and stood there 6 s.
+    out.push(place(Module::Conveyor, -250, 0, -400, Turn::Quarter));
     out.push(place(Module::Crate, -450, 0, -1_000, Turn::None).destructible());
     out.push(place(Module::Crate, -450, 80, -1_000, Turn::None).destructible());
     // The passage's west end, under the gallery behind its ramp: a barrier screens it, leaving a
@@ -240,7 +266,7 @@ impl Arena {
             spawn_at([-150, 0, -1_450], 0),
             // Between the gallery's end and the booth.
             spawn_at([750, 0, -1_250], 0),
-            // In the lee of the container, by the stage.
+            // In the lee of the assembly line, by the stage.
             spawn_at([-450, 0, -150], 49_152),
         ];
         let spawns = north_spawns[1..]
@@ -278,6 +304,8 @@ impl Arena {
             Vec3i::new(-300, 0, -800),
             Vec3i::new(300, 0, -700),
             Vec3i::new(800, 0, -150),
+            // West of the assembly line, where the container stood.
+            Vec3i::new(-1_000, 0, -450),
             // Out of the test bay: its mouth toward either way out, and on north and south
             // along its screen.
             Vec3i::new(1_100, 0, -440),

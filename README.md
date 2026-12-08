@@ -198,10 +198,13 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   setting), a 32 m square inside 10 m walls, point-symmetric, from the same kit as the works. In
   the middle stands the 2 m test stage, a 6 m dais with the rail capacitor at its centre and
   staggered low cover under the test rig (a pillar at each corner carrying a lit canopy at 6 m,
-  the cell's landmark), climbed by an 8 m ramp from the north and from the south (or a double
-  jump; a 2 m container west of it meets its corner). Along the north and the south wall runs a
-  3 m observation gallery, 4 m deep, with low cover at its edge and thrusters on it, reached by
-  a 12 m ramp along the side wall, a jump pad in front of it (8.85 m/s up, 4.5 m/s toward it) or the
+  the cell's landmark, a gantry crane head on its canopy over two pillars as its hoist), climbed
+  by an 8 m ramp from the north and from the south (or a double jump; an assembly line by its
+  north-west and south-east corners, the kit's 2 m assembly cradle meeting the corner, an
+  assembly arm reaching over the cradle and a 1 m conveyor feeding the arm, shooter#151). Along
+  the north and the south wall runs a 3 m observation gallery, 4 m deep, with low cover and a
+  railing at its edge and thrusters on it, reached by a 12 m ramp along the side wall, a jump pad
+  in front of it (8.85 m/s up, 4.5 m/s toward it) or the
   grapple (hooked on the wall above it, from the stage); under it a 2.6 m high passage runs from
   behind its ramp to a control booth, a 7 m room in the corner with a doorway onto the floor and
   one into the passage, each screened by a 2 m blast screen with a way out at least 2.4 m wide.
