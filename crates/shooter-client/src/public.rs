@@ -141,51 +141,50 @@ pub fn found(host: &str, json: &str) -> Result<Found, String> {
     })
 }
 
-/// A lookup of the public host's match list under way.
-pub struct Lookup {
+/// A request to the public host under way (on a thread of its own natively, a task of the page's
+/// in the browser): its outcome, once in.
+pub struct Pending<T> {
     #[cfg(not(target_arch = "wasm32"))]
-    result: std::sync::mpsc::Receiver<Result<Found, String>>,
+    result: std::sync::mpsc::Receiver<Result<T, String>>,
     #[cfg(target_arch = "wasm32")]
-    result: std::rc::Rc<std::cell::RefCell<Option<Result<Found, String>>>>,
+    result: std::rc::Rc<std::cell::RefCell<Option<Result<T, String>>>>,
 }
 
-impl Lookup {
-    /// Starts reading the list at `host` ([`host`]).
-    #[must_use]
-    pub fn start(host: String) -> Self {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let (sender, result) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                let outcome =
-                    native::get(&format!("{host}/status")).and_then(|json| found(&host, &json));
-                let _ = sender.send(outcome);
-            });
-            Self { result }
-        }
-        #[cfg(target_arch = "wasm32")]
-        {
-            let result = std::rc::Rc::new(std::cell::RefCell::new(None));
-            let slot = std::rc::Rc::clone(&result);
-            wasm_bindgen_futures::spawn_local(async move {
-                let outcome = browser::get(&format!("{host}/status"))
-                    .await
-                    .and_then(|json| found(&host, &json));
-                *slot.borrow_mut() = Some(outcome);
-            });
-            Self { result }
-        }
+impl<T: 'static> Pending<T> {
+    /// Runs `work` on a thread of its own.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn spawn(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Self
+    where
+        T: Send,
+    {
+        let (sender, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(work());
+        });
+        Self { result }
+    }
+
+    /// Runs `work` as a task of the page's.
+    #[cfg(target_arch = "wasm32")]
+    pub fn spawn(work: impl Future<Output = Result<T, String>> + 'static) -> Self {
+        let result = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let slot = std::rc::Rc::clone(&result);
+        wasm_bindgen_futures::spawn_local(async move {
+            let outcome = work.await;
+            *slot.borrow_mut() = Some(outcome);
+        });
+        Self { result }
     }
 
     /// The outcome, once it is in.
-    pub fn poll(&mut self) -> Option<Result<Found, String>> {
+    pub fn poll(&mut self) -> Option<Result<T, String>> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             match self.result.try_recv() {
                 Ok(outcome) => Some(outcome),
                 Err(std::sync::mpsc::TryRecvError::Empty) => None,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    Some(Err("the lookup stopped".into()))
+                    Some(Err("the request stopped".into()))
                 }
             }
         }
@@ -196,22 +195,88 @@ impl Lookup {
     }
 }
 
+/// A lookup of the public host's match list under way.
+pub type Lookup = Pending<Found>;
+
+impl Pending<Found> {
+    /// Starts reading the list at `host` ([`host`]).
+    #[must_use]
+    pub fn start(host: String) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let trust = trust();
+            Self::spawn(move || {
+                let json = ok(native::request(
+                    "GET",
+                    &format!("{host}/status"),
+                    trust.as_deref(),
+                )?)?;
+                found(&host, &json)
+            })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Self::spawn(async move {
+                let json = ok(browser::request("GET", &format!("{host}/status")).await?)?;
+                found(&host, &json)
+            })
+        }
+    }
+}
+
+/// A development host's certificate (a PEM file) the native client trusts besides the system's
+/// roots when it talks to the public host: `SHOOTER_PUBLIC_CERT`, for local checks against a host
+/// of one's own (`SHOOTER_PUBLIC_HOST`).
 #[cfg(not(target_arch = "wasm32"))]
-mod native {
+#[must_use]
+pub fn trust() -> Option<std::path::PathBuf> {
+    std::env::var_os("SHOOTER_PUBLIC_CERT")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// An answer's body if its status is 200, else the failure.
+///
+/// # Errors
+///
+/// If the status is another.
+pub fn ok((status, body): (u16, String)) -> Result<String, String> {
+    if status == 200 {
+        Ok(body)
+    } else {
+        Err(format!("the public host answered HTTP {status}"))
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub mod native {
     use super::LOOKUP_TIMEOUT_MS;
+    use std::path::Path;
     use std::sync::Arc;
     use std::time::Duration;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
     use tokio_rustls::TlsConnector;
-    use tokio_rustls::rustls::pki_types::ServerName;
-    use tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
+    use tokio_rustls::rustls::client::danger::{
+        HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier,
+    };
+    use tokio_rustls::rustls::pki_types::pem::PemObject;
+    use tokio_rustls::rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    use tokio_rustls::rustls::{
+        self, ClientConfig, DigitallySignedStruct, RootCertStore, SignatureScheme,
+    };
 
-    /// A list is far smaller than this.
+    /// An answer is far smaller than this.
     const MAX_RESPONSE_BYTES: u64 = 256 * 1024;
 
-    /// The body of `url` (`https://host[:port]/path`), fetched on a runtime of its own.
-    pub fn get(url: &str) -> Result<String, String> {
+    /// The status and body of `method` (`GET` or `POST`, with no body) at `url`
+    /// (`https://host[:port]/path[?query]`), on a runtime of its own; `trust` a development
+    /// certificate (PEM) trusted besides the system's roots.
+    ///
+    /// # Errors
+    ///
+    /// If the host cannot be reached or answers nothing in time.
+    pub fn request(method: &str, url: &str, trust: Option<&Path>) -> Result<(u16, String), String> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -219,14 +284,14 @@ mod native {
         runtime.block_on(async {
             tokio::time::timeout(
                 Duration::from_millis(u64::from(LOOKUP_TIMEOUT_MS)),
-                fetch(url),
+                fetch(method, url, trust),
             )
             .await
-            .map_err(|_| "the public host did not answer in time".to_owned())?
+            .map_err(|_| "the host did not answer in time".to_owned())?
         })
     }
 
-    async fn fetch(url: &str) -> Result<String, String> {
+    async fn fetch(method: &str, url: &str, trust: Option<&Path>) -> Result<(u16, String), String> {
         let rest = url
             .strip_prefix("https://")
             .ok_or_else(|| format!("{url} is not an https URL"))?;
@@ -238,16 +303,29 @@ mod native {
             ),
             None => (authority, 443),
         };
-        let mut roots = RootCertStore::empty();
-        for certificate in rustls_native_certs::load_native_certs().certs {
-            let _ = roots.add(certificate);
-        }
-        let config =
-            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                .with_safe_default_protocol_versions()
-                .map_err(|error| error.to_string())?
-                .with_root_certificates(roots)
-                .with_no_client_auth();
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let builder = ClientConfig::builder_with_provider(Arc::clone(&provider))
+            .with_safe_default_protocol_versions()
+            .map_err(|error| error.to_string())?;
+        let config = match trust {
+            // A development host: exactly its certificate, as the WebTransport session trusts it.
+            Some(trust) => {
+                let pinned = CertificateDer::pem_file_iter(trust)
+                    .and_then(Iterator::collect::<Result<Vec<_>, _>>)
+                    .map_err(|error| format!("{}: {error}", trust.display()))?;
+                builder
+                    .dangerous()
+                    .with_custom_certificate_verifier(Arc::new(Pinned { pinned, provider }))
+                    .with_no_client_auth()
+            }
+            None => {
+                let mut roots = RootCertStore::empty();
+                for certificate in rustls_native_certs::load_native_certs().certs {
+                    let _ = roots.add(certificate);
+                }
+                builder.with_root_certificates(roots).with_no_client_auth()
+            }
+        };
         let name = ServerName::try_from(host.to_owned()).map_err(|error| error.to_string())?;
         let tcp = TcpStream::connect((host, port))
             .await
@@ -258,7 +336,7 @@ mod native {
             .map_err(|error| format!("{host}:{port}: {error}"))?;
         let path = if path.is_empty() { "/" } else { path };
         let request = format!(
-            "GET {path} HTTP/1.1\r\nHost: {authority}\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+            "{method} {path} HTTP/1.1\r\nHost: {authority}\r\nAccept: application/json\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         );
         tls.write_all(request.as_bytes())
             .await
@@ -277,17 +355,80 @@ mod native {
         let response = String::from_utf8_lossy(&response);
         let (head, body) = response
             .split_once("\r\n\r\n")
-            .ok_or("the public host sent no response")?;
-        let status = head.lines().next().unwrap_or_default();
-        if status.split(' ').nth(1) != Some("200") {
-            return Err(format!("the public host answered {status:?}"));
+            .ok_or("the host sent no response")?;
+        let line = head.lines().next().unwrap_or_default();
+        let status = line
+            .split(' ')
+            .nth(1)
+            .and_then(|status| status.parse().ok())
+            .ok_or_else(|| format!("the host answered {line:?}"))?;
+        Ok((status, body.to_owned()))
+    }
+
+    /// Trusts exactly the `pinned` certificates (a development host's self-signed one, which
+    /// webpki would refuse as a CA used as its own end entity), their signatures checked.
+    #[derive(Debug)]
+    struct Pinned {
+        pinned: Vec<CertificateDer<'static>>,
+        provider: Arc<rustls::crypto::CryptoProvider>,
+    }
+
+    impl ServerCertVerifier for Pinned {
+        fn verify_server_cert(
+            &self,
+            end_entity: &CertificateDer<'_>,
+            _intermediates: &[CertificateDer<'_>],
+            _name: &ServerName<'_>,
+            _ocsp: &[u8],
+            _now: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            if self.pinned.iter().any(|pinned| pinned == end_entity) {
+                Ok(ServerCertVerified::assertion())
+            } else {
+                Err(rustls::Error::InvalidCertificate(
+                    rustls::CertificateError::UnknownIssuer,
+                ))
+            }
         }
-        Ok(body.to_owned())
+
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            certificate: &CertificateDer<'_>,
+            signature: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls12_signature(
+                message,
+                certificate,
+                signature,
+                &self.provider.signature_verification_algorithms,
+            )
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            certificate: &CertificateDer<'_>,
+            signature: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls13_signature(
+                message,
+                certificate,
+                signature,
+                &self.provider.signature_verification_algorithms,
+            )
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.provider
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
     }
 }
 
 #[cfg(target_arch = "wasm32")]
-mod browser {
+pub mod browser {
     use super::LOOKUP_TIMEOUT_MS;
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
@@ -296,30 +437,32 @@ mod browser {
         error.as_string().unwrap_or_else(|| format!("{error:?}"))
     }
 
-    /// The body of `url`, by the page's `fetch`.
-    pub async fn get(url: &str) -> Result<String, String> {
+    /// The status and body of `method` (`GET` or `POST`, with no body) at `url`, by the page's
+    /// `fetch` (a simple request: no preflight).
+    ///
+    /// # Errors
+    ///
+    /// If the host cannot be reached or answers nothing in time.
+    pub async fn request(method: &str, url: &str) -> Result<(u16, String), String> {
         let window = web_sys::window().ok_or("no window")?;
         let init = web_sys::RequestInit::new();
+        init.set_method(method);
         init.set_signal(Some(&web_sys::AbortSignal::timeout_with_u32(
             LOOKUP_TIMEOUT_MS,
         )));
         let response: web_sys::Response =
             JsFuture::from(window.fetch_with_str_and_init(url, &init))
                 .await
-                .map_err(|error| format!("cannot reach the public host ({})", js(error)))?
+                .map_err(|error| format!("cannot reach the host ({})", js(error)))?
                 .dyn_into()
                 .map_err(|_| "not a response".to_owned())?;
-        if !response.ok() {
-            return Err(format!(
-                "the public host answered HTTP {}",
-                response.status()
-            ));
-        }
         let text = JsFuture::from(response.text().map_err(js)?)
             .await
             .map_err(js)?;
-        text.as_string()
-            .ok_or_else(|| "the match list is not text".to_owned())
+        let body = text
+            .as_string()
+            .ok_or_else(|| "the answer is not text".to_owned())?;
+        Ok((response.status(), body))
     }
 }
 

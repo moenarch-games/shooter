@@ -23,6 +23,7 @@ the development certificate by that SHA-256, through WebTransport's `serverCerti
 | `SHOOTER_ALLOWED_ORIGINS` | unset | browser origins allowed to connect (e.g. `https://moenarch-games.github.io`); unset admits any client. It only gates sessions that send an Origin (browsers always do), so native clients, which send none, are always admitted |
 
 | `SHOOTER_STATUS_PORT` | `SHOOTER_PORT` | TCP port of the match list: HTTPS with the same certificate at `https://<host>:<port><prefix>/status` (`shooter_server::status`, below); `0` serves none |
+| `SHOOTER_PRIVATE_ROOMS` | 4 | private matches at once (below); `0`, or `SHOOTER_STATUS_PORT=0`, makes none |
 | `SHOOTER_HANDLING`, `SHOOTER_MODE` | `simulation`, `deathmatch` | every match's handling preset and mode (`shooter-server`'s doc) |
 
 ## The match list
@@ -38,6 +39,39 @@ the TCP port of the same number (shooter#156), readable from any page
 `people` is game-server's count of slots people hold in the match (connected, or lost and
 within the reconnect grace; bots hold the rest), and `open` says it admits people and has a slot
 left. Nothing else is counted or invented.
+
+## Private matches
+
+The menu's Private Match (shooter#157, Atlas D2.i157.1) asks the same public host for a match of
+its own, on the same HTTPS listener as the match list (`shooter_server::private`):
+
+- `POST <prefix>/private?map=<map>&slots=<n>` makes one on `proving-cell` (2 to 6 slots),
+  `assembly-works` (4 to 12) or `drydock` (8 to 12): `201` with
+  `{"code":"ab2cd3ef","map":"proving-cell","slots":4,"people":0,"open":true}`; `400` for another
+  map or count, `403` for a page whose origin `SHOOTER_ALLOWED_ORIGINS` does not list, `503` when
+  `SHOOTER_PRIVATE_ROOMS` rooms already run.
+- `GET <prefix>/private/<code>` says how that room is (`open` is false once people hold every
+  slot): `400` for text that is not a code, `404` for a code no room has (or had before a restart),
+  `410` for one that has closed.
+- The room's match is `<prefix>/matches/room-<code>`, a deathmatch with the host's handling, bots
+  filling every slot nobody holds, on game-server's sessions and reconnect like every match. It is
+  never in the match list.
+
+A code is 8 symbols of `23456789abcdefghjkmnpqrstuvwxyz` (about 40 bits from the operating
+system's random source), shown as `XXXX-XXXX` and typed in any case. It is the room's only
+admission: anyone holding it (or the invitation link `https://moenarch-games.github.io/shooter/?room=XXXX-XXXX`,
+natively `shooter-client --room XXXX-XXXX`) joins until the room is full. The creator has no role
+after creating it. A room closes once no person has held a slot in it for 5 minutes (from its
+creation too) or when the host restarts; codes are never reused.
+
+Bounds on the shared host: at most `SHOOTER_PRIVATE_ROOMS` (4) rooms at once, each about as heavy
+as a listed match (~1 ms a tick, ~12 MB), within the unit's `MemoryMax` and `CPUQuota`.
+
+Locally: `scripts/dev.sh` serves private matches too; `SHOOTER_PUBLIC_HOST=https://localhost:4433/shooter
+SHOOTER_PUBLIC_CERT=target/dev-host/cert.pem shooter-client` points the native client's Play Online
+and Private Match at it (in the browser `?publicHost=`, with Chromium trusting the development
+certificate by `--ignore-certificate-errors-spki-list`, as `scripts/menu-web.mjs` does with
+`SHOOTER_MENU_SPKI`).
 
 ## Play Online
 
@@ -61,6 +95,8 @@ services (its `README.md` has the details):
 - **Matches:** `proving-cell` (the proving cell, 6 slots), `assembly-works` (12) and `drydock`
   (12), at `https://moenarch.com:4433/shooter/matches/<id>`; bots fill every slot nobody holds.
   The list is at `https://moenarch.com:4433/shooter/status`.
+- **Private matches** (from the revision with shooter#157): up to 4 at once (the default
+  `SHOOTER_PRIVATE_ROOMS`), made at `https://moenarch.com:4433/shooter/private`.
 - **Unit:** `shooter-server.service` (a systemd `DynamicUser`, no state) runs
   `/opt/moenarch/shooter/current/shooter-server` with `/etc/moenarch/shooter-server.env`
   (`SHOOTER_MATCH_IDS` as above, `SHOOTER_ALLOWED_ORIGINS=https://moenarch-games.github.io`). The

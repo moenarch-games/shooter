@@ -5,15 +5,18 @@
 //! Served over HTTPS on the host's TCP port of the same number as its WebTransport (UDP) port,
 //! with the same certificate, at `GET <prefix>/status` (`https://moenarch.com:4433/shooter/status`
 //! on the public host), readable from any page (`Access-Control-Allow-Origin: *`: it is public
-//! and read-only). One request per connection; anything else is a 404 or 405.
+//! and read-only). The same listener makes and looks up private rooms (shooter#157,
+//! [`crate::private`]): `POST <prefix>/private?map=<map>&slots=<n>` and
+//! `GET <prefix>/private/<code>`. One request per connection; anything else is a 404 or 405.
 
+use crate::private::{RoomError, Rooms};
 use crate::{DeathmatchHost, MatchSpec};
 use game_server::{LiveMatchHost, MatchStatus};
 use shooter_sim::{MapId, Mode};
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio_rustls::TlsAcceptor;
@@ -124,21 +127,27 @@ pub fn acceptor(certificate: &Path, key: &Path) -> Result<TlsAcceptor, String> {
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
-/// Serves the listing of `specs` in `host` at `<prefix>/status` to every connection on
-/// `listener`, over TLS by `tls`, until the task is dropped.
+/// What the host's HTTPS listener serves: the match list of `specs` in `host`, and the private
+/// rooms (shooter#157) when it makes them.
+#[derive(Clone)]
+pub struct Service {
+    pub host: LiveMatchHost<DeathmatchHost>,
+    pub specs: Vec<MatchSpec>,
+    pub prefix: String,
+    /// The private rooms, if the host makes them.
+    pub rooms: Option<Rooms>,
+    /// Browser origins allowed to create a private room (empty: any), like the host's sessions.
+    pub origins: Vec<String>,
+}
+
+/// Serves `service` to every connection on `listener`, over TLS by `tls`, until the task is
+/// dropped.
 ///
 /// # Errors
 ///
 /// If the listener fails.
-pub async fn serve(
-    listener: TcpListener,
-    tls: TlsAcceptor,
-    host: LiveMatchHost<DeathmatchHost>,
-    specs: Vec<MatchSpec>,
-    prefix: String,
-) -> io::Result<()> {
-    let specs = Arc::new(specs);
-    let prefix = Arc::new(prefix);
+pub async fn serve(listener: TcpListener, tls: TlsAcceptor, service: Service) -> io::Result<()> {
+    let service = Arc::new(service);
     let connections = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
         let permit = Arc::clone(&connections)
@@ -146,61 +155,194 @@ pub async fn serve(
             .await
             .map_err(io::Error::other)?;
         let (stream, _) = listener.accept().await?;
-        let (tls, host, specs, prefix) = (
-            tls.clone(),
-            host.clone(),
-            Arc::clone(&specs),
-            Arc::clone(&prefix),
-        );
+        let (tls, service) = (tls.clone(), Arc::clone(&service));
         tokio::spawn(async move {
             let _permit = permit;
             let served = tokio::time::timeout(REQUEST_TIMEOUT, tls.accept(stream)).await;
             if let Ok(Ok(stream)) = served {
-                let listing = async {
-                    let statuses = host.statuses().await;
-                    Listing::of(&specs, &statuses)
-                };
-                let _ = respond(stream, &prefix, listing).await;
+                let _ = respond(stream, |request| async move {
+                    let listing = async {
+                        let statuses = service.host.statuses().await;
+                        Listing::of(&service.specs, &statuses)
+                    };
+                    answer(
+                        &service.prefix,
+                        &request,
+                        listing,
+                        service.rooms.as_ref(),
+                        &service.origins,
+                    )
+                    .await
+                })
+                .await;
             }
         });
     }
 }
 
-/// Reads one request from `stream` and answers it: the listing (made only when asked for) at
-/// `<prefix>/status`, else an error.
+/// One request as read.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Request {
+    pub method: String,
+    /// The target's path, without its query.
+    pub path: String,
+    /// The query's `name=value` pairs (not percent-decoded: nothing asked for needs it).
+    pub query: Vec<(String, String)>,
+    /// The `Origin` header, if sent (browsers send one on a POST).
+    pub origin: Option<String>,
+}
+
+impl Request {
+    /// The request in `head` (its request line and headers).
+    #[must_use]
+    pub fn parse(head: &str) -> Self {
+        let mut lines = head.lines();
+        let mut parts = lines.next().unwrap_or_default().split(' ');
+        let method = parts.next().unwrap_or_default().to_owned();
+        let target = parts.next().unwrap_or("/");
+        let (path, query) = target.split_once('?').unwrap_or((target, ""));
+        let query = query
+            .split('&')
+            .filter(|pair| !pair.is_empty())
+            .map(|pair| {
+                let (name, value) = pair.split_once('=').unwrap_or((pair, ""));
+                (name.to_owned(), value.to_owned())
+            })
+            .collect();
+        let origin = lines
+            .filter_map(|line| line.split_once(':'))
+            .find(|(name, _)| name.trim().eq_ignore_ascii_case("origin"))
+            .map(|(_, value)| value.trim().to_owned());
+        Self {
+            method,
+            path: path.to_owned(),
+            query,
+            origin,
+        }
+    }
+
+    fn query(&self, name: &str) -> &str {
+        self.query
+            .iter()
+            .find(|(key, _)| key == name)
+            .map_or("", |(_, value)| value.as_str())
+    }
+}
+
+/// An answer: its status line's code and reason, and its JSON body.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Response {
+    pub status: &'static str,
+    pub body: String,
+}
+
+impl Response {
+    fn error(status: &'static str, message: &str) -> Self {
+        Self {
+            status,
+            body: format!("{{\"error\":{}}}", json_string(message)),
+        }
+    }
+}
+
+/// `text` as a JSON string.
+fn json_string(text: &str) -> String {
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('"');
+    for character in text.chars() {
+        match character {
+            '"' => quoted.push_str("\\\""),
+            '\\' => quoted.push_str("\\\\"),
+            character if character.is_control() => {
+                quoted.push_str(&format!("\\u{:04x}", u32::from(character)));
+            }
+            character => quoted.push(character),
+        }
+    }
+    quoted.push('"');
+    quoted
+}
+
+/// The answer to `request`: the listing (made only when asked for) at `<prefix>/status`; with
+/// `rooms`, a new private room at `POST <prefix>/private?map=<map>&slots=<n>` (refused to a page
+/// whose origin is not in `origins`, unless that is empty) and a room's state at
+/// `GET <prefix>/private/<code>`; else an error.
+pub async fn answer(
+    prefix: &str,
+    request: &Request,
+    listing: impl Future<Output = Listing>,
+    rooms: Option<&Rooms>,
+    origins: &[String],
+) -> Response {
+    let prefix = prefix.trim_end_matches('/');
+    let path = request.path.strip_prefix(prefix).unwrap_or_default();
+    let method = request.method.as_str();
+    let room = |result: Result<crate::private::Room, RoomError>, created: bool| match result {
+        Ok(room) => Response {
+            status: if created { "201 Created" } else { "200 OK" },
+            body: room.json(),
+        },
+        Err(error) => Response::error(
+            match error {
+                RoomError::Invalid(_) => "400 Bad Request",
+                RoomError::AtCapacity => "503 Service Unavailable",
+                RoomError::Unknown => "404 Not Found",
+                RoomError::Closed => "410 Gone",
+                RoomError::Host(_) => "500 Internal Server Error",
+            },
+            &error.to_string(),
+        ),
+    };
+    match (method, path, rooms) {
+        ("GET", "/status", _) => Response {
+            status: "200 OK",
+            body: listing.await.json(),
+        },
+        (_, "/status", _) => Response::error("405 Method Not Allowed", "GET only"),
+        ("POST", "/private", Some(rooms)) => {
+            let allowed = origins.is_empty()
+                || request
+                    .origin
+                    .as_ref()
+                    .is_none_or(|origin| origins.iter().any(|allowed| allowed == origin));
+            if !allowed {
+                return Response::error(
+                    "403 Forbidden",
+                    "this page may not create private matches",
+                );
+            }
+            room(
+                rooms
+                    .create(request.query("map"), request.query("slots"), Instant::now())
+                    .await,
+                true,
+            )
+        }
+        (_, "/private", Some(_)) => Response::error("405 Method Not Allowed", "POST only"),
+        ("GET", path, Some(rooms)) if path.starts_with("/private/") => {
+            room(rooms.find(&path["/private/".len()..]).await, false)
+        }
+        _ => Response::error("404 Not Found", "not found"),
+    }
+}
+
+/// Reads one request from `stream` and answers it with `answer`.
 ///
 /// # Errors
 ///
 /// If the stream fails or the request does not arrive in time.
-pub async fn respond<S>(
-    mut stream: S,
-    prefix: &str,
-    listing: impl Future<Output = Listing>,
-) -> io::Result<()>
+pub async fn respond<S, F, A>(mut stream: S, answer: F) -> io::Result<()>
 where
     S: AsyncRead + AsyncWrite + Unpin,
+    F: FnOnce(Request) -> A,
+    A: Future<Output = Response>,
 {
     let head = tokio::time::timeout(REQUEST_TIMEOUT, read_head(&mut stream))
         .await
         .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??;
-    let line = head.lines().next().unwrap_or_default();
-    let mut parts = line.split(' ');
-    let (method, target) = (
-        parts.next().unwrap_or_default(),
-        parts.next().unwrap_or("/"),
-    );
-    let path = target.split('?').next().unwrap_or_default();
-    let status_path = format!("{}/status", prefix.trim_end_matches('/'));
-    let (status, body) = match (method, path == status_path) {
-        ("GET", true) => ("200 OK", listing.await.json()),
-        (_, true) => (
-            "405 Method Not Allowed",
-            "{\"error\":\"GET only\"}".to_owned(),
-        ),
-        _ => ("404 Not Found", "{\"error\":\"not found\"}".to_owned()),
-    };
+    let Response { status, body } = answer(Request::parse(&head)).await;
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAllow: GET\r\nConnection: close\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nAccess-Control-Allow-Origin: *\r\nAllow: GET, POST\r\nConnection: close\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(response.as_bytes()).await?;
@@ -274,8 +416,17 @@ mod tests {
     async fn ask(request: &str) -> String {
         let (mut client, server) = tokio::io::duplex(64 * 1024);
         let served = tokio::spawn(async move {
-            respond(server, "/shooter", async {
-                Listing::of(&specs(), &[status("cell", 1, 6), status("works", 0, 12)])
+            respond(server, |request| async move {
+                answer(
+                    "/shooter",
+                    &request,
+                    async {
+                        Listing::of(&specs(), &[status("cell", 1, 6), status("works", 0, 12)])
+                    },
+                    None,
+                    &[],
+                )
+                .await
             })
             .await
         });
@@ -299,5 +450,120 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 404"), "{response}");
         let response = ask("POST /shooter/status HTTP/1.1\r\n\r\n").await;
         assert!(response.starts_with("HTTP/1.1 405"), "{response}");
+    }
+
+    /// Private rooms (shooter#157) on a host that is not serving: requests are checked before
+    /// anything is placed.
+    fn rooms(capacity: usize) -> Rooms {
+        let specs = vec!["dm=greybox:2".parse().unwrap()];
+        let host = LiveMatchHost::new(crate::build_host_with_room(&specs, capacity, 60).unwrap());
+        Rooms::new(
+            host,
+            capacity,
+            crate::private::IDLE,
+            shooter_sim::handling::Handling::SIMULATION,
+            60,
+        )
+    }
+
+    async fn ask_rooms(head: &str, rooms: Option<&Rooms>, origins: &[String]) -> Response {
+        answer(
+            "/shooter",
+            &Request::parse(head),
+            async { Listing::default() },
+            rooms,
+            origins,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn private_rooms_refuse_what_they_cannot_make_or_find() {
+        let four = rooms(4);
+        let some = Some(&four);
+        let refused = |response: Response, status: &str, says: &str| {
+            assert_eq!(response.status, status, "{response:?}");
+            assert!(response.body.contains(says), "{response:?}");
+        };
+        let create = "POST /shooter/private?map=proving-cell&slots=4 HTTP/1.1\r\nHost: x\r\n";
+        refused(
+            ask_rooms(
+                "POST /shooter/private?map=greybox&slots=4 HTTP/1.1\r\n",
+                some,
+                &[],
+            )
+            .await,
+            "400 Bad Request",
+            "not an arena for private matches",
+        );
+        refused(
+            ask_rooms(
+                "POST /shooter/private?map=proving-cell&slots=9 HTTP/1.1\r\n",
+                some,
+                &[],
+            )
+            .await,
+            "400 Bad Request",
+            "proving-cell takes 2 to 6 fighters",
+        );
+        refused(
+            ask_rooms(
+                "POST /shooter/private?map=nowhere%22&slots=2 HTTP/1.1\r\n",
+                some,
+                &[],
+            )
+            .await,
+            "400 Bad Request",
+            "\\\"nowhere%22\\\" is not an arena",
+        );
+        let pages = vec!["https://moenarch-games.github.io".to_owned()];
+        refused(
+            ask_rooms(
+                &format!("{create}Origin: https://elsewhere.example\r\n"),
+                some,
+                &pages,
+            )
+            .await,
+            "403 Forbidden",
+            "may not create",
+        );
+        // A page from the allowed origin, or a native client (no Origin), passes the gate: here
+        // the host is not serving, so it cannot place the match.
+        for head in [
+            format!("{create}origin: https://moenarch-games.github.io\r\n"),
+            create.to_owned(),
+        ] {
+            refused(
+                ask_rooms(&head, some, &pages).await,
+                "500 Internal Server Error",
+                "could not make the match",
+            );
+        }
+        assert!(four.codes().is_empty(), "a room not placed is not kept");
+        refused(
+            ask_rooms(create, Some(&rooms(0)), &[]).await,
+            "503 Service Unavailable",
+            "try again later",
+        );
+        refused(
+            ask_rooms("GET /shooter/private/hello HTTP/1.1\r\n", some, &[]).await,
+            "400 Bad Request",
+            "is not a room code",
+        );
+        refused(
+            ask_rooms("GET /shooter/private/AB2C-D3EF HTTP/1.1\r\n", some, &[]).await,
+            "404 Not Found",
+            "no private match has this code",
+        );
+        refused(
+            ask_rooms("GET /shooter/private HTTP/1.1\r\n", some, &[]).await,
+            "405 Method Not Allowed",
+            "POST only",
+        );
+        refused(
+            ask_rooms(create, None, &[]).await,
+            "404 Not Found",
+            "not found",
+        );
     }
 }

@@ -38,6 +38,17 @@ impl Host {
 
     /// A host on lane `lane` serving every match in `specs` at once (`url` names the `dm` one).
     fn serving_all(lane: u16, specs: Vec<shooter_server::MatchSpec>) -> Self {
+        Self::hosting(lane, specs, None)
+    }
+
+    /// A host on lane `lane` serving `specs`, and with `rooms` (how many, and after how long
+    /// without people they close) its match list and private matches on the TCP port of the same
+    /// number (shooter#157), as `shooter-server` serves them; swept every 200 ms.
+    fn hosting(
+        lane: u16,
+        specs: Vec<shooter_server::MatchSpec>,
+        rooms: Option<(usize, Duration)>,
+    ) -> Self {
         let dir =
             std::env::temp_dir().join(format!("shooter-online-{}-{lane}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -56,11 +67,39 @@ impl Host {
             drain_grace: Duration::from_millis(100),
         };
         let (stop, requests) = tokio::sync::mpsc::channel(1);
+        let identity = (cert.clone(), dir.join("key.pem"));
         let thread = std::thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(async {
                 // A 5 s reconnect grace, on the greybox fixture: this checks networking, not a map.
-                let host = shooter_server::build_host(&specs, 300).unwrap();
+                let extra = rooms.map_or(0, |(count, _)| count);
+                let host = game_server::LiveMatchHost::new(
+                    shooter_server::build_host_with_room(&specs, extra, 300).unwrap(),
+                );
+                let _tasks = rooms.map(|(count, idle)| {
+                    use shooter_server::{private::Rooms, status};
+                    let rooms = Rooms::new(
+                        host.clone(),
+                        count,
+                        idle,
+                        shooter_sim::handling::Handling::SIMULATION,
+                        300,
+                    );
+                    let expiry = tokio::spawn(rooms.clone().expire(Duration::from_millis(200)));
+                    let tls = status::acceptor(&identity.0, &identity.1).unwrap();
+                    let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+                    listener.set_nonblocking(true).unwrap();
+                    let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                    let service = status::Service {
+                        host: host.clone(),
+                        specs: specs.clone(),
+                        prefix: "/shooter".into(),
+                        rooms: Some(rooms),
+                        origins: Vec::new(),
+                    };
+                    let listing = tokio::spawn(status::serve(listener, tls, service));
+                    (expiry, listing)
+                });
                 MatchHostServer::new(host, config)
                     .shutdown(requests)
                     .serve()
@@ -463,6 +502,138 @@ fn one_host_serves_the_three_kit_built_arenas() {
             .count();
         assert_eq!(bots, usize::from(map.capacity().max) - 1, "{id}");
     }
+}
+
+/// What the private-match host at `host` answers `ask` (shooter#157), as the menu's Private Match
+/// asks it, trusting the test host's certificate.
+fn ask_host(
+    host: &str,
+    cert: &std::path::Path,
+    ask: &shooter_client::private::Ask,
+) -> Result<shooter_client::private::Joining, String> {
+    let (method, path) = ask.request()?;
+    let (status, body) =
+        shooter_client::public::native::request(method, &format!("{host}{path}"), Some(cert))?;
+    ask.outcome(host, status, &body)
+}
+
+/// Private matches (shooter#157) through a real host: one is made on the arena and with the
+/// slots asked for, a second is refused while the host's one room is taken, friends join with the
+/// code, the room is full once people hold every slot, it never shows in the match list, a typo
+/// or unknown code is refused, and once nobody has held a slot for the idle time it closes.
+#[test]
+fn a_private_match_is_made_joined_by_code_filled_and_closed() {
+    use shooter_client::private::{ALPHABET, Ask, display, normalise};
+    assert_eq!(ALPHABET.as_bytes(), shooter_server::private::ALPHABET);
+    let host = Host::hosting(
+        6,
+        vec!["dm=greybox:2".parse().unwrap()],
+        Some((1, Duration::from_secs(1))),
+    );
+    let base = host.matches.trim_end_matches("/matches").to_owned();
+    let create = Ask::Create {
+        map: MapId::ProvingCell,
+        fighters: 2,
+    };
+    let made = ask_host(&base, &host.cert, &create).unwrap();
+    assert!(made.created);
+    assert_eq!((made.room.map, made.room.slots), (MapId::ProvingCell, 2));
+    let code = made.room.code.clone();
+    assert_eq!(normalise(&code).as_deref(), Some(code.as_str()));
+    assert_eq!(made.url, format!("{}/room-{code}", host.matches));
+    assert!(
+        ask_host(&base, &host.cert, &create)
+            .unwrap_err()
+            .contains("try again in a few minutes"),
+        "one room at a time on this host"
+    );
+    let (status, listing) =
+        shooter_client::public::native::request("GET", &format!("{base}/status"), Some(&host.cert))
+            .unwrap();
+    assert_eq!(status, 200);
+    assert!(
+        listing.contains("\"dm\"") && !listing.contains("room-"),
+        "{listing}"
+    );
+
+    // A friend's code, typed as shown, leads to the same match; both play it.
+    let join = Ask::Join {
+        code: display(&code).to_lowercase(),
+    };
+    let found = ask_host(&base, &host.cert, &join).unwrap();
+    assert!(!found.created);
+    assert_eq!(found.url, made.url);
+    let mut games = [&made.url, &found.url].map(|url| Host::joining(url.clone(), &host.cert, None));
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline && !games.iter().all(|game| game.local_slot().is_some()) {
+        for game in &mut games {
+            game.tick(Intent::IDLE).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    for game in &games {
+        assert!(game.status().is_none(), "{:?}", game.status());
+        assert_eq!(game.map(), Some(MapId::ProvingCell));
+        assert_eq!(game.snapshot().unwrap().fighters.len(), 2);
+    }
+    assert_eq!(
+        ask_host(&base, &host.cert, &join).unwrap_err(),
+        format!(
+            "the private match {} is full (2 of 2 slots held by people)",
+            display(&code)
+        )
+    );
+    assert!(
+        ask_host(
+            &base,
+            &host.cert,
+            &Ask::Join {
+                code: "nope".into()
+            }
+        )
+        .unwrap_err()
+        .contains("is not a room code")
+    );
+    let unknown = if code == "22222222" {
+        "33333333"
+    } else {
+        "22222222"
+    };
+    assert!(
+        ask_host(
+            &base,
+            &host.cert,
+            &Ask::Join {
+                code: unknown.into()
+            }
+        )
+        .unwrap_err()
+        .starts_with(&format!(
+            "no private match has the code {}",
+            display(unknown)
+        ))
+    );
+
+    // Everyone leaves (closing their sessions): once the reconnect grace (5 s here) and the idle
+    // time pass, it closes.
+    drop(games);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let closed = loop {
+        let outcome = ask_host(&base, &host.cert, &join);
+        let closed = outcome
+            .as_ref()
+            .is_err_and(|reason| reason.contains("has closed"));
+        if closed || Instant::now() > deadline {
+            break outcome;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert!(
+        closed.as_ref().unwrap_err().contains("has closed"),
+        "{closed:?}"
+    );
+    // Its room is free again.
+    assert!(ask_host(&base, &host.cert, &create).is_ok());
 }
 
 /// Play Online against the deployed public host (shooter#156), over the network: its match list

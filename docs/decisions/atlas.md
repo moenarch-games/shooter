@@ -1156,6 +1156,48 @@ whether resupply locks movement or firing (Q2.i123.3).
   `the_public_host_admits_play_online_and_resumes_a_lost_connection`; `menu_views` and
   `menu-web.mjs` walk the failure and Play Offline, and with `SHOOTER_MENU_PUBLIC=1` the public
   join (the browser from the Pages origin).
+- **D2.i157.1** (owner direction, 2026-12-08; shooter#157; tracks shooter#45 and #154; refines
+  D2.i154.1's Private Match entry; the semantics below are the simplest sound ones, chosen for the
+  issue and the owner's to revisit): Private matches run on the same public host as Play Online
+  (D2.i156.1) with no new infrastructure beyond game-server's: its live host places and retires
+  the matches (`LiveMatchHost::place` / `retire`), and its sessions, reconnect and the existing
+  authoritative map and slot configuration (`shooter_server::MatchSpec`) carry them. game-server
+  has no room or invite capability for a WebTransport host (filed as game-server#119), so the
+  host's own HTTPS listener (the match list's, `shooter_server::private`) creates and looks up
+  rooms, for that piece only (D4.1). **Access:** a private match is *unlisted*, not
+  access-controlled: possession of its room code is the only admission. The code is 8 symbols from
+  a 31-symbol alphabet without look-alikes (`23456789abcdefghjkmnpqrstuvwxyz`, about 40 bits),
+  drawn from the operating system's random source, shown as `XXXX-XXXX` and typed in any case with
+  or without the dash; the match's route ID is `room-<code>`, never in the match list, and the
+  host answers an unknown code exactly like any route it does not serve, so codes are found only
+  by guessing at network speed against at most a handful of rooms. Anyone holding the code joins
+  until every slot is held by people; there is no owner, kick, password, account or matchmaking.
+  **Creation:** the menu's Private Match picks one of the three beta arenas and the total fighters
+  within Practice's ranges (the proving cell 2 to 6, the assembly works 4 to 12, the drydock 8 to
+  12); the match is a deathmatch with the host's handling, bots filling every slot nobody holds;
+  the creator joins it at once and its label names the code and the invitation link.
+  **Invitation:** the link is the Pages client with `?room=<code>`
+  (`https://moenarch-games.github.io/shooter/?room=XXXX-XXXX`), natively `--room <code>`, or the
+  code typed under Private Match → Join; each looks the room up first and says why it cannot join:
+  not a code, no such room (or the host restarted), closed, full, or the host unreachable.
+  **Lifecycle:** the creator has no role after creating; leaving ends nothing. A room closes
+  (retired, its sessions ended) once no person has held a slot for 5 minutes, counted from its
+  creation too, or when the host restarts or is redeployed (it keeps no state). A code is never
+  reused; the host remembers the last 64 closed codes to say "closed" rather than "no such room".
+  **Bounds:** at most 4 private rooms at once (`SHOOTER_PRIVATE_ROOMS`); creating a fifth is
+  refused with "try again later". Four rooms add at most about 50 MB and a quarter of a core within
+  the unit's existing `MemoryMax=512M` and `CPUQuota=80%`. Anyone reaching the host can create a
+  room (as anyone can join a public match), so the cap and the idle expiry are what bound abuse;
+  browser creation is gated by the host's origin allowlist like its sessions. Offline practice and
+  Play Online are unchanged. **Ships since shooter#157:** `shooter_server::private` and the routes
+  in `shooter_server::status`, `shooter_client::private` and the menu's Private Match page; a
+  native client leaving a hosted match now closes its session, so its slot frees after the
+  reconnect grace rather than the connection's timeout. Tests: `private::tests`,
+  `status::tests::private_rooms_refuse_what_they_cannot_make_or_find`, `menu::tests::
+  private_match_creates_on_the_chosen_arena_or_joins_by_code`, `tests/online.rs`'s
+  `a_private_match_is_made_joined_by_code_filled_and_closed`; `menu_views` and `menu-web.mjs` walk
+  the refusals, and against a running host (`SHOOTER_MENU_PRIVATE_HOST`) a room created, joined
+  by its invitation and full.
 
 ## 3. Platforms
 

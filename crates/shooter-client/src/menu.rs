@@ -14,7 +14,9 @@
 //!   the real arena, and how many fighters (the person included) within the map's capacity from
 //!   `shooter_sim::maps`, by default its most ([`MapInfo::default_fighters`]).
 //! - **Robot Workshop**: the robot builder without a match ([`crate::builder::view::Stage`]).
-//! - **Private Match**: shown, not available yet: nothing happens.
+//! - **Private Match**: a private match on the public host (shooter#157, [`crate::private`]):
+//!   created on one of Practice's arenas with the fighters chosen, or joined with a room code; if
+//!   it cannot, the page says why.
 //! - **Settings**: the name played under online and the look sensitivity ([`crate::prefs`]), and
 //!   under the advanced developer connection a hosted match's URL and certificate to join.
 //!
@@ -200,6 +202,9 @@ pub enum Screen {
     Settings,
     /// Settings' rebound controls (shooter#74).
     Controls,
+    /// Private Match (shooter#157): Practice's arenas and fighters, created on the public host, or
+    /// a room code to join.
+    Private,
 }
 
 /// A clickable item.
@@ -210,8 +215,14 @@ pub enum Target {
     PlayOffline,
     Practice,
     Workshop,
-    /// Shown, not available yet.
+    /// The Private Match page (shooter#157).
     PrivateMatch,
+    /// Private Match: creates a room on the chosen arena with the chosen fighters, and joins it.
+    CreatePrivate,
+    /// Private Match: the room code to join.
+    Code,
+    /// Private Match: joins the room the code names.
+    JoinPrivate,
     Settings,
     /// Back to the main page.
     Back,
@@ -262,6 +273,8 @@ pub enum Field {
     Name,
     Url,
     Certificate,
+    /// A private match's room code (shooter#157).
+    Code,
 }
 
 /// What the person chose.
@@ -285,6 +298,9 @@ pub enum Choice {
     /// Join the hosted match at `url`, trusting `certificate` (a development host's: natively
     /// its PEM file, in the browser its SHA-256 in hex; empty for a host with a real one).
     Connect { url: String, certificate: String },
+    /// Private Match (shooter#157): create a room on the public host and join it, or join one by
+    /// its code.
+    Private(crate::private::Ask),
 }
 
 /// A rectangle in layout units (720 high).
@@ -471,6 +487,10 @@ pub struct Menu {
     pub notice: Option<String>,
     /// Where Play Online is: looking for a public match, or why it could not join one.
     online: Online,
+    /// Where Private Match is (shooter#157): creating or looking up a room, or why it could not
+    /// join one; and the room code typed.
+    private: Online,
+    code: String,
     /// The robot the next match is played with, for the main page.
     robot: String,
     /// The pointer (the window's pixels), the window's size (the pointer's space, once known)
@@ -507,6 +527,8 @@ impl Menu {
             draft: String::new(),
             notice: None,
             online: Online::Idle,
+            private: Online::Idle,
+            code: String::new(),
             robot: String::new(),
             cursor: Vec2::ZERO,
             window: None,
@@ -520,7 +542,7 @@ impl Menu {
     #[must_use]
     pub fn backdrop(&self) -> MapId {
         match self.screen {
-            Screen::Practice => PRACTICE_MAPS[self.selected],
+            Screen::Practice | Screen::Private => PRACTICE_MAPS[self.selected],
             Screen::Main | Screen::Settings | Screen::Controls => PLAY_ONLINE_MAP,
         }
     }
@@ -566,6 +588,38 @@ impl Menu {
         self.reopen();
         self.online = Online::Failed(reason.to_owned());
         self.notice = Some(format!("Could not join a public match: {reason}"));
+    }
+
+    /// Where Private Match is.
+    #[must_use]
+    pub const fn private(&self) -> &Online {
+        &self.private
+    }
+
+    /// Private Match joined its room (or the person left it): the page is as before.
+    pub fn private_settled(&mut self) {
+        self.private = Online::Idle;
+    }
+
+    /// Private Match could not create or join a room, `reason` saying why: the page shows it.
+    pub fn private_failed(&mut self, reason: &str) {
+        self.reopen();
+        self.screen = Screen::Private;
+        self.private = Online::Failed(reason.to_owned());
+        self.notice = Some(format!("Private match: {reason}"));
+    }
+
+    /// Joins the room `code` (an invitation link's or `--room`'s) from the Private Match page.
+    pub fn join_room(&mut self, code: &str) -> Option<Choice> {
+        self.reopen();
+        self.screen = Screen::Private;
+        code.trim().clone_into(&mut self.code);
+        self.act(Target::JoinPrivate)
+    }
+
+    /// Practice or Private Match shows: the arenas and the fighters.
+    fn practising(&self) -> bool {
+        matches!(self.screen, Screen::Practice | Screen::Private)
     }
 
     /// The window is `width` × `height` pixels: the space the pointer arrives in.
@@ -652,7 +706,7 @@ impl Menu {
                     })
                     .collect()
             }
-            Screen::Practice => {
+            Screen::Practice | Screen::Private => {
                 let mut targets = vec![(self.back(), Target::Back)];
                 let cards = self.cards();
                 let bottom = cards
@@ -673,9 +727,21 @@ impl Menu {
                 } else {
                     Rect::new(left, y + 76.0, (width - 2.0 * left).min(360.0), 56.0)
                 };
+                let row = if width >= CARDS { y + 110.0 } else { y + 172.0 };
+                if self.screen == Screen::Private {
+                    // Create, and under it the code to join instead (shooter#157).
+                    targets.push((start, Target::CreatePrivate));
+                    let room = (width - 2.0 * left).min(470.0);
+                    let field = (room - 152.0).min(300.0);
+                    targets.push((Rect::new(left, row, field, FIELD_HEIGHT), Target::Code));
+                    targets.push((
+                        Rect::new(left + field + 12.0, row, 140.0, FIELD_HEIGHT),
+                        Target::JoinPrivate,
+                    ));
+                    return targets;
+                }
                 targets.push((start, Target::Start));
                 // The handling the match is played with (shooter#223), under the count.
-                let row = if width >= CARDS { y + 110.0 } else { y + 172.0 };
                 // A fourth, Custom, once the handling panel saved one ([`crate::tuning`]).
                 let choices: Vec<Target> = (0..Preset::ALL.len())
                     .map(Target::Handling)
@@ -843,7 +909,7 @@ impl Menu {
             if self.editing.is_some()
                 && !matches!(
                     target,
-                    Some(Target::Name | Target::Url | Target::Certificate)
+                    Some(Target::Name | Target::Url | Target::Certificate | Target::Code)
                 )
             {
                 self.commit();
@@ -918,20 +984,18 @@ impl Menu {
             KeyCode::Enter | KeyCode::NumpadEnter => match self.screen {
                 Screen::Main => self.act(Target::PlayOnline),
                 Screen::Practice => self.act(Target::Start),
+                Screen::Private if self.code.is_empty() => self.act(Target::CreatePrivate),
+                Screen::Private => self.act(Target::JoinPrivate),
                 Screen::Settings | Screen::Controls => None,
             },
-            KeyCode::ArrowLeft if self.screen == Screen::Practice => {
+            KeyCode::ArrowLeft if self.practising() => {
                 self.act(Target::Map(self.selected.saturating_sub(1)))
             }
-            KeyCode::ArrowRight if self.screen == Screen::Practice => self.act(Target::Map(
+            KeyCode::ArrowRight if self.practising() => self.act(Target::Map(
                 (self.selected + 1).min(PRACTICE_MAPS.len() - 1),
             )),
-            KeyCode::ArrowDown | KeyCode::Minus if self.screen == Screen::Practice => {
-                self.act(Target::Fewer)
-            }
-            KeyCode::ArrowUp | KeyCode::Equal if self.screen == Screen::Practice => {
-                self.act(Target::More)
-            }
+            KeyCode::ArrowDown | KeyCode::Minus if self.practising() => self.act(Target::Fewer),
+            KeyCode::ArrowUp | KeyCode::Equal if self.practising() => self.act(Target::More),
             _ => None,
         }
     }
@@ -960,8 +1024,38 @@ impl Menu {
             }
             Target::Practice => self.open(Screen::Practice),
             Target::Workshop => return Some(Choice::Workshop),
-            // Not available yet: nothing to do.
-            Target::PrivateMatch => {}
+            Target::PrivateMatch => self.open(Screen::Private),
+            // Once at a time.
+            Target::CreatePrivate | Target::JoinPrivate if self.private == Online::Finding => {}
+            Target::CreatePrivate => {
+                self.private = Online::Finding;
+                self.notice = None;
+                return Some(Choice::Private(crate::private::Ask::Create {
+                    map: PRACTICE_MAPS[self.selected],
+                    fighters: self.fighters(),
+                }));
+            }
+            Target::Code => self.edit(Field::Code),
+            Target::JoinPrivate => {
+                self.commit();
+                if self.code.is_empty() {
+                    self.notice = Some("Enter the room code first".into());
+                    return None;
+                }
+                if crate::private::normalise(&self.code).is_none() {
+                    self.private = Online::Failed(String::new());
+                    self.notice = Some(format!(
+                        "Private match: {:?} is not a room code (8 letters and digits, like ABCD-2345)",
+                        self.code
+                    ));
+                    return None;
+                }
+                self.private = Online::Finding;
+                self.notice = None;
+                return Some(Choice::Private(crate::private::Ask::Join {
+                    code: self.code.clone(),
+                }));
+            }
             Target::Settings => self.open(Screen::Settings),
             // Controls is a page of Settings.
             Target::Back if self.screen == Screen::Controls => self.open(Screen::Settings),
@@ -1041,6 +1135,7 @@ impl Menu {
             Field::Name => self.prefs.name.clone().unwrap_or_default(),
             Field::Url => self.url.clone(),
             Field::Certificate => self.certificate.clone(),
+            Field::Code => self.code.clone(),
         }
     }
 
@@ -1052,6 +1147,7 @@ impl Menu {
                 Field::Name => "Your name (online)",
                 Field::Url => "Hosted match URL (https://host:4433/shooter/matches/dm)",
                 Field::Certificate => "Certificate SHA-256 of a development host (empty: none)",
+                Field::Code => "Room code of the private match (like ABCD-2345)",
             };
             if let Some(typed) = crate::web::prompt(question, &self.value(field)) {
                 self.set(field, &typed);
@@ -1081,6 +1177,7 @@ impl Menu {
             }
             Field::Url => typed.trim().clone_into(&mut self.url),
             Field::Certificate => typed.trim().clone_into(&mut self.certificate),
+            Field::Code => typed.trim().clone_into(&mut self.code),
         }
     }
 
@@ -1146,6 +1243,12 @@ impl Menu {
                 Online::Finding => "finding",
                 Online::Failed(_) => "failed",
             },
+            "private": match &self.private {
+                Online::Idle => "idle",
+                Online::Finding => "working",
+                Online::Failed(_) => "failed",
+            },
+            "code": self.code,
             "robot": self.robot,
             "targets": targets,
         })
@@ -1169,7 +1272,9 @@ impl Menu {
         let hovered = self.target();
         match self.screen {
             Screen::Main => self.draw_main(&mut painter, hovered),
-            Screen::Practice => self.draw_practice(&mut painter, hovered, previews),
+            Screen::Practice | Screen::Private => {
+                self.draw_practice(&mut painter, hovered, previews);
+            }
             Screen::Settings => self.draw_settings(&mut painter, hovered),
             Screen::Controls => self.draw_controls(&mut painter, hovered),
         }
@@ -1234,7 +1339,11 @@ impl Menu {
                     Look::Normal,
                 ),
                 Target::Workshop => ("Robot Workshop", "Build and tune your robot", Look::Normal),
-                Target::PrivateMatch => ("Private Match", "Not available yet", Look::Disabled),
+                Target::PrivateMatch => (
+                    "Private Match",
+                    "Create one for friends, or join with a code",
+                    Look::Normal,
+                ),
                 _ => (
                     "Settings",
                     "Name, mouse, controls, developer connection",
@@ -1269,7 +1378,21 @@ impl Menu {
     ) {
         let left = self.left();
         painter.rect(0.0, 0.0, self.width(), 720.0, srgb(SHADOW, 0.45));
-        self.header(painter, hovered, "Practice");
+        let private = self.screen == Screen::Private;
+        self.header(
+            painter,
+            hovered,
+            if private { "Private Match" } else { "Practice" },
+        );
+        if private {
+            painter.text(
+                self.back().x + self.back().width + 24.0,
+                70.0,
+                1.6,
+                "On the public host · bots fill every slot nobody holds · anyone with the code can join",
+                srgb(MUTED, 1.0),
+            );
+        }
         let targets = self.targets();
         let side_by_side = self.width() >= CARDS;
         for (rect, target) in &targets {
@@ -1350,18 +1473,20 @@ impl Menu {
                         srgb(PALE, 1.0),
                     );
                     let bots = fighters.saturating_sub(1);
-                    painter.text(
-                        left,
-                        rect.y + 58.0,
-                        1.8,
-                        &format!(
+                    let line = if private {
+                        format!(
+                            "Slots for you, friends and bots · {} to {}",
+                            info.fewest, info.most
+                        )
+                    } else {
+                        format!(
                             "You + {bots} {} · {} to {}",
                             if bots == 1 { "bot" } else { "bots" },
                             info.fewest,
                             info.most
-                        ),
-                        srgb(MUTED, 1.0),
-                    );
+                        )
+                    };
+                    painter.text(left, rect.y + 58.0, 1.8, &line, srgb(MUTED, 1.0));
                 }
                 Target::More => button(painter, *rect, "+", hovered == Some(*target), false),
                 Target::Handling(index) => {
@@ -1409,6 +1534,42 @@ impl Menu {
                     &format!("Start · {}", map_name(info.map)),
                     hovered == Some(*target),
                     true,
+                ),
+                Target::CreatePrivate => button(
+                    painter,
+                    *rect,
+                    &if self.private == Online::Finding {
+                        "Working...".to_owned()
+                    } else {
+                        format!("Create · {}", map_name(info.map))
+                    },
+                    hovered == Some(*target),
+                    true,
+                ),
+                Target::Code => {
+                    painter.text(
+                        left,
+                        rect.y - 22.0,
+                        2.0,
+                        "Or join with a room code",
+                        srgb(MUTED, 1.0),
+                    );
+                    let code = (!self.code.is_empty()).then_some(self.code.as_str());
+                    self.field(
+                        painter,
+                        *rect,
+                        Field::Code,
+                        code,
+                        "ABCD-2345",
+                        hovered == Some(*target),
+                    );
+                }
+                Target::JoinPrivate => button(
+                    painter,
+                    *rect,
+                    "Join",
+                    hovered == Some(*target),
+                    !self.code.is_empty(),
                 ),
                 _ => {}
             }
@@ -1950,10 +2111,75 @@ mod tests {
     }
 
     #[test]
-    fn private_match_does_nothing_and_the_workshop_is_a_choice() {
+    fn private_match_creates_on_the_chosen_arena_or_joins_by_code() {
+        use crate::private::Ask;
         let mut menu = menu();
         assert_eq!(click(&mut menu, Target::PrivateMatch), None);
-        assert_eq!(menu.screen, Screen::Main);
+        assert_eq!(menu.screen, Screen::Private);
+        assert_eq!(menu.backdrop(), MapId::AssemblyWorks);
+        // Practice's arenas and ranges.
+        click(&mut menu, Target::Map(0));
+        for _ in 0..10 {
+            click(&mut menu, Target::Fewer);
+        }
+        assert_eq!(menu.fighters(), 2);
+        assert_eq!(
+            click(&mut menu, Target::CreatePrivate),
+            Some(Choice::Private(Ask::Create {
+                map: MapId::ProvingCell,
+                fighters: 2
+            }))
+        );
+        assert_eq!(menu.private(), &Online::Finding);
+        assert_eq!(
+            click(&mut menu, Target::CreatePrivate),
+            None,
+            "once at a time"
+        );
+        menu.private_failed("every private match the host allows is in use");
+        assert_eq!(menu.screen, Screen::Private);
+        assert_eq!(
+            menu.notice.as_deref(),
+            Some("Private match: every private match the host allows is in use")
+        );
+        // A code: nothing typed, one that is no code, then one.
+        assert_eq!(click(&mut menu, Target::JoinPrivate), None);
+        assert_eq!(menu.notice.as_deref(), Some("Enter the room code first"));
+        click(&mut menu, Target::Code);
+        assert_eq!(menu.editing(), Some(Field::Code));
+        for text in ["h", "i"] {
+            menu.key(KeyCode::KeyH, Some(text));
+        }
+        menu.key(KeyCode::Enter, None);
+        assert_eq!(click(&mut menu, Target::JoinPrivate), None);
+        assert!(
+            menu.notice
+                .as_deref()
+                .is_some_and(|notice| notice.contains("\"hi\" is not a room code")),
+            "{:?}",
+            menu.notice
+        );
+        assert_eq!(
+            menu.join_room("ab2c-d3ef"),
+            Some(Choice::Private(Ask::Join {
+                code: "ab2c-d3ef".into()
+            }))
+        );
+        assert!(menu.readout().contains("\"code\":\"ab2c-d3ef\""));
+        assert!(menu.readout().contains("\"private\":\"working\""));
+        menu.private_settled();
+        // Enter joins once a code is typed.
+        assert_eq!(
+            menu.key(KeyCode::Enter, None),
+            Some(Choice::Private(Ask::Join {
+                code: "ab2c-d3ef".into()
+            }))
+        );
+    }
+
+    #[test]
+    fn the_workshop_is_a_choice() {
+        let mut menu = menu();
         assert_eq!(click(&mut menu, Target::Workshop), Some(Choice::Workshop));
     }
 
@@ -2065,7 +2291,12 @@ mod tests {
     fn a_narrow_screen_stacks_the_menu_inside_it() {
         for (width, height) in [(390, 844), (844, 390), (1024, 768), (1920, 1080)] {
             let mut menu = Menu::new(Rc::new(MemoryPrefs::default()));
-            for screen in [Target::Practice, Target::Settings, Target::Controls] {
+            for screen in [
+                Target::Practice,
+                Target::PrivateMatch,
+                Target::Settings,
+                Target::Controls,
+            ] {
                 menu.reopen();
                 menu.frame(width, height, None, None);
                 menu.act(screen);

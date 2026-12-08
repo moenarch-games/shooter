@@ -7,9 +7,10 @@
 //! | `SHOOTER_MATCH_IDS` | `dm` | comma-separated matches, one deathmatch each: `<id>` (on the greybox) or `<id>=<map>`, either with `:<slots>` (default 12, at most one per map spawn point) |
 //! | `SHOOTER_ROUTE_PREFIX` | `/shooter` | matches are at `<prefix>/matches/<id>` |
 //! | `SHOOTER_ALLOWED_ORIGINS` | none | comma-separated browser origins (unset: any client) |
-//! | `SHOOTER_STATUS_PORT` | `SHOOTER_PORT` | TCP port of the public match list, HTTPS at `<prefix>/status` with the same certificate (`shooter_server::status`, shooter#156); `0`: none |
+//! | `SHOOTER_STATUS_PORT` | `SHOOTER_PORT` | TCP port of the public match list, HTTPS at `<prefix>/status` with the same certificate (`shooter_server::status`, shooter#156); `0`: none (and no private matches) |
+//! | `SHOOTER_PRIVATE_ROOMS` | 4 | private matches at once (`shooter_server::private`, shooter#157), made and looked up on the match list's listener; `0`: none |
 //! | `SHOOTER_HANDLING` | `simulation` | every match's handling preset: `arcade`, `assisted` or `simulation` (shooter#223) |
-//! | `SHOOTER_MODE` | `deathmatch` | every match's mode: `deathmatch` or `control-point` (two teams of up to 6 contesting one zone, shooter#59) |
+//! | `SHOOTER_MODE` | `deathmatch` | every listed match's mode: `deathmatch` or `control-point` (two teams of up to 6 contesting one zone, shooter#59); private matches are deathmatches |
 //!
 //! `scripts/dev.sh` makes a development certificate and runs this with a native client.
 
@@ -17,7 +18,8 @@ use game_server::{
     BrowserOriginAllowlist, BrowserRoutePrefix, DEFAULT_RECONNECT_GRACE_TICKS, LiveMatchHost,
     MatchHostServer, MatchHostWebTransportConfig,
 };
-use shooter_server::{MatchSpec, build_host, status};
+use shooter_server::private::{self, Rooms};
+use shooter_server::{MatchSpec, build_host_with_room, status};
 use shooter_sim::Mode;
 use shooter_sim::handling::Preset;
 use std::env;
@@ -28,7 +30,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 
-/// Stops the match list with the host.
+/// Stops a task (the match list, the rooms' expiry) with the host.
 struct AbortOnDrop(JoinHandle<()>);
 
 impl Drop for AbortOnDrop {
@@ -71,11 +73,35 @@ async fn main() -> Result<(), Box<dyn Error>> {
         .collect::<Result<Vec<MatchSpec>, _>>()?;
     let prefix = setting("SHOOTER_ROUTE_PREFIX", "/shooter");
     let origins = list(&setting("SHOOTER_ALLOWED_ORIGINS", ""));
-    let host = LiveMatchHost::new(build_host(&matches, DEFAULT_RECONNECT_GRACE_TICKS)?);
+    // The public match list (shooter#156) on the TCP port of the same number, and on it the
+    // private matches (shooter#157).
+    let status_port: u16 = setting("SHOOTER_STATUS_PORT", &port.to_string()).parse()?;
+    let rooms: usize = if status_port == 0 {
+        0
+    } else {
+        setting("SHOOTER_PRIVATE_ROOMS", &private::DEFAULT_ROOMS.to_string())
+            .parse()
+            .map_err(|_| "SHOOTER_PRIVATE_ROOMS is no count")?
+    };
+    let host = LiveMatchHost::new(build_host_with_room(
+        &matches,
+        rooms,
+        DEFAULT_RECONNECT_GRACE_TICKS,
+    )?);
     let certificate = PathBuf::from(setting("SHOOTER_CERT_PEM", "cert.pem"));
     let key = PathBuf::from(setting("SHOOTER_KEY_PEM", "key.pem"));
-    // The public match list (shooter#156) on the TCP port of the same number.
-    let status_port: u16 = setting("SHOOTER_STATUS_PORT", &port.to_string()).parse()?;
+    let rooms = (rooms > 0).then(|| {
+        Rooms::new(
+            host.clone(),
+            rooms,
+            private::IDLE,
+            handling,
+            DEFAULT_RECONNECT_GRACE_TICKS,
+        )
+    });
+    let _expiry = rooms
+        .clone()
+        .map(|rooms| AbortOnDrop(tokio::spawn(rooms.expire(private::SWEEP_EVERY))));
     let _status = if status_port == 0 {
         None
     } else {
@@ -86,7 +112,23 @@ async fn main() -> Result<(), Box<dyn Error>> {
             Err(_) => TcpListener::bind(("0.0.0.0", status_port)).await?,
         };
         println!("match list at https://localhost:{status_port}{prefix}/status");
-        let serving = status::serve(listener, tls, host.clone(), matches.clone(), prefix.clone());
+        if let Some(rooms) = &rooms {
+            println!(
+                "up to {} private matches at https://localhost:{status_port}{prefix}/private",
+                rooms.capacity()
+            );
+        }
+        let serving = status::serve(
+            listener,
+            tls,
+            status::Service {
+                host: host.clone(),
+                specs: matches.clone(),
+                prefix: prefix.clone(),
+                rooms,
+                origins: origins.clone(),
+            },
+        );
         Some(AbortOnDrop(tokio::spawn(async move {
             if let Err(error) = serving.await {
                 eprintln!("the match list stopped: {error}");

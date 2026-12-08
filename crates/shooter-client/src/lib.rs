@@ -20,6 +20,7 @@ pub mod menu;
 pub mod net;
 pub mod overlay;
 pub mod prefs;
+pub mod private;
 pub mod public;
 pub mod repair_menu;
 pub mod robots;
@@ -39,6 +40,8 @@ use shooter_sim::MapId;
 /// test maps' way in). With neither, none: the main menu opens (shooter#154). Either way
 /// `--loadout <name>` (`?loadout=<name>`) is the build to play ([`loadout`]: the builder before
 /// a direct match starts from it, the menu's matches play it), returned beside the game.
+/// (`--room <code>` / `?room=<code>`, an invitation to a private match, is joined from the menu
+/// instead: [`private`].)
 fn game(
     #[cfg(not(target_arch = "wasm32"))] args: Args,
     map: Option<MapId>,
@@ -177,6 +180,8 @@ struct Args {
     /// `--mode <mode>`: a directly started practice match's mode (`deathmatch` or `control-point`,
     /// shooter#59).
     mode: Option<String>,
+    /// `--room <code>`: joins the private match the code names (shooter#157, [`private`]).
+    room: Option<String>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -195,6 +200,7 @@ impl Args {
                 "--capture" => parsed.capture = args.next().map(std::path::PathBuf::from),
                 "--scene" => parsed.scene = args.next(),
                 "--mode" => parsed.mode = args.next(),
+                "--room" => parsed.room = args.next(),
                 other => log(&format!("unknown argument {other}")),
             }
         }
@@ -440,6 +446,12 @@ pub fn run() {
         }
         None => game(requested.is_some().then_some(map)),
     };
+    // `--room <code>` / `?room=<code>`: an invitation to a private match (shooter#157), joined
+    // from the menu's Private Match page unless something else starts directly.
+    #[cfg(not(target_arch = "wasm32"))]
+    let room = private::requested(args.room.clone());
+    #[cfg(target_arch = "wasm32")]
+    let room = private::requested();
     #[cfg(not(target_arch = "wasm32"))]
     let (game, build) = game(args, requested.is_some().then_some(map));
     // A direct start (a hosted match, or practice on a requested map) opens the builder before
@@ -453,6 +465,10 @@ pub fn run() {
         None => app,
     };
     let build = build.unwrap_or_default();
+    let app = match room {
+        Some(code) if !direct => app.with_room(&code),
+        _ => app,
+    };
     #[cfg(target_arch = "wasm32")]
     let app = match profile {
         Some(frames) => app.profiled(frames).staged(stage),
