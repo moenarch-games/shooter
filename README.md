@@ -275,7 +275,12 @@ so a joining client builds and predicts on that map; practice takes `--map <id>`
 (default simulation, #223); its snapshots carry it, so a joining client predicts with it, and
 `shooter-replay record --handling PRESET` records a match under it. Replays record their map and
 handling and restore them; an unknown map ID is
-refused everywhere.
+refused everywhere. The bot playtests, the deathmatch's bot checks and the physics A/B routes run
+under `SHOOTER_HANDLING=arcade|assisted|simulation` too (default simulation), and `tests/handling.rs`
+times one ground-floor route per kit map walked under each preset (#223): the standard build crosses
+the proving cell's 45 m in 7.4 / 8.5 / 9.7 s (Arcade / Assisted / Simulation), the assembly
+works' 113 m in 19.2 / 21.9 / 24.8 s and the drydock's 191 m in 31.9 / 36.9 / 42.4 s; the loaded
+warden takes 7.8 / 10.4 / 14.2, 19.2 / 25.2 / 33.8 and 31.9 / 43.2 / 60.0 s.
 
 **Arena destruction** (shooter#60). On a kit-built map the placements its map marks as
 destruction candidates (low cover, barriers, crates; doors once a map places one) are damageable

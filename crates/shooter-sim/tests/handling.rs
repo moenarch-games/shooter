@@ -5,6 +5,8 @@
 // The platform's floats only check results here; the simulation uses libm (clippy.toml).
 #![allow(clippy::disallowed_methods)]
 
+mod playtest;
+
 use shooter_sim::handling::{Handling, Preset};
 use shooter_sim::physics::Vec3i;
 use shooter_sim::robot::STANDARD;
@@ -225,4 +227,177 @@ fn bot_matches_under_every_preset_replay_exactly() {
     let arcade = play(Handling::ARCADE);
     assert_eq!(play(Handling::ARCADE), arcade);
     assert_ne!(play(Handling::SIMULATION), arcade);
+}
+
+/// Whether a robot can walk straight from `from` to `to`: [`Arena::clear_walk`] along the line
+/// and along lines 35 cm to either side of it (a robot is wider than the fighter it assumes).
+fn wide_walk(arena: &Arena, from: Vec3i, to: Vec3i) -> bool {
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)]
+    let side = {
+        let (dx, dz) = ((to.x - from.x) as f32, (to.z - from.z) as f32);
+        let length = dx.hypot(dz).max(1.0);
+        Vec3i::new((-dz / length * 35.0) as i32, 0, (dx / length * 35.0) as i32)
+    };
+    let shifted = |point: Vec3i, sign: i32| {
+        Vec3i::new(point.x + sign * side.x, point.y, point.z + sign * side.z)
+    };
+    [0, 1, -1]
+        .into_iter()
+        .all(|sign| arena.clear_walk(shifted(from, sign), shifted(to, sign)))
+}
+
+/// A traversal route on `arena` (feet, units): from the bot point that gives the longest such
+/// route, six legs, each to the
+/// farthest bot point ([`Arena::bot_points`]) on the ground floor not yet visited that a fighter
+/// can walk to
+/// straight to ([`Arena::clear_walk`]). The same route under every preset.
+fn traversal_route(arena: &Arena) -> Vec<Vec3i> {
+    let points = arena.bot_points();
+    let route_from = |start: Vec3i| {
+        let mut at = start;
+        let mut route = vec![at];
+        for _ in 0..6 {
+            let far = |point: &&Vec3i| {
+                i64::from(point.x - at.x).pow(2) + i64::from(point.z - at.z).pow(2)
+            };
+            let Some(next) = points
+                .iter()
+                .filter(|point| {
+                    !route.contains(point) && point.y.abs() <= 30 && wide_walk(arena, at, **point)
+                })
+                .max_by_key(far)
+            else {
+                break;
+            };
+            route.push(*next);
+            at = *next;
+        }
+        route
+    };
+    // From whichever bot point gives the longest route (the first of equals).
+    let length = |route: &Vec<Vec3i>| -> i64 {
+        route
+            .windows(2)
+            .map(|pair| {
+                let (dx, dz) = (
+                    i64::from(pair[1].x - pair[0].x),
+                    i64::from(pair[1].z - pair[0].z),
+                );
+                i64::try_from(shooter_sim::trig::isqrt(
+                    u64::try_from(dx * dx + dz * dz).unwrap_or(0),
+                ))
+                .unwrap_or(0)
+            })
+            .sum()
+    };
+    points
+        .iter()
+        .filter(|start| start.y.abs() <= 30)
+        .map(|start| route_from(*start))
+        .rev()
+        .max_by_key(length)
+        .unwrap_or_default()
+}
+
+/// `build` walked along `route` from its first point under `handling`, facing each next point
+/// in turn: the ticks to reach the last (within 1.5 m of each, as a bot reaches a waypoint), or
+/// none within 90 s.
+fn walk_route(arena: &Arena, build: Assembly, route: &[Vec3i], handling: Handling) -> Option<u32> {
+    let first = route[0];
+    let arena = Arena {
+        spawn: first,
+        spawn_yaw: shooter_sim::trig::yaw_from_vector(route[1].x - first.x, route[1].z - first.z)
+            .unwrap_or(0),
+        spawns: Vec::new(),
+        ..arena.clone()
+    };
+    let mut session = Session::with_rules(arena, solo(handling)).unwrap();
+    assert!(session.configure(LOCAL_PLAYER, build));
+    let mut next = 1;
+    for tick in 0..90 * 60 {
+        let feet = session.local().feet();
+        let goal = route[next];
+        let (dx, dz) = (goal.x as f32 - feet[0], goal.z as f32 - feet[2]);
+        #[allow(clippy::cast_precision_loss)]
+        if dx.hypot(dz) < shooter_sim::bots::WAYPOINT_REACH_UNITS as f32 {
+            next += 1;
+            if next == route.len() {
+                return Some(tick);
+            }
+            continue;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let yaw = shooter_sim::trig::yaw_from_vector(dx as i32, dz as i32).unwrap_or(0);
+        let intent = Intent {
+            forward: 1,
+            yaw,
+            ..Intent::IDLE
+        };
+        session.tick(session.with_preset(0, intent)).unwrap();
+    }
+    eprintln!(
+        "stuck before leg {next} at {:?}, route {route:?}",
+        session.local().feet()
+    );
+    None
+}
+
+/// Traversal per preset (shooter#223's comparison): the same route across each kit-built map
+/// ([`traversal_route`]) walked by a light biped (the standard build), a loaded one (the warden)
+/// and a quadruped (the stalker) under each preset: seconds and average speed over the route.
+/// Arcade gets round no slower than Simulation.
+///
+/// `cargo test -p shooter-sim --release --test handling traversal -- --nocapture` prints them.
+#[test]
+fn traversal_per_preset() {
+    let builds = [
+        ("standard", STANDARD),
+        ("warden", shooter_sim::robot::loadout("warden").unwrap()),
+        ("stalker", shooter_sim::robot::loadout("stalker").unwrap()),
+    ];
+    for map in [MapId::ProvingCell, MapId::AssemblyWorks, MapId::Drydock] {
+        let arena = map.arena();
+        let route = traversal_route(&arena);
+        #[allow(clippy::cast_precision_loss)]
+        let length = route
+            .windows(2)
+            .map(|pair| {
+                // Each leg ends where its point is reached, 1.5 m short of it.
+                (((pair[1].x - pair[0].x) as f32).hypot((pair[1].z - pair[0].z) as f32)
+                    - shooter_sim::bots::WAYPOINT_REACH_UNITS as f32)
+                    .max(0.0)
+            })
+            .sum::<f32>()
+            / 100.0;
+        println!("{map}: a route of {} legs, {length:.0} m", route.len() - 1);
+        for (name, build) in builds {
+            let times: Vec<Option<u32>> = Preset::ALL
+                .iter()
+                .map(|preset| walk_route(&arena, build, &route, preset.handling()))
+                .collect();
+            let row: Vec<String> = Preset::ALL
+                .iter()
+                .zip(&times)
+                .map(|(preset, ticks)| match ticks {
+                    #[allow(clippy::cast_precision_loss)]
+                    Some(ticks) => {
+                        let seconds = *ticks as f32 / 60.0;
+                        format!(
+                            "{} {seconds:.1} s ({:.1} m/s)",
+                            preset.as_str(),
+                            length / seconds
+                        )
+                    }
+                    None => format!("{} not round in 90 s", preset.as_str()),
+                })
+                .collect();
+            println!("  {name:9} {}", row.join(", "));
+            if let (Some(arcade), Some(simulation)) = (times[0], times[2]) {
+                assert!(
+                    arcade <= simulation,
+                    "{map} {name}: {arcade} > {simulation} ticks"
+                );
+            }
+        }
+    }
 }

@@ -12,7 +12,8 @@
 //! leg, and fire, hit and explode on the same ticks for the same damage (rays and the rocket and
 //! pellet sweeps are the backends' `cast_ray`, the flame their `overlap_box`).
 //!
-//! `cargo test -p shooter-sim --features physics-ab --test physics_ab`
+//! `cargo test -p shooter-sim --features physics-ab --test physics_ab`; `SHOOTER_HANDLING=arcade`
+//! (or `assisted`) runs every route under that handling preset (shooter#223).
 
 mod playtest;
 
@@ -21,6 +22,14 @@ use shooter_sim::robot::{ARMORY, MARKSMAN, SKIRMISHER};
 use shooter_sim::scenarios::{self, Scenario};
 use shooter_sim::tour::{self, Leg, Sample, end_of};
 use shooter_sim::{Arena, Assembly, Session, Weapon};
+
+/// A session on `arena` (on the backend in use) under the playtests' handling
+/// (`SHOOTER_HANDLING`, shooter#223): the A/B routes run under any preset.
+fn session_on(arena: Arena) -> Session {
+    let mut session = Session::new(arena).expect("arena builds");
+    session.rules.handling = playtest::handling();
+    session
+}
 
 /// Largest per-axis distance (units) between the two backends' paths at any tick.
 const PATH_TOLERANCE_UNITS: f32 = 6.0;
@@ -41,7 +50,7 @@ fn run_on(backend: Backend, arena: fn() -> Arena, legs: &[Leg]) -> Vec<Sample> {
 /// [`run_on`] with the local fighter built as `build` (its weapon mods).
 fn run_as(backend: Backend, arena: fn() -> Arena, legs: &[Leg], build: Assembly) -> Vec<Sample> {
     using_backend(backend, || {
-        let mut session = Session::new(arena()).expect("arena builds");
+        let mut session = session_on(arena());
         assert_eq!(session.world.backend(), backend);
         session.rebuild(0, build).unwrap();
         tour::run_legs(&mut session, legs).expect("script runs")
@@ -150,7 +159,7 @@ fn flat_ground_moves_match_the_rapier_oracle() {
     for lose_leg in [false, true] {
         let run = |backend| {
             using_backend(backend, || {
-                let mut session = Session::new((scenario.arena)()).expect("arena builds");
+                let mut session = session_on((scenario.arena)());
                 if lose_leg {
                     let fighter = &mut session.fighters[0];
                     let build = fighter.build;
@@ -187,7 +196,7 @@ fn flat_ground_moves_match_the_rapier_oracle() {
         };
         if lose_leg {
             let whole = using_backend(Backend::Engine, || {
-                let mut session = Session::new((scenario.arena)()).expect("arena builds");
+                let mut session = session_on((scenario.arena)());
                 tour::run_legs(&mut session, scenario.legs).expect("script runs")
             });
             assert!(
@@ -248,7 +257,7 @@ fn steps_ledges_and_pads_match_the_rapier_oracle() {
         // The standard robot as it spawns (as on flat ground above).
         let run = |backend| {
             using_backend(backend, || {
-                let mut session = Session::new((scenario.arena)()).expect("arena builds");
+                let mut session = session_on((scenario.arena)());
                 assert_eq!(session.fighters[0].build, STANDARD);
                 tour::run_legs(&mut session, scenario.legs).expect("script runs")
             })
@@ -316,7 +325,10 @@ fn twelve_robots_in_a_match_a_tick() {
         using_backend(backend, || {
             let mut session = Session::on_map(
                 shooter_sim::MapId::DEFAULT,
-                shooter_sim::Rules::deathmatch(7),
+                shooter_sim::Rules {
+                    handling: playtest::handling(),
+                    ..shooter_sim::Rules::deathmatch(7)
+                },
             )
             .expect("map builds");
             for _ in 0..60 {
@@ -366,7 +378,7 @@ fn broken_cover_collides_alike_on_the_rapier_oracle() {
     ];
     let run = |backend: Backend| {
         using_backend(backend, || {
-            let mut session = Session::new(arena()).expect("arena builds");
+            let mut session = session_on(arena());
             session.rebuild(0, STANDARD).unwrap();
             let before: Vec<_> = rays
                 .iter()
@@ -1035,7 +1047,7 @@ fn a_fall_and_its_debris_land_alike_on_the_rapier_oracle() {
     // (tick of the impact, part, damage), the debris' lowest height, ticks until it retired.
     let fall = |backend, height: f32| {
         using_backend(backend, || {
-            let mut session = Session::new(Arena::greybox()).expect("arena builds");
+            let mut session = session_on(Arena::greybox());
             session.rebuild(0, pole).unwrap();
             session.stand(0, [0.0, height, -800.0]).unwrap();
             let mut struck = Vec::new();
