@@ -70,12 +70,16 @@ await readFile(path.join(root, "shooter_client_bg.wasm")).catch(() => {
 });
 await mkdir(out, { recursive: true });
 
+// SHOOTER_MENU_SWIFTSHADER=1 (CI, scripts/menu-web-host.sh): the profile lane's SwiftShader
+// WebGPU adapter (profiles/web-client.yaml) instead of the GPU; its screenshots may show a blank
+// canvas, the checks read the page's readout.
 const browser = await chromium.launch({
   args: [
     "--enable-unsafe-webgpu",
     "--disable-gpu-watchdog",
-    "--enable-features=Vulkan",
-    "--use-angle=vulkan",
+    ...(process.env.SHOOTER_MENU_SWIFTSHADER
+      ? ["--use-webgpu-adapter=swiftshader"]
+      : ["--enable-features=Vulkan", "--use-angle=vulkan"]),
   ],
 });
 const server = await serve();

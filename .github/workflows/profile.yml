@@ -3,7 +3,8 @@ name: Profile
 # runtime-profiler bundles as artifacts (docs/foundation-data.md): the scripted bot match (plus
 # its replay) and the native client drawing a scripted match offscreen on lavapipe; and the
 # browser client's scripted match in headless Chromium on SwiftShader WebGPU.
-# Evidence only: no thresholds, and merge-ready does not wait for it.
+# Evidence only: no thresholds, and merge-ready does not wait for it. The menu-web job (shooter#63)
+# is a check: it fails on a failed step of scripts/menu-web.mjs against a local host.
 
 on:
   schedule:
@@ -60,3 +61,28 @@ jobs:
       upload_artifacts_on: always
       artifact_name_suffix: -web-profile
       concurrency_group: ${{ github.workflow }}-${{ github.ref }}-web
+
+  # shooter#63: the main menu clicked through in headless Chromium (SwiftShader WebGPU) joined
+  # to a local host's assembly works match, the controls checks after it. Unlike the profiles,
+  # this fails the job on a failed check; the screenshots and logs are its artifact.
+  menu-web:
+    permissions:
+      contents: read
+      packages: read
+    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
+    with:
+      node_version: "24"
+      cache_cargo: true
+      timeout_minutes: 75
+      pre_validate_command: |
+        version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)"
+        name="wasm-bindgen-${version}-x86_64-unknown-linux-musl"
+        curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/${name}.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/${name}" >> "$GITHUB_PATH"
+      install_playwright: true
+      install_playwright_browsers: chromium
+      e2e_command: env SHOOTER_MENU_SWIFTSHADER=1 scripts/menu-web-host.sh target/menu-web
+      artifact_paths: target/menu-web
+      upload_artifacts_on: always
+      artifact_name_suffix: -menu-web
+      concurrency_group: ${{ github.workflow }}-${{ github.ref }}-menu-web

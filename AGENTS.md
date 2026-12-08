@@ -82,7 +82,9 @@ CI (`.github/workflows/validate.yml`) runs fmt, Clippy, the kits' fetch, the ful
 independently cached `wasm32` check runs in parallel. Both are required for merge readiness and superseded runs are cancelled.
 `pages.yml` builds and deploys `web/dist` from `main`; the nightly or manually dispatched
 `profile.yml` uploads bot-match and native-client (lavapipe) profiles, and in a second job the
-browser client's (headless Chromium, SwiftShader WebGPU), as artifacts (no thresholds).
+browser client's (headless Chromium, SwiftShader WebGPU), as artifacts (no thresholds); a third job
+(`scripts/menu-web-host.sh`) clicks the menu through in that browser joined to a local host's
+assembly works match and fails on a failed check.
 
 ## Foundations
 
