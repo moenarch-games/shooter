@@ -3096,11 +3096,13 @@ dependencies = [
  "png",
  "pollster",
  "render-engine",
+ "rustls-native-certs",
  "serde_json",
  "sha2",
  "shooter-server",
  "shooter-sim",
  "tokio",
+ "tokio-rustls",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",
@@ -3117,6 +3119,7 @@ dependencies = [
  "game-server",
  "shooter-sim",
  "tokio",
+ "tokio-rustls",
 ]
 
 [[package]]
@@ -3553,6 +3556,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tokio-rustls"
+version = "0.26.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
+dependencies = [
+ "rustls",
+ "tokio",
 ]
 
 [[package]]

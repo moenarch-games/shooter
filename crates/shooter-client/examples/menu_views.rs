@@ -1,7 +1,8 @@
 //! The main menu (shooter#154) driven through the client's own app offscreen, with the kits, as a
 //! person clicks it: the main page, Practice on each of its three arenas, Settings with the
-//! developer connection, the Robot Workshop and back, Play Online's bot match and Leave back to
-//! the menu, a practice match with a chosen count, and the Workshop's active build (shooter#155):
+//! developer connection, the Robot Workshop and back, Play Online failing to reach a public host,
+//! saying so and offering Play Offline, its bot match and Leave back to the menu (with
+//! `SHOOTER_MENU_PUBLIC=1` Play Online joins the deployed public host instead, shooter#156), a practice match with a chosen count, and the Workshop's active build (shooter#155):
 //! a loadout put on the bench, saved under a name and made active with Done, an edit dropped with
 //! Back, the client restarted on the same stores still playing it, a practice match with it and
 //! nothing connecting, then the robo-dog, rover and mini-tank presets each made active from the
@@ -120,6 +121,16 @@ impl Run {
     }
 }
 
+/// Play Online's public host: the deployed one with `SHOOTER_MENU_PUBLIC`, else one nothing
+/// answers at.
+fn public(app: App) -> App {
+    if std::env::var_os("SHOOTER_MENU_PUBLIC").is_some() {
+        app
+    } else {
+        app.with_public_host("https://127.0.0.1:9/shooter".into())
+    }
+}
+
 fn main() -> Result<(), String> {
     let out = std::path::PathBuf::from(
         std::env::args()
@@ -133,7 +144,12 @@ fn main() -> Result<(), String> {
     let builds: Rc<dyn SavedBuilds> = Rc::new(MemoryBuilds::default());
     let gpu = Gpu::offscreen(SIZE.0, SIZE.1)?;
     let mut run = Run {
-        app: App::offscreen_with(None, gpu, prefs.clone(), builds.clone()),
+        app: public(App::offscreen_with(
+            None,
+            gpu,
+            prefs.clone(),
+            builds.clone(),
+        )),
         out,
         shots: 0,
     };
@@ -202,14 +218,63 @@ fn main() -> Result<(), String> {
         "Back from the Workshop is the menu",
     )?;
 
-    // Play Online: at once a 12-fighter bot match on the assembly works.
+    // Play Online (shooter#156): it looks for a public match. Against the deployed host
+    // (`SHOOTER_MENU_PUBLIC=1`) it joins one; otherwise its host is unreachable, and the menu says
+    // so and offers Play Offline: a 12-fighter bot match on the assembly works, not online.
     run.click("PlayOnline")?;
-    run.frames(240)?;
-    run.check(
-        run.app.playing() == Some((Some(MapId::AssemblyWorks), Some(12))),
-        "Play Online is a 12-fighter match on the assembly works",
-    )?;
-    run.shoot("play-online")?;
+    if std::env::var_os("SHOOTER_MENU_PUBLIC").is_some() {
+        let mut admitted = false;
+        for _ in 0..900 {
+            run.frames(1)?;
+            if run.app.hosted().is_some_and(|(admitted, _)| admitted) {
+                admitted = true;
+                break;
+            }
+        }
+        let status = run.app.hosted().and_then(|(_, status)| status);
+        run.check(
+            admitted,
+            &format!("Play Online joins a public match ({status:?})"),
+        )?;
+        run.frames(120)?;
+        let playing = run.app.playing();
+        println!(
+            "public match: {playing:?}, {:?} people",
+            run.app.hosted_people()
+        );
+        run.check(
+            playing.is_some_and(|(map, slots)| map.is_some() && slots.is_some()),
+            "the public match names its map and slots",
+        )?;
+        run.shoot("play-online-public")?;
+    } else {
+        for _ in 0..600 {
+            run.frames(1)?;
+            if run.menu()?["online"] == "failed" {
+                break;
+            }
+        }
+        let menu = run.menu()?;
+        run.check(
+            menu["online"] == "failed"
+                && menu["notice"]
+                    .as_str()
+                    .is_some_and(|notice| notice.starts_with("Could not join a public match")),
+            &format!("Play Online says it could not join ({})", menu["notice"]),
+        )?;
+        run.check(
+            run.app.playing().is_none(),
+            "and plays nothing in its place",
+        )?;
+        run.shoot("play-online-failed")?;
+        run.click("PlayOffline")?;
+        run.frames(240)?;
+        run.check(
+            run.app.playing() == Some((Some(MapId::AssemblyWorks), Some(12))),
+            "Play Offline is a 12-fighter match on the assembly works",
+        )?;
+        run.shoot("play-offline")?;
+    }
     let leave = run.app.leave_at().ok_or("no Leave button")?;
     run.app.click(leave.x, leave.y);
     run.frames(30)?;
@@ -341,7 +406,12 @@ fn main() -> Result<(), String> {
     // match plays it, in this process.
     drop(run.app);
     let gpu = Gpu::offscreen(SIZE.0, SIZE.1)?;
-    run.app = App::offscreen_with(None, gpu, prefs.clone(), builds.clone());
+    run.app = public(App::offscreen_with(
+        None,
+        gpu,
+        prefs.clone(),
+        builds.clone(),
+    ));
     run.frames(90)?;
     run.check(
         run.app.active() == (STALKER, "SCOUT")

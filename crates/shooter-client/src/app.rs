@@ -135,10 +135,17 @@ pub struct App {
     builds: Rc<dyn SavedBuilds>,
     /// Seconds the menu's live view has run (its camera's slow turn).
     menu_seconds: f32,
-    /// What the match started from the menu is (Play Online's bot match says it is offline),
+    /// What the match started from the menu is (Play Offline's bot match says it is not online),
     /// and seconds since it started.
     match_label: Option<String>,
     match_seconds: f32,
+    /// Play Online looking for its public match (shooter#156).
+    lookup: Option<crate::public::Lookup>,
+    /// The public host Play Online asks instead of [`crate::public::host`] (checks).
+    public_host: Option<String>,
+    /// The match playing is Play Online's public match: its end goes back to the menu, which
+    /// offers Play Offline.
+    public_match: bool,
     /// The pointer in the window's pixels (the Leave button while the pointer is free).
     cursor: render_engine::glam::Vec2,
     /// The map drawn in the GPU's world (the match's, or the menu's live view's), once the GPU
@@ -381,6 +388,9 @@ impl App {
             menu_seconds: 0.0,
             match_label: None,
             match_seconds: 0.0,
+            lookup: None,
+            public_match: false,
+            public_host: None,
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
             stations: Vec::new(),
@@ -443,6 +453,14 @@ impl App {
         app.controls.set_keymap(app.menu.prefs.keys.clone());
         app.restore_active();
         app
+    }
+
+    /// Play Online asks the public host at `host` (`https://host:port/<prefix>`) instead of the
+    /// deployed one (checks: an unreachable one shows the failure and Play Offline).
+    #[must_use]
+    pub fn with_public_host(mut self, host: String) -> Self {
+        self.public_host = Some(host);
+        self
     }
 
     /// Opens the builder before the match on `build` (shooter#57): nothing plays, and online
@@ -625,12 +643,20 @@ impl App {
 
     /// What the menu asked for: a match against bots, the Workshop or a hosted match.
     fn menu_choice(&mut self, choice: Option<Choice>) {
+        if choice
+            .as_ref()
+            .is_some_and(|choice| *choice != Choice::PlayOnline)
+        {
+            // Something else instead: Play Online stops looking.
+            self.lookup = None;
+            self.menu.online_settled();
+        }
         match choice {
             None => {}
             Some(Choice::Play {
                 map,
                 fighters,
-                online,
+                fallback,
                 handling,
                 mode,
             }) => {
@@ -641,9 +667,9 @@ impl App {
                     .map_or_else(String::new, |preset| {
                         format!(" · {} handling", crate::menu::preset_name(preset))
                     });
-                let label = if online {
+                let label = if fallback {
                     format!(
-                        "Play Online: bot match, offline for now · {} · {fighters} fighters{handled}",
+                        "Offline bot match, not online · {} · {fighters} fighters{handled}",
                         crate::menu::map_name(map)
                     )
                 } else {
@@ -658,6 +684,10 @@ impl App {
                     )
                 };
                 self.start_match(Game::bot_match(map, fighters, handling, mode), label);
+            }
+            Some(Choice::PlayOnline) => {
+                let host = self.public_host.clone().unwrap_or_else(crate::public::host);
+                self.lookup = Some(crate::public::Lookup::start(host));
             }
             Some(Choice::Workshop) => {
                 self.builder = Some(self.builder_on(self.active, Stage::Workshop));
@@ -678,6 +708,47 @@ impl App {
                 self.start_match(game, label);
             }
         }
+    }
+
+    /// Play Online (shooter#156): joins the match the public host's list led to, or the menu says
+    /// why it could not; and a public match whose session ended (or never started) goes back to
+    /// the menu, which says why and offers Play Offline. Never an offline match in its place.
+    fn follow_online(&mut self) {
+        if let Some(outcome) = self.lookup.as_mut().and_then(crate::public::Lookup::poll) {
+            self.lookup = None;
+            match outcome {
+                Ok(found) => {
+                    crate::log(&format!("Play Online: joining {}", found.url));
+                    let name = self.menu.prefs.name.clone();
+                    let game = Game::Online(Box::new(crate::game::online::Online::connect(
+                        found.url.clone(),
+                        None,
+                        name.as_deref(),
+                    )));
+                    self.start_match(game, found.label());
+                    self.menu.online_settled();
+                    self.public_match = true;
+                }
+                Err(reason) => {
+                    crate::log(&format!("Play Online: {reason}"));
+                    self.menu.online_failed(&reason);
+                }
+            }
+        }
+        if !self.public_match {
+            return;
+        }
+        let Some((reason, admitted)) = self.game.as_ref().and_then(Game::ended) else {
+            return;
+        };
+        let reason = if admitted {
+            format!("the public match ended ({reason})")
+        } else {
+            format!("the public match did not admit you ({reason})")
+        };
+        crate::log(&format!("Play Online: {reason}"));
+        self.back_to_menu(None);
+        self.menu.online_failed(&reason);
     }
 
     /// Starts `game` from the menu with the active build and control layout, nothing of the
@@ -704,6 +775,9 @@ impl App {
     /// it was not the person's choice.
     fn back_to_menu(&mut self, notice: Option<String>) {
         self.game = None;
+        self.public_match = false;
+        self.lookup = None;
+        self.menu.online_settled();
         self.builder = None;
         self.match_label = None;
         self.reset_match();
@@ -959,6 +1033,9 @@ impl App {
             menu_seconds: 0.0,
             match_label: None,
             match_seconds: 0.0,
+            lookup: None,
+            public_match: false,
+            public_host: None,
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
             stations: Vec::new(),
@@ -1873,6 +1950,7 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         self.poll_touch();
 
+        self.follow_online();
         let pads = self.poll_pads();
         self.controls.poll_pads(&pads);
         self.look.stick(&pads, seconds);
