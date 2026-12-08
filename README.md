@@ -585,7 +585,10 @@ taken cell, which part is in the way and to turn the part or pick a free socket)
 commits is the build the preview showed. Click a part to select it. R, T and F turn the part in
 hand (or, with nothing in hand, the selected part) about its socket's normal, pitch and roll
 axes by the step, a quarter turn (G steps to an eighth, then about a degree, and back; Shift
-turns back, Ctrl a degree whatever the step; exact either way); M cycles a weapon's mods, X or
+turns back, Ctrl a degree whatever the step; exact either way). The root chassis turns too, in
+the robot's frame and everything on it with it (#73, Atlas D2.i73.1): pitched a quarter turn a
+chassis lies along the robot as an animal's body (the `hound` fixture: the 40 × 40 × 80 chassis on
+four legs), while forward, the aim and the controls stay the robot's. M cycles a weapon's mods, X or
 Delete removes a part and what hangs from it (never the root chassis: "new frame" starts over
 from a chassis in hand), Z undoes an edit and Y or Shift+Z redoes it (back to the exact build),
 Escape cancels a drag, drops what is in hand or deselects, right drag or the arrow keys turn the

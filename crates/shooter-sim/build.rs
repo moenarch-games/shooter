@@ -513,6 +513,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         let mut types: BTreeMap<u8, &str> = BTreeMap::new();
         let mut last = None;
         let mut roots = 0;
+        let mut root_turn = (0, 0, 0);
         let mut rows = Vec::new();
         for part in &blueprint.parts {
             let at = format!("{at} part {}", part.id);
@@ -538,9 +539,8 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
             match (part.parent, &part.face, part.cell) {
                 (None, None, None) => {
                     roots += 1;
-                    if part.yaw != 0 || part.pitch != 0 || part.roll != 0 {
-                        errors.push(format!("{at}: the root is not turned"));
-                    }
+                    // The root's turn is the build's (`Assembly::root_turn`, shooter#73).
+                    root_turn = (part.yaw, part.pitch, part.roll);
                     rows.push(format!(
                         "Part::root({}, &parts::{}){modification}",
                         part.id, entry.name
@@ -581,7 +581,8 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         for row in rows {
             writeln!(out, "    {row},").unwrap();
         }
-        out.push_str("]);\n\n");
+        let (yaw, pitch, roll) = root_turn;
+        writeln!(out, "]).root_turned({yaw}, {pitch}, {roll});\n").unwrap();
     }
 
     let presets: Vec<&BlueprintEntry> = blueprints.blueprints.iter().filter(|b| b.preset).collect();

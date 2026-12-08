@@ -583,6 +583,7 @@ fn sockets_sit_on_their_faces_in_the_robot_frame() {
                     modification: None,
                 },
             ],
+            root_turn: (0, 0, 0),
         })
         .unwrap();
     let spots = sockets(&build);

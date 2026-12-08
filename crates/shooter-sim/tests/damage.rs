@@ -493,6 +493,7 @@ fn another_chassis_section_is_ordinary_structure_and_only_the_root_is_vital() {
                 part(1, &CHASSIS_S, 0, socket(&CHASSIS_L, Face::PosZ, 0, 0)),
                 part(2, &SENSOR, 1, socket(&CHASSIS_S, Face::PosZ, 0, 0)),
             ],
+            root_turn: (0, 0, 0),
         })
         .unwrap();
     let mut damage = PartDamage::fresh(&build);

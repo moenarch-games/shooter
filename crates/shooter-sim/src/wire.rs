@@ -44,6 +44,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 38: a build's root part may be turned (shooter#73): its angles follow its flags like a
+/// mounted part's ([`crate::robot::Assembly::root_turn`]).
 /// 37: snapshots carry each fighter's unsteadiness for aiming (shooter#133).
 /// 36: no slide or air jump (shooter#133): a fighter's motion byte keeps bits 0, 1 and 3 to 6
 /// clear, and the same inputs move a robot otherwise, so older peers are refused.
@@ -77,7 +79,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 37;
+pub const WIRE_VERSION: u8 = 38;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -464,20 +466,21 @@ impl Out {
     }
     /// A robot build's component tree in canonical (part ID) order: a part count, then per part
     /// its ID, its part type code and a flags byte, then its parent's ID and socket if it is
-    /// mounted, its orientation's three angles (u16 each) if it is turned, and its mod's code if
-    /// it carries one.
+    /// mounted, its orientation's three angles (u16 each) if it is turned (the root's turn on
+    /// the root, shooter#73), and its mod's code if it carries one.
     fn build(&mut self, build: &Assembly) {
         let candidate = build.candidate();
         self.u8(count(candidate.parts.len()));
         for part in &candidate.parts {
             self.u8(part.id);
             self.u8(part.kind);
-            let turned = part
-                .mount
-                .filter(|mount| (mount.yaw, mount.pitch, mount.roll) != (0, 0, 0));
+            let angles = part.mount.map_or(candidate.root_turn, |mount| {
+                (mount.yaw, mount.pitch, mount.roll)
+            });
+            let turned = angles != (0, 0, 0);
             self.u8([
                 (part.mount.is_some(), MOUNTED),
-                (turned.is_some(), TURNED),
+                (turned, TURNED),
                 (part.modification.is_some(), MODDED),
             ]
             .iter()
@@ -487,10 +490,10 @@ impl Out {
                 self.u8(mount.parent);
                 self.u8(mount.socket);
             }
-            if let Some(mount) = turned {
-                self.u16(mount.yaw);
-                self.u16(mount.pitch);
-                self.u16(mount.roll);
+            if turned {
+                self.u16(angles.0);
+                self.u16(angles.1);
+                self.u16(angles.2);
             }
             if let Some(code) = part.modification {
                 self.u8(code);
@@ -645,6 +648,7 @@ impl In<'_> {
     }
     /// Inverse of `Out::build`, not yet validated.
     fn candidate(&mut self) -> Result<Candidate, WireError> {
+        let mut root_turn = None;
         let parts = (0..self.u8()?)
             .map(|_| {
                 let id = self.u8()?;
@@ -663,12 +667,14 @@ impl In<'_> {
                     })
                 };
                 if flags & TURNED != 0 {
-                    let mount = mount
-                        .as_mut()
-                        .ok_or(WireError::Malformed("a root part turned"))?;
-                    mount.yaw = self.u16()?;
-                    mount.pitch = self.u16()?;
-                    mount.roll = self.u16()?;
+                    let angles = (self.u16()?, self.u16()?, self.u16()?);
+                    match mount.as_mut() {
+                        Some(mount) => (mount.yaw, mount.pitch, mount.roll) = angles,
+                        // The root's turn; a second unmounted part is the validation's to
+                        // refuse, but only one turn can be carried.
+                        None if root_turn.is_none() => root_turn = Some(angles),
+                        None => return Err(WireError::Malformed("two root parts turned")),
+                    }
                 }
                 let modification = if flags & MODDED == 0 {
                     None
@@ -683,7 +689,10 @@ impl In<'_> {
                 })
             })
             .collect::<Result<Vec<_>, WireError>>()?;
-        Ok(Candidate { parts })
+        Ok(Candidate {
+            parts,
+            root_turn: root_turn.unwrap_or_default(),
+        })
     }
     fn gait(&mut self) -> Result<GaitChoice, WireError> {
         Ok(match self.u8()? {

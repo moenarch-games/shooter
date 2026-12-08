@@ -992,6 +992,25 @@ whether resupply locks movement or firing (Q2.i123.3).
   upright (at 28 rad/s without it they slid 16 % and 48 % sideways; main's 20 rad/s motors 17 %
   and 38 %). On flat ground the car covers 20 m in 5 s. Test:
   `tests/bindings.rs`, `a_car_starts_from_rest_up_a_one_in_four_ramp_without_veering_or_tipping`.
+- **D2.i73.1** (owner, 2026-12-04; shooter#73; refines D2.i70.1 and D2.i70.5): The root chassis can
+  be turned in the Workshop and in blueprints, so its physical geometry can lie horizontally (an
+  animal-like quadruped's body), since turning the parts mounted on an upright root is not enough.
+  Attachment frames, the locomotion's forward and reference axes, the centre of mass, hitboxes,
+  the drawn pose and the one Candidate → Assembly validation stay consistent; there is no second
+  transform authority. **Ships since shooter#73's root turn:** a build has a root turn
+  (`Assembly::root_turn`: yaw, pitch and roll as binary angles in canonical form, like a mounted
+  part's orientation), applied in the root's upright frame about its centre, which stays on the
+  robot's origin. Every part's place follows from it through the tree (`mechanics::placements`),
+  so bodies, mass, hitboxes, sockets, the builder's preview and both clients' drawing turn with
+  it; the robot's own frame (+X forward), which its movement, aim, gaits and bindings refer to,
+  does not. Footprints are per face and unchanged. The wire (version 38) and saved builds carry it
+  as the root part's turn flag and angles, blueprints as the root's `yaw`, `pitch` and `roll`. In
+  the Workshop R, T and F turn the selected root as they turn any selected part. The `hound`
+  fixture is the 40 × 40 × 80 chassis pitched a quarter turn on four legs. Tests:
+  `tests/robot.rs`, `a_turned_root_lays_its_chassis_and_everything_on_it_along_the_robot`;
+  `tests/match_robots.rs`, `robots_on_turned_roots_walk_roll_and_are_predicted_exactly` (the
+  hound walking on the legged assist and a pitched wheeled chassis on its wheels, upright, and
+  predicted exactly from snapshots, the hound also on three legs).
 
 ## 3. Platforms
 

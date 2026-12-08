@@ -385,6 +385,7 @@ impl Workbench {
                 mount: None,
                 modification: None,
             }],
+            root_turn: (0, 0, 0),
         };
         let draft = BENCH.validate(&candidate)?;
         self.commit(draft, Some(PartId(0)));
@@ -516,11 +517,12 @@ impl Workbench {
     }
 
     /// Turns the part in hand `steps` binary angles about `axis` of the socket it will go on
-    /// (negative turns back), or, with nothing in hand, the selected part on its socket.
+    /// (negative turns back), or, with nothing in hand, the selected part on its socket (the
+    /// root chassis in the robot's frame, shooter#73).
     ///
     /// # Errors
     ///
-    /// If nothing is in hand or selected, the selected part is the root, or the turn breaks a
+    /// If nothing is in hand or selected, or the turn breaks a
     /// rule (its footprint would overlap another's): it stays as it was.
     pub fn rotate(&mut self, axis: Axis, steps: i32) -> Result<(), Refusal> {
         if self.hand.is_some() {
@@ -534,9 +536,17 @@ impl Workbench {
             .iter_mut()
             .find(|part| part.id == id.0)
             .ok_or(Refusal::Nothing)?;
-        let mount = raw.mount.as_mut().ok_or(Refusal::Root)?;
-        let now = Orientation::canonical(mount.yaw, mount.pitch, mount.roll);
-        (mount.yaw, mount.pitch, mount.roll) = turned(now, axis, steps).raw();
+        // The root chassis turns in the robot's frame, and everything on it with it
+        // (shooter#73): a chassis pitched a quarter lies along the robot's forward axis.
+        let angles = match raw.mount.as_mut() {
+            Some(mount) => (&mut mount.yaw, &mut mount.pitch, &mut mount.roll),
+            None => {
+                let (yaw, pitch, roll) = &mut candidate.root_turn;
+                (yaw, pitch, roll)
+            }
+        };
+        let now = Orientation::canonical(*angles.0, *angles.1, *angles.2);
+        (*angles.0, *angles.1, *angles.2) = turned(now, axis, steps).raw();
         let draft = BENCH.validate(&candidate)?;
         self.commit(draft, Some(id));
         Ok(())
@@ -879,9 +889,22 @@ mod tests {
         bench
             .rotate(Axis::Yaw, i32::from(Orientation::QUARTER))
             .unwrap();
-        // The root has no socket to turn on.
+        // The root turns in the robot's frame (shooter#73), its parts with it, and back.
         bench.selected = Some(PartId(0));
-        assert_eq!(bench.rotate(Axis::Roll, 1), Err(Refusal::Root));
+        let parts = *bench.draft();
+        bench
+            .rotate(Axis::Pitch, i32::from(Orientation::QUARTER))
+            .unwrap();
+        assert_eq!(
+            bench.draft().root_turn(),
+            Orientation::canonical(0, Orientation::QUARTER, 0)
+        );
+        assert_eq!(bench.draft().parts(), parts.parts());
+        assert_eq!(bench.selected, Some(PartId(0)));
+        bench
+            .rotate(Axis::Pitch, -i32::from(Orientation::QUARTER))
+            .unwrap();
+        assert_eq!(*bench.draft(), parts);
         // Nothing selected: the part in hand turns.
         bench.selected = None;
         assert_eq!(bench.rotate(Axis::Yaw, 1), Err(Refusal::Nothing));

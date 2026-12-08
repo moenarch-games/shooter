@@ -231,10 +231,12 @@ fn leg_index() -> usize {
 /// A person's robot on a host, a client predicting it from the host's snapshot from tick 30 on,
 /// both given the same inputs: the prediction follows the host bit for bit, walking, sprinting,
 /// sliding, jumping and turning, whole or after losing a leg.
-fn predicted_like_the_host(lose_leg: bool) {
+fn predicted_like_the_host(build: shooter_sim::Assembly, lose_leg: bool) {
     let mut host = Session::with_rules(floor(), people(1)).unwrap();
     host.join(7).unwrap();
+    assert!(host.configure(7, build));
     let mut predictor = Session::new(floor()).unwrap();
+    assert!(predictor.configure(LOCAL_PLAYER, build));
     let intents = [
         Intent::IDLE,
         Intent {
@@ -266,10 +268,16 @@ fn predicted_like_the_host(lose_leg: bool) {
     for tick in 0..400u32 {
         let intent = intents[(tick / 40) as usize % intents.len()];
         sequence += 1;
-        input(&mut host, 7, sequence, intent);
+        let sent = host.with_preset(0, intent);
+        input(&mut host, 7, sequence, sent);
         if tick == 20 && lose_leg {
             let build = host.fighters[0].build;
-            host.fighters[0].parts.hurt(&build, leg_index(), 10_000);
+            let leg = build
+                .parts()
+                .iter()
+                .position(|part| part.kind == LEG.id)
+                .unwrap();
+            host.fighters[0].parts.hurt(&build, leg, 10_000);
         }
         host.step().unwrap();
         let snapshot = decode_snapshot(&encode_snapshot(&host.snapshot())).unwrap();
@@ -285,12 +293,12 @@ fn predicted_like_the_host(lose_leg: bool) {
             if lose_leg {
                 assert_ne!(robot.lost, 0, "the leg came off the host's robot");
                 assert!(
-                    robot.bodies.len() < Layout::of(&STANDARD).bodies.len(),
+                    robot.bodies.len() < Layout::of(&build).bodies.len(),
                     "and its bodies"
                 );
             }
         } else if tick > 30 {
-            predictor.tick(intent).unwrap();
+            predictor.tick(predictor.with_preset(0, intent)).unwrap();
             let predicted = predictor.mechanics.state().robots[0].clone();
             assert_eq!(predicted.bodies, robot.bodies, "tick {tick}");
             assert_eq!(predicted.lost, robot.lost);
@@ -302,12 +310,12 @@ fn predicted_like_the_host(lose_leg: bool) {
 
 #[test]
 fn a_client_predicts_the_hosts_robot_exactly() {
-    predicted_like_the_host(false);
+    predicted_like_the_host(STANDARD, false);
 }
 
 #[test]
 fn a_client_predicts_a_one_legged_robot_exactly() {
-    predicted_like_the_host(true);
+    predicted_like_the_host(STANDARD, true);
 }
 
 /// A replay of a match with bots (inputs and seed alone) gives the same snapshots, robot state
@@ -585,4 +593,83 @@ fn the_legged_assist_follows_the_legs_and_the_load() {
     let (hopping, hops) = walk(STANDARD, true, 5);
     assert!((0.5..=1.0).contains(&hopping), "{hopping} m/s");
     assert!(hops >= 4, "{hops} hops");
+}
+
+/// The hound's chassis pitched a quarter turn on its four legs (shooter#73), and a wheeled
+/// chassis pitched likewise with its wheels on its flanks.
+fn turned_roots() -> [shooter_sim::Assembly; 2] {
+    use shooter_sim::robot::parts::{CHASSIS_M, WHEEL};
+    use shooter_sim::robot::{BETA, Candidate, Face, Orientation, RawMount, RawPart};
+    let hound = shooter_sim::robot::loadout("hound").unwrap();
+    // The flanks' grids: on +y, u runs along the chassis' own Z (now ahead) and v along its X
+    // (now down); on -y the other way round.
+    let wheel = |id: u8, face: Face, u: u8, v: u8| RawPart {
+        id,
+        kind: WHEEL.id.0,
+        mount: Some(RawMount {
+            parent: 0,
+            socket: CHASSIS_M.socket(face, u, v).unwrap().0,
+            ..RawMount::default()
+        }),
+        modification: None,
+    };
+    let rover = BETA
+        .validate(&Candidate {
+            parts: vec![
+                RawPart {
+                    id: 0,
+                    kind: CHASSIS_M.id.0,
+                    ..RawPart::default()
+                },
+                wheel(1, Face::PosY, 0, 1),
+                wheel(2, Face::PosY, 3, 1),
+                wheel(3, Face::NegY, 1, 0),
+                wheel(4, Face::NegY, 1, 3),
+            ],
+            root_turn: (0, Orientation::QUARTER, 0),
+        })
+        .unwrap();
+    [hound, rover]
+}
+
+/// A turned root changes where the parts are, not the rules (shooter#73): the hound walks on
+/// the legged assist at a whole robot's walk and stays upright, the low rover rolls ahead on
+/// its own wheels, and a client predicts either bit for bit from the host's snapshots, which
+/// carry the turn.
+#[test]
+fn robots_on_turned_roots_walk_roll_and_are_predicted_exactly() {
+    use shooter_sim::player::WALK_SPEED_UNITS_PER_SECOND;
+    #[allow(clippy::cast_precision_loss)]
+    let walk_speed = WALK_SPEED_UNITS_PER_SECOND as f32 / 100.0;
+    let [hound, rover] = turned_roots();
+    let (speed, _) = walk(hound, false, 3);
+    assert!((speed - walk_speed).abs() < 0.3, "hound: {speed} m/s");
+    for build in [hound, rover] {
+        // W through the robot's preset layout (the rover's wheels roll on their own motors).
+        let mut session = Session::with_rules(floor(), Rules::solo()).unwrap();
+        assert!(session.configure(LOCAL_PLAYER, build));
+        for _ in 0..30 {
+            session.tick(session.with_preset(0, Intent::IDLE)).unwrap();
+        }
+        let start = session.local().feet();
+        for _ in 0..180 {
+            let intent = session.with_preset(
+                0,
+                Intent {
+                    forward: 1,
+                    ..Intent::IDLE
+                },
+            );
+            session.tick(intent).unwrap();
+        }
+        let end = session.local().feet();
+        let speed = (end[0] - start[0]).hypot(end[2] - start[2]) / 300.0;
+        assert!(speed > 1.0, "{build:?}: {speed} m/s");
+        let [x, y, z, w] = session.mechanics.root(0).unwrap().orientation;
+        // The robot frame's up stays up: 1 − 2(x² + z²) is its up axis' height.
+        let up = 1.0 - 2.0 * (x * x + z * z);
+        assert!(up > 0.9, "{build:?} tipped: {:?}", [x, y, z, w]);
+        predicted_like_the_host(build, false);
+    }
+    predicted_like_the_host(hound, true);
 }
