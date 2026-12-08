@@ -1115,6 +1115,34 @@ impl App {
         }
     }
 
+    /// Turns an offscreen app's camera toward the nearest other living fighter, as a person
+    /// looking for a fight would, so a scripted capture shows the match rather than wherever the
+    /// spawn faced (shooter#63). Whether there was one to face.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn face_nearest_fighter(&mut self) -> bool {
+        let Some(game) = self.game.as_ref() else {
+            return false;
+        };
+        let (Some(me), Some(local), Some(snapshot)) =
+            (game.local_center(), game.local_slot(), game.snapshot())
+        else {
+            return false;
+        };
+        let nearest = snapshot
+            .fighters
+            .iter()
+            .filter(|fighter| fighter.slot != local && fighter.alive)
+            .filter_map(|fighter| game.other_center(fighter.slot, 0.0))
+            .map(|at| (at[0] - me[0], at[2] - me[2]))
+            .min_by(|a, b| a.0.hypot(a.1).total_cmp(&b.0.hypot(b.1)));
+        let Some((dx, dz)) = nearest else {
+            return false;
+        };
+        self.look.yaw = dx.atan2(dz);
+        self.look.pitch = 0.0;
+        true
+    }
+
     /// How many people (not bots) a hosted match's latest snapshot holds: whether the other
     /// clients joining the same host are in it too (shooter#63). None outside a hosted match.
     #[must_use]

@@ -13,7 +13,7 @@ are drawn as their robot builds from asset-tooling's robot,
 weapons and locomotion kits, and the small, medium and large arenas are built from its arena
 kit. The beta's acceptance (#63) collects the evidence for each of its steps in
 [docs/captures/63](docs/captures/63/README.md); still open there: the owner's visual review of
-the robots and arenas (#54) and #74's last slice (turret aim and weapon groups everywhere).
+the robots and arenas (#54).
 Not in the beta: a public host or accounts (Play Online is an in-process bot
 match for now), more than 12 slots, a testing chamber, emergent self-balancing or
 physics-driven dismemberment beyond the authored part loss below, and team or objective modes
@@ -141,7 +141,8 @@ developer connection into a running host), checking what plays at each step;
 `node scripts/menu-web.mjs OUT` does the same in a browser (after `scripts/build-web.sh`;
 `SHOOTER_MENU_CONNECT` and `SHOOTER_MENU_CERTHASH` for the connection). With
 `SHOOTER_MENU_PEOPLE=2` each waits in the hosted match until both share it: a native and a
-browser client in one match (#63). Captures are in `docs/captures/154/` and `docs/captures/63/`.
+browser client in one match (#63); the native one keeps its camera on the nearest robot for its
+shot, and `SHOOTER_MENU_PLAY_SHOT=1` has the browser click into the match first. Captures are in `docs/captures/154/` and `docs/captures/63/`.
 
 **On a phone or tablet.** The Pages build plays on a touch screen with a WebGPU browser (current
 Chrome on Android, Safari on iOS 26), best in landscape: the page shows touch controls instead of
