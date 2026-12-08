@@ -2225,6 +2225,19 @@ impl Session {
                         footing.grounded && !hooked,
                     );
                     fighter.flow.stalled = stalled;
+                    // Carried straight sideways on the ground by the legged assist, its legs
+                    // step in place rather than striding along its forward axis (shooter#54):
+                    // a leg swings only fore and aft. A robot on its last leg hops instead.
+                    let sideways = powered.forward == 0 && powered.strafe != 0;
+                    let controls = if sideways
+                        && footing.grounded
+                        && !hooked
+                        && robot.layout.legs().nth(1).is_some()
+                    {
+                        controls.stepping(&robot.layout)
+                    } else {
+                        controls
+                    };
                     (powered, Some(controls))
                 }
                 None => (intent, None),

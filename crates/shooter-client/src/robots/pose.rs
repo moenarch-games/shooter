@@ -28,9 +28,9 @@
 //! loops, the rail gun's recharge and the rocket pod's reload, the grapple's launch and retract
 //! (its hook flying to where the host set it), the blade's extend, retract and quick-melee swing
 //! (the kit's `swing` about the blade's wrist), and their glow channels; each mod sits on its
-//! weapon's anchor and moves with it. A missing animation (strafe: neither the kit nor the
-//! simulation's gait has a sideways step, the legs stride while the robot moves sideways) is
-//! reported ([`Animation::missing`]) and marked over the robot, never a silent dummy.
+//! weapon's anchor and moves with it. A legged robot moving sideways steps in place: the
+//! simulation's legs lift their feet on the gait's timing without sweeping (shooter#54,
+//! `mechanics::Controls::in_place`), drawn where its bodies are like every other step.
 
 use super::frames::Frames;
 use super::kit::{KitData, Rig};
@@ -204,16 +204,7 @@ impl Animation {
         Self { activity, action }
     }
 
-    /// The animation it lacks, if any: drawn with a marker and named in the HUD.
-    #[must_use]
-    pub const fn missing(self) -> Option<&'static str> {
-        match self.activity {
-            Activity::Strafe => Some("strafe"),
-            _ => None,
-        }
-    }
-
-    /// "run + fire", "strafe [missing animation: strafe]", "death (procedural topple)".
+    /// "run + fire", "strafe", "death (procedural topple)".
     #[must_use]
     pub fn label(self) -> String {
         let activity = match self.activity {
@@ -229,10 +220,7 @@ impl Animation {
             Action::Fire => " + fire",
             Action::Blade => " + blade (kit swing)",
         };
-        let missing = self
-            .missing()
-            .map_or_else(String::new, |what| format!(" [missing animation: {what}]"));
-        format!("{activity}{action}{missing}")
+        format!("{activity}{action}")
     }
 }
 
@@ -280,8 +268,6 @@ pub struct Posed {
     /// Its root body's frame (at rest without the simulation's frames).
     pub world_from_robot: Mat4,
     pub parts: Vec<PosedPart>,
-    /// Where a missing-animation marker floats: over its top.
-    pub marker: Vec3,
     /// Where its grapple's cable starts (the launcher's muzzle), if it has one attached.
     pub grapple: Option<Vec3>,
     /// Each mod's mesh frame ([`Model::mods`] order).
@@ -570,7 +556,6 @@ pub fn pose(
         .collect();
     Posed {
         animation,
-        marker: world_from_robot.transform_point3(Vec3::Y * (model.top + 0.3)),
         world_from_robot,
         parts: posed,
         grapple,

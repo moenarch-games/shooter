@@ -1031,9 +1031,10 @@ flames and pellets are drawn from the weapon's muzzle frame (the long barrel's w
 rather than a guessed offset. The named loadouts mount every weapon on the root chassis' front with
 its muzzle along the aim (#91), so shots leave muzzles that face it; the simulation decides where
 shots start and what they hit. A dead robot topples over until it
-respawns (procedural: a dead fighter has no mechanical robot). Strafing is a missing animation
-(neither the kit nor the simulation's gait has a sideways step: the legs stride while the robot
-moves sideways): a magenta marker floats over the robot and the HUD names it. Parts a robot has
+respawns (procedural: a dead fighter has no mechanical robot). A legged robot the legged assist
+carries straight sideways steps in place (#54, Atlas D2.i54.1): its legs swing only fore and aft,
+so the simulation lifts each foot on the gait's timing without sweeping the hip, and both clients
+draw the legs where those bodies are. Parts a robot has
 lost (from the host's per-part state in each snapshot) fall from where they came off to the floor
 with their weapons and mods and lie there until it respawns (the ones the host keeps as physical
 debris are drawn where the snapshot has them and vanish when it retires them), while the rest of it stays on its

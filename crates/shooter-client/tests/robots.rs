@@ -591,18 +591,17 @@ fn frames_blend_between_snapshots_and_move_with_the_drawn_centre() {
 }
 
 #[test]
-fn every_pose_is_named_and_missing_animation_is_explicit() {
+fn every_pose_is_named() {
     let kit = kit();
     let model = Model::of(&STANDARD, kit).unwrap();
     let cases = [
-        (standing(), "idle", None),
+        (standing(), "idle"),
         (
             RobotState {
                 velocity: Vec3::new(5.0, 0.0, 0.0),
                 ..standing()
             },
             "strafe",
-            Some("strafe"),
         ),
         (
             RobotState {
@@ -610,7 +609,6 @@ fn every_pose_is_named_and_missing_animation_is_explicit() {
                 ..standing()
             },
             "jump/fall",
-            None,
         ),
         (
             RobotState {
@@ -618,7 +616,6 @@ fn every_pose_is_named_and_missing_animation_is_explicit() {
                 ..standing()
             },
             "grapple",
-            None,
         ),
         (
             RobotState {
@@ -626,7 +623,6 @@ fn every_pose_is_named_and_missing_animation_is_explicit() {
                 ..standing()
             },
             "idle + fire",
-            None,
         ),
         (
             RobotState {
@@ -634,7 +630,6 @@ fn every_pose_is_named_and_missing_animation_is_explicit() {
                 ..standing()
             },
             "idle + blade (kit swing)",
-            None,
         ),
         (
             RobotState {
@@ -642,16 +637,12 @@ fn every_pose_is_named_and_missing_animation_is_explicit() {
                 ..standing()
             },
             "death (procedural topple)",
-            None,
         ),
     ];
-    for (state, label, missing) in cases {
+    for (state, label) in cases {
         let posed = posed(&model, &state, &PartStates::default());
-        assert_eq!(posed.animation.missing(), missing, "{label}");
         assert!(posed.animation.label().starts_with(label), "{label}");
-        if let Some(missing) = missing {
-            assert!(posed.animation.label().contains(missing));
-        }
+        assert!(!posed.animation.label().contains("missing"), "{label}");
     }
     let idle = posed(&model, &standing(), &PartStates::default());
     // A death topples it onto its back.

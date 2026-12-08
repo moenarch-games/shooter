@@ -1043,7 +1043,8 @@ impl Layout {
         }
     }
 
-    fn legs(&self) -> impl Iterator<Item = &ActuatorPlan> {
+    /// Its legs' actuators, in layout order.
+    pub(crate) fn legs(&self) -> impl Iterator<Item = &ActuatorPlan> {
         self.actuators
             .iter()
             .filter(|actuator| actuator.kind == Actuator::Locomotion(Locomotion::Leg))
@@ -1199,12 +1200,17 @@ pub enum Command {
 /// Part IDs a robot's controls address: every `u8`.
 pub const PART_IDS: usize = 256;
 
-/// A robot's commands for one tick: one per part ID (non-actuators ignore theirs) and the
-/// legs' gait.
+/// A robot's commands for one tick: one per part ID (non-actuators ignore theirs), the legs'
+/// gait, and whether its legs step in place.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Controls {
     pub commands: [Command; PART_IDS],
     pub gait: GaitChoice,
+    /// The legs step in place (shooter#54): each leg's stride keeps its gait's timing and lifts
+    /// its foot as far, but its hip does not sweep, so a robot the legged assist carries sideways
+    /// steps on the spot instead of striding along its own forward axis. The match sets it
+    /// ([`Self::stepping`]); it is not a person's command and travels on no wire.
+    pub in_place: bool,
 }
 
 impl Default for Controls {
@@ -1217,7 +1223,22 @@ impl Controls {
     pub const IDLE: Self = Self {
         commands: [Command::Idle; PART_IDS],
         gait: GaitChoice::Suggested,
+        in_place: false,
     };
+
+    /// These controls with every leg of `layout` stepping in place at a full step
+    /// ([`Self::in_place`]): what a legged robot's legs do while the legged assist moves it
+    /// sideways. Its other actuators keep their commands.
+    #[must_use]
+    pub fn stepping(mut self, layout: &Layout) -> Self {
+        for leg in layout.legs() {
+            self = self.with(leg.part, Command::Stride(100));
+        }
+        Self {
+            in_place: true,
+            ..self
+        }
+    }
 
     /// These controls with `part` told `command`.
     #[must_use]
@@ -1253,9 +1274,11 @@ fn radians(angle: i16) -> f32 {
     f32::from(angle) * (PI / 32_768.0)
 }
 
-/// A leg's hip and knee targets at `tick` of a gait `cycle` for a stride of `stride` percent: the foot sweeps back on the ground, then lifts and swings forward.
+/// A leg's hip and knee targets at `tick` of a gait `cycle` for a stride of `stride` percent: the foot sweeps back on the ground, then lifts and swings forward. In place
+/// ([`Controls::in_place`]) the hip stays at rest and only the knee lifts the foot, on the same
+/// timing and as high.
 #[allow(clippy::cast_precision_loss)]
-fn leg_targets(stride: i8, tick: u32, cycle: Cycle) -> (f32, f32) {
+fn leg_targets(stride: i8, tick: u32, cycle: Cycle, in_place: bool) -> (f32, f32) {
     let Cycle {
         period,
         swing,
@@ -1265,7 +1288,11 @@ fn leg_targets(stride: i8, tick: u32, cycle: Cycle) -> (f32, f32) {
     if stride == 0 {
         return (0.0, 0.0);
     }
-    let amplitude = full * f32::from(stride) / 100.0;
+    let amplitude = if in_place {
+        0.0
+    } else {
+        full * f32::from(stride) / 100.0
+    };
     let stance = period - swing;
     let phase = tick % period;
     if phase < stance {
@@ -2365,8 +2392,12 @@ impl Mechanics {
                             }
                         }
                         Command::Stride(stride) => {
-                            let (hip, knee) =
-                                leg_targets(stride, robot.clock.wrapping_add(offset), cycle);
+                            let (hip, knee) = leg_targets(
+                                stride,
+                                robot.clock.wrapping_add(offset),
+                                cycle,
+                                controls.in_place,
+                            );
                             vec![servo(hip), servo(knee)]
                         }
                         Command::Idle | Command::Track => {

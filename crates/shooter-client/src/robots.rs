@@ -4,8 +4,8 @@
 //! weapon's mod on its anchor and each wheel's and track's axle where the simulation turns it
 //! ([`model`]), posed every frame where the simulation has its mechanical robot's bodies
 //! ([`frames`], [`pose`]; its weapons' states and glow channels in [`weapon`]) and drawn in
-//! render-engine's world ([`draw`]). Every catalog part is a kit model; a missing animation is
-//! marked, never a silent dummy.
+//! render-engine's world ([`draw`]). Every catalog part is a kit model; a legged robot moving
+//! sideways steps in place, as its simulated legs do (shooter#54).
 
 pub mod draw;
 pub mod frames;

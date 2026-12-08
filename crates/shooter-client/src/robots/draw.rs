@@ -8,8 +8,7 @@ use super::pose::{self, Muzzle, PartStates, RobotState};
 use super::weapon::Memory;
 use crate::gfx::{AlphaMode, StandardMaterial};
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, SkinId, TextureId, World};
-use render_engine::glam::{Mat4, Quat, Vec3, Vec4};
-use render_engine::mesh::{MeshData, Shape};
+use render_engine::glam::{Mat4, Vec3, Vec4};
 use shooter_sim::Assembly;
 use shooter_sim::robot::{LOADOUTS, PartId};
 use std::collections::HashMap;
@@ -20,8 +19,6 @@ use std::rc::Rc;
 const KIT_EMISSIVE_NITS: f32 = 3_000.0;
 /// Where an unused instance is drawn: under the floor.
 const HIDDEN: Mat4 = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
-/// The missing-animation marker's edge (metres).
-const MARKER_SIZE: f32 = 0.14;
 /// How bright a part lit for field repair glows (nits).
 const HIGHLIGHT_NITS: f32 = 8_000.0;
 
@@ -62,7 +59,6 @@ struct SlotRobot {
     /// The quantised glow `materials` show (render-engine rebuilds a material's GPU buffer on
     /// each `set_material`, so they change only when this does).
     glow: Option<u8>,
-    marker: InstanceId,
     /// Its weapons' transitions, from its first frame.
     memory: Option<Memory>,
 }
@@ -72,8 +68,6 @@ pub struct Robots {
     kit: KitData,
     meshes: Vec<MeshId>,
     materials: Vec<StandardMaterial>,
-    marker_mesh: MeshId,
-    marker_material: MaterialId,
     /// The glow a part lit for field repair is drawn in.
     highlight_material: MaterialId,
     models: HashMap<Assembly, Rc<Model>>,
@@ -147,8 +141,6 @@ impl Robots {
         Ok(Self {
             meshes,
             materials,
-            marker_mesh: world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::splat(MARKER_SIZE)))),
-            marker_material: world.add_material(&glowing(Vec4::new(1.0, 0.0, 0.8, 1.0), 20_000.0)),
             // The HUD's repair teal (0x4FD1A5), lit well above the arena's exposure.
             highlight_material: world
                 .add_material(&glowing(Vec4::new(0.08, 0.64, 0.38, 1.0), HIGHLIGHT_NITS)),
@@ -181,7 +173,6 @@ impl Robots {
         for instance in robot.mods {
             world.remove_instance(instance);
         }
-        world.remove_instance(robot.marker);
         for material in robot.materials {
             world.remove_material(material);
         }
@@ -284,12 +275,6 @@ impl Robots {
                 })
             })
             .collect();
-        let marker = world.add_instance(Instance {
-            mesh: self.marker_mesh,
-            material: self.marker_material,
-            world_from_local: HIDDEN,
-            skin: None,
-        });
         SlotRobot {
             build,
             model,
@@ -297,7 +282,6 @@ impl Robots {
             mods,
             materials,
             glow: None,
-            marker,
             memory: None,
         }
     }
@@ -390,19 +374,6 @@ impl Robots {
                 placed.world_from_local = *world_from_local;
                 world.set_instance(*instance, placed);
             }
-            let marker = if posed.animation.missing().is_some() {
-                Mat4::from_rotation_translation(
-                    Quat::from_rotation_y(self.clock * 3.0)
-                        * Quat::from_rotation_x(std::f32::consts::FRAC_PI_4)
-                        * Quat::from_rotation_z(std::f32::consts::FRAC_PI_4),
-                    posed.marker,
-                )
-            } else {
-                HIDDEN
-            };
-            let mut instance = world.instance(robot.marker);
-            instance.world_from_local = marker;
-            world.set_instance(robot.marker, instance);
             drawn.push(Drawn {
                 slot: view.slot,
                 label: posed.animation.label(),
@@ -415,10 +386,7 @@ impl Robots {
                 continue;
             };
             let instances = robot.instances.iter().map(|(instance, _)| *instance);
-            for instance in instances
-                .chain(robot.mods.iter().copied())
-                .chain([robot.marker])
-            {
+            for instance in instances.chain(robot.mods.iter().copied()) {
                 let mut hidden = world.instance(instance);
                 hidden.world_from_local = HIDDEN;
                 world.set_instance(instance, hidden);
