@@ -902,6 +902,17 @@ whether resupply locks movement or firing (Q2.i123.3).
   0.9 m/s over the ground. A bot stuck walking or strafing backs out aside, so a hopper wedged in
   a corner gets clear. The blade's shove is 3.75 m/s (was 6, faster than a loaded robot's
   sprint) and lifts 1.8 m/s (was 2.4, scaled with the gravity of D2.i58.1).
+- **D2.i54.1** (owner, 2026-12-08; shooter#54; option A; under D2.i58.2): While a legged robot
+  moves sideways its legs step in place, through a deterministic leg command in the simulation
+  drawn the same in both clients, replacing the "missing animation" marker for this case.
+  **Ships since shooter#54's side step:** a tick of the legged assist on the ground whose wished
+  move is straight sideways (strafe without forward or back, the walk not refused) commands
+  every connected leg a full step in place (`mechanics::Controls::stepping`, `in_place`): each
+  leg keeps its gait's timing and knee lift, its hip stays at rest, whatever the control layout
+  told the legs that tick. A robot on its last leg hops as before. The flag is the match's,
+  set alike on the host, in prediction and in replays, and travels on no wire. The clients'
+  missing-animation marker is gone. Test: `tests/match_robots.rs`,
+  `legged_robots_step_in_place_while_they_move_sideways`.
 - **D2.i133.1** (owner, 2026-12-07; shooter#133; answers Q2.i133.1 with option A; refines
   D2.i123.7): Movement accuracy. A gun's shots spread with its robot's speed and while it is
   airborne, and settle within about 0.3 s of standing or crouch-walking; damage, refire and time

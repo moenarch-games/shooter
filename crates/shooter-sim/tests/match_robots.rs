@@ -263,6 +263,12 @@ fn predicted_like_the_host(build: shooter_sim::Assembly, lose_leg: bool) {
             yaw: 30_000,
             ..Intent::IDLE
         },
+        // Straight sideways: the legs step in place (shooter#54).
+        Intent {
+            strafe: 1,
+            yaw: 30_000,
+            ..Intent::IDLE
+        },
     ];
     let mut sequence = 0;
     for tick in 0..400u32 {
@@ -672,4 +678,64 @@ fn robots_on_turned_roots_walk_roll_and_are_predicted_exactly() {
         predicted_like_the_host(build, false);
     }
     predicted_like_the_host(hound, true);
+}
+
+/// A legged robot carried straight sideways steps in place (shooter#54, Atlas D2.i54.1): it
+/// moves sideways while its hips stay near rest and its feet lift, where walking ahead sweeps
+/// its hips; with a step forward too it strides as before.
+#[test]
+fn legged_robots_step_in_place_while_they_move_sideways() {
+    use shooter_sim::mechanics::Actuator;
+    use shooter_sim::robot::Locomotion;
+    // The hips' mean turn from rest (radians) and the ground covered (metres) over 2 s of `intent`
+    // through the preset layout, after settling.
+    let run = |build: shooter_sim::Assembly, intent: Intent| {
+        let mut session = Session::with_rules(floor(), Rules::solo()).unwrap();
+        assert!(session.configure(LOCAL_PLAYER, build));
+        for _ in 0..30 {
+            session.tick(session.with_preset(0, Intent::IDLE)).unwrap();
+        }
+        let start = session.local().feet();
+        let (mut swing, mut samples) = (0.0f32, 0.0f32);
+        for _ in 0..120 {
+            session.tick(session.with_preset(0, intent)).unwrap();
+            let robot = session.mechanics.robot(0).unwrap();
+            for (plan, state) in robot.layout.actuators.iter().zip(&robot.actuators) {
+                if plan.kind == Actuator::Locomotion(Locomotion::Leg) {
+                    swing += state.angle.abs();
+                    samples += 1.0;
+                }
+            }
+        }
+        let end = session.local().feet();
+        (
+            swing / samples.max(1.0),
+            (end[0] - start[0]).hypot(end[2] - start[2]) / 100.0,
+        )
+    };
+    for build in [STANDARD, shooter_sim::robot::loadout("stalker").unwrap()] {
+        let side = Intent {
+            strafe: 1,
+            ..Intent::IDLE
+        };
+        let ahead = Intent {
+            forward: 1,
+            ..Intent::IDLE
+        };
+        let diagonal = Intent {
+            forward: 1,
+            strafe: 1,
+            ..Intent::IDLE
+        };
+        let (stepping, across) = run(build, side);
+        let (walking, _) = run(build, ahead);
+        let (striding, _) = run(build, diagonal);
+        assert!(across > 4.0, "{build:?} moved {across} m sideways");
+        assert!(
+            stepping < 0.5 * walking.min(striding),
+            "hips swung {stepping} rad in place, {walking} walking, {striding} diagonally"
+        );
+        assert!(walking > 0.03 && striding > 0.03, "{walking} {striding}");
+        println!("{stepping} rad in place, {walking} walking, {striding} diagonally, {across} m");
+    }
 }
