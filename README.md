@@ -73,7 +73,11 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   (6 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
   hops), jump a fifth higher and their moving shots barely stray; Assisted is between the two.
   The values are provisional starting points for tuning (`shooter_sim::handling`, Atlas
-  D2.i223.1). The choice is kept with the preferences.
+  D2.i223.1). The choice is kept with the preferences. In a practice or offline bot match **F7**
+  opens the handling panel ([capture](docs/captures/223/handling-panel.jpg)): the three presets
+  and each knob a step down or up, played by everyone in the match from the next tick (orange:
+  not the simulation's value), and **Save as Custom**, which keeps it with the preferences and
+  adds a fourth choice, Custom, here. A hosted match's handling is the host's.
 - **Robot Workshop** opens the robot builder (below) with no match and no connection: build and
   edit, and save, load and delete named builds in its builds panel (B). Done (Enter) makes the
   valid build on the bench, with its control layout, your active build: the menu's matches play

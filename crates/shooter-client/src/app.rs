@@ -169,6 +169,8 @@ pub struct App {
     shown: HudText,
     /// Tab held: the scoreboard shows.
     board: bool,
+    /// The handling panel (shooter#223, [`crate::tuning`]).
+    panel: crate::tuning::Panel,
     /// Weapon effects and the moving actors, once the GPU is up.
     effects: Option<Effects>,
     actors: Option<Actors>,
@@ -394,6 +396,7 @@ impl App {
             repair_menu: RepairMenu::default(),
             shown: HudText::default(),
             board: false,
+            panel: crate::tuning::Panel::default(),
             effects: None,
             actors: None,
             robots: None,
@@ -720,6 +723,7 @@ impl App {
     /// stay).
     fn reset_match(&mut self) {
         self.hud = Hud::default();
+        self.panel = crate::tuning::Panel::default();
         self.selection = Selection::default();
         self.repair_menu = RepairMenu::default();
         self.shown = HudText::default();
@@ -776,6 +780,56 @@ impl App {
     fn on_leave(&self) -> bool {
         self.leave_button()
             .is_some_and(|rect| rect.contains_pixels(self.pointer_pixels()))
+    }
+
+    /// Opens or closes the handling panel (shooter#223) over a match in this process; opening
+    /// it frees the pointer to click it.
+    fn toggle_panel(&mut self) {
+        if !self.game.as_ref().is_some_and(Game::in_process) || self.builder.is_some() {
+            return;
+        }
+        self.panel.open = !self.panel.open;
+        self.panel.notice = None;
+        if self.panel.open {
+            self.controls.release_all();
+            self.capture(false);
+            self.captured = false;
+        }
+    }
+
+    /// The handling panel's item under the pointer, while it is open and the pointer free.
+    fn panel_target(&self) -> Option<crate::tuning::Target> {
+        if !self.panel.open || self.captured || self.builder.is_some() {
+            return None;
+        }
+        let (width, height) = self.gpu.as_ref()?.size();
+        crate::tuning::target(width, height, self.pointer_pixels())
+    }
+
+    /// Does what the handling panel's `target` asks: the match plays the new handling at once,
+    /// Save keeps it as the Custom handling the menu offers (and chooses it).
+    fn panel_click(&mut self, target: crate::tuning::Target) {
+        let Some(game) = &mut self.game else {
+            return;
+        };
+        let Some(handling) = game.handling() else {
+            return;
+        };
+        match crate::tuning::act(target, handling) {
+            crate::tuning::Action::Play(next) => {
+                game.set_handling(next);
+                self.panel.notice = None;
+            }
+            crate::tuning::Action::Save(handling) => {
+                self.menu.prefs.custom = Some(handling);
+                self.menu.prefs.custom_chosen = true;
+                self.panel.notice = Some(match self.menu.prefs.save(self.prefs.as_ref()) {
+                    Ok(()) => "Saved as Custom: Practice offers it".to_owned(),
+                    Err(error) => format!("could not keep it: {error}"),
+                });
+            }
+            crate::tuning::Action::Close => self.panel.open = false,
+        }
     }
 
     /// The browser profile run ([`crate::web::Profile`]): `frames` animation frames of one
@@ -906,6 +960,7 @@ impl App {
             repair_menu: RepairMenu::default(),
             shown: HudText::default(),
             board: false,
+            panel: crate::tuning::Panel::default(),
             effects: None,
             actors: None,
             robots: None,
@@ -998,6 +1053,8 @@ impl App {
             let pressed = builder.mouse(false, true);
             let released = builder.mouse(false, false);
             self.builder_action(pressed.or(released));
+        } else if let Some(target) = self.panel_target() {
+            self.panel_click(target);
         } else if self.on_leave() {
             self.back_to_menu(None);
         }
@@ -1012,7 +1069,27 @@ impl App {
         } else if let Some(builder) = &mut self.builder {
             let action = builder.key(code);
             self.builder_action(action);
+        } else if code == KeyCode::F7 {
+            self.toggle_panel();
         }
+    }
+
+    /// Where the handling panel's `target` is while it is open (an offscreen app's frame
+    /// pixels): scripted checks click it (shooter#223).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn panel_at(&self, target: crate::tuning::Target) -> Option<render_engine::glam::Vec2> {
+        let (width, height) = self.gpu.as_ref()?.size();
+        self.panel
+            .open
+            .then(|| crate::tuning::at(width, height, target))
+            .flatten()
+    }
+
+    /// The handling the match playing plays (shooter#223).
+    #[must_use]
+    pub fn match_handling(&self) -> Option<shooter_sim::handling::Handling> {
+        self.game.as_ref().and_then(Game::handling)
     }
 
     /// `text` typed in an offscreen app's menu (into the field being edited).
@@ -2266,6 +2343,11 @@ impl App {
             .match_label
             .as_deref()
             .filter(|_| leave.is_some() || self.match_seconds < MATCH_LABEL_SECONDS);
+        // The handling panel over a match in this process (shooter#223).
+        let tuning = game
+            .handling()
+            .filter(|_| self.panel.open && game.in_process());
+        let pointer = self.pointer_pixels();
         let Some(gpu) = &mut self.gpu else {
             return true;
         };
@@ -2332,6 +2414,9 @@ impl App {
             ));
         }
         ui.extend(crate::menu::match_items(width, height, leave, label));
+        if let Some(handling) = tuning {
+            ui.extend(self.panel.items(width, height, handling, pointer));
+        }
         if let Some(actors) = &mut self.actors {
             actors.update(
                 &mut gpu.world,
@@ -2566,6 +2651,16 @@ impl ApplicationHandler<GpuReady> for App {
                     self.builder_action(action);
                 }
             }
+            // The handling panel's buttons while it is open (shooter#223).
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if self.panel_target().is_some() => {
+                if let Some(target) = self.panel_target() {
+                    self.panel_click(target);
+                }
+            }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Left,
@@ -2607,6 +2702,14 @@ impl ApplicationHandler<GpuReady> for App {
                 }
                 if code == KeyCode::Tab {
                     self.board = event.state == ElementState::Pressed;
+                    return;
+                }
+                // F7: the handling panel of a match in this process (shooter#223); it frees the
+                // pointer to click it.
+                if code == KeyCode::F7 {
+                    if event.state == ElementState::Pressed && !event.repeat {
+                        self.toggle_panel();
+                    }
                     return;
                 }
                 // Dead: Edit Robot instead of the automatic respawn.

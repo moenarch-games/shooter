@@ -10,7 +10,7 @@
 //! only loses the memory: the defaults play.
 
 use crate::controls::Keymap;
-use shooter_sim::handling::Preset;
+use shooter_sim::handling::{Handling, Preset};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -143,6 +143,9 @@ const NAME: &str = "name";
 const SENSITIVITY: &str = "sensitivity";
 const KEYS: &str = "keys";
 const HANDLING: &str = "handling";
+const CUSTOM_HANDLING: &str = "custom-handling";
+/// The `handling` key's value while the Custom handling is chosen.
+const CUSTOM: &str = "custom";
 
 /// What the person set.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -156,6 +159,11 @@ pub struct Prefs {
     pub keys: Keymap,
     /// The handling preset the menu's matches are played with (shooter#223).
     pub handling: Preset,
+    /// The Custom handling saved from the handling panel ([`crate::tuning`], shooter#223), kept as
+    /// its knobs' text under `custom-handling`.
+    pub custom: Option<Handling>,
+    /// The menu's matches play the Custom handling rather than [`Self::handling`].
+    pub custom_chosen: bool,
 }
 
 impl Default for Prefs {
@@ -165,6 +173,8 @@ impl Default for Prefs {
             sensitivity: SENSITIVITY_DEFAULT,
             keys: Keymap::default(),
             handling: Preset::Simulation,
+            custom: None,
+            custom_chosen: false,
         }
     }
 }
@@ -173,6 +183,9 @@ impl Prefs {
     /// What `store` holds; anything missing or unreadable is the default.
     #[must_use]
     pub fn load(store: &dyn PrefStore) -> Self {
+        let custom = store
+            .read(CUSTOM_HANDLING)
+            .and_then(|text| Handling::parse(&text));
         Self {
             name: store
                 .read(NAME)
@@ -190,6 +203,11 @@ impl Prefs {
                 .read(HANDLING)
                 .and_then(|name| Preset::parse(&name))
                 .unwrap_or(Preset::Simulation),
+            custom,
+            custom_chosen: custom.is_some()
+                && store
+                    .read(HANDLING)
+                    .is_some_and(|name| name.trim() == CUSTOM),
         }
     }
 
@@ -201,15 +219,29 @@ impl Prefs {
     pub fn save(&self, store: &dyn PrefStore) -> Result<(), String> {
         store.write(NAME, self.name.as_deref())?;
         store.write(KEYS, self.keys.text().as_deref())?;
-        store.write(
-            HANDLING,
-            (self.handling != Preset::Simulation).then_some(self.handling.as_str()),
-        )?;
+        let chosen = if self.custom_chosen && self.custom.is_some() {
+            Some(CUSTOM)
+        } else {
+            (self.handling != Preset::Simulation).then_some(self.handling.as_str())
+        };
+        store.write(HANDLING, chosen)?;
+        let custom = self.custom.map(Handling::text);
+        store.write(CUSTOM_HANDLING, custom.as_deref())?;
         let sensitivity = self.sensitivity.to_string();
         store.write(
             SENSITIVITY,
             (self.sensitivity != SENSITIVITY_DEFAULT).then_some(sensitivity.as_str()),
         )
+    }
+
+    /// The handling the menu's matches are played with: the Custom one while it is chosen (and
+    /// saved), else the chosen preset's (shooter#223).
+    #[must_use]
+    pub fn match_handling(&self) -> Handling {
+        match self.custom {
+            Some(custom) if self.custom_chosen => custom,
+            _ => self.handling.handling(),
+        }
     }
 
     /// The look sensitivity as a share of the normal one.
