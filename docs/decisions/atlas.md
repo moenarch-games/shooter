@@ -1128,6 +1128,34 @@ whether resupply locks movement or firing (Q2.i123.3).
   legs turned half against the other two leave it in place. Test: `tests/match_robots.rs`,
   `the_legged_assist_walks_the_way_the_legs_stride` (also the turned dog predicted exactly from
   the host's snapshots).
+- **D2.i156.1** (owner, 2026-12-08; shooter#156; tracks shooter#45, #63 and #154; refines
+  D2.i154.1's temporary Play Online): Play Online joins real public matches on a deployed host,
+  automatically, with no server URL or certificate hash: the public host runs on the shared
+  Hetzner production host behind moenarch.com with its trusted certificate (the owner's
+  deployment decision; nothing heavy runs there: built elsewhere, the service's memory and CPU
+  capped, verified from outside), and serves the proving cell (6 slots), the assembly works (12)
+  and the drydock (12), bots filling every slot nobody holds. Play Online picks a match by the
+  host's actual availability, never invented counts, and when it cannot join it says why and
+  offers an offline bot match that never claims to be online. No matchmaking or accounts; the
+  developer direct connection stays. **Ships since shooter#156 (the simplest options, the
+  owner's to revisit after playtests):** the host lists its matches over HTTPS on the TCP port of
+  its WebTransport port's number (`GET /shooter/status`, `shooter_server::status`: map, slots,
+  mode, the people game-server counts holding a slot, and whether it admits people), and the
+  client (`shooter_client::public`) reads `https://moenarch.com:4433/shooter/status` and joins
+  the open match with the most people, ties going to the assembly works, then by ID. While it
+  looks the entry says "Finding a public match"; a list that does not read, no open match, a
+  session refused or ended sends the menu back with "Could not join a public match: <why>" and a
+  **Play Offline** entry under Play Online (the assembly works with 12 fighters in this process,
+  the person's handling, labelled "Offline bot match, not online"). A public match's label
+  names the map and how many slots people held when it was joined; a lost session resumes its
+  slot as before. Deployment: moenarch.com's `deploy/` (`SHOOTER_REV`, the unit with
+  `MemoryMax=512M`, `MemorySwapMax=0`, `CPUQuota=80%`, `CPUWeight=50`, ufw `4433/udp` and
+  `4433/tcp`), `docs/hosting.md`. Tests: `public::tests`, `status::tests`, `menu::tests::
+  play_online_looks_for_a_public_match_and_offers_play_offline_when_it_cannot_join`, and against
+  the deployed host `tests/online.rs`'s ignored
+  `the_public_host_admits_play_online_and_resumes_a_lost_connection`; `menu_views` and
+  `menu-web.mjs` walk the failure and Play Offline, and with `SHOOTER_MENU_PUBLIC=1` the public
+  join (the browser from the Pages origin).
 
 ## 3. Platforms
 

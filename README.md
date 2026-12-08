@@ -65,9 +65,12 @@ arguments and the browser build (Pages) without a query open on a menu drawn wit
 own UI over a live view of the assembly works with your robot standing in it (either renderer;
 a tap is a click on a touch screen). Nothing connects anywhere from it unless you ask:
 
-- **Play Online** starts at once an in-process deathmatch on the assembly works with 12
-  fighters (you and eleven bots), labelled "bot match, offline for now" in the match and on the
-  page: the owner's temporary choice until there is a public host (2026-11-25).
+- **Play Online** (#156, Atlas D2.i156.1) joins a public match on the deployed host
+  (`https://moenarch.com:4433/shooter`, `docs/hosting.md`): the proving cell (6 slots), the
+  assembly works (12) or the drydock (12), bots in every slot nobody holds. It reads the host's
+  match list and joins the open match with the most people, else the assembly works. If it
+  cannot join it says why and offers **Play Offline**: an in-process deathmatch on the assembly
+  works with 12 fighters (you and eleven bots), labelled "Offline bot match, not online".
 - **Practice** shows the three kit-built arenas, previewed by renders of the real arenas
   (`crates/shooter-client/assets/maps`, `--example arena_views -- <map> <dir> thumbnail`) with
   their size and capacity from `shooter_sim::maps`: the proving cell (2 to 6 fighters), the
@@ -75,7 +78,7 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   Pick one and the count (you included; never beyond the map's spawn points) and Start. The
   greybox maps are test fixtures, not on the menu: `--map` / `?map=` still plays them.
   **Handling** (#223) picks how realistic the match moves, for everyone in it (bots too), and
-  Play Online's bot match uses the same choice: **Simulation** (the default, the full physical
+  Play Offline's bot match uses the same choice (a public match plays its host's): **Simulation** (the default, the full physical
   handling), **Assisted** or **Arcade**. Arcade's legged robots walk a third faster
   (6 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
   hops), jump a fifth higher and their moving shots barely stray; Assisted is between the two.

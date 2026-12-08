@@ -87,20 +87,32 @@ const browser = await chromium.launch({
 const server = await serve();
 const { port } = server.address();
 const logs = [];
-// SHOOTER_MENU_PUBLIC=1: Play Online against the deployed public host (shooter#156).
+// SHOOTER_MENU_PUBLIC=1: Play Online against the deployed public host (shooter#156). The menu
+// page is then this build served as if from the Pages origin (each request under `pages` answered
+// from the local server), the one browser origin the public host admits.
 const publicHost = process.env.SHOOTER_MENU_PUBLIC ? "https://moenarch.com:4433/shooter/" : null;
+const pages = "https://moenarch-games.github.io/shooter/";
 // Every request stays on the page's own server: no host, no connection attempt.
 const foreign = [];
 /** A fresh page (its own storage) watched for logs and requests off the page's server. */
 async function open(options) {
   const context = await browser.newContext(options);
+  if (publicHost) {
+    await context.route(`${pages}**`, async (route) => {
+      const url = new URL(route.request().url());
+      const local = `http://127.0.0.1:${port}/${url.pathname.slice(new URL(pages).pathname.length)}${url.search}`;
+      await route.fulfill({ response: await route.fetch({ url: local }) });
+    });
+  }
   const opened = await context.newPage();
   opened.on("console", (message) => logs.push(message.text()));
   opened.on("pageerror", (error) => logs.push(`page error: ${error.message}`));
   opened.on("request", (request) => {
     const url = request.url();
     // With SHOOTER_MENU_PUBLIC=1 Play Online asks the deployed public host.
-    const allowed = url.startsWith(`http://127.0.0.1:${port}/`) || (publicHost && url.startsWith(publicHost));
+    const allowed =
+      url.startsWith(`http://127.0.0.1:${port}/`) ||
+      (publicHost && (url.startsWith(publicHost) || url.startsWith(pages)));
     if (!allowed) foreign.push(url);
   });
   return opened;
@@ -322,7 +334,8 @@ try {
   const query = new URLSearchParams();
   if (process.env.SHOOTER_MENU_RENDERER) query.set("renderer", process.env.SHOOTER_MENU_RENDERER);
   if (!publicHost) query.set("publicHost", `http://127.0.0.1:${port}/no-public-host`);
-  await page.goto(`http://127.0.0.1:${port}/?${query}`, { waitUntil: "load" });
+  const base = publicHost ? pages : `http://127.0.0.1:${port}/`;
+  await page.goto(`${base}?${query}`, { waitUntil: "load" });
   const adapter = await page.evaluate(async () => {
     const info = (await navigator.gpu?.requestAdapter())?.info;
     return info ? `${info.vendor} ${info.architecture} ${info.description}`.trim() : "no WebGPU";
@@ -394,8 +407,18 @@ try {
     check(/public match/i.test(state.label ?? ""), "it says it is a public match", state);
     await page.waitForTimeout(2_000);
     await shoot("play-online-public");
+    state = await until((s) => s.targets.some((t) => t.name === "Leave"), "the public match offers Leave");
     await click(state, "Leave");
     state = await until((s) => s.screen === "Main", "Leave ends the public match");
+    // And Play Online again joins again.
+    await click(state, "PlayOnline");
+    state = await until(
+      (s) => s.screen === "Match" && !s.inProcess && s.map !== null && s.fighters > 0,
+      "Play Online joins a public match again",
+    );
+    state = await until((s) => s.targets.some((t) => t.name === "Leave"), "the public match offers Leave");
+    await click(state, "Leave");
+    state = await until((s) => s.screen === "Main", "Leave ends it again");
   } else {
     state = await until((s) => s.online === "failed", "Play Online says it could not join");
     check(/^Could not join a public match/.test(state.notice ?? ""), "it says why", state);
