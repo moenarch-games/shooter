@@ -1,0 +1,148 @@
+ok: the page opens on the main menu
+ok: the page marks the menu (its click-to-play overlay hidden)
+ok: Practice is on the Main page
+ok: Practice opens
+ok: Map:proving-cell is on the Practice page
+ok: Practice has proving-cell chosen
+ok: Map:assembly-works is on the Practice page
+ok: Practice has assembly-works chosen
+ok: Map:drydock is on the Practice page
+ok: Practice has drydock chosen
+ok: the drydock offers 8 to 12 fighters, 12 by default
+ok: Map:proving-cell is on the Practice page
+ok: the proving cell starts at 6
+ok: Fewer is on the Practice page
+ok: 5 fighters
+ok: Fewer is on the Practice page
+ok: 4 fighters
+ok: Fewer is on the Practice page
+ok: 3 fighters
+ok: Start is on the Practice page
+ok: Start plays the proving cell with three fighters, in the page
+ok: the page shows the match (its click-to-play overlay back)
+ok: the match offers Leave
+ok: Leave is on the Match page
+ok: Leave returns to the main menu
+ok: PlayOnline is on the Main page
+ok: Play Online is an in-page 12-fighter match on the assembly works
+ok: it says it is an offline bot match
+ok: the page's click-to-play line says so too
+ok: Leave is on the Match page
+ok: Leave returns to the main menu again
+ok: Workshop is on the Main page
+ok: the Workshop opens the builder
+ok: no match plays in the Workshop
+ok: the Workshop has Back
+ok: Back from the Workshop is the menu
+ok: Workshop is on the Main page
+ok: the Workshop opens again
+ok: Loadout(3) is on the builder
+ok: the stalker loadout is on the bench
+ok: it is saved as SCOUT
+ok: Ready is on the builder
+ok: Done makes SCOUT the active build and returns to the menu
+ok: the active build is kept in the page's storage
+ok: Workshop is on the Main page
+ok: the Workshop opens on SCOUT
+ok: Loadout(1) is on the builder
+ok: another loadout is on the bench
+ok: Back is on the builder
+ok: Back drops the edit, SCOUT stays active
+ok: after a reload the menu still plays SCOUT
+ok: Practice is on the Main page
+ok: Practice opens
+ok: Map:proving-cell is on the Practice page
+ok: the proving cell is chosen
+ok: Start is on the Practice page
+ok: the practice match plays SCOUT, in the page
+ok: the match offers Leave
+ok: Leave is on the Match page
+ok: Leave returns to the main menu
+ok: Settings is on the Main page
+ok: Settings opens
+ok: no server URL before Advanced
+ok: Faster is on the Settings page
+ok: the look sensitivity steps up
+ok: Advanced is on the Settings page
+ok: Advanced shows the developer connection
+ok: the sensitivity is kept in the page's storage
+ok: no request left the page's server ()
+ok: Url is on the Settings page
+ok: Certificate is on the Settings page
+ok: Connect is on the Settings page
+ok: the developer connection joins the host (its map and slots arrive)
+ok: Leave is on the Match page
+ok: Leave ends the hosted match
+ok: Settings is on the Main page
+ok: Settings opens again
+ok: Connect is on the Settings page
+ok: the connection rejoins the host
+ok: a click locks the pointer in the rejoined match
+ok: precision aim zooms in the rejoined match
+ok: the all-guns group fires in the rejoined match
+ok: the rejoined match offers Leave
+ok: Leave is on the Match page
+ok: Leave ends the rejoined match
+ok: the page opens on the main menu (the warden)
+ok: Settings is on the Main page
+ok: Settings opens
+ok: Controls is on the Settings page
+ok: Settings → Controls opens
+ok: Rebind:move.jump is on the Controls page
+ok: move.jump waits for a key
+ok: move.jump is rebound to J
+ok: Rebind:weapon.aim is on the Controls page
+ok: weapon.aim waits for a key
+ok: weapon.aim is rebound to Z
+ok: the rebinding is kept in the page's storage
+ok: Back is on the Controls page
+ok: Back to Settings
+ok: Back is on the Settings page
+ok: Back to the menu
+ok: Practice is on the Main page
+ok: Practice opens
+ok: Map:proving-cell is on the Practice page
+ok: the proving cell is chosen
+ok: Start is on the Practice page
+ok: a practice match plays on the warden
+ok: a click locks the pointer
+ok: the canvas holds the pointer lock
+ok: J (rebound) jumps in the match
+ok: Space (no longer jump) does not
+ok: Z (rebound precision aim) zooms and the warden's turret tracks
+ok: letting go of Z stops tracking
+ok: the middle button fires the all-guns group
+ok: the drawn size follows a resize
+ok: the pointer stays locked through the resize
+ok: precision aim still tracks after the resize
+ok: Escape frees the pointer
+ok: no pointer lock once freed
+ok: Leave is on the Match page
+ok: Leave returns to the menu
+ok: Practice is on the Main page
+ok: Practice opens
+ok: Map:proving-cell is on the Practice page
+ok: the proving cell is chosen
+ok: Start is on the Practice page
+ok: a second practice match starts
+ok: a click locks the pointer
+ok: the canvas holds the pointer lock
+ok: J still jumps in the next match
+ok: Z still tracks in the next match
+ok: the match offers Leave
+ok: Leave is on the Match page
+ok: Leave returns to the menu
+ok: the phone opens on the main menu
+ok: Practice is on the Main page
+ok: a tap opens Practice
+ok: Map:proving-cell is on the Practice page
+ok: the proving cell is chosen
+ok: Start is on the Practice page
+ok: a tap starts the match
+ok: Tap to play starts the touch controls
+ok: #touch .aim is shown
+ok: AIM toggles precision aim on: the turret tracks
+ok: AIM again toggles it off
+ok: #touch .all-guns is shown
+ok: ALL held fires the all-guns group
+ok: letting go of ALL stops it
