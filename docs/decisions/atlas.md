@@ -952,6 +952,24 @@ whether resupply locks movement or firing (Q2.i123.3).
   (an online match's connection ends). `--connect` / `?connect=` and `--map` / `?map=` start
   directly on the builder before the match as before, and the profile runs (`--frames`,
   `?frames=`) stay scripted and menu-free.
+- **D2.i74.2** (owner, 2026-11-17 and 2026-12-04; shooter#74, refining D2.i70.7 and
+  D2.i154.1): The direct-action controls are rebindable, the hold-to-aim (shooter#132),
+  self-destruct (shooter#131) and hold-to-resupply (shooter#129) among them, and the rebindable
+  controls are surfaced natively, in the browser and on touch. **Ships since shooter#74's
+  rebinding (the simplest options, the owner's to revisit):** Settings has a Controls page
+  listing every catalog action but moving and firing (those are the robot's control layout,
+  edited in the Workshop): jump, sprint, crouch, the blade, the grapple, precision aim, next
+  and previous weapon, the six select keys, repair, salvage, resupply and the self-destruct.
+  Clicking one waits for a key (letters, digits, Space, Shift, Backspace, Enter) or a mouse
+  button (right, back or forward; the middle one fires every gun in the default layout);
+  Escape keeps the old one; a key or button another action holds is refused
+  with that action's name; Reset brings the defaults back. A rebinding replaces the action's
+  main key or button only (its pad button and any second key or the wheel stay), applied as an
+  input-bindings profile over the catalog (`controls::Keymap`), kept with the preferences
+  (`keys`: an `action=key` line each) and played from the next match. The HUD's prompts name
+  the bound key, and the touch buttons press their actions through whatever they are bound to.
+  Test: `controls::tests::rebound_actions_play_on_their_new_keys_and_refuse_taken_ones`,
+  `menu::tests::controls_rebind_an_action_to_the_next_key_and_keep_it`; `menu_views` walks it.
 - **D2.i155.1** (owner, 2026-11-25; shooter#155; tracks shooter#45 and #154; refines D2.i154.1):
   The main menu's Robot Workshop is the real interactive workbench on its own, with no match and
   no connection: build, edit, name, save, load and delete builds with the existing saved builds

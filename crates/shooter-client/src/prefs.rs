@@ -5,9 +5,11 @@
 //! `shooter/name`, as `--name` has always remembered it), in the browser the page's
 //! `localStorage` under `shooter.<key>` (the name in `shooter.name`, as the page has always kept
 //! it). The active build (shooter#155) is kept here too, under `active`
-//! ([`crate::builder::saved::read_active`]). A store that cannot be read or written only loses the
-//! memory: the defaults play.
+//! ([`crate::builder::saved::read_active`]), and the rebound controls (shooter#74) under `keys`,
+//! a line `action=key` each ([`crate::controls::Keymap`]). A store that cannot be read or written
+//! only loses the memory: the defaults play.
 
+use crate::controls::Keymap;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -138,6 +140,7 @@ pub const SENSITIVITY_DEFAULT: u16 = 100;
 
 const NAME: &str = "name";
 const SENSITIVITY: &str = "sensitivity";
+const KEYS: &str = "keys";
 
 /// What the person set.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -147,6 +150,8 @@ pub struct Prefs {
     pub name: Option<String>,
     /// The mouse's (and the touch look pad's) look sensitivity, in percent of the normal one.
     pub sensitivity: u16,
+    /// The actions rebound in Settings → Controls (shooter#74).
+    pub keys: Keymap,
 }
 
 impl Default for Prefs {
@@ -154,6 +159,7 @@ impl Default for Prefs {
         Self {
             name: None,
             sensitivity: SENSITIVITY_DEFAULT,
+            keys: Keymap::default(),
         }
     }
 }
@@ -172,6 +178,9 @@ impl Prefs {
                 .map_or(SENSITIVITY_DEFAULT, |value| {
                     value.clamp(SENSITIVITY_MIN, SENSITIVITY_MAX)
                 }),
+            keys: store
+                .read(KEYS)
+                .map_or_else(Keymap::default, |text| Keymap::parse(&text)),
         }
     }
 
@@ -182,6 +191,7 @@ impl Prefs {
     /// If the store cannot be written.
     pub fn save(&self, store: &dyn PrefStore) -> Result<(), String> {
         store.write(NAME, self.name.as_deref())?;
+        store.write(KEYS, self.keys.text().as_deref())?;
         let sensitivity = self.sensitivity.to_string();
         store.write(
             SENSITIVITY,
@@ -221,12 +231,20 @@ mod tests {
         let mut prefs = Prefs::default();
         prefs.set_name("  Ada  Lovelace!! ");
         prefs.step_sensitivity(3);
+        prefs
+            .keys
+            .bind(
+                crate::controls::SALVAGE,
+                crate::controls::Stroke::Key(winit::keyboard::KeyCode::KeyH),
+            )
+            .unwrap();
         assert_eq!(prefs.name.as_deref(), Some("Ada Lovelace"));
         assert_eq!(prefs.sensitivity, 130);
         prefs.save(&store).unwrap();
         assert_eq!(Prefs::load(&store), prefs);
         // The name under the key `--name` and the page have always used.
         assert_eq!(store.read("name").as_deref(), Some("Ada Lovelace"));
+        assert_eq!(store.read("keys").as_deref(), Some("robot.salvage=KeyH\n"));
         // Within its range, and cleared back to the default.
         prefs.step_sensitivity(-100);
         assert_eq!(prefs.sensitivity, SENSITIVITY_MIN);

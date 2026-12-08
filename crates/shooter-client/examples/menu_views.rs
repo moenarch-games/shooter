@@ -167,6 +167,24 @@ fn main() -> Result<(), String> {
         "the developer connection is under Advanced",
     )?;
     run.shoot("settings")?;
+    // Controls (shooter#74): the salvage rebound to H, kept, then the defaults back.
+    run.click("Controls")?;
+    run.click("Rebind:robot.salvage")?;
+    run.frames(2)?;
+    run.shoot("controls-waiting")?;
+    run.keys(&[KeyCode::KeyH])?;
+    run.frames(2)?;
+    run.check(
+        run.menu()?["keys"]["robot.salvage"] == "H",
+        "the salvage is on H",
+    )?;
+    run.shoot("controls")?;
+    run.click("ResetKeys")?;
+    run.check(
+        run.menu()?["keys"]["robot.salvage"] == "G",
+        "Reset puts the salvage back on G",
+    )?;
+    run.click("Back")?;
     run.click("Back")?;
 
     // The Workshop opens the builder with no match, and Escape goes back to the menu.

@@ -7,13 +7,14 @@
 //! runtime yet): mouse deltas and the right stick turn the camera directly.
 
 use input_bindings_core::{
-    ActionDefinition, ActionRegistry, AxisDirection, Binding, DeviceClass, DeviceStroke,
-    InputRuntime, InputRuntimeOptions, InputStroke, KeyMatch, KeyStroke, Modifiers, Provenance,
-    RepeatPolicy, RuntimeActionPhase, RuntimeDecision, SemanticControlState, WheelDirection,
-    WhenExpr,
+    ActionDefinition, ActionRegistry, AxisDirection, Binding, BindingPatch, DeviceClass,
+    DeviceStroke, InputRuntime, InputRuntimeOptions, InputStroke, KeyMatch, KeyStroke, Modifiers,
+    Profile, Provenance, RepeatPolicy, RuntimeActionPhase, RuntimeDecision, SemanticControlState,
+    WheelDirection, WhenExpr,
 };
 use shooter_sim::{Instance, Select, Weapon};
 use std::collections::BTreeMap;
+use std::fmt;
 use winit::keyboard::KeyCode;
 
 pub const MOVE_FORWARD: &str = "move.forward";
@@ -121,54 +122,330 @@ fn mouse_button(button: u16) -> InputStroke {
     })
 }
 
-/// The keyboard key `action` is bound to in the catalog, as the HUD names it ("Backspace",
-/// "R", "1"), so prompts follow the binding instead of naming a key of their own (shooter#182).
-#[must_use]
-pub fn key_name(action: &str) -> Option<String> {
-    action_registry()
-        .actions
-        .into_iter()
-        .find(|definition| definition.id == action)?
-        .defaults
-        .into_iter()
-        .flat_map(|binding| binding.sequence)
-        .find_map(|stroke| match stroke {
+/// The actions a person can rebind (Settings → Controls, shooter#74): everything but the
+/// movement keys, which the robot's control layout reads for its actuators (the Workshop's
+/// controls panel edits those), and the primary trigger, which stays on the primary button (a
+/// gun's own fire bindings are the layout's too).
+pub const REBINDABLE: [&str; 18] = [
+    JUMP,
+    SPRINT,
+    CROUCH,
+    MELEE,
+    GRAPPLE,
+    AIM,
+    NEXT,
+    PREVIOUS,
+    REPAIR,
+    SALVAGE,
+    RESUPPLY,
+    SELF_DESTRUCT,
+    SELECT[0],
+    SELECT[1],
+    SELECT[2],
+    SELECT[3],
+    SELECT[4],
+    SELECT[5],
+];
+
+/// The keys an action can be rebound to: letters, digits and a few keys out of the browser's
+/// and the menu's way (not Escape, which frees the mouse, Tab, the scoreboard, or Control,
+/// whose Control+W closes a browser tab).
+pub const REBIND_KEYS: [KeyCode; 41] = {
+    use KeyCode::{
+        Backspace, Digit0, Digit1, Digit2, Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9,
+        Enter, KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN,
+        KeyO, KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ, ShiftLeft,
+        ShiftRight, Space,
+    };
+    [
+        KeyA, KeyB, KeyC, KeyD, KeyE, KeyF, KeyG, KeyH, KeyI, KeyJ, KeyK, KeyL, KeyM, KeyN, KeyO,
+        KeyP, KeyQ, KeyR, KeyS, KeyT, KeyU, KeyV, KeyW, KeyX, KeyY, KeyZ, Digit0, Digit1, Digit2,
+        Digit3, Digit4, Digit5, Digit6, Digit7, Digit8, Digit9, Space, ShiftLeft, ShiftRight,
+        Backspace, Enter,
+    ]
+};
+
+/// A key or mouse button (W3C index) an action is bound to.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
+pub enum Stroke {
+    Key(KeyCode),
+    Mouse(u16),
+}
+
+impl Stroke {
+    /// Its text in the preferences and the catalog: the W3C key code ("KeyX", "Space") or
+    /// "Mouse" and the button's index.
+    #[must_use]
+    pub fn text(self) -> String {
+        match self {
+            Self::Key(code) => format!("{code:?}"),
+            Self::Mouse(button) => format!("Mouse{button}"),
+        }
+    }
+
+    /// Inverse of [`Self::text`], for the keys and buttons an action can be rebound to.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        if let Some(button) = text.strip_prefix("Mouse") {
+            return button
+                .parse()
+                .ok()
+                .filter(|button| (2..=4).contains(button))
+                .map(Self::Mouse);
+        }
+        REBIND_KEYS
+            .into_iter()
+            .find(|code| format!("{code:?}") == text)
+            .map(Self::Key)
+    }
+
+    /// How the HUD and Settings name it: "X", "1", "Space", "Right mouse".
+    #[must_use]
+    pub fn label(self) -> String {
+        match self {
+            Self::Key(KeyCode::ShiftLeft) => "Left Shift".to_owned(),
+            Self::Key(KeyCode::ShiftRight) => "Right Shift".to_owned(),
+            Self::Key(code) => {
+                let text = format!("{code:?}");
+                text.strip_prefix("Key")
+                    .or_else(|| text.strip_prefix("Digit"))
+                    .map_or_else(|| text.clone(), str::to_owned)
+            }
+            Self::Mouse(0) => "Left mouse".to_owned(),
+            Self::Mouse(1) => "Middle mouse".to_owned(),
+            Self::Mouse(2) => "Right mouse".to_owned(),
+            Self::Mouse(button) => format!("Mouse {}", button + 1),
+        }
+    }
+
+    fn input(self) -> InputStroke {
+        match self {
+            Self::Key(code) => key(&format!("{code:?}")),
+            Self::Mouse(button) => mouse_button(button),
+        }
+    }
+
+    /// The key or button `stroke` is, if it is one.
+    fn of(stroke: &InputStroke) -> Option<Self> {
+        match stroke {
             InputStroke::Keyboard(KeyStroke {
                 key: KeyMatch::Physical { value },
                 ..
-            }) => Some(
-                value
-                    .strip_prefix("Key")
-                    .or_else(|| value.strip_prefix("Digit"))
-                    .map_or_else(|| value.clone(), str::to_owned),
-            ),
+            }) => Self::parse(value),
+            InputStroke::Device(DeviceStroke::MouseButton { button, .. }) => {
+                Some(Self::Mouse(*button))
+            }
             _ => None,
+        }
+    }
+}
+
+/// Why a rebinding was refused.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Rebind {
+    /// The action is not one a person rebinds ([`REBINDABLE`]).
+    Fixed,
+    /// Not a key or button an action may take ([`REBIND_KEYS`]; the right, back and forward
+    /// mouse buttons: the primary fires and the middle one is the default layout's fire-all).
+    NotAllowed,
+    /// Another action holds it: its title.
+    Taken(&'static str),
+}
+
+impl fmt::Display for Rebind {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Fixed => formatter.write_str("that control is not rebound here"),
+            Self::NotAllowed => formatter.write_str("that key can't be bound"),
+            Self::Taken(title) => write!(formatter, "already bound to {title}"),
+        }
+    }
+}
+
+/// The catalog, built once.
+fn catalog() -> &'static ActionRegistry {
+    static CATALOG: std::sync::LazyLock<ActionRegistry> = std::sync::LazyLock::new(action_registry);
+    &CATALOG
+}
+
+/// An action's title in the catalog.
+#[must_use]
+pub fn title(action: &str) -> &'static str {
+    catalog()
+        .actions
+        .iter()
+        .find(|definition| definition.id == action)
+        .map_or("an action", |definition| definition.title.as_str())
+}
+
+/// `action`'s main default binding: its first key or mouse button (not the wheel or a pad), by
+/// binding ID and stroke.
+fn default_primary(action: &str) -> Option<(String, Stroke)> {
+    catalog()
+        .actions
+        .iter()
+        .find(|definition| definition.id == action)?
+        .defaults
+        .iter()
+        .find_map(|binding| {
+            let stroke = Stroke::of(binding.sequence.first()?)?;
+            Some((binding.id.clone(), stroke))
         })
 }
 
-/// The self-destruct's key ([`key_name`] of [`SELF_DESTRUCT`]), worked out once.
-#[must_use]
-pub fn self_destruct_key() -> &'static str {
-    static KEY: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
-        key_name(SELF_DESTRUCT).unwrap_or_else(|| "self-destruct".to_owned())
-    });
-    &KEY
-}
+/// The person's rebound actions (Settings → Controls, shooter#74): each rebound action's main
+/// key or button, in place of the catalog's default one. Its other defaults (a second key, the
+/// wheel, the pad) stay. Applied as an `input_bindings_core` profile, so the runtime resolves it;
+/// kept with the preferences ([`crate::prefs`]).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Keymap(BTreeMap<&'static str, Stroke>);
 
-/// The resupply's key ([`key_name`] of [`RESUPPLY`], shooter#129), worked out once.
-#[must_use]
-pub fn resupply_key() -> &'static str {
-    static KEY: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| key_name(RESUPPLY).unwrap_or_else(|| "resupply".to_owned()));
-    &KEY
-}
+impl Keymap {
+    /// `action`'s main key or button now: rebound, else its default.
+    #[must_use]
+    pub fn stroke(&self, action: &str) -> Option<Stroke> {
+        self.0
+            .get(action)
+            .copied()
+            .or_else(|| default_primary(action).map(|(_, stroke)| stroke))
+    }
 
-/// The salvage's key ([`key_name`] of [`SALVAGE`], shooter#184), worked out once.
-#[must_use]
-pub fn salvage_key() -> &'static str {
-    static KEY: std::sync::LazyLock<String> =
-        std::sync::LazyLock::new(|| key_name(SALVAGE).unwrap_or_else(|| "salvage".to_owned()));
-    &KEY
+    /// `action`'s main key or button as the HUD and Settings name it; the action's title if it
+    /// has none.
+    #[must_use]
+    pub fn label(&self, action: &str) -> String {
+        self.stroke(action)
+            .map_or_else(|| title(action).to_owned(), Stroke::label)
+    }
+
+    /// Whether anything is rebound.
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Binds `action`'s main key or button to `stroke` (its default again forgets the
+    /// rebinding).
+    ///
+    /// # Errors
+    ///
+    /// If `action` is not rebindable, `stroke` is not a key or button it may take, or another
+    /// action holds it, by any of its keys and buttons.
+    pub fn bind(&mut self, action: &str, stroke: Stroke) -> Result<(), Rebind> {
+        let action = REBINDABLE
+            .into_iter()
+            .find(|id| *id == action)
+            .ok_or(Rebind::Fixed)?;
+        if Stroke::parse(&stroke.text()) != Some(stroke) {
+            return Err(Rebind::NotAllowed);
+        }
+        if let Some(holder) = self.holder(action, stroke) {
+            return Err(Rebind::Taken(holder));
+        }
+        if default_primary(action).map(|(_, default)| default) == Some(stroke) {
+            self.0.remove(action);
+        } else {
+            self.0.insert(action, stroke);
+        }
+        Ok(())
+    }
+
+    /// The title of the action other than `action` that `stroke` presses now, by any of its
+    /// keys and buttons, if one does.
+    fn holder(&self, action: &str, stroke: Stroke) -> Option<&'static str> {
+        catalog()
+            .actions
+            .iter()
+            .filter(|definition| definition.id != action)
+            .find(|definition| {
+                let main = self.0.get(definition.id.as_str()).copied();
+                let primary = default_primary(&definition.id).map(|(id, _)| id);
+                main == Some(stroke)
+                    || definition.defaults.iter().any(|binding| {
+                        !(main.is_some() && Some(&binding.id) == primary.as_ref())
+                            && binding.sequence.first().and_then(Stroke::of) == Some(stroke)
+                    })
+            })
+            .map(|definition| definition.title.as_str())
+    }
+
+    /// Every action back on its defaults.
+    pub fn reset(&mut self) {
+        self.0.clear();
+    }
+
+    /// The `input_bindings_core` profile that puts each rebound action's key or button in place
+    /// of its default one; none when nothing is rebound.
+    #[must_use]
+    pub fn profile(&self) -> Option<Profile> {
+        if self.0.is_empty() {
+            return None;
+        }
+        let patches = self
+            .0
+            .iter()
+            .filter_map(|(action, stroke)| {
+                let (binding_id, _) = default_primary(action)?;
+                Some(BindingPatch::Replace {
+                    binding: Binding {
+                        id: binding_id.clone(),
+                        action: (*action).to_owned(),
+                        sequence: vec![stroke.input()],
+                        when: WhenExpr::Always,
+                        priority: 0,
+                    },
+                    binding_id,
+                })
+            })
+            .collect();
+        Some(Profile {
+            id: "shooter.keys".to_owned(),
+            patches,
+        })
+    }
+
+    /// Its text in the preferences: an `action=stroke` line for each rebound action (none when
+    /// nothing is rebound).
+    #[must_use]
+    pub fn text(&self) -> Option<String> {
+        (!self.0.is_empty()).then(|| {
+            self.0
+                .iter()
+                .map(|(action, stroke)| format!("{action}={}\n", stroke.text()))
+                .collect()
+        })
+    }
+
+    /// Inverse of [`Self::text`], whatever order its lines are in (keys swapped between two
+    /// actions included): lines it cannot take (an unknown or fixed action, a key that can't
+    /// be bound, a key two actions would hold) are dropped, the rest kept.
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        let mut keymap = Self::default();
+        for line in text.lines() {
+            let Some((action, stroke)) = line.trim().split_once('=') else {
+                continue;
+            };
+            let action = REBINDABLE.into_iter().find(|id| *id == action.trim());
+            if let (Some(action), Some(stroke)) = (action, Stroke::parse(stroke.trim())) {
+                keymap.0.insert(action, stroke);
+            }
+        }
+        // Drop what clashes, a line at a time, until nothing does; one back on its default is
+        // no rebinding.
+        while let Some(action) = keymap
+            .0
+            .iter()
+            .find(|(action, stroke)| keymap.holder(action, **stroke).is_some())
+            .map(|(action, _)| *action)
+        {
+            keymap.0.remove(action);
+        }
+        keymap.0.retain(|action, stroke| {
+            default_primary(action).map(|(_, default)| default) != Some(*stroke)
+        });
+        keymap
+    }
 }
 
 /// The shooter's movement and weapon catalog: id, title and default strokes.
@@ -343,6 +620,8 @@ pub struct Controls {
     wheel: Notches,
     /// The mouse buttons held (bit per W3C index), for the control layout.
     buttons: u8,
+    /// The rebound actions played ([`Keymap`]).
+    keymap: Keymap,
 }
 
 impl Default for Controls {
@@ -390,6 +669,51 @@ impl Controls {
             salvages: 0,
             wheel: Notches::default(),
             buttons: 0,
+            keymap: Keymap::default(),
+        }
+    }
+
+    /// The controls with `keymap`'s rebound actions (Settings → Controls).
+    #[must_use]
+    pub fn with_keymap(keymap: Keymap) -> Self {
+        let mut controls = Self::new();
+        controls.set_keymap(keymap);
+        controls
+    }
+
+    /// Plays `keymap`'s rebound actions from now on: the runtime resolves its profile, and
+    /// whatever was held lets go.
+    pub fn set_keymap(&mut self, keymap: Keymap) {
+        if keymap == self.keymap {
+            return;
+        }
+        let decision = self.runtime.update_profile(keymap.profile());
+        self.keymap = keymap;
+        self.release_all();
+        self.apply(&[decision]);
+    }
+
+    /// The rebound actions played.
+    #[must_use]
+    pub const fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    /// The key or button `action` is pressed with now, as the HUD names it.
+    #[must_use]
+    pub fn key_label(&self, action: &str) -> String {
+        self.keymap.label(action)
+    }
+
+    /// `action` pressed (`down`) or released through the key or button it is bound to now:
+    /// the touch controls' buttons.
+    pub fn press_action(&mut self, action: &str, down: bool) {
+        match self.keymap.stroke(action) {
+            Some(Stroke::Key(code)) if down => self.key_down(code, false),
+            Some(Stroke::Key(code)) => self.key_up(code),
+            Some(Stroke::Mouse(button)) if down => self.mouse_down(button),
+            Some(Stroke::Mouse(button)) => self.mouse_up(button),
+            None => {}
         }
     }
 
@@ -1039,12 +1363,125 @@ mod tests {
     /// (shooter#182).
     #[test]
     fn the_self_destruct_is_named_by_its_binding_and_on_the_pad() {
-        assert_eq!(self_destruct_key(), "Backspace");
-        assert_eq!(key_name(REPAIR).as_deref(), Some("R"));
-        let mut controls = Controls::new();
+        let controls = Controls::new();
+        assert_eq!(controls.key_label(SELF_DESTRUCT), "Backspace");
+        assert_eq!(controls.key_label(REPAIR), "R");
+        assert_eq!(controls.key_label(AIM), "Right mouse");
+        let mut controls = controls;
         let mut pads = PadState::default();
         pads.buttons[usize::from(standard::BACK)] = 1.0;
         controls.poll_pads(&pads);
         assert_eq!(controls.take_destructs(), 1);
+    }
+
+    /// Settings → Controls (shooter#74): an action rebound plays on its new key and not its old
+    /// one, its other defaults (the pad, a second key) stay, the HUD names the new key, and a
+    /// key another action holds, a fixed action or a reserved key is refused.
+    #[test]
+    fn rebound_actions_play_on_their_new_keys_and_refuse_taken_ones() {
+        let mut keymap = Keymap::default();
+        keymap.bind(SALVAGE, Stroke::Key(KeyCode::KeyH)).unwrap();
+        keymap.bind(AIM, Stroke::Mouse(4)).unwrap();
+        keymap
+            .bind(SELF_DESTRUCT, Stroke::Key(KeyCode::KeyP))
+            .unwrap();
+        // Taken by another action's main or second key, fixed, or not a key to bind.
+        assert_eq!(
+            keymap.bind(SALVAGE, Stroke::Key(KeyCode::KeyR)),
+            Err(Rebind::Taken(title(REPAIR)))
+        );
+        assert_eq!(
+            keymap.bind(JUMP, Stroke::Key(KeyCode::KeyW)),
+            Err(Rebind::Taken(title(MOVE_FORWARD)))
+        );
+        assert_eq!(
+            keymap.bind(JUMP, Stroke::Key(KeyCode::KeyE)),
+            Err(Rebind::Taken(title(NEXT)))
+        );
+        assert_eq!(
+            keymap.bind(JUMP, Stroke::Key(KeyCode::KeyH)),
+            Err(Rebind::Taken(title(SALVAGE)))
+        );
+        assert_eq!(
+            keymap.bind(FIRE, Stroke::Key(KeyCode::KeyJ)),
+            Err(Rebind::Fixed)
+        );
+        assert_eq!(
+            keymap.bind(MOVE_FORWARD, Stroke::Key(KeyCode::KeyJ)),
+            Err(Rebind::Fixed)
+        );
+        assert_eq!(
+            keymap.bind(JUMP, Stroke::Key(KeyCode::Escape)),
+            Err(Rebind::NotAllowed)
+        );
+        assert_eq!(keymap.bind(JUMP, Stroke::Mouse(0)), Err(Rebind::NotAllowed));
+        assert_eq!(keymap.bind(JUMP, Stroke::Mouse(1)), Err(Rebind::NotAllowed));
+        // The freed keys are free: G (salvage's old key) can go to the jump.
+        keymap.bind(JUMP, Stroke::Key(KeyCode::KeyG)).unwrap();
+
+        let mut controls = Controls::with_keymap(keymap.clone());
+        controls.key_down(KeyCode::KeyH, false);
+        controls.key_up(KeyCode::KeyH);
+        assert_eq!(controls.take_salvages(), 1);
+        controls.key_down(KeyCode::KeyG, false);
+        assert!(controls.jump_held());
+        assert_eq!(controls.take_salvages(), 0);
+        controls.key_up(KeyCode::KeyG);
+        // The jump's pad button stays.
+        let mut pads = PadState::default();
+        pads.buttons[usize::from(standard::SOUTH)] = 1.0;
+        controls.poll_pads(&pads);
+        assert!(controls.jump_held());
+        controls.poll_pads(&PadState::default());
+        controls.key_down(KeyCode::Space, false);
+        assert!(!controls.jump_held());
+        controls.key_up(KeyCode::Space);
+        controls.mouse_down(2);
+        assert!(!controls.aim_held());
+        controls.mouse_up(2);
+        controls.mouse_down(4);
+        assert!(controls.aim_held());
+        controls.mouse_up(4);
+        controls.key_down(KeyCode::Backspace, false);
+        assert_eq!(controls.take_destructs(), 0);
+        controls.key_up(KeyCode::Backspace);
+        // The pad's Back button still arms it.
+        pads = PadState::default();
+        pads.buttons[usize::from(standard::BACK)] = 1.0;
+        controls.poll_pads(&pads);
+        assert_eq!(controls.take_destructs(), 1);
+        assert_eq!(controls.key_label(SALVAGE), "H");
+        assert_eq!(controls.key_label(AIM), "Mouse 5");
+        assert_eq!(controls.key_label(SELF_DESTRUCT), "P");
+        // The touch buttons press whatever the action is on now.
+        controls.press_action(SALVAGE, true);
+        controls.press_action(SALVAGE, false);
+        assert_eq!(controls.take_salvages(), 1);
+        controls.press_action(AIM, true);
+        assert!(controls.aim_held());
+        controls.press_action(AIM, false);
+        assert!(!controls.aim_held());
+
+        // Kept as text and read back; a line it cannot take is dropped, and a key bound back to
+        // its default forgets the rebinding.
+        let text = keymap.text().unwrap();
+        assert_eq!(Keymap::parse(&text), keymap);
+        let mut read = Keymap::parse(&format!(
+            "{text}weapon.fire=KeyJ\nnonsense\nrobot.repair=KeyH\nmove.jump=F13\n"
+        ));
+        assert_eq!(read, keymap);
+        // Two actions' keys swapped come back whatever order the lines are in.
+        let swapped = Keymap::parse("robot.salvage=KeyR\nrobot.repair=KeyG\n");
+        assert_eq!(swapped.label(SALVAGE), "R");
+        assert_eq!(swapped.label(REPAIR), "G");
+        read.bind(SALVAGE, Stroke::Key(KeyCode::KeyR)).unwrap_err();
+        read.bind(JUMP, Stroke::Key(KeyCode::Space)).unwrap();
+        read.bind(SALVAGE, Stroke::Key(KeyCode::KeyG)).unwrap();
+        read.bind(AIM, Stroke::Mouse(2)).unwrap();
+        read.bind(SELF_DESTRUCT, Stroke::Key(KeyCode::Backspace))
+            .unwrap();
+        assert!(read.is_default());
+        assert_eq!(read.text(), None);
+        assert_eq!(read.profile(), None);
     }
 }
