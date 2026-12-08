@@ -10,8 +10,14 @@ robots, about 12 slots and three arenas. The third-person camera, the robot buil
 the 12 slots are in, both clients open on a main menu (#154), the robot builder opens from it
 (the Robot Workshop), before a directly started match and between lives, the fighters
 are drawn as their robot builds from asset-tooling's robot,
-weapons and locomotion kits, and the medium and small arenas are built from its arena kit; the
-rest is not implemented yet. Everything below describes what works today: a third-person,
+weapons and locomotion kits, and the small, medium and large arenas are built from its arena
+kit. The beta's acceptance (#63) collects the evidence for each of its steps in
+[docs/captures/63](docs/captures/63/README.md); still open there: the owner's visual review of
+the robots and arenas (#54) and #74's last slice (turret aim and weapon groups everywhere).
+Not in the beta: a public host or accounts (Play Online is an in-process bot
+match for now), more than 12 slots, a testing chamber, emergent self-balancing or
+physics-driven dismemberment beyond the authored part loss below, and team or objective modes
+beyond the one control point (#59). Everything below describes what works today: a third-person,
 12-slot deathmatch on the kit-built 56 m assembly works (the medium arena, the menu's Play
 Online), 32 m proving cell (the small arena) and 80 m drydock (the large arena) from the main
 menu, the 76 m greybox yard (still the default of a host and of the profile runs) and the 40 m
@@ -133,8 +139,9 @@ and the profile runs (`--frames`, `?frames=`) stay scripted and menu-free.
 offscreen with the kits (and, given `SHOOTER_MENU_CONNECT` and `SHOOTER_MENU_CERT`, its
 developer connection into a running host), checking what plays at each step;
 `node scripts/menu-web.mjs OUT` does the same in a browser (after `scripts/build-web.sh`;
-`SHOOTER_MENU_CONNECT` and `SHOOTER_MENU_CERTHASH` for the connection). Captures are in
-`docs/captures/154/`.
+`SHOOTER_MENU_CONNECT` and `SHOOTER_MENU_CERTHASH` for the connection). With
+`SHOOTER_MENU_PEOPLE=2` each waits in the hosted match until both share it: a native and a
+browser client in one match (#63). Captures are in `docs/captures/154/` and `docs/captures/63/`.
 
 **On a phone or tablet.** The Pages build plays on a touch screen with a WebGPU browser (current
 Chrome on Android, Safari on iOS 26), best in landscape: the page shows touch controls instead of
@@ -1210,7 +1217,8 @@ frags, thrusters, robots of different builds, a client predicting a drop's picku
 `cargo test -p shooter-sim --test deathmatch` checks bot matches (and that they replay exactly),
 lag compensation of shots and swings, that the reticle's aim ends where the hosted beam does, blade kills, scoring and rounds, input backlog trimming, and a hosted grapple carried in snapshots and predicted; `cargo test -p shooter-client --test online` plays two
 clients through a real game-server host on loopback, resumes a severed connection in its slot and
-takes the builder's builds to the host before the match and between lives; the Edit Robot hold
+takes the builder's builds to the host before the match and between lives, and serves the three
+kit-built arenas from one host at their capacity; the Edit Robot hold
 (after a death, at a round's start, after a lost connection) and the build readied before playing
 are checked in `deathmatch` too. `cargo test -p shooter-sim --test control_point` checks the control
 point (#59): teams by slot, a point a second alone in the zone, contested, the round won at the
