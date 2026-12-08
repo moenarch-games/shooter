@@ -22,7 +22,8 @@ carried by the fast-movement rules.
 
 Open the native client or the browser build on Pages: the main menu's Play Online starts a
 deathmatch at once (for now against bots in your own client, labelled offline; no public host
-exists yet), Practice picks an arena and how many fight, and the Robot Workshop builds your
+exists yet), Practice picks an arena, how many fight and the mode (deathmatch, or two teams
+contesting a control point, #59), and the Robot Workshop builds your
 robot. Bots fill the empty slots. Move: walk (4.5 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
 rocket jumps, the grapple hook (a module your robot mounts) and air control, under the match's
 9.84 m/s² (Earth's, near enough; #58: a jump rises about 1 m). Fight with energy guns and melee
@@ -78,6 +79,23 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   and each knob a step down or up, played by everyone in the match from the next tick (orange:
   not the simulation's value), and **Save as Custom**, which keeps it with the preferences and
   adds a fourth choice, Custom, here. A hosted match's handling is the host's.
+  **Mode** (#59) picks what Start plays: **Deathmatch** (the default, everyone against
+  everyone) or **Control Point**, the first team and objective mode (Atlas D2.i59.1): the slots
+  form two teams alternating by slot (even slots Blue, odd Red; you are Blue), at most six each;
+  one zone, a 5 m column round the middle of the map (on the assembly works the floor round the
+  assembly cradle and the gantry bridge's middle over it), and each second a team has a living
+  robot in it and the other none scores it a point (both in it: contested, nobody scores); the
+  first to 120 wins the round, and at the 5-minute limit more points win and equal points are a
+  draw. Kills still count as frags, but the frag limit ends no round; friendly fire is off (a
+  teammate's shots, swings and blasts do no damage; knockback still pushes); respawns are as in
+  deathmatch. Bots head for the zone, hold it and fight only the other team. The HUD shows both
+  teams' points with bars toward the target and who has the zone (Blue holds, Red holds,
+  contested), your team outlined, and the world draws the zone's ring and posts in the holder's
+  colour ([capture](docs/captures/59/control-point-hud.jpg), native); all of it from the match's
+  snapshots (`shooter_sim::control`). The numbers are
+  provisional. The choice is kept with the preferences; Play Online stays a deathmatch.
+  `--mode control-point` natively and `?mode=control-point` in the browser start a directly
+  started practice match in it.
 - **Robot Workshop** opens the robot builder (below) with no match and no connection: build and
   edit, and save, load and delete named builds in its builds panel (B). Done (Enter) makes the
   valid build on the bench, with its control layout, your active build: the menu's matches play
@@ -277,8 +295,10 @@ match, at most one per spawn point). The host picks each match's map
 so a joining client builds and predicts on that map; practice takes `--map <id>` natively or
 `?map=<id>` in the browser. A hosted match's handling is `SHOOTER_HANDLING=arcade|assisted|simulation`
 (default simulation, #223); its snapshots carry it, so a joining client predicts with it, and
-`shooter-replay record --handling PRESET` records a match under it. Replays record their map and
-handling and restore them; an unknown map ID is
+`shooter-replay record --handling PRESET` records a match under it. A hosted match's mode is
+`SHOOTER_MODE=deathmatch|control-point` (default deathmatch, #59; every match the host serves)
+and `shooter-replay record --mode MODE` records one in it. Replays record their map and
+handling (and mode) and restore them; an unknown map ID is
 refused everywhere. The bot playtests, the deathmatch's bot checks and the physics A/B routes run
 under `SHOOTER_HANDLING=arcade|assisted|simulation` too (default simulation), and `tests/handling.rs`
 times one ground-floor route per kit map walked under each preset (#223): the standard build crosses
@@ -1184,7 +1204,11 @@ lag compensation of shots and swings, that the reticle's aim ends where the host
 clients through a real game-server host on loopback, resumes a severed connection in its slot and
 takes the builder's builds to the host before the match and between lives; the Edit Robot hold
 (after a death, at a round's start, after a lost connection) and the build readied before playing
-are checked in `deathmatch` too.
+are checked in `deathmatch` too. `cargo test -p shooter-sim --test control_point` checks the control
+point (#59): teams by slot, a point a second alone in the zone, contested, the round won at the
+target or on points at the time limit (a draw on equal points) and the next from nothing, friendly
+fire off, respawns, snapshots, bots contesting the zone on the assembly works and a bot match
+replaying exactly; `shooter-server`'s replay tests record and verify one.
 
 When a crate can't do something yet, the shooter files an issue on that crate and uses Rapier
 (or the off-the-shelf equivalent) for that piece only, until the crate catches up.

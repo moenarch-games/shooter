@@ -209,6 +209,126 @@ fn stations(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
     }
 }
 
+/// The control point's zone ring (shooter#59): glowing plates round its edge on its floor and
+/// posts among them, coloured by who has it (white empty, a team's colour held, orange
+/// contested), from the shared snapshot's [`shooter_sim::ControlPoint`].
+pub struct ZoneMarker {
+    zone: shooter_sim::control::Zone,
+    material: MaterialId,
+    holder: shooter_sim::control::Holder,
+    instances: Vec<InstanceId>,
+}
+
+/// The ring's plates and posts.
+const ZONE_SEGMENTS: usize = 36;
+const ZONE_POSTS_EVERY: usize = 6;
+const ZONE_POST_HEIGHT: f32 = 1.0;
+/// The ring's glow (cd/m²), dimmer than a station's beacon.
+const ZONE_NITS: f32 = 1_500.0;
+
+/// The ring's colour while `holder` has the zone.
+fn zone_tint(holder: shooter_sim::control::Holder) -> Vec3 {
+    use shooter_sim::control::Holder;
+    match holder {
+        Holder::Empty => Vec3::new(0.85, 0.88, 0.9),
+        Holder::Team(0) => Vec3::new(0.2, 0.5, 1.0),
+        Holder::Team(_) => Vec3::new(1.0, 0.25, 0.18),
+        Holder::Contested => Vec3::new(1.0, 0.55, 0.1),
+    }
+}
+
+impl ZoneMarker {
+    fn new(world: &mut World, control: &shooter_sim::ControlPoint) -> Self {
+        let zone = control.zone;
+        let material = world.add_material(&glowing(zone_tint(control.holder), ZONE_NITS));
+        let center = metres(zone.base);
+        #[allow(clippy::cast_precision_loss)]
+        let radius = zone.radius as f32 * METRES_PER_UNIT;
+        #[allow(clippy::cast_precision_loss)]
+        let length = std::f32::consts::TAU * radius / ZONE_SEGMENTS as f32 * 0.6;
+        let plate = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
+            0.14,
+            PAD_THICKNESS,
+            length,
+        ))));
+        let post = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
+            0.08,
+            ZONE_POST_HEIGHT,
+            0.08,
+        ))));
+        let mut instances = Vec::new();
+        for index in 0..ZONE_SEGMENTS {
+            #[allow(clippy::cast_precision_loss)]
+            let angle = std::f32::consts::TAU * index as f32 / ZONE_SEGMENTS as f32;
+            let at = center + Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius);
+            // The plate lies along the ring (its long side tangent to it).
+            let turn = Quat::from_rotation_y(-angle);
+            instances.push(world.add_instance(Instance {
+                mesh: plate,
+                material,
+                world_from_local: Mat4::from_rotation_translation(
+                    turn,
+                    at + Vec3::Y * (PAD_THICKNESS / 2.0 + 0.01),
+                ),
+                skin: None,
+            }));
+            if index % ZONE_POSTS_EVERY == 0 {
+                instances.push(world.add_instance(Instance {
+                    mesh: post,
+                    material,
+                    world_from_local: Mat4::from_translation(
+                        at + Vec3::Y * (ZONE_POST_HEIGHT / 2.0),
+                    ),
+                    skin: None,
+                }));
+            }
+        }
+        Self {
+            zone,
+            material,
+            holder: control.holder,
+            instances,
+        }
+    }
+
+    /// The marker for `control` this frame, from last frame's `marker`: made when a match
+    /// with a control point starts, recoloured when its holder changes, taken out of `world`
+    /// when there is none.
+    #[must_use]
+    pub fn follow(
+        marker: Option<Self>,
+        world: &mut World,
+        control: Option<&shooter_sim::ControlPoint>,
+    ) -> Option<Self> {
+        match (marker, control) {
+            (Some(mut marker), Some(control)) if marker.zone == control.zone => {
+                if marker.holder != control.holder {
+                    marker.holder = control.holder;
+                    world.set_material(
+                        marker.material,
+                        &glowing(zone_tint(control.holder), ZONE_NITS),
+                    );
+                }
+                Some(marker)
+            }
+            (marker, control) => {
+                if let Some(marker) = marker {
+                    marker.remove(world);
+                }
+                control.map(|control| Self::new(world, control))
+            }
+        }
+    }
+
+    /// Takes the ring out of `world`.
+    pub fn remove(self, world: &mut World) {
+        for instance in self.instances {
+            world.remove_instance(instance);
+        }
+        world.remove_material(self.material);
+    }
+}
+
 /// An arena in the GPU's world ([`build`]): its kit-built modules, if it has them, and every
 /// other instance it added, so that it can be taken out again (the main menu's live view
 /// changes arenas, and a match after it is on another, shooter#154).

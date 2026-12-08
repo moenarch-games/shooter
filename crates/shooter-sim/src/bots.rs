@@ -16,6 +16,7 @@
 
 use crate::aim;
 use crate::arena::Arena;
+use crate::control::Zone;
 use crate::physics::{Vec3i, World};
 use crate::player::Intent;
 use crate::rng::Rng;
@@ -65,6 +66,27 @@ pub const BACK_OUT_TICKS: u32 = 45;
 /// neither turns free nor, as under 18 m/s², tips over).
 pub const STUCK_TURN: i32 = 182;
 
+/// Heading for the control point's zone (shooter#59), it walks on until it is this far inside
+/// its edge (units)...
+pub const ZONE_MARGIN_UNITS: i32 = 100;
+/// ...then stands in it, looking round by this much a tick (binary yaw, about 0.7°).
+pub const HOLD_LOOK_PER_TICK: u16 = 128;
+
+/// The ways into `zone` a bot walks for: eight points round its middle, three fifths of the way
+/// to its edge, on its floor.
+fn entries(zone: Zone) -> [Vec3i; 8] {
+    let reach = zone.radius * 3 / 5;
+    std::array::from_fn(|index| {
+        let yaw = u16::try_from(index).unwrap_or(0) * 8_192;
+        let (x, z) = trig::direction(yaw);
+        Vec3i::new(
+            zone.base.x + trig::checked_scale(reach, x).unwrap_or(0),
+            zone.base.y,
+            zone.base.z + trig::checked_scale(reach, z).unwrap_or(0),
+        )
+    })
+}
+
 /// What a bot knows of one slot: where its fighter stands (units), if it is alive, where its
 /// root chassis is (what a bot aims at: destroying it is the kill, [`crate::damage`]) and which
 /// of the weapons it can still fire (by [`Weapon::index`]: not a weapon part it has lost).
@@ -78,6 +100,8 @@ pub struct Sight {
     /// drive faces it toward its aim (a robot with a connected leg) or it is dead.
     pub heading: Option<u16>,
     pub armed: [bool; 8],
+    /// Its team in a control-point match (shooter#59): a bot fights only the other team.
+    pub team: Option<u8>,
 }
 
 /// One bot's mind.
@@ -101,6 +125,10 @@ pub struct Bot {
     backing: u32,
     /// The waypoint it last gave up on, stuck: it picks another (shooter#133).
     avoid: Option<usize>,
+    /// Its clear way into the control point's zone, while it heads there (shooter#59).
+    entry: Option<Vec3i>,
+    /// The way into the zone it last gave up on, stuck: it tries another.
+    blocked: Option<Vec3i>,
 }
 
 const fn mix(mut value: u64) -> u64 {
@@ -138,6 +166,8 @@ impl Bot {
             last_heading: None,
             backing: 0,
             avoid: None,
+            entry: None,
+            blocked: None,
         }
     }
 
@@ -150,6 +180,7 @@ impl Bot {
         self.stuck = 0;
         self.last = None;
         self.backing = 0;
+        self.entry = None;
     }
 
     fn signed(&mut self, bound: u32) -> i32 {
@@ -157,11 +188,13 @@ impl Bot {
         i32::try_from(span).unwrap_or(0) - i32::try_from(bound).unwrap_or(0)
     }
 
-    /// The nearest living fighter in sight of `eye`, if any.
+    /// The nearest living fighter in sight of `eye`, if any (not a teammate).
     fn spot(me: usize, eye: Vec3i, sights: &[Sight], world: &World) -> Option<usize> {
         let mut best: Option<(usize, i64)> = None;
+        let team = sights[me].team;
         for (other, sight) in sights.iter().enumerate() {
-            let Some(center) = sight.center.filter(|_| other != me) else {
+            let enemy = other != me && (team.is_none() || sight.team != team);
+            let Some(center) = sight.center.filter(|_| enemy) else {
                 continue;
             };
             let d = [center.x - eye.x, center.y - eye.y, center.z - eye.z].map(i64::from);
@@ -185,7 +218,9 @@ impl Bot {
         best.map(|(other, _)| other)
     }
 
-    /// This tick's intent for the bot in slot `me`.
+    /// This tick's intent for the bot in slot `me` (heading for `goal`, the control point's zone,
+    /// with nobody to fight).
+    #[allow(clippy::too_many_arguments)] // each is one of its inputs
     pub fn think(
         &mut self,
         me: usize,
@@ -193,6 +228,7 @@ impl Bot {
         world: &World,
         arena: &Arena,
         copies: &[Instance],
+        goal: Option<Zone>,
         tick: u32,
     ) -> Intent {
         let (Some(center), Some(eye)) = (sights[me].center, sights[me].eye) else {
@@ -216,7 +252,7 @@ impl Bot {
             .and_then(|target| sights[target].chassis.or(sights[target].center))
         {
             Some(target) => self.fight(me, (eye, target), world, copies, sights[me], tick),
-            None => self.wander(center, sights[me].heading, arena),
+            None => self.wander(center, sights[me].heading, arena, goal),
         };
         // Backing out, the way it last strafed as it backs: on wheels or tracks turning (shooter#133:
         // straight back, a chassis wedged in a corner drove back into it), on legs back and aside
@@ -249,6 +285,7 @@ impl Bot {
             if self.stuck >= STUCK_TICKS {
                 self.stuck = 0;
                 self.avoid = self.waypoint.or(self.avoid);
+                self.blocked = self.entry.take().or(self.blocked);
                 self.waypoint = None;
                 intent.jump = true;
                 self.backing = BACK_OUT_TICKS;
@@ -397,23 +434,79 @@ impl Bot {
         }
     }
 
-    fn wander(&mut self, center: Vec3i, heading: Option<u16>, arena: &Arena) -> Intent {
+    /// With nobody to fight: in a control-point match (`goal`, shooter#59) it holds the zone,
+    /// standing in it, or heads there (straight to a clear way in, else from waypoint to
+    /// waypoint toward it); otherwise it roams from waypoint to waypoint.
+    fn wander(
+        &mut self,
+        center: Vec3i,
+        heading: Option<u16>,
+        arena: &Arena,
+        goal: Option<Zone>,
+    ) -> Intent {
         let points = arena.bot_points();
         let feet = Vec3i::new(
             center.x,
             center.y - crate::player::PLAYER_HALF_EXTENTS.y,
             center.z,
         );
+        if let Some(zone) = goal {
+            let inner = Zone {
+                radius: zone.radius - ZONE_MARGIN_UNITS,
+                ..zone
+            };
+            if inner.holds(feet) {
+                // In the zone: it stands its ground, looking round for whoever comes.
+                self.entry = None;
+                self.waypoint = None;
+                self.face(self.yaw.wrapping_add(HOLD_LOOK_PER_TICK), 0);
+                return Intent {
+                    yaw: self.yaw,
+                    pitch: self.pitch,
+                    ..Intent::IDLE
+                };
+            }
+            if let Some(entry) = self.entry {
+                return self.go(feet, entry, heading);
+            }
+        }
         let reached = self.waypoint.is_some_and(|index| {
             let point = points[index];
             i64::try_from(trig::xz_length(point.x - feet.x, point.z - feet.z)).unwrap_or(0)
                 < WAYPOINT_REACH_UNITS
         });
         if reached || self.waypoint.is_none_or(|index| index >= points.len()) {
+            if let Some(zone) = goal {
+                // A clear walk into the zone, the nearest way in first.
+                self.entry = entries(zone)
+                    .into_iter()
+                    .filter(|entry| Some(*entry) != self.blocked)
+                    .filter(|entry| arena.clear_walk(feet, *entry))
+                    .min_by_key(|entry| trig::xz_length(entry.x - feet.x, entry.z - feet.z));
+                if let Some(entry) = self.entry {
+                    return self.go(feet, entry, heading);
+                }
+            }
             let open: Vec<usize> = (0..points.len())
                 .filter(|index| Some(*index) != self.waypoint && Some(*index) != self.avoid)
                 .filter(|index| arena.clear_walk(feet, points[*index]))
                 .collect();
+            // Heading for the zone, it picks among the waypoints nearer it than it is.
+            let open = match goal {
+                Some(zone) => {
+                    let off = |at: Vec3i| {
+                        trig::xz_length(at.x - zone.base.x, at.z - zone.base.z)
+                            + u64::from((at.y - zone.base.y).unsigned_abs())
+                    };
+                    let nearer: Vec<usize> = open
+                        .iter()
+                        .copied()
+                        .filter(|index| off(points[*index]) < off(feet))
+                        .collect();
+                    if nearer.is_empty() { open } else { nearer }
+                }
+                None => open,
+            };
             // Pressed against a wall, no walk is clear: it heads for the nearest point.
             let choices = if open.is_empty() {
                 (0..points.len())
@@ -431,6 +524,11 @@ impl Bot {
             self.waypoint = choices.get(pick).copied();
         }
         let point = points[self.waypoint.unwrap_or(0)];
+        self.go(feet, point, heading)
+    }
+
+    /// It walks (or rolls) from `feet` toward `point`.
+    fn go(&mut self, feet: Vec3i, point: Vec3i, heading: Option<u16>) -> Intent {
         let yaw = trig::yaw_from_vector(point.x - feet.x, point.z - feet.z).unwrap_or(self.yaw);
         self.face(yaw, 0);
         // On wheels or tracks alone it steers its chassis there itself (shooter#58).

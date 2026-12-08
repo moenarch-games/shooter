@@ -8,6 +8,7 @@
 //! | `SHOOTER_ROUTE_PREFIX` | `/shooter` | matches are at `<prefix>/matches/<id>` |
 //! | `SHOOTER_ALLOWED_ORIGINS` | none | comma-separated browser origins (unset: any client) |
 //! | `SHOOTER_HANDLING` | `simulation` | every match's handling preset: `arcade`, `assisted` or `simulation` (shooter#223) |
+//! | `SHOOTER_MODE` | `deathmatch` | every match's mode: `deathmatch` or `control-point` (two teams of up to 6 contesting one zone, shooter#59) |
 //!
 //! `scripts/dev.sh` makes a development certificate and runs this with a native client.
 
@@ -16,6 +17,7 @@ use game_server::{
     MatchHostWebTransportConfig,
 };
 use shooter_server::{MatchSpec, build_host};
+use shooter_sim::Mode;
 use shooter_sim::handling::Preset;
 use std::env;
 use std::error::Error;
@@ -43,11 +45,16 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let handling = Preset::parse(&handling)
         .ok_or_else(|| format!("SHOOTER_HANDLING: {handling:?} is no handling preset"))?
         .handling();
+    let mode = setting("SHOOTER_MODE", "deathmatch");
+    let mode = Mode::parse(&mode).ok_or_else(|| format!("SHOOTER_MODE: {mode:?} is no mode"))?;
     let matches = list(&setting("SHOOTER_MATCH_IDS", "dm"))
         .iter()
         .map(|spec| {
-            spec.parse::<MatchSpec>()
-                .map(|spec| MatchSpec { handling, ..spec })
+            spec.parse::<MatchSpec>().map(|spec| MatchSpec {
+                handling,
+                mode,
+                ..spec
+            })
         })
         .collect::<Result<Vec<MatchSpec>, _>>()?;
     let prefix = setting("SHOOTER_ROUTE_PREFIX", "/shooter");

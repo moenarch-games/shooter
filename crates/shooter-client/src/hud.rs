@@ -6,6 +6,7 @@
 //! or connection banner, and the scoreboard (held Tab, or between rounds).
 
 use crate::overlay::{copy_name, mod_name, weapon_name};
+use shooter_sim::control::{ControlPoint, Holder, team_name, team_of};
 use shooter_sim::damage::PartDamage;
 use shooter_sim::robot::BETA;
 use shooter_sim::{
@@ -132,6 +133,31 @@ fn name(snapshot: &Snapshot, slot: u8, local: Option<u8>) -> String {
     }
 }
 
+/// The control point's score and zone (shooter#59): "Blue 12 · Red 8 (to 120) · zone: Blue holds   ".
+fn objective(control: &ControlPoint, me: Option<&FighterState>) -> String {
+    let zone = match control.holder {
+        Holder::Empty => "zone empty".to_owned(),
+        Holder::Team(team) => format!("zone: {} holds", team_name(team)),
+        Holder::Contested => "zone contested".to_owned(),
+    };
+    let side = me.map_or_else(String::new, |me| {
+        format!("you: {}   ", team_name(team_of(me.slot)))
+    });
+    format!(
+        "Blue {} · Red {} (to {}) · {zone}   {side}",
+        control.points(0),
+        control.points(1),
+        control.target
+    )
+}
+
+/// Who won a round: the fighter (a deathmatch) or the team (the control point, shooter#59).
+fn round_winner(snapshot: &Snapshot, winner: Option<u8>, local: Option<u8>) -> Option<String> {
+    match snapshot.control {
+        Some(control) => control.won.map(|team| format!("{} team", team_name(team))),
+        None => winner.map(|winner| name(snapshot, winner, local)),
+    }
+}
 fn clock(ticks: u32) -> String {
     let seconds = ticks / u32::from(TICK_HZ);
     format!("{}:{:02}", seconds / 60, seconds % 60)
@@ -164,7 +190,7 @@ impl Hud {
                 },
                 Event::RoundOver { winner } => format!(
                     "Round over: {} wins",
-                    winner.map_or_else(|| "nobody".to_owned(), |w| name(snapshot, w, local))
+                    round_winner(snapshot, winner, local).unwrap_or_else(|| "nobody".to_owned())
                 ),
                 Event::ModuleTaken { slot, module, .. } => format!(
                     "{} took the {}",
@@ -239,9 +265,17 @@ impl Hud {
         };
         let status_line = me.map_or_else(String::new, |me| {
             format!(
-                "{} frags (to {})   #{} of {}   {}{}{}{}",
+                "{}{} frags{}   #{} of {}   {}{}{}{}",
+                snapshot
+                    .control
+                    .as_ref()
+                    .map_or_else(String::new, |control| objective(control, Some(me))),
                 me.frags,
-                snapshot.frag_limit,
+                if snapshot.control.is_some() {
+                    String::new()
+                } else {
+                    format!(" (to {})", snapshot.frag_limit)
+                },
                 place.map_or(0, |place| place + 1),
                 ranked.len(),
                 round,
@@ -259,7 +293,7 @@ impl Hud {
         {
             format!(
                 "{} won · next round in {}",
-                winner.map_or_else(|| "Nobody".to_owned(), |w| name(snapshot, w, local)),
+                round_winner(snapshot, winner, local).unwrap_or_else(|| "Nobody".to_owned()),
                 clock(restarts_at.saturating_sub(snapshot.tick) + u32::from(TICK_HZ) - 1)
             )
         } else if let Some(me) = me.filter(|me| !me.alive) {
@@ -277,8 +311,14 @@ impl Hud {
                 .enumerate()
                 .map(|(index, fighter)| {
                     format!(
-                        "{}. {:<16} {:>3} frags {:>3} deaths",
+                        "{}. {}{:<16} {:>3} frags {:>3} deaths",
                         index + 1,
+                        snapshot
+                            .control
+                            .map_or("", |_| match team_of(fighter.slot) {
+                                0 => "[Blue] ",
+                                _ => "[Red] ",
+                            }),
                         name(snapshot, fighter.slot, local),
                         fighter.frags,
                         fighter.deaths
@@ -356,6 +396,7 @@ mod tests {
             phase: Phase::Playing { ends_at: None },
             frag_limit: 0,
             handling: shooter_sim::handling::Handling::SIMULATION,
+            control: None,
             fighters: Vec::new(),
             rockets: Vec::new(),
             pellets: Vec::new(),

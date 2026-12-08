@@ -13,6 +13,7 @@ pub mod arena_kit;
 pub mod assembly_works;
 pub mod bindings;
 pub mod bots;
+pub mod control;
 pub mod damage;
 pub mod destruct;
 pub mod drydock;
@@ -44,6 +45,7 @@ pub mod weapons;
 pub mod wire;
 
 pub use arena::{Arena, JumpPad, Piece, Post, Spawn};
+pub use control::{ControlPoint, Mode};
 pub use fixed::{SUBUNITS_PER_UNIT, TICK_HZ};
 pub use maps::{Capacity, MapId, UnknownMap};
 pub use pickups::{ArenaModule, Carried, ModulePad};

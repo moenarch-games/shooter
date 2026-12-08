@@ -10,7 +10,7 @@
 //!
 //! A file is `SHRP`, a format byte, the bot seed (u64 big-endian), the slot count (a byte), the
 //! map ID (a length byte and its [`MapId::as_str`]), the handling (six u16 knobs, big-endian,
-//! shooter#223) and the game-server log. A file naming a map
+//! shooter#223), the mode (a byte, [`Mode::tag`], shooter#59) and the game-server log. A file naming a map
 //! this build does not know is rejected.
 //! [`crate::promote`] turns a replay into fixtures for the foundation crates.
 
@@ -23,10 +23,12 @@ use shooter_sim::handling::Handling;
 use shooter_sim::scenarios::{scripted_build, scripted_intent};
 use shooter_sim::session::DEATHMATCH_SLOTS;
 use shooter_sim::wire::encode_input;
-use shooter_sim::{MapId, Session};
+use shooter_sim::{MapId, Mode, Session};
 use std::fmt;
 
 const MAGIC: &[u8; 4] = b"SHRP";
+/// 30: the match's mode (shooter#59) follows the handling: a byte; the logged commands are
+/// wire-40 inputs and the digests cover wire-40 snapshots (the control point).
 /// 29: the match's handling (shooter#223) follows the map ID: six u16 knobs, big-endian; the
 /// logged commands are wire-39 inputs and the digests cover wire-39 snapshots.
 /// 28: the logged commands are wire-35 inputs (resupply held) and the digests cover wire-35
@@ -75,7 +77,7 @@ const MAGIC: &[u8; 4] = b"SHRP";
 /// robot's part healths, part hits and detachments); 7 carried wire 12 (shared energy charge,
 /// batteries, no heat), 6 wire 11 (robot builds as socket-grid component trees), 5 wire 10
 /// (module pickups), 4 wire 9 (robot builds with weapon mods).
-const FORMAT: u8 = 29;
+const FORMAT: u8 = 30;
 /// The magic, the format byte, the seed and the slot count; the map and the handling follow.
 const HEADER_BYTES: usize = MAGIC.len() + 1 + 8 + 1;
 /// The handling's knobs in the header, each a u16 big-endian (shooter#223).
@@ -111,6 +113,8 @@ pub struct Script {
     pub latency_ticks: u32,
     /// The match's handling (shooter#223).
     pub handling: Handling,
+    /// The match's mode (shooter#59).
+    pub mode: Mode,
 }
 
 impl Script {
@@ -123,6 +127,7 @@ impl Script {
         people: 2,
         latency_ticks: 6,
         handling: Handling::SIMULATION,
+        mode: Mode::Deathmatch,
     };
 
     /// The tick person `index` joins.
@@ -153,6 +158,8 @@ pub struct Replay {
     pub seed: u64,
     /// The match's handling (shooter#223).
     pub handling: Handling,
+    /// The match's mode (shooter#59).
+    pub mode: Mode,
     pub log: ReplayLog,
 }
 
@@ -195,14 +202,32 @@ fn rejected(error: impl fmt::Display) -> Error {
     Error::Runtime(error.to_string())
 }
 
+/// The fresh match a replay plays in: on `map`, with its slots, seed, handling and mode.
+fn host(
+    map: MapId,
+    slots: u8,
+    seed: u64,
+    handling: Handling,
+    mode: Mode,
+) -> Result<DeathmatchHost, Error> {
+    Ok(DeathmatchHost::new(map, slots, seed)?
+        .with_handling(handling)
+        .with_mode(mode)?)
+}
+
 /// Plays `script` through game-server with replay capture on.
 ///
 /// # Errors
 ///
 /// If the arena does not build or game-server rejects a step.
 pub fn record(script: Script) -> Result<Replay, Error> {
-    let host =
-        DeathmatchHost::new(script.map, script.slots, script.seed)?.with_handling(script.handling);
+    let host = host(
+        script.map,
+        script.slots,
+        script.seed,
+        script.handling,
+        script.mode,
+    )?;
     let mut runtime = MatchRuntime::new_with_replay_capture(host, RECONNECT_GRACE_TICKS);
     let mut leases = vec![None; usize::from(script.people)];
     let mut sequences = vec![0_u32; usize::from(script.people)];
@@ -249,6 +274,7 @@ pub fn record(script: Script) -> Result<Replay, Error> {
         slots: script.slots,
         seed: script.seed,
         handling: script.handling,
+        mode: script.mode,
         log,
     })
 }
@@ -271,6 +297,7 @@ impl Replay {
         for knob in knobs(self.handling) {
             bytes.extend_from_slice(&knob.to_be_bytes());
         }
+        bytes.push(self.mode.tag());
         bytes.extend_from_slice(&self.log.encode()?);
         Ok(bytes)
     }
@@ -297,9 +324,11 @@ impl Replay {
             .map_err(|_| Error::Format("map ID is not UTF-8"))?
             .parse()
             .map_err(Error::Map)?;
-        let (handling, log) = rest
+        let (handling, rest) = rest
             .split_at_checked(2 * KNOBS)
             .ok_or(Error::Format("no handling"))?;
+        let (&mode, log) = rest.split_first().ok_or(Error::Format("no mode"))?;
+        let mode = Mode::from_tag(mode).ok_or(Error::Format("unknown mode"))?;
         let mut values = handling
             .as_chunks::<2>()
             .0
@@ -319,6 +348,7 @@ impl Replay {
             slots,
             seed: u64::from_be_bytes(seed),
             handling,
+            mode,
             log: ReplayLog::decode(log)?,
         })
     }
@@ -340,8 +370,7 @@ impl Replay {
         until: u64,
         mut observe: impl FnMut(&Session) -> Result<(), Error>,
     ) -> Result<(), Error> {
-        let mut host =
-            DeathmatchHost::new(self.map, self.slots, self.seed)?.with_handling(self.handling);
+        let mut host = host(self.map, self.slots, self.seed, self.handling, self.mode)?;
         for record in self.log.records() {
             match record {
                 ReplayRecord::PlayerAdmitted { player_id, .. } => host.add_player(*player_id)?,
@@ -378,7 +407,13 @@ impl Replay {
 /// If the arena does not build or any tick diverges.
 pub fn verify(replay: &Replay) -> Result<ReplayVerification, Error> {
     Ok(verify_replay(
-        DeathmatchHost::new(replay.map, replay.slots, replay.seed)?.with_handling(replay.handling),
+        host(
+            replay.map,
+            replay.slots,
+            replay.seed,
+            replay.handling,
+            replay.mode,
+        )?,
         &replay.log,
     )?)
 }
@@ -394,6 +429,33 @@ mod tests {
             ticks: 600,
             ..Script::DEFAULT
         }
+    }
+
+    /// A control-point match on the assembly works (shooter#59) keeps its mode in its file and
+    /// replays exactly, scores and all; as a deathmatch the same log diverges.
+    #[test]
+    fn a_control_point_replay_keeps_its_mode() {
+        let script = Script {
+            map: MapId::AssemblyWorks,
+            ticks: 600,
+            mode: Mode::ControlPoint,
+            ..Script::DEFAULT
+        };
+        let replay = record(script).unwrap();
+        assert_eq!(replay.mode, Mode::ControlPoint);
+        let back = Replay::decode(&replay.encode().unwrap()).unwrap();
+        assert_eq!(back, replay);
+        assert_eq!(verify(&back).unwrap().checkpoints_verified, 600);
+        let mut control = None;
+        back.play(u64::MAX, |session| {
+            control = session.control;
+            Ok(())
+        })
+        .unwrap();
+        assert!(control.is_some());
+        let mut wrong = back;
+        wrong.mode = Mode::Deathmatch;
+        assert!(verify(&wrong).is_err());
     }
 
     /// A match played under another handling (shooter#223) keeps it in its file and replays
