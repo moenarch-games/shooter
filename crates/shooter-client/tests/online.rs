@@ -14,9 +14,11 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use wtransport::Identity;
 
-/// A host on loopback serving the `dm` match until dropped.
+/// A host on loopback serving its matches (`dm` unless [`Host::serving_all`]) until dropped.
 struct Host {
     url: String,
+    /// Where its matches are: `<matches>/<id>`.
+    matches: String,
     cert: PathBuf,
     dir: PathBuf,
     stop: tokio::sync::mpsc::Sender<()>,
@@ -31,6 +33,11 @@ impl Host {
 
     /// A host on lane `lane` serving `spec` (its route ID must be `dm`).
     fn serving(lane: u16, spec: shooter_server::MatchSpec) -> Self {
+        Self::serving_all(lane, vec![spec])
+    }
+
+    /// A host on lane `lane` serving every match in `specs` at once (`url` names the `dm` one).
+    fn serving_all(lane: u16, specs: Vec<shooter_server::MatchSpec>) -> Self {
         let dir =
             std::env::temp_dir().join(format!("shooter-online-{}-{lane}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -53,7 +60,7 @@ impl Host {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(async {
                 // A 5 s reconnect grace, on the greybox fixture: this checks networking, not a map.
-                let host = shooter_server::build_host(&[spec], 300).unwrap();
+                let host = shooter_server::build_host(&specs, 300).unwrap();
                 MatchHostServer::new(host, config)
                     .shutdown(requests)
                     .serve()
@@ -62,8 +69,10 @@ impl Host {
             });
         });
         std::thread::sleep(Duration::from_millis(500));
+        let matches = format!("https://localhost:{port}/shooter/matches");
         Self {
-            url: format!("https://localhost:{port}/shooter/matches/dm"),
+            url: format!("{matches}/dm"),
+            matches,
             cert,
             dir,
             stop,
@@ -72,9 +81,18 @@ impl Host {
     }
 
     fn connect(&self, name: Option<&str>) -> Game {
+        Self::joining(self.url.clone(), &self.cert, name)
+    }
+
+    /// A client joining the match `id` instead.
+    fn connect_to(&self, id: &str) -> Game {
+        Self::joining(format!("{}/{id}", self.matches), &self.cert, None)
+    }
+
+    fn joining(url: String, cert: &std::path::Path, name: Option<&str>) -> Game {
         Game::Online(Box::new(Online::connect(
-            self.url.clone(),
-            Some(self.cert.clone()),
+            url,
+            Some(cert.to_path_buf()),
             name,
         )))
     }
@@ -391,4 +409,58 @@ fn two_clients_see_a_hosted_control_point() {
     let mut teams = [a, b].map(shooter_sim::control::team_of);
     teams.sort_unstable();
     assert_eq!(teams, [0, 1], "slots {a} and {b}");
+}
+
+/// One host serving the three kit-built arenas at once, each at its capacity (shooter#63's
+/// journey): a client joins each match, takes a slot from a bot, follows that match's map from
+/// its snapshots and sees every slot it was given, the rest played by the host's bots.
+#[test]
+fn one_host_serves_the_three_kit_built_arenas() {
+    let arenas = [
+        ("cell", MapId::ProvingCell),
+        ("works", MapId::AssemblyWorks),
+        ("dock", MapId::Drydock),
+    ];
+    let specs = arenas
+        .map(|(id, map)| {
+            format!("{id}={}:{}", map.as_str(), map.capacity().max)
+                .parse()
+                .unwrap()
+        })
+        .to_vec();
+    let host = Host::serving_all(5, specs);
+    let mut games = arenas.map(|(id, _)| host.connect_to(id));
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline
+        && !games
+            .iter()
+            .all(|game| game.local_center().is_some() && game.map().is_some())
+    {
+        for game in &mut games {
+            game.tick(FORWARD).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    for (game, (id, map)) in games.iter().zip(arenas) {
+        assert!(game.status().is_none(), "{id}: {:?}", game.status());
+        assert_eq!(game.map(), Some(map), "{id}");
+        let slot = game.local_slot().expect(id);
+        let snapshot = game.snapshot().unwrap();
+        assert_eq!(snapshot.map, Some(map), "{id}");
+        assert_eq!(
+            snapshot.fighters.len(),
+            usize::from(map.capacity().max),
+            "{id}"
+        );
+        assert!(matches!(
+            snapshot.slot(slot).unwrap().controller,
+            Controller::Human(_)
+        ));
+        let bots = snapshot
+            .fighters
+            .iter()
+            .filter(|fighter| fighter.controller == Controller::Bot)
+            .count();
+        assert_eq!(bots, usize::from(map.capacity().max) - 1, "{id}");
+    }
 }

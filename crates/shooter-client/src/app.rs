@@ -1110,6 +1110,24 @@ impl App {
         }
     }
 
+    /// How many people (not bots) a hosted match's latest snapshot holds: whether the other
+    /// clients joining the same host are in it too (shooter#63). None outside a hosted match.
+    #[must_use]
+    pub fn hosted_people(&self) -> Option<usize> {
+        match &self.game {
+            Some(game @ Game::Online(_)) => game.snapshot().map(|snapshot| {
+                snapshot
+                    .fighters
+                    .iter()
+                    .filter(|fighter| {
+                        matches!(fighter.controller, shooter_sim::Controller::Human(_))
+                    })
+                    .count()
+            }),
+            _ => None,
+        }
+    }
+
     /// Whether an offscreen app's match is on a host and has been admitted (its snapshots name
     /// the map), and its status line.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1447,6 +1465,7 @@ impl App {
             "map": game.and_then(Game::map).map(MapId::as_str),
             "fighters": game.and_then(Game::slots),
             "inProcess": game.is_some_and(Game::in_process),
+            "people": self.hosted_people(),
             "label": self.match_label,
             "build": shooter_sim::wire::encode_build(&self.active)
                 .iter()

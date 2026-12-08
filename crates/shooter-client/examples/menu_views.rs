@@ -436,6 +436,27 @@ fn main() -> Result<(), String> {
             admitted,
             &format!("the developer connection joins the host ({status:?})"),
         )?;
+        // With `SHOOTER_MENU_PEOPLE=<n>`: until the match holds n people, the other clients
+        // joining the same host (the browser's `menu-web.mjs`, shooter#63) among them.
+        if let Some(people) = std::env::var("SHOOTER_MENU_PEOPLE")
+            .ok()
+            .and_then(|people| people.parse::<usize>().ok())
+        {
+            let mut seen = run.app.hosted_people();
+            // The browser clicks through its whole menu journey first.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+            while std::time::Instant::now() < deadline {
+                if seen.is_some_and(|seen| seen >= people) {
+                    break;
+                }
+                run.frames(1)?;
+                seen = run.app.hosted_people();
+            }
+            run.check(
+                seen.is_some_and(|seen| seen >= people),
+                &format!("{people} people share the hosted match ({seen:?})"),
+            )?;
+        }
         run.frames(120)?;
         run.shoot("hosted-match")?;
     }

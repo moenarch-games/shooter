@@ -13,6 +13,10 @@
 // Usage (after scripts/build-web.sh): node scripts/menu-web.mjs OUT
 // e.g. node scripts/menu-web.mjs docs/captures/154
 // It exits non-zero on the first step that does not do what it should.
+// SHOOTER_MENU_CONNECT and SHOOTER_MENU_CERTHASH join a running host at the end;
+// SHOOTER_MENU_PEOPLE=<n> then waits until that match holds n people (with the native
+// menu_views example joining the same match: a native and a browser client in one match,
+// shooter#63).
 //
 // WebGPU runs on the machine's GPU (Vulkan), as scripts/capture-web.mjs; `?renderer=lite` (the
 // WebGL 2 renderer) by SHOOTER_MENU_RENDERER=lite.
@@ -323,6 +327,13 @@ try {
       "the developer connection joins the host (its map and slots arrive)",
     );
     console.log(`   hosted: ${state.map}, ${state.fighters} slots`);
+    // With SHOOTER_MENU_PEOPLE=<n>: until the match holds n people, the other clients joining
+    // the same host (the native menu_views, shooter#63) among them.
+    const people = Number(process.env.SHOOTER_MENU_PEOPLE ?? 0);
+    if (people > 0) {
+      state = await until((s) => (s.people ?? 0) >= people, `${people} people share the hosted match`);
+      console.log(`   people: ${state.people}`);
+    }
     await page.waitForTimeout(2_000);
     await shoot("hosted-match");
     await click(state, "Leave");
