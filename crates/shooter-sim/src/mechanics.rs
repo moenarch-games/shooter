@@ -83,6 +83,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 
 use crate::TICK_HZ;
 use crate::energy::{MILLI, Pool, Resource, pay};
+use crate::handling::Handling;
 use crate::physics::articulated::{
     Articulated, BodySpec, Child, Drive as MotorDrive, Hinge, HingeId, HingeState, Motion, Pose,
     Shape,
@@ -1599,6 +1600,11 @@ pub struct Mechanics {
     /// on mechanical robots: the bounded fallback until legs walk on their own servos, shooter#58).
     /// A robot on wheels or tracks alone keeps its own friction and rolls on its actuators.
     traction: Option<f32>,
+    /// The match's handling (shooter#238): its wheel and track knobs scale the locomotion motors'
+    /// top rates, torque and traction control, and the steering servos' angle, as
+    /// [`Mechanics::step`] sets them. [`Handling::AUTHORED`] (the parts as authored) until the
+    /// match sets its own ([`Mechanics::set_handling`]).
+    handling: Handling,
     /// The physical debris, in the order it came off; motions as of the last step or rebuild.
     debris: Vec<DebrisState>,
 }
@@ -1634,6 +1640,7 @@ impl Mechanics {
             gravity,
             metered: true,
             traction: None,
+            handling: Handling::AUTHORED,
             debris: Vec::new(),
         })
     }
@@ -1664,6 +1671,11 @@ impl Mechanics {
         Some((state.angle, robot.layout.hinges.get(at)?.limits))
     }
 
+    /// Its robots' motors from now on at `handling`'s wheel and track knobs (shooter#238).
+    pub const fn set_handling(&mut self, handling: Handling) {
+        self.handling = handling;
+    }
+
     /// The robot in `slot`, to set its charge before a step.
     pub fn robot_mut(&mut self, slot: u8) -> Option<&mut Robot> {
         self.robots.iter_mut().find(|robot| robot.slot == slot)
@@ -1678,6 +1690,7 @@ impl Mechanics {
             gravity: self.gravity,
             metered: self.metered,
             traction: self.traction,
+            handling: self.handling,
             debris: Vec::new(),
         };
         let admitted = fresh.admit_all(state);
@@ -2358,6 +2371,18 @@ impl Mechanics {
             };
             let cycle = gait.unwrap_or(Gait::Biped).cycle();
             let offsets = offsets(&robot.layout, gait);
+            let handling = self.handling;
+            // The joints that steer its wheels, their angle at the match's lock (shooter#238).
+            let steering: Vec<PartId> = if handling.steer == 1_000 {
+                Vec::new()
+            } else {
+                robot
+                    .layout
+                    .steering_joints()
+                    .iter()
+                    .map(|steering| steering.actuator.part)
+                    .collect()
+            };
             let mut leg = 0;
             for (at, actuator) in robot.layout.actuators.iter().enumerate() {
                 let command = controls.commands[usize::from(actuator.part.0)];
@@ -2387,8 +2412,17 @@ impl Mechanics {
                             &mut robot.fuel,
                             draw(actuator, command, carried),
                         ));
-                let max_torque = f32::from(actuator.drive.torque);
-                let max_rate = f32::from(actuator.drive.rate) / 10.0;
+                // Wheels and tracks at the match's top rate and torque (shooter#238): a full
+                // command turns them at the scaled top rate.
+                let (rate_scale, torque_scale) = match actuator.kind {
+                    Actuator::Locomotion(Locomotion::Wheel) => {
+                        (handling.wheel_speed, handling.wheel_torque)
+                    }
+                    Actuator::Locomotion(Locomotion::Track) => (handling.track_speed, 1_000),
+                    _ => (1_000, 1_000),
+                };
+                let max_torque = Handling::scaled(f32::from(actuator.drive.torque), torque_scale);
+                let max_rate = Handling::scaled(f32::from(actuator.drive.rate) / 10.0, rate_scale);
                 let servo = |angle: f32| MotorDrive::Angle {
                     angle,
                     max_rate,
@@ -2398,7 +2432,8 @@ impl Mechanics {
                     match command {
                         // A leg turns its hip so, holding its knee straight; a track's road wheels turn together.
                         Command::Rate(rate) => {
-                            let mut rate = (f32::from(rate) / 1000.0).clamp(-max_rate, max_rate);
+                            let mut rate = Handling::scaled(f32::from(rate) / 1000.0, rate_scale)
+                                .clamp(-max_rate, max_rate);
                             // A wheel's traction control (shooter#170).
                             if actuator.kind == Actuator::Locomotion(Locomotion::Wheel)
                                 && let Some(ground) = actuator
@@ -2416,7 +2451,13 @@ impl Mechanics {
                             }
                         }
                         Command::Angle(angle) => {
-                            let drive = servo(radians(angle));
+                            let angle = radians(angle);
+                            let angle = if steering.contains(&actuator.part) {
+                                Handling::scaled(angle, handling.steer)
+                            } else {
+                                angle
+                            };
+                            let drive = servo(angle);
                             if is_leg {
                                 vec![drive, servo(0.0)]
                             } else {

@@ -14,13 +14,18 @@ use render_engine::glam::Vec2;
 use shooter_sim::handling::{Handling, Preset};
 
 /// Each knob's row: its label, its step and how it reads.
-const KNOBS: [(&str, u16, Unit); 6] = [
+const KNOBS: [(&str, u16, Unit); Handling::KNOBS] = [
     ("Leg speed", 50, Unit::Percent),
     ("Turn rate", 1_000, Unit::Rate),
     ("Load slowdown", 100, Unit::Percent),
     ("Damage slowdown", 100, Unit::Percent),
     ("Jump", 50, Unit::Percent),
     ("Shot spread moving", 50, Unit::Percent),
+    ("Wheel speed", 100, Unit::Percent),
+    ("Track speed", 100, Unit::Percent),
+    ("Wheel torque", 100, Unit::Percent),
+    ("Steering lock", 100, Unit::Percent),
+    ("Upright assist", 2_000, Unit::Rate),
 ];
 
 #[derive(Clone, Copy)]
@@ -54,7 +59,7 @@ pub enum Target {
 
 /// The panel's layout width (of the 720-high layout).
 const WIDTH: f32 = 400.0;
-const ROW: f32 = 44.0;
+const ROW: f32 = 36.0;
 const TOP: f32 = 116.0;
 
 /// Whether the panel is open, and its last word.
@@ -89,11 +94,11 @@ fn layout(width: u32, height: u32) -> (f32, Vec<(Rect, Target)>) {
         #[allow(clippy::cast_precision_loss)]
         let y = TOP + 56.0 + knob as f32 * ROW;
         targets.push((
-            Rect::new(left + WIDTH - 180.0, y, 36.0, 34.0),
+            Rect::new(left + WIDTH - 180.0, y, 36.0, 30.0),
             Target::Down(knob),
         ));
         targets.push((
-            Rect::new(left + WIDTH - 36.0, y, 36.0, 34.0),
+            Rect::new(left + WIDTH - 36.0, y, 36.0, 30.0),
             Target::Up(knob),
         ));
     }
@@ -200,13 +205,13 @@ impl Panel {
                     handling.preset() == Some(preset),
                 ),
                 Target::Down(knob) => {
-                    painter.text(left, rect.y + 10.0, 1.8, KNOBS[knob].0, srgb(PALE, 1.0));
+                    painter.text(left, rect.y + 8.0, 1.8, KNOBS[knob].0, srgb(PALE, 1.0));
                     button(&mut painter, rect, "-", lit, false);
                     let value = reading(knob, values[knob]);
                     let changed = values[knob] != Handling::SIMULATION.values()[knob];
                     painter.text(
                         rect.x + 44.0,
-                        rect.y + 10.0,
+                        rect.y + 8.0,
                         1.8,
                         &value,
                         srgb(if changed { ORANGE } else { PALE }, 1.0),

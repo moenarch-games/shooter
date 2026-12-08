@@ -46,6 +46,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 41: snapshots carry the handling's twelve u16 knobs (shooter#238: the wheel and track
+/// knobs and the upright assist follow the six), in [`Handling::NAMES`]' order.
 /// 40: snapshots carry the control point (shooter#59) after the handling: a presence byte, then
 /// its zone (base x, y, z, radius and height as i32s), target (u16), the teams' ticks held (two
 /// u32s), holder byte (0 nobody, 1 Blue, 2 Red, 3 contested) and the round's winning team.
@@ -85,7 +87,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 40;
+pub const WIRE_VERSION: u8 = 41;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -1240,15 +1242,7 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         }
     }
     out.i32(snapshot.frag_limit);
-    let handling = snapshot.handling;
-    for knob in [
-        handling.speed,
-        handling.turn,
-        handling.load,
-        handling.damage,
-        handling.jump,
-        handling.spread,
-    ] {
+    for knob in snapshot.handling.values() {
         out.u16(knob);
     }
     encode_control(&mut out, snapshot.control.as_ref());
@@ -1432,15 +1426,11 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         _ => return Err(WireError::Malformed("unknown phase")),
     };
     let frag_limit = input.i32()?;
-    let handling = Handling {
-        speed: input.u16()?,
-        turn: input.u16()?,
-        load: input.u16()?,
-        damage: input.u16()?,
-        jump: input.u16()?,
-        spread: input.u16()?,
+    let mut knobs = [0; Handling::KNOBS];
+    for knob in &mut knobs {
+        *knob = input.u16()?;
     }
-    .clamped();
+    let handling = Handling::from_values(knobs);
     let control = decode_control(&mut input)?;
     let fighters = (0..input.u8()?)
         .map(|_| {

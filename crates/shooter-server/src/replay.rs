@@ -9,7 +9,7 @@
 //! tick. Nothing here comes from real players.
 //!
 //! A file is `SHRP`, a format byte, the bot seed (u64 big-endian), the slot count (a byte), the
-//! map ID (a length byte and its [`MapId::as_str`]), the handling (six u16 knobs, big-endian,
+//! map ID (a length byte and its [`MapId::as_str`]), the handling (twelve u16 knobs, big-endian,
 //! shooter#223), the mode (a byte, [`Mode::tag`], shooter#59) and the game-server log. A file naming a map
 //! this build does not know is rejected.
 //! [`crate::promote`] turns a replay into fixtures for the foundation crates.
@@ -27,6 +27,9 @@ use shooter_sim::{MapId, Mode, Session};
 use std::fmt;
 
 const MAGIC: &[u8; 4] = b"SHRP";
+/// 31: the handling is twelve u16 knobs (shooter#238: the wheel and track knobs and the upright
+/// assist follow the six); the logged commands are wire-41 inputs and the digests cover wire-41
+/// snapshots.
 /// 30: the match's mode (shooter#59) follows the handling: a byte; the logged commands are
 /// wire-40 inputs and the digests cover wire-40 snapshots (the control point).
 /// 29: the match's handling (shooter#223) follows the map ID: six u16 knobs, big-endian; the
@@ -77,23 +80,12 @@ const MAGIC: &[u8; 4] = b"SHRP";
 /// robot's part healths, part hits and detachments); 7 carried wire 12 (shared energy charge,
 /// batteries, no heat), 6 wire 11 (robot builds as socket-grid component trees), 5 wire 10
 /// (module pickups), 4 wire 9 (robot builds with weapon mods).
-const FORMAT: u8 = 30;
+const FORMAT: u8 = 31;
 /// The magic, the format byte, the seed and the slot count; the map and the handling follow.
 const HEADER_BYTES: usize = MAGIC.len() + 1 + 8 + 1;
-/// The handling's knobs in the header, each a u16 big-endian (shooter#223).
-const KNOBS: usize = 6;
-
-/// `handling`'s knobs in the header's order.
-const fn knobs(handling: Handling) -> [u16; KNOBS] {
-    [
-        handling.speed,
-        handling.turn,
-        handling.load,
-        handling.damage,
-        handling.jump,
-        handling.spread,
-    ]
-}
+/// The handling's knobs in the header, each a u16 big-endian in [`Handling::NAMES`]' order
+/// (shooter#223, twelve since shooter#238).
+const KNOBS: usize = Handling::KNOBS;
 
 /// How a scripted match is played.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -294,7 +286,7 @@ impl Replay {
         let map = self.map.as_str().as_bytes();
         bytes.push(u8::try_from(map.len()).map_err(|_| Error::Format("map ID too long"))?);
         bytes.extend_from_slice(map);
-        for knob in knobs(self.handling) {
+        for knob in self.handling.values() {
             bytes.extend_from_slice(&knob.to_be_bytes());
         }
         bytes.push(self.mode.tag());
@@ -329,20 +321,11 @@ impl Replay {
             .ok_or(Error::Format("no handling"))?;
         let (&mode, log) = rest.split_first().ok_or(Error::Format("no mode"))?;
         let mode = Mode::from_tag(mode).ok_or(Error::Format("unknown mode"))?;
-        let mut values = handling
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|pair| u16::from_be_bytes(*pair));
-        let mut next = || values.next().unwrap_or_default();
-        let handling = Handling {
-            speed: next(),
-            turn: next(),
-            load: next(),
-            damage: next(),
-            jump: next(),
-            spread: next(),
-        };
+        let mut values = [0; KNOBS];
+        for (value, pair) in values.iter_mut().zip(handling.as_chunks::<2>().0) {
+            *value = u16::from_be_bytes(*pair);
+        }
+        let handling = Handling::from_values(values);
         Ok(Self {
             map,
             slots,

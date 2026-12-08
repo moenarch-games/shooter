@@ -133,11 +133,192 @@ fn the_presets_change_how_fast_legged_robots_walk_and_turn() {
     assert!(slow < 60 && fast * 2 < slow, "{slow} ticks against {fast}");
 }
 
+/// A hard hit, as the tests deal it (units a second, radians a second): a blast's push
+/// sideways and up ([`shooter_sim::weapons::splash`] pushes at most about that) with the roll an
+/// off-centre one gives a robot as it is thrown (the match's blasts push without spin; its
+/// bodies then catch on the ground and turn over).
+const KICK: [f32; 3] = [400.0, 300.0, 0.0];
+const SPIN: [f32; 3] = [0.0, 0.0, 9.0];
+
+/// How upright the local robot stands: its up axis's height (1 upright, 0 on its side).
+fn up(session: &Session) -> f32 {
+    let [x, _, z, _] = session.local().stance.as_ref().unwrap().origin.orientation;
+    1.0 - 2.0 * (x * x + z * z)
+}
+
+/// `build` alone on `arena` under `handling`, settled.
+fn settled(arena: Arena, build: Assembly, handling: Handling) -> Session {
+    let mut session = Session::with_rules(arena, solo(handling)).unwrap();
+    assert!(session.configure(LOCAL_PLAYER, build));
+    for _ in 0..30 {
+        session.tick(session.with_preset(0, Intent::IDLE)).unwrap();
+    }
+    session
+}
+
+fn keys(forward: i8, strafe: i8) -> Intent {
+    Intent {
+        forward,
+        strafe,
+        ..Intent::IDLE
+    }
+}
+
+/// `build`'s top speed over the ground (m/s, each half second's) in 5 s from rest under
+/// `handling`, driving `intent` through its preset.
+fn top_speed(build: Assembly, handling: Handling, intent: Intent) -> f32 {
+    let mut session = settled(floor(), build, handling);
+    let mut last = session.local().feet();
+    let mut top = 0.0f32;
+    for tick in 1..=300 {
+        session.tick(session.with_preset(0, intent)).unwrap();
+        if tick % 30 == 0 {
+            let now = session.local().feet();
+            top = top.max((now[0] - last[0]).hypot(now[2] - last[2]) / 100.0 * 2.0);
+            last = now;
+        }
+    }
+    top
+}
+
+/// The presets cover every locomotion (shooter#238): under each, wheels roll faster than the
+/// legs sprint and tracks at least as fast as the legs walk.
+#[test]
+fn wheels_outrun_the_legs_sprint_and_tracks_keep_up_with_their_walk_under_every_preset() {
+    for preset in Preset::ALL {
+        let handling = preset.handling();
+        let walk = top_speed(STANDARD, handling, keys(1, 0));
+        let sprint = top_speed(
+            STANDARD,
+            handling,
+            Intent {
+                sprint: true,
+                ..keys(1, 0)
+            },
+        );
+        for name in ["interceptor", "rover", "steer-car"] {
+            let wheels = top_speed(
+                shooter_sim::robot::loadout(name).unwrap(),
+                handling,
+                keys(1, 0),
+            );
+            assert!(
+                wheels > sprint,
+                "{preset:?} {name}: {wheels} against a {sprint} sprint"
+            );
+        }
+        for name in ["bulwark", "mini-tank"] {
+            let tracks = top_speed(
+                shooter_sim::robot::loadout(name).unwrap(),
+                handling,
+                keys(1, 0),
+            );
+            assert!(
+                tracks >= walk,
+                "{preset:?} {name}: {tracks} against a {walk} walk"
+            );
+        }
+    }
+}
+
+/// How far `build` leans at most (the least height of its up axis) and how it stands at the
+/// end, under `handling`, in each of the ways a robot tips over (shooter#238): rolling at top
+/// speed into a full-lock turn, driven off a 2 m ledge at top speed, and thrown by a hard hit.
+fn tipping(build: Assembly, handling: Handling) -> [(f32, f32); 3] {
+    let ledge = Arena {
+        pieces: vec![shooter_sim::Piece::Block {
+            center: Vec3i::new(0, 100, -5_150),
+            half: Vec3i::new(600, 100, 750),
+        }],
+        spawn: Vec3i::new(0, 200, -5_800),
+        half_size: 6_000,
+        spawns: Vec::new(),
+        ..floor()
+    };
+    let course = |arena: Arena, at: &dyn Fn(u32, &mut Session) -> Intent| {
+        let mut session = settled(arena, build, handling);
+        let mut least = 1.0f32;
+        for tick in 0..360 {
+            let intent = at(tick, &mut session);
+            session.tick(session.with_preset(0, intent)).unwrap();
+            least = least.min(up(&session));
+        }
+        // Off the ledge (or on the floor all along).
+        assert!(
+            session.local().feet()[1] < 50.0,
+            "{:?}",
+            session.local().feet()
+        );
+        (least, up(&session))
+    };
+    let open = || Arena {
+        half_size: 6_000,
+        spawn: Vec3i::new(0, 0, -5_000),
+        spawns: Vec::new(),
+        ..floor()
+    };
+    [
+        course(open(), &|tick, _| {
+            if tick < 150 { keys(1, 0) } else { keys(1, 1) }
+        }),
+        course(ledge, &|tick, _| {
+            if tick < 240 { keys(1, 0) } else { Intent::IDLE }
+        }),
+        course(open(), &|tick, session| {
+            if tick == 60 {
+                session.mechanics.drive(0, KICK, SPIN).unwrap();
+            }
+            Intent::IDLE
+        }),
+    ]
+}
+
+/// Tumbling only under Simulation (shooter#238): under Arcade and Assisted the upright assist
+/// keeps every wheeled and tracked loadout on its wheels through a full-lock turn at top speed,
+/// a drive off a ledge and a hard hit; under Simulation the hit turns them over.
+#[test]
+fn only_simulation_lets_wheels_and_tracks_tumble() {
+    // The least height a robot's up axis may reach and still count as upright: 60° off.
+    let tumbled = 0.5;
+    for name in ["interceptor", "rover", "steer-car", "bulwark", "mini-tank"] {
+        let build = shooter_sim::robot::loadout(name).unwrap();
+        for preset in [Preset::Arcade, Preset::Assisted] {
+            for (way, (least, end)) in ["full lock", "ledge", "hit"]
+                .into_iter()
+                .zip(tipping(build, preset.handling()))
+            {
+                assert!(
+                    least > tumbled && end > 0.9,
+                    "{preset:?} {name} {way}: leaned to {least}, ended at {end}"
+                );
+            }
+        }
+        let [_, _, (least, end)] = tipping(build, Handling::SIMULATION);
+        assert!(
+            least < 0.0 && end < tumbled,
+            "simulation {name}: leaned to {least}, ended at {end}"
+        );
+    }
+}
+
 /// The host's snapshots carry its handling; a client that adopts it predicts its robot bit for
-/// bit, under every preset.
+/// bit, under every preset: on legs, on wheels (differential and steered, shooter#238: their
+/// knobs and the upright assist) and on tracks.
 #[test]
 fn a_client_predicts_with_the_hosts_handling() {
-    for preset in Preset::ALL {
+    let builds = [
+        ("standard", STANDARD),
+        ("rover", shooter_sim::robot::loadout("rover").unwrap()),
+        ("steer-car", shooter_sim::robot::STEER_CAR),
+        (
+            "mini-tank",
+            shooter_sim::robot::loadout("mini-tank").unwrap(),
+        ),
+    ];
+    for (preset, (name, build)) in Preset::ALL
+        .into_iter()
+        .flat_map(|preset| builds.map(|build| (preset, build)))
+    {
         let handling = preset.handling();
         let mut host = Session::with_rules(
             floor(),
@@ -151,7 +332,9 @@ fn a_client_predicts_with_the_hosts_handling() {
         )
         .unwrap();
         host.join(7).unwrap();
+        assert!(host.configure(7, build));
         let mut predictor = Session::new(floor()).unwrap();
+        assert!(predictor.configure(LOCAL_PLAYER, build));
         let intents = [
             Intent {
                 forward: 1,
@@ -172,6 +355,12 @@ fn a_client_predicts_with_the_hosts_handling() {
         ];
         for tick in 0..240u32 {
             let intent = intents[(tick / 40) as usize % intents.len()];
+            if tick == 120 {
+                // Knocked over alike on both: the upright assist rights it alike.
+                for session in [&mut host, &mut predictor] {
+                    session.mechanics.drive(0, KICK, SPIN).unwrap();
+                }
+            }
             let view_tick = host.ticks();
             host.queue(
                 7,
@@ -189,14 +378,19 @@ fn a_client_predicts_with_the_hosts_handling() {
             if tick == 30 {
                 predictor.rules.handling = snapshot.handling;
                 predictor.fighters[0].parts = me.parts;
+                predictor.fighters[0].ammo = me.ammo;
                 predictor.fighters[0].energy = me.energy;
+                predictor.fighters[0].fuel = me.fuel;
                 predictor
                     .place(0, &robot, me.motion, me.held, me.hook)
                     .unwrap();
             } else if tick > 30 {
                 predictor.tick(predictor.with_preset(0, intent)).unwrap();
                 let predicted = predictor.mechanics.state().robots[0].clone();
-                assert_eq!(predicted.bodies, robot.bodies, "{preset:?} tick {tick}");
+                assert_eq!(
+                    predicted.bodies, robot.bodies,
+                    "{preset:?} {name} tick {tick}"
+                );
                 assert_eq!(
                     predictor.local().motion,
                     me.motion,
@@ -300,9 +494,15 @@ fn traversal_route(arena: &Arena) -> Vec<Vec3i> {
 }
 
 /// `build` walked along `route` from its first point under `handling`, facing each next point
-/// in turn: the ticks to reach the last (within 1.5 m of each, as a bot reaches a waypoint), or
-/// none within 90 s.
-fn walk_route(arena: &Arena, build: Assembly, route: &[Vec3i], handling: Handling) -> Option<u32> {
+/// in turn (or, `rolling` on its own wheels and tracks, steering toward it; on the steer-car's
+/// servos if it says so): the ticks to reach the last (within 1.5 m of each, as a bot reaches a
+/// waypoint), or none within 90 s.
+fn walk_route(
+    arena: &Arena,
+    (build, rolling): (Assembly, Option<bool>),
+    route: &[Vec3i],
+    handling: Handling,
+) -> Option<u32> {
     let first = route[0];
     let arena = Arena {
         spawn: first,
@@ -328,8 +528,22 @@ fn walk_route(arena: &Arena, build: Assembly, route: &[Vec3i], handling: Handlin
         }
         #[allow(clippy::cast_possible_truncation)]
         let yaw = shooter_sim::trig::yaw_from_vector(dx as i32, dz as i32).unwrap_or(0);
+        // On legs it faces where it aims; on its own wheels and tracks it steers there with its
+        // keys, as a bot does (shooter#238).
+        let (forward, strafe) = match rolling {
+            None => (1, 0),
+            Some(steered) => {
+                let (forward, side) = shooter_sim::bots::steer(session.local().heading(), yaw, 1);
+                if steered {
+                    shooter_sim::bots::steered(forward, side)
+                } else {
+                    (forward, side)
+                }
+            }
+        };
         let intent = Intent {
-            forward: 1,
+            forward,
+            strafe,
             yaw,
             ..Intent::IDLE
         };
@@ -342,62 +556,111 @@ fn walk_route(arena: &Arena, build: Assembly, route: &[Vec3i], handling: Handlin
     None
 }
 
+/// The route's length (m) as a robot covers it: each leg ends where its point is reached, 1.5 m
+/// short of it.
+#[allow(clippy::cast_precision_loss)]
+fn route_length(route: &[Vec3i]) -> f32 {
+    route
+        .windows(2)
+        .map(|pair| {
+            (((pair[1].x - pair[0].x) as f32).hypot((pair[1].z - pair[0].z) as f32)
+                - shooter_sim::bots::WAYPOINT_REACH_UNITS as f32)
+                .max(0.0)
+        })
+        .sum::<f32>()
+        / 100.0
+}
+
+/// One row of the traversal: `build` round `route` on `arena` under each preset, printed; on
+/// legs Arcade gets round no slower than Simulation.
+fn traverse(
+    arena: &Arena,
+    route: &[Vec3i],
+    (name, build): (&str, (Assembly, Option<bool>)),
+) -> [Option<u32>; 3] {
+    let length = route_length(route);
+    let times = Preset::ALL.map(|preset| walk_route(arena, build, route, preset.handling()));
+    let row: Vec<String> = Preset::ALL
+        .iter()
+        .zip(&times)
+        .map(|(preset, ticks)| match ticks {
+            #[allow(clippy::cast_precision_loss)]
+            Some(ticks) => {
+                let seconds = *ticks as f32 / 60.0;
+                format!(
+                    "{} {seconds:.1} s ({:.1} m/s)",
+                    preset.as_str(),
+                    length / seconds
+                )
+            }
+            None => format!("{} not round in 90 s", preset.as_str()),
+        })
+        .collect();
+    println!("  {name:9} {}", row.join(", "));
+    if let (None, [Some(arcade), _, Some(simulation)]) = (build.1, times) {
+        assert!(
+            arcade <= simulation,
+            "{name}: {arcade} > {simulation} ticks"
+        );
+    }
+    times
+}
+
 /// Traversal per preset (shooter#223's comparison): the same route across each kit-built map
 /// ([`traversal_route`]) walked by a light biped (the standard build), a loaded one (the warden)
 /// and a quadruped (the stalker) under each preset: seconds and average speed over the route.
-/// Arcade gets round no slower than Simulation.
+/// Since shooter#238 also an open course (a slalom of six legs, about 30 m each, turning 110°
+/// to 150° at each point) walked by the standard build and driven by a wheeled loadout (the
+/// rover) and a tracked one (the mini-tank); the maps' routes are walked ones (step-ups and kerbs
+/// wheels do not climb), and the steer-car's turning circle at speed (about 10 m) never meets a
+/// point within 1.5 m. On legs Arcade gets round no slower than Simulation; the rolling rows are
+/// a report (steering as a bot does, they overshoot the points at speed and circle back).
 ///
 /// `cargo test -p shooter-sim --release --test handling traversal -- --nocapture` prints them.
 #[test]
 fn traversal_per_preset() {
-    let builds = [
-        ("standard", STANDARD),
-        ("warden", shooter_sim::robot::loadout("warden").unwrap()),
-        ("stalker", shooter_sim::robot::loadout("stalker").unwrap()),
+    let loadout = |name| shooter_sim::robot::loadout(name).unwrap();
+    let legged = [
+        ("standard", (STANDARD, None)),
+        ("warden", (loadout("warden"), None)),
+        ("stalker", (loadout("stalker"), None)),
     ];
     for map in [MapId::ProvingCell, MapId::AssemblyWorks, MapId::Drydock] {
         let arena = map.arena();
         let route = traversal_route(&arena);
-        #[allow(clippy::cast_precision_loss)]
-        let length = route
-            .windows(2)
-            .map(|pair| {
-                // Each leg ends where its point is reached, 1.5 m short of it.
-                (((pair[1].x - pair[0].x) as f32).hypot((pair[1].z - pair[0].z) as f32)
-                    - shooter_sim::bots::WAYPOINT_REACH_UNITS as f32)
-                    .max(0.0)
-            })
-            .sum::<f32>()
-            / 100.0;
-        println!("{map}: a route of {} legs, {length:.0} m", route.len() - 1);
-        for (name, build) in builds {
-            let times: Vec<Option<u32>> = Preset::ALL
-                .iter()
-                .map(|preset| walk_route(&arena, build, &route, preset.handling()))
-                .collect();
-            let row: Vec<String> = Preset::ALL
-                .iter()
-                .zip(&times)
-                .map(|(preset, ticks)| match ticks {
-                    #[allow(clippy::cast_precision_loss)]
-                    Some(ticks) => {
-                        let seconds = *ticks as f32 / 60.0;
-                        format!(
-                            "{} {seconds:.1} s ({:.1} m/s)",
-                            preset.as_str(),
-                            length / seconds
-                        )
-                    }
-                    None => format!("{} not round in 90 s", preset.as_str()),
-                })
-                .collect();
-            println!("  {name:9} {}", row.join(", "));
-            if let (Some(arcade), Some(simulation)) = (times[0], times[2]) {
-                assert!(
-                    arcade <= simulation,
-                    "{map} {name}: {arcade} > {simulation} ticks"
-                );
-            }
+        println!(
+            "{map}: a route of {} legs, {:.0} m",
+            route.len() - 1,
+            route_length(&route)
+        );
+        for build in legged {
+            traverse(&arena, &route, build);
         }
+    }
+    let open = Arena {
+        half_size: 6_000,
+        spawns: Vec::new(),
+        ..floor()
+    };
+    let course = [
+        Vec3i::new(0, 0, -4_500),
+        Vec3i::new(1_500, 0, -2_000),
+        Vec3i::new(-1_500, 0, -500),
+        Vec3i::new(1_500, 0, 1_000),
+        Vec3i::new(-1_500, 0, 2_500),
+        Vec3i::new(1_500, 0, 4_000),
+        Vec3i::new(-1_000, 0, 4_500),
+    ];
+    println!(
+        "open course: {} legs, {:.0} m",
+        course.len() - 1,
+        route_length(&course)
+    );
+    traverse(&open, &course, legged[0]);
+    for build in [
+        ("rover", (loadout("rover"), Some(false))),
+        ("mini-tank", (loadout("mini-tank"), Some(false))),
+    ] {
+        traverse(&open, &course, build);
     }
 }

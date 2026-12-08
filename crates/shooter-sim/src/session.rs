@@ -847,6 +847,43 @@ fn steer(orientation: [f32; 4], yaw: u16, handling: Handling) -> [f32; 3] {
     }
 }
 
+/// The upright assist (shooter#238, Atlas D2.i238.1): the angular velocity (radians a second)
+/// for a robot's root at `orientation`, spinning at `angular_velocity`, that turns it back
+/// toward upright once it leans past [`crate::handling::UPRIGHT_LEAN`], at most the match's
+/// `upright` rate: its spin about the world's up stays, its tipping spin is replaced. `None`
+/// while it leans less, or with the assist off. Arithmetic only, so every platform agrees.
+fn righting(
+    orientation: [f32; 4],
+    angular_velocity: [f32; 3],
+    handling: Handling,
+) -> Option<[f32; 3]> {
+    if handling.upright == 0 {
+        return None;
+    }
+    let [x, y, z, w] = orientation;
+    // Its up axis in the world.
+    let up = [
+        2.0 * (x * y - w * z),
+        1.0 - 2.0 * (x * x + z * z),
+        2.0 * (y * z + w * x),
+    ];
+    if up[1] > crate::handling::UPRIGHT_LEAN {
+        return None;
+    }
+    // About up × the world's up, which turns its up toward the world's (any level axis when it
+    // is upside down).
+    let axis = [-up[2], up[0]];
+    let length = (axis[0] * axis[0] + axis[1] * axis[1]).sqrt();
+    let axis = if length < 1e-3 {
+        [1.0, 0.0]
+    } else {
+        [axis[0] / length, axis[1] / length]
+    };
+    let rate = ((crate::handling::UPRIGHT_LEAN - up[1]) * f32::from(crate::TICK_HZ))
+        .min(f32::from(handling.upright) / 1_000.0);
+    Some([axis[0] * rate, angular_velocity[1], axis[1] * rate])
+}
+
 /// How far (units) below its feet a robot still counts as standing, and the fastest it may be
 /// rising then (units a second): its legs' give lifts it off the ground for a tick now and
 /// then, and it does not lose its footing for that.
@@ -2560,6 +2597,32 @@ impl Session {
             {
                 robot.charge = energy;
                 robot.fuel = fuel;
+            }
+        }
+        // The match's handling for the wheels and tracks (shooter#238), and its upright assist:
+        // a robot on its own locomotion that leans too far is turned back toward upright, as
+        // the legged assist keeps a legged one (control, like traction control: it adds no push).
+        let handling = self.rules.handling;
+        self.mechanics.set_handling(handling);
+        if handling.upright > 0 {
+            for (slot, fighter) in self.fighters.iter().enumerate() {
+                if !fighter.alive() || fighter.connected_leg() {
+                    continue;
+                }
+                let id = u8::try_from(slot).unwrap_or(u8::MAX);
+                // How it leans: its robot frame's (the root body's own frame need not be upright).
+                let (Some(stance), Some(root), Some(velocity)) = (
+                    fighter.stance.as_ref(),
+                    self.mechanics.root_motion(slot),
+                    self.mechanics.velocity(id),
+                ) else {
+                    continue;
+                };
+                if let Some(spin) =
+                    righting(stance.origin.orientation, root.angular_velocity, handling)
+                {
+                    self.mechanics.drive(id, velocity, spin)?;
+                }
             }
         }
         // How the tick's drives, pulls and pushes set each robot moving.
