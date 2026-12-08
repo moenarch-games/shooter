@@ -4,7 +4,9 @@
 //! robot build), and every tick goes out to all clients as one shared snapshot
 //! ([`shooter_sim::wire::encode_snapshot`]). [`replay`] records scripted
 //! matches in game-server's replay format; [`promote`] turns them into foundation fixtures.
+//! [`status`] serves the match list and [`private`] the private matches (shooter#157).
 
+pub mod private;
 pub mod promote;
 pub mod replay;
 pub mod status;
@@ -248,7 +250,21 @@ pub fn build_host(
     matches: &[MatchSpec],
     reconnect_grace_ticks: u64,
 ) -> Result<MatchHost<DeathmatchHost>, BuildError> {
-    let mut host = MatchHost::new(matches.len()).map_err(BuildError::Host)?;
+    build_host_with_room(matches, 0, reconnect_grace_ticks)
+}
+
+/// [`build_host`] with room for `extra` more matches placed while it serves (private matches,
+/// [`private::Rooms`]).
+///
+/// # Errors
+///
+/// As [`build_host`].
+pub fn build_host_with_room(
+    matches: &[MatchSpec],
+    extra: usize,
+    reconnect_grace_ticks: u64,
+) -> Result<MatchHost<DeathmatchHost>, BuildError> {
+    let mut host = MatchHost::new(matches.len() + extra).map_err(BuildError::Host)?;
     for spec in matches {
         let route = MatchId::new(spec.id.clone()).map_err(BuildError::MatchId)?;
         let simulation = DeathmatchHost::new(spec.map, spec.slots, seed_of(&spec.id))

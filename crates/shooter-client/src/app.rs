@@ -146,6 +146,10 @@ pub struct App {
     /// The match playing is Play Online's public match: its end goes back to the menu, which
     /// offers Play Offline.
     public_match: bool,
+    /// Private Match creating or looking up its room (shooter#157).
+    private_request: Option<crate::public::Pending<crate::private::Joining>>,
+    /// The match playing is a private match: its end goes back to Private Match, which says why.
+    private_match: bool,
     /// The pointer in the window's pixels (the Leave button while the pointer is free).
     cursor: render_engine::glam::Vec2,
     /// The map drawn in the GPU's world (the match's, or the menu's live view's), once the GPU
@@ -390,6 +394,8 @@ impl App {
             match_seconds: 0.0,
             lookup: None,
             public_match: false,
+            private_request: None,
+            private_match: false,
             public_host: None,
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
@@ -651,6 +657,14 @@ impl App {
             self.lookup = None;
             self.menu.online_settled();
         }
+        if choice
+            .as_ref()
+            .is_some_and(|choice| !matches!(choice, Choice::Private(_)))
+        {
+            // And Private Match stops asking.
+            self.private_request = None;
+            self.menu.private_settled();
+        }
         match choice {
             None => {}
             Some(Choice::Play {
@@ -688,6 +702,10 @@ impl App {
             Some(Choice::PlayOnline) => {
                 let host = self.public_host.clone().unwrap_or_else(crate::public::host);
                 self.lookup = Some(crate::public::Lookup::start(host));
+            }
+            Some(Choice::Private(ask)) => {
+                let host = self.public_host.clone().unwrap_or_else(crate::public::host);
+                self.private_request = Some(ask.start(host));
             }
             Some(Choice::Workshop) => {
                 self.builder = Some(self.builder_on(self.active, Stage::Workshop));
@@ -751,6 +769,68 @@ impl App {
         self.menu.online_failed(&reason);
     }
 
+    /// Private Match (shooter#157): joins the room the host made or found, or the page says why it
+    /// could not; and a private match whose session ended (or never started) goes back to the
+    /// page, which says why. A lost session resumes its slot as any hosted one does.
+    fn follow_private(&mut self) {
+        if let Some(outcome) = self
+            .private_request
+            .as_mut()
+            .and_then(crate::public::Pending::poll)
+        {
+            self.private_request = None;
+            match outcome {
+                Ok(joining) => {
+                    crate::log(&format!("Private match: joining {}", joining.url));
+                    let name = self.menu.prefs.name.clone();
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let trust = crate::public::trust();
+                    #[cfg(target_arch = "wasm32")]
+                    // A development host's certificate by its hash (`?certHash=`, checks with a
+                    // local `?publicHost=`); the public host's is publicly trusted.
+                    let trust = crate::web::query("certHash")
+                        .as_deref()
+                        .and_then(crate::parse_hash);
+                    let game = Game::Online(Box::new(crate::game::online::Online::connect(
+                        joining.url.clone(),
+                        trust,
+                        name.as_deref(),
+                    )));
+                    self.start_match(game, joining.label());
+                    self.menu.private_settled();
+                    self.private_match = true;
+                }
+                Err(reason) => {
+                    crate::log(&format!("Private match: {reason}"));
+                    self.menu.private_failed(&reason);
+                }
+            }
+        }
+        if !self.private_match {
+            return;
+        }
+        let Some((reason, admitted)) = self.game.as_ref().and_then(Game::ended) else {
+            return;
+        };
+        let reason = if admitted {
+            format!("the match ended ({reason})")
+        } else {
+            format!("the match did not admit you ({reason})")
+        };
+        crate::log(&format!("Private match: {reason}"));
+        self.back_to_menu(None);
+        self.menu.private_failed(&reason);
+    }
+
+    /// Joins the private match `code` names (an invitation link's `?room=`, `--room`), from the
+    /// Private Match page, which says why if it cannot.
+    #[must_use]
+    pub fn with_room(mut self, code: &str) -> Self {
+        let choice = self.menu.join_room(code);
+        self.menu_choice(choice);
+        self
+    }
+
     /// Starts `game` from the menu with the active build and control layout, nothing of the
     /// last match left over; `label` says what it is.
     fn start_match(&mut self, game: Game, label: String) {
@@ -778,6 +858,9 @@ impl App {
         self.public_match = false;
         self.lookup = None;
         self.menu.online_settled();
+        self.private_match = false;
+        self.private_request = None;
+        self.menu.private_settled();
         self.builder = None;
         self.match_label = None;
         self.reset_match();
@@ -1035,6 +1118,8 @@ impl App {
             match_seconds: 0.0,
             lookup: None,
             public_match: false,
+            private_request: None,
+            private_match: false,
             public_host: None,
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
@@ -1236,6 +1321,13 @@ impl App {
             }),
             _ => None,
         }
+    }
+
+    /// What the match playing is, as its label says (a private match's names its room code and
+    /// invitation link, shooter#157).
+    #[must_use]
+    pub fn match_label(&self) -> Option<&str> {
+        self.match_label.as_deref()
     }
 
     /// Whether an offscreen app's match is on a host and has been admitted (its snapshots name
@@ -1951,6 +2043,7 @@ impl App {
         self.poll_touch();
 
         self.follow_online();
+        self.follow_private();
         let pads = self.poll_pads();
         self.controls.poll_pads(&pads);
         self.look.stick(&pads, seconds);

@@ -23,6 +23,15 @@
 // menu_views example joining the same match: a native and a browser client in one match,
 // shooter#63), and SHOOTER_MENU_PLAY_SHOT=1 clicks into it (the pointer locked) before its shot.
 //
+// Private Match (shooter#157): the default run checks its refusals with no host (the page's own
+// server makes no rooms: creating says so, a typo and an unknown code are refused).
+// SHOOTER_MENU_ONLY=private with SHOOTER_MENU_PRIVATE_HOST=https://127.0.0.1:4433/shooter (a
+// local shooter-server, its certificate trusted by SHOOTER_MENU_SPKI=<base64 SHA-256 of its public
+// key> for its HTTPS, SHOOTER_MENU_CERTHASH=<hex SHA-256 of the certificate> for WebTransport)
+// or SHOOTER_MENU_PUBLIC=1 (the deployed host, from the Pages origin) walks a real one: a
+// 2-fighter room created on the proving cell, a second page joining from its invitation link
+// (`?room=`), a third refused as full and a fourth for an unknown code, then both leave.
+//
 // WebGPU runs on the machine's GPU (Vulkan), as scripts/capture-web.mjs; `?renderer=lite` (the
 // WebGL 2 renderer) by SHOOTER_MENU_RENDERER=lite.
 import { createServer } from "node:http";
@@ -79,6 +88,8 @@ const browser = await chromium.launch({
   args: [
     "--enable-unsafe-webgpu",
     "--disable-gpu-watchdog",
+    // A local private-match host's self-signed certificate (shooter#157), for fetch and WebTransport.
+    ...(process.env.SHOOTER_MENU_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.SHOOTER_MENU_SPKI}`] : []),
     ...(process.env.SHOOTER_MENU_SWIFTSHADER
       ? ["--use-webgpu-adapter=swiftshader"]
       : ["--enable-features=Vulkan", "--use-angle=vulkan"]),
@@ -91,6 +102,8 @@ const logs = [];
 // page is then this build served as if from the Pages origin (each request under `pages` answered
 // from the local server), the one browser origin the public host admits.
 const publicHost = process.env.SHOOTER_MENU_PUBLIC ? "https://moenarch.com:4433/shooter/" : null;
+// SHOOTER_MENU_PRIVATE_HOST: a local host for Private Match (shooter#157), its own requests allowed.
+const privateHost = process.env.SHOOTER_MENU_PRIVATE_HOST?.replace(/\/$/, "") ?? null;
 const pages = "https://moenarch-games.github.io/shooter/";
 // Every request stays on the page's own server: no host, no connection attempt.
 const foreign = [];
@@ -112,7 +125,8 @@ async function open(options) {
     // With SHOOTER_MENU_PUBLIC=1 Play Online asks the deployed public host.
     const allowed =
       url.startsWith(`http://127.0.0.1:${port}/`) ||
-      (publicHost && (url.startsWith(publicHost) || url.startsWith(pages)));
+      (publicHost && (url.startsWith(publicHost) || url.startsWith(pages))) ||
+      (privateHost && url.startsWith(`${privateHost}/`));
     if (!allowed) foreign.push(url);
   });
   return opened;
@@ -325,9 +339,86 @@ async function controlsInMatch() {
   await page.context().close();
 }
 
+/**
+ * Private Match against a real host (shooter#157): a 2-fighter room on the proving cell created
+ * from the menu, a second page joining it from the invitation link (`?room=<code>`), a third
+ * refused because people hold both slots, a fourth refused for an unknown code; both leave.
+ */
+async function privateMatches() {
+  const host = publicHost ? publicHost.replace(/\/$/, "") : privateHost;
+  check(host, "SHOOTER_MENU_PRIVATE_HOST or SHOOTER_MENU_PUBLIC names the host");
+  const base = publicHost ? pages : `http://127.0.0.1:${port}/`;
+  const renderer = process.env.SHOOTER_MENU_RENDERER ? `&renderer=${process.env.SHOOTER_MENU_RENDERER}` : "";
+  // A local host's development certificate for WebTransport, by its hash (SHOOTER_MENU_CERTHASH).
+  const hash = process.env.SHOOTER_MENU_CERTHASH ? `&certHash=${process.env.SHOOTER_MENU_CERTHASH}` : "";
+  const opened = async (query) => {
+    page = await open({ viewport: { width: 1280, height: 720 } });
+    await page.goto(`${base}?publicHost=${encodeURIComponent(host)}${renderer}${hash}${query}`, { waitUntil: "load" });
+    return page;
+  };
+  const creator = await opened("");
+  let state = await until((s) => s.screen === "Main", "the creator's page opens on the main menu");
+  await click(state, "PrivateMatch");
+  state = await until((s) => s.screen === "Private", "Private Match opens");
+  await click(state, "Map:proving-cell");
+  state = await until((s) => s.map === "proving-cell" && s.fighters === 6, "the proving cell is chosen, 6 fighters");
+  for (let fighters = 5; fighters >= 2; fighters -= 1) {
+    await click(state, "Fewer");
+    state = await until((s) => s.fighters === fighters, `${fighters} fighters`);
+  }
+  await page.waitForTimeout(1_000);
+  await settle();
+  await shoot("private-page");
+  await click(state, "CreatePrivate");
+  state = await until(
+    (s) => s.screen === "Match" && !s.inProcess && s.map === "proving-cell" && s.fighters === 2 && s.people >= 1,
+    "Create makes a 2-fighter room on the proving cell and joins it",
+  );
+  const code = /Private match ([0-9A-Z]{4}-[0-9A-Z]{4})/.exec(state.label ?? "")?.[1];
+  check(code, "its label names the room code", state);
+  check(state.label.includes(`?room=${code}`), "and the invitation link", state);
+  console.log(`   room ${code}: ${state.label}`);
+  await page.waitForTimeout(2_000);
+  await shoot("private-created");
+
+  // A friend opens the invitation link: straight into the room.
+  const friend = await opened(`&room=${code}`);
+  state = await until(
+    (s) => s.screen === "Match" && !s.inProcess && s.map === "proving-cell" && s.people === 2,
+    "the invitation link joins the same room (2 people)",
+  );
+  await page.waitForTimeout(2_000);
+  await shoot("private-joined");
+
+  // Both slots are people's: a third is told it is full; an unknown code is refused.
+  await opened(`&room=${code}`);
+  state = await until((s) => s.screen === "Private" && s.private === "failed", "a third page cannot join");
+  check(/is full \(2 of 2 slots held by people\)/.test(state.notice ?? ""), "it says the room is full", state);
+  await settle();
+  await shoot("private-full");
+  await page.context().close();
+  const unknown = code === "2222-2222" ? "3333-3333" : "2222-2222";
+  await opened(`&room=${unknown}`);
+  state = await until((s) => s.screen === "Private" && s.private === "failed", "an unknown code cannot join");
+  check(/no private match has the code/.test(state.notice ?? ""), "it says no room has the code", state);
+  await page.context().close();
+
+  for (const [which, opened] of [["the friend", friend], ["the creator", creator]]) {
+    page = opened;
+    await page.keyboard.press("Escape");
+    state = await until((s) => s.targets?.some((t) => t.name === "Leave"), `${which}'s match offers Leave`);
+    await click(state, "Leave");
+    await until((s) => s.screen === "Main", `${which} leaves the room`);
+    await page.context().close();
+  }
+}
+
 try {
-  // SHOOTER_MENU_ONLY=controls: only the controls checks (shooter#74).
-  if (process.env.SHOOTER_MENU_ONLY === "controls") {
+  // SHOOTER_MENU_ONLY=controls (shooter#74) or private (shooter#157): only those checks.
+  if (process.env.SHOOTER_MENU_ONLY === "private") {
+    await privateMatches();
+    check(foreign.length === 0, `no request left the page's server and the host (${foreign.join(", ")})`);
+  } else if (process.env.SHOOTER_MENU_ONLY === "controls") {
     await controlsInMatch();
     check(foreign.length === 0, `no request left the page's server (${foreign.join(", ")})`);
   } else {
@@ -439,6 +530,33 @@ try {
     await click(state, "Leave");
     state = await until((s) => s.screen === "Main", "Leave returns to the main menu again");
   }
+
+  // 5b. Private Match (shooter#157) with no host that makes rooms (the page's own server, or the
+  // deployed host with SHOOTER_MENU_PUBLIC=1 for the code checks): it says why it cannot.
+  await click(state, "PrivateMatch");
+  state = await until((s) => s.screen === "Private", "Private Match opens");
+  if (!publicHost) {
+    await click(state, "CreatePrivate");
+    state = await until((s) => s.private === "failed", "creating a room without a host that makes them fails");
+    check(/^Private match: /.test(state.notice ?? ""), "it says why", state);
+  }
+  page.once("dialog", (dialog) => dialog.accept("hello"));
+  await click(state, "Code");
+  state = await until((s) => s.code === "hello", "a code is typed into the page's prompt");
+  await click(state, "JoinPrivate");
+  state = await until((s) => /"hello" is not a room code/.test(s.notice ?? ""), "a typo is refused before any request");
+  page.once("dialog", (dialog) => dialog.accept("2222-2222"));
+  await click(state, "Code");
+  state = await until((s) => s.code === "2222-2222", "a well-formed code is typed");
+  await click(state, "JoinPrivate");
+  state = await until(
+    (s) => s.private === "failed" && /no private match has the code 2222-2222/.test(s.notice ?? ""),
+    "an unknown code is refused: no such room",
+  );
+  await settle();
+  await shoot("private-refused");
+  await click(state, "Back");
+  state = await until((s) => s.screen === "Main", "Back from Private Match is the menu");
 
   // 6. The Robot Workshop: the builder with no match, and Back.
   await click(state, "Workshop");

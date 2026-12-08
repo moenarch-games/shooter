@@ -112,7 +112,15 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   across restarts (#155). Back (or Escape) returns to the menu leaving the active build as it
   was; an invalid build cannot be Done, so it never replaces it (save it under a name to keep
   working on it).
-- **Private Match** is shown, not available yet.
+- **Private Match** (#157) makes a match of your own on the public host: one of Practice's
+  three arenas and how many slots (the same ranges), bots filling every slot nobody holds, and
+  joins it at once; its label names the room code (`ABCD-2345`) and the invitation link
+  (`https://moenarch-games.github.io/shooter/?room=ABCD-2345`). Friends open the link, start the
+  native client with `--room ABCD-2345`, or type the code under Private Match and Join: no server
+  address or certificate. The room is unlisted, not protected: anyone with the code joins until
+  people hold every slot. It closes 5 minutes after nobody plays in it (or when the host
+  restarts), and the menu says when a code is mistyped, unknown, closed or full. At most four
+  run at once on the host (`docs/hosting.md`).
 - **Settings**: the name you play under online and the look sensitivity (mouse and the touch
   look pad), kept natively in the config directory's `shooter/` and in the browser's
   `localStorage`; under Advanced, the developer connection: a hosted match's URL and a

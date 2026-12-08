@@ -6,7 +6,9 @@
 //! a loadout put on the bench, saved under a name and made active with Done, an edit dropped with
 //! Back, the client restarted on the same stores still playing it, a practice match with it and
 //! nothing connecting, then the robo-dog, rover and mini-tank presets each made active from the
-//! Workshop and played in a practice match (shooter#169). Every step checks what the app then plays (map, fighters and build) and
+//! Workshop and played in a practice match (shooter#169), and Private Match (shooter#157: with no
+//! host it says why; with `SHOOTER_MENU_PRIVATE_HOST` a room created, joined by invitation and
+//! full, [`private_matches`]). Every step checks what the app then plays (map, fighters and build) and
 //! writes the frame:
 //!
 //! ```text
@@ -541,6 +543,150 @@ fn main() -> Result<(), String> {
         }
         run.shoot("hosted-match")?;
     }
+    private_matches(&mut run, &prefs, &builds)?;
+    Ok(())
+}
+
+/// Private Match (shooter#157). With no host that makes rooms (the unreachable public host of
+/// this run) creating one says why, and a typo is refused before any request. With
+/// `SHOOTER_MENU_PRIVATE_HOST=https://localhost:4433/shooter` (a `shooter-server` running, its
+/// development certificate trusted by `SHOOTER_PUBLIC_CERT=<pem>`): a 2-fighter room created on the
+/// proving cell and joined, a second client joining it by its invitation (`--room <code>`, as
+/// `App::with_room`), and a third told it is full.
+fn private_matches(
+    run: &mut Run,
+    prefs: &Rc<dyn PrefStore>,
+    builds: &Rc<dyn SavedBuilds>,
+) -> Result<(), String> {
+    if let Some(leave) = run.app.leave_at() {
+        run.app.click(leave.x, leave.y);
+        run.frames(2)?;
+    }
+    let waiting = |run: &mut Run, what: &str| -> Result<serde_json::Value, String> {
+        for _ in 0..600 {
+            run.frames(1)?;
+            if run.app.menu_readout().is_some() && run.menu()?["private"] == "failed" {
+                break;
+            }
+        }
+        let menu = run.menu()?;
+        run.check(
+            menu["private"] == "failed" && menu["screen"] == "Private",
+            &format!("{what} ({})", menu["notice"]),
+        )?;
+        Ok(menu)
+    };
+    let Ok(host) = std::env::var("SHOOTER_MENU_PRIVATE_HOST") else {
+        run.click("PrivateMatch")?;
+        run.frames(30)?;
+        run.shoot("private")?;
+        run.click("CreatePrivate")?;
+        waiting(run, "creating a room with no host that makes them says why")?;
+        run.click("Code")?;
+        run.app.type_text("hello");
+        run.app.press(KeyCode::Enter);
+        run.click("JoinPrivate")?;
+        let menu = run.menu()?;
+        run.check(
+            menu["notice"]
+                .as_str()
+                .is_some_and(|notice| notice.contains("\"hello\" is not a room code")),
+            "a typo is refused before any request",
+        )?;
+        run.shoot("private-refused")?;
+        return run.click("Back");
+    };
+    // The private host's app: the same person's stores.
+    let open = |room: Option<&str>| -> Result<App, String> {
+        let app = App::offscreen_with(
+            None,
+            Gpu::offscreen(SIZE.0, SIZE.1)?,
+            prefs.clone(),
+            builds.clone(),
+        )
+        .with_public_host(host.clone());
+        Ok(match room {
+            Some(code) => app.with_room(code),
+            None => app,
+        })
+    };
+    run.app = open(None)?;
+    run.frames(60)?;
+    run.click("PrivateMatch")?;
+    run.click("Map:proving-cell")?;
+    for _ in 0..4 {
+        run.click("Fewer")?;
+    }
+    run.check(run.menu()?["fighters"] == 2, "two fighters chosen")?;
+    run.shoot("private")?;
+    run.click("CreatePrivate")?;
+    let admitted = |run: &mut Run| -> Result<bool, String> {
+        for _ in 0..900 {
+            run.frames(1)?;
+            if run.app.hosted().is_some_and(|(admitted, _)| admitted) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let joined = admitted(run)?;
+    let status = run.app.hosted().and_then(|(_, status)| status);
+    run.check(
+        joined,
+        &format!("Create makes a room and joins it ({status:?})"),
+    )?;
+    let label = run.app.match_label().unwrap_or_default().to_owned();
+    println!("{label}");
+    let code = label
+        .strip_prefix("Private match ")
+        .and_then(|rest| rest.split(' ').next())
+        .ok_or("the label names no room code")?
+        .to_owned();
+    run.check(
+        label.contains(&format!("?room={code}")),
+        "its label names the code and the invitation link",
+    )?;
+    run.frames(120)?;
+    run.check(
+        run.app.playing() == Some((Some(MapId::ProvingCell), Some(2))),
+        "the room plays the proving cell with two slots",
+    )?;
+    run.shoot("private-created")?;
+
+    // A friend's client opens the invitation.
+    let mut friend = Run {
+        app: open(Some(&code))?,
+        out: run.out.clone(),
+        shots: run.shots,
+    };
+    let joined = admitted(&mut friend)?;
+    friend.check(joined, "the invitation (`--room`) joins the same room")?;
+    for _ in 0..120 {
+        run.frames(1)?;
+        friend.frames(1)?;
+    }
+    friend.check(
+        friend.app.hosted_people() == Some(2) && run.app.hosted_people() == Some(2),
+        "both clients see two people in the room",
+    )?;
+    friend.shoot("private-joined")?;
+    run.shots = friend.shots;
+
+    // Both slots are people's: a third is told it is full.
+    let mut third = Run {
+        app: open(Some(&code))?,
+        out: run.out.clone(),
+        shots: run.shots,
+    };
+    let menu = waiting(&mut third, "a third client cannot join")?;
+    third.check(
+        menu["notice"]
+            .as_str()
+            .is_some_and(|notice| notice.contains("is full (2 of 2 slots held by people)")),
+        "it says the room is full",
+    )?;
+    third.shoot("private-full")?;
+    run.shots = third.shots;
     Ok(())
 }
 

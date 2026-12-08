@@ -156,10 +156,10 @@ async fn session(
         let mut bytes = [0; WELCOME_BYTES];
         stream.read_exact(&mut bytes).await.map_err(|e| text(&e))?;
         let welcome = game_server::decode_welcome(&bytes).map_err(|e| text(&e))?;
-        Ok::<_, String>((connection, welcome))
+        Ok::<_, String>((endpoint, connection, welcome))
     })
     .await;
-    let (connection, admitted) = match connected {
+    let (endpoint, connection, admitted) = match connected {
         Ok(Ok(connected)) => connected,
         Ok(Err(reason)) => return End::Closed(reason),
         Err(_) => return End::Closed("connecting timed out".to_owned()),
@@ -201,7 +201,14 @@ async fn session(
                 }
             }
             command = commands.recv() => match command {
-                None => return End::Dropped,
+                // The game left: closed on purpose, so the host frees the slot without waiting
+                // for the connection to time out.
+                None => {
+                    connection.close(wtransport::VarInt::from_u32(0), b"left the match");
+                    let _ = tokio::time::timeout(Duration::from_millis(500), endpoint.wait_idle())
+                        .await;
+                    return End::Dropped;
+                }
                 // Datagrams are unreliable by design; a lost input is replaced by the next.
                 Some(Command::Send(frame)) => {
                     let _ = connection.send_datagram(frame);
