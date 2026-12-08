@@ -58,6 +58,7 @@ fn match_of(slots: u8, build: Assembly) -> Session {
         intermission_ticks: 60,
         respawn_ticks: 30,
         handling: shooter_sim::handling::Handling::SIMULATION,
+        mode: shooter_sim::Mode::Deathmatch,
     };
     let mut session = Session::with_rules(arena(), rules).unwrap();
     for (slot, id) in PEOPLE.iter().take(usize::from(slots)).enumerate() {

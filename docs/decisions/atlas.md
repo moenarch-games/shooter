@@ -1065,6 +1065,35 @@ whether resupply locks movement or firing (Q2.i123.3).
   `tests/match_robots.rs`, `robots_on_turned_roots_walk_roll_and_are_predicted_exactly` (the
   hound walking on the legged assist and a pitched wheeled chassis on its wheels, upright, and
   predicted exactly from snapshots, the hound also on three legs).
+- **D2.i59.1** (owner, 2026-12-08; shooter#59; answers Q2.i46.1 with option A; under D2.i46.3):
+  The first team and objective mode is a **single contested control point**: two teams of up to 6;
+  one central zone per map; a team standing in it uncontested scores 1 point a second; the first
+  to the target (provisionally 120) wins the round; respawns as in deathmatch; bots contest the
+  zone; first on the assembly works. Free-for-all deathmatch stays unchanged. The numbers are
+  provisional tuning. **Ships since shooter#59 (defaults chosen in the implementation, provisional
+  until playtests):** a match has a mode in its rules (`shooter_sim::control::Mode`: deathmatch
+  or control point); a control-point match has at most 12 slots, its teams alternate by slot
+  (even slots Blue, odd Red); the zone is a column 5 m in radius and 6 m high on the middle of
+  the map's floor (`control::zone_of`; on the assembly works the floor round the assembly cradle
+  and the gantry bridge's middle over it; the other maps take their middle too); a team with a
+  living robot's feet in the zone and the other team with none holds it and its held time grows
+  by the tick (a point each 60 ticks), both in it is contested and nobody scores; at the target
+  the team wins; at the round's time limit (5 minutes) more points win and equal points are a
+  draw; the frag limit ends no round there, kills still count as frags; friendly fire is off (a
+  teammate's hits do no damage; knockback stays; a robot's own still hurt it); spawns, respawns,
+  intermission and the next round as in deathmatch, the next starting from no points. Bots fight
+  only the other team, and with nobody in sight walk into the zone (straight to one of eight ways
+  in round its middle when the walk is clear, else by the waypoints nearer it) and hold it. The
+  host is authoritative; snapshots carry the zone, the teams' held ticks, the holder and the
+  round's winning team (wire 40), replays the mode (format 30), and both clients' HUD (team points,
+  bars toward the target, who holds the zone, the local team outlined, the text HUD's scores and
+  teams) and the zone's ring in the world (in the holder's colour) come from them. The mode is
+  chosen on the menu's Practice page (kept with the preferences; Play Online stays a deathmatch),
+  by `--mode` / `?mode=` for a directly started practice match, and by `SHOOTER_MODE` for every
+  match a host serves (`shooter-replay record --mode`). No matchmaking, team picking or accounts.
+  Tests: `tests/control_point.rs` (scores, contest, target, time limit and draw, the next round,
+  friendly fire, respawn, snapshots, bots contesting on the assembly works over 90 s, exact
+  replay) and `shooter-server`'s `a_control_point_replay_keeps_its_mode`.
 
 ## 3. Platforms
 
@@ -1148,7 +1177,8 @@ whether resupply locks movement or firing (Q2.i123.3).
 - **Q4**: Grapple details: pull versus swing, range, cooldown, whether it can hook players.
   Defaults in use until decided (shooter#5): pull and swing together (a reel toward the hook
   while the rope swings), 30 m range, 0.75 s between hooks, arena geometry only (no players).
-- **Q2.i46.1**: Which team or objective mode comes first, and in which beta phase (D2.i46.3).
+- **Q2.i46.1**: Which team or objective mode comes first, and in which beta phase (D2.i46.3). Answered
+  2026-12-08 by D2.i59.1 (A, a single contested control point).
 - **Q2.i46.2**: What repairs cost or consume (resources, time, pickups) and how a player repairs
   during combat (D2.i46.6).
   Answered by D2.i70.9; its tuning stays open as Q2.i70.3.

@@ -12,6 +12,7 @@ use game_server::{
     GameSimulation, HostError, MatchHost, MatchId, MatchIdError, MatchRuntime, PlayerId,
     SimulationError, SimulationSnapshot,
 };
+use shooter_sim::Mode;
 use shooter_sim::handling::Handling;
 use shooter_sim::session::DEATHMATCH_SLOTS;
 use shooter_sim::wire::{decode_input, encode_snapshot};
@@ -61,6 +62,24 @@ impl DeathmatchHost {
     pub fn with_handling(mut self, handling: Handling) -> Self {
         self.session.rules.handling = handling.clamped();
         self
+    }
+
+    /// This match played as `mode` (shooter#59): a control-point match on the same map, its
+    /// slots at most two teams of six. Made before the first tick.
+    ///
+    /// # Errors
+    ///
+    /// If the arena does not build.
+    pub fn with_mode(self, mode: Mode) -> Result<Self, SimulationError> {
+        let session = &self.session;
+        if session.rules.mode == mode {
+            return Ok(self);
+        }
+        let rules = session.rules.in_mode(mode);
+        let map = session.map.unwrap_or(MapId::DEFAULT);
+        Session::on_map(map, rules)
+            .map(|session| Self { session })
+            .map_err(failed)
     }
 
     #[must_use]
@@ -149,6 +168,8 @@ pub struct MatchSpec {
     /// Its handling (shooter#223): the simulation preset unless the host says otherwise
     /// (`SHOOTER_HANDLING`).
     pub handling: Handling,
+    /// Its mode (shooter#59): deathmatch unless the host says otherwise (`SHOOTER_MODE`).
+    pub mode: Mode,
 }
 
 /// A match spec that does not parse.
@@ -193,6 +214,7 @@ impl std::str::FromStr for MatchSpec {
             map,
             slots,
             handling: Handling::SIMULATION,
+            mode: Mode::Deathmatch,
         })
     }
 }
@@ -230,7 +252,9 @@ pub fn build_host(
         let route = MatchId::new(spec.id.clone()).map_err(BuildError::MatchId)?;
         let simulation = DeathmatchHost::new(spec.map, spec.slots, seed_of(&spec.id))
             .map_err(BuildError::Simulation)?
-            .with_handling(spec.handling);
+            .with_handling(spec.handling)
+            .with_mode(spec.mode)
+            .map_err(BuildError::Simulation)?;
         host.insert(route, MatchRuntime::new(simulation, reconnect_grace_ticks))
             .map_err(|failure| BuildError::Host(failure.into_parts().0))?;
     }
@@ -323,6 +347,7 @@ mod tests {
                 map: MapId::DEFAULT,
                 slots: DEATHMATCH_SLOTS,
                 handling: Handling::SIMULATION,
+                mode: Mode::Deathmatch,
             })
         );
         assert_eq!(spec(" arena = greybox ").unwrap().map, MapId::Greybox);
@@ -334,6 +359,7 @@ mod tests {
                 map: MapId::DEFAULT,
                 slots: 4,
                 handling: Handling::SIMULATION,
+                mode: Mode::Deathmatch,
             })
         );
         assert_eq!(

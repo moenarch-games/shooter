@@ -59,6 +59,9 @@ pub(crate) mod palette {
     pub const ENERGY: u32 = 0x5C_C8_FF;
     /// The fuel in the HUD.
     pub const FUEL: u32 = 0xE6_C2_4C;
+    /// The control point's teams (shooter#59): Blue and Red.
+    pub const BLUE_TEAM: u32 = 0x3F_8C_FF;
+    pub const RED_TEAM: u32 = 0xF0_4F_3A;
     /// Behind the HUD's text and bars: a drop shadow and the empty part of a bar.
     pub const SHADOW: u32 = 0x0B_0D_0F;
 }
@@ -839,6 +842,105 @@ pub fn destruct_warning(ticks: u32, damage: i32, key: &str, width: u32, height: 
         6.0,
         share,
         (srgb(SHADOW, 0.6), srgb(PALE, 0.95)),
+    );
+    painter.quads
+}
+
+/// A team's colour in the control point (shooter#59).
+#[must_use]
+pub fn team_color(team: u8, alpha: f32) -> Vec4 {
+    srgb(
+        if team == 0 {
+            palette::BLUE_TEAM
+        } else {
+            palette::RED_TEAM
+        },
+        alpha,
+    )
+}
+
+/// The control point's scoreboard (shooter#59) for a frame `width` × `height` pixels: in the top
+/// right corner, each team's points and a bar filling toward the target, Blue left and Red
+/// right, the local robot's team (`mine`) outlined, and between them who has the zone (held,
+/// contested or empty).
+#[must_use]
+pub fn control_point(
+    control: &shooter_sim::ControlPoint,
+    mine: Option<u8>,
+    width: u32,
+    height: u32,
+) -> Vec<Item> {
+    use shooter_sim::control::{Holder, team_name};
+    #[allow(clippy::cast_precision_loss)]
+    let (width, height) = (width as f32, height as f32);
+    let scale = height / 720.0;
+    let mut painter = Painter {
+        quads: Vec::with_capacity(128),
+        scale,
+    };
+    // In the top right corner, clear of the Leave button at the top middle.
+    let (top, side, gap, tall) = (MARGIN, 150.0, 110.0, 50.0);
+    let centre = width / scale - MARGIN - side - gap / 2.0;
+    for team in 0..2u8 {
+        let x = if team == 0 {
+            centre - gap / 2.0 - side
+        } else {
+            centre + gap / 2.0
+        };
+        if mine == Some(team) {
+            painter.round_rect(
+                x - 3.0,
+                top - 3.0,
+                side + 6.0,
+                tall + 6.0,
+                10.0,
+                srgb(PALE, 0.8),
+            );
+        }
+        painter.round_rect(x, top, side, tall, 8.0, srgb(SHADOW, 0.7));
+        let points = control.points(team);
+        let label = format!("{} {points}", team_name(team).to_uppercase());
+        let cell = painter.snap_cell(SMALL);
+        painter.text(
+            x + side / 2.0 - text_width(&label, cell) / 2.0,
+            top + 8.0,
+            SMALL,
+            &label,
+            team_color(team, 1.0),
+        );
+        let share = f32::from(points.min(control.target)) / f32::from(control.target.max(1));
+        painter.pill(
+            x + 12.0,
+            top + 34.0,
+            side - 24.0,
+            6.0,
+            share,
+            (srgb(GRAPHITE, 0.9), team_color(team, 1.0)),
+        );
+    }
+    let (state, color) = match control.holder {
+        Holder::Empty => ("ZONE".to_owned(), srgb(MUTED, 1.0)),
+        Holder::Team(team) => (
+            format!("{} HOLDS", team_name(team).to_uppercase()),
+            team_color(team, 1.0),
+        ),
+        Holder::Contested => ("CONTESTED".to_owned(), srgb(ORANGE, 1.0)),
+    };
+    let cell = painter.snap_cell(KEY);
+    painter.text(
+        centre - text_width(&state, cell) / 2.0,
+        top + 12.0,
+        KEY,
+        &state,
+        color,
+    );
+    let target = format!("to {}", control.target);
+    painter.text(
+        centre - text_width(&target, cell) / 2.0,
+        top + 30.0,
+        KEY,
+        &target,
+        srgb(MUTED, 1.0),
     );
     painter.quads
 }

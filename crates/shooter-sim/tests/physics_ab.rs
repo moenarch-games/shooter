@@ -327,6 +327,7 @@ fn twelve_robots_in_a_match_a_tick() {
                 shooter_sim::MapId::DEFAULT,
                 shooter_sim::Rules {
                     handling: playtest::handling(),
+                    mode: shooter_sim::Mode::Deathmatch,
                     ..shooter_sim::Rules::deathmatch(7)
                 },
             )
