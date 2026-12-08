@@ -26,16 +26,23 @@ pub mod bit {
     pub const SALVAGE: u32 = 1 << 12;
     /// Resupply (shooter#129): held within a station's reach, it refills there.
     pub const RESUPPLY: u32 = 1 << 13;
+    /// Precision aim (shooter#132, #74): toggled on, the view zooms and the robot's turrets
+    /// track the reticle (the control layout's tracking binding); toggled off, they stop.
+    pub const AIM: u32 = 1 << 14;
+    /// Every gun (shooter#127, #74): held, the control layout's all-guns button, the middle
+    /// mouse button, so the default layout's weapon group fires together.
+    pub const ALL_GUNS: u32 = 1 << 15;
 }
 
 /// The actions the buttons hold, by bit: each pressed through whatever key or button it is
 /// bound to now ([`crate::controls::Controls::press_action`], shooter#74).
-const ACTIONS: [(u32, &str); 11] = {
+const ACTIONS: [(u32, &str); 12] = {
     use crate::controls::{
-        CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE, SELF_DESTRUCT,
-        SPRINT,
+        AIM, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE,
+        SELF_DESTRUCT, SPRINT,
     };
     [
+        (bit::AIM, AIM),
         (bit::JUMP, JUMP),
         (bit::SPRINT, SPRINT),
         (bit::CROUCH, CROUCH),
@@ -108,6 +115,9 @@ pub struct Changes {
     pub actions_released: Vec<&'static str>,
     /// The fire button went down (`Some(true)`) or up (`Some(false)`): the primary mouse button.
     pub fire: Option<bool>,
+    /// The all-guns button went down or up: the layout's all-guns mouse button
+    /// ([`shooter_sim::bindings::ALL_GUNS_BUTTON`]).
+    pub all_guns: Option<bool>,
     /// The edit button was tapped: Edit Robot, when dead.
     pub edit: bool,
 }
@@ -160,6 +170,8 @@ impl Touch {
                 .copied()
                 .collect(),
             fire: ((held ^ self.held) & bit::FIRE != 0).then_some(held & bit::FIRE != 0),
+            all_guns: ((held ^ self.held) & bit::ALL_GUNS != 0)
+                .then_some(held & bit::ALL_GUNS != 0),
             edit: held & !self.held & bit::EDIT != 0,
         };
         self.on = frame.on;
@@ -209,6 +221,34 @@ mod tests {
         let changes = touch.update(&Frame::default());
         assert_eq!(changes.actions_released, vec![crate::controls::JUMP]);
         assert_eq!(changes.fire, Some(false));
+    }
+
+    #[test]
+    fn aim_tracks_turrets_and_all_guns_fires_the_group() {
+        let mut touch = Touch::default();
+        let mut controls = crate::controls::Controls::new();
+        let held = Frame {
+            on: true,
+            held: bit::AIM | bit::ALL_GUNS,
+            ..Frame::default()
+        };
+        let changes = touch.update(&held);
+        assert_eq!(changes.actions_pressed, vec![crate::controls::AIM]);
+        assert_eq!(changes.all_guns, Some(true));
+        for action in changes.actions_pressed {
+            controls.press_action(action, true);
+        }
+        controls.mouse_down(u16::from(shooter_sim::bindings::ALL_GUNS_BUTTON));
+        assert!(controls.aim_held());
+        // What the robot's control layout reads: the tracking and all-guns buttons held.
+        assert_eq!(
+            controls.pressed([0, 0]).buttons,
+            (1 << shooter_sim::bindings::AIM_BUTTON)
+                | (1 << shooter_sim::bindings::ALL_GUNS_BUTTON)
+        );
+        let changes = touch.update(&Frame::default());
+        assert_eq!(changes.actions_released, vec![crate::controls::AIM]);
+        assert_eq!(changes.all_guns, Some(false));
     }
 
     #[test]

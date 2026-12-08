@@ -1510,6 +1510,12 @@ impl App {
             Some(false) => self.controls.mouse_up(PRIMARY_BUTTON),
             None => {}
         }
+        let all_guns = u16::from(shooter_sim::bindings::ALL_GUNS_BUTTON);
+        match changes.all_guns {
+            Some(true) => self.controls.mouse_down(all_guns),
+            Some(false) => self.controls.mouse_up(all_guns),
+            None => {}
+        }
         if changes.edit && self.local_dead() {
             self.edit_robot();
         }

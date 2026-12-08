@@ -981,6 +981,18 @@ whether resupply locks movement or firing (Q2.i123.3).
   the bound key, and the touch buttons press their actions through whatever they are bound to.
   Test: `controls::tests::rebound_actions_play_on_their_new_keys_and_refuse_taken_ones`,
   `menu::tests::controls_rebind_an_action_to_the_next_key_and_keep_it`; `menu_views` walks it.
+  **Since shooter#74's turret follow-up (owner, 2026-12-04; simplest options):** the precision
+  aim held through whatever it is bound to (a rebound key or button, a pad, touch) also holds
+  the control layout's tracking button (`bindings::AIM_BUTTON`), so turrets track wherever the
+  view zooms; the right button keeps holding it too. The touch controls gain Aim (a toggle:
+  precision aim) and All (held: the layout's all-guns button, the middle mouse button). After a
+  live salvage (D2.i184.1) the weapon cycle reaches the salvaged copy like any other and the
+  layout's weapon groups keep the copies they name: a salvaged copy on a new socket joins no
+  group by itself (the primary trigger fires it once cycled to, or a group the person binds it
+  to), while one that took the held weapon's place keeps that part's ID and so its groups.
+  Tests: `precision_aim.rs` (`a_turret_keeps_tracking_while_its_chassis_moves`, the warden's
+  rotor on the tracking button), `salvage.rs` (`the_weapon_cycle_and_groups_after_a_live_salvage`),
+  `touch::tests::aim_tracks_turrets_and_all_guns_fires_the_group`.
 - **D2.i155.1** (owner, 2026-11-25; shooter#155; tracks shooter#45 and #154; refines D2.i154.1):
   The main menu's Robot Workshop is the real interactive workbench on its own, with no match and
   no connection: build, edit, name, save, load and delete builds with the existing saved builds

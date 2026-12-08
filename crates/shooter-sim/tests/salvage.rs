@@ -8,11 +8,15 @@
 // The platform's floats only check results here; the simulation uses libm (clippy.toml).
 #![allow(clippy::disallowed_methods)]
 
+use shooter_sim::bindings::{
+    ALL_GUNS_BUTTON, Binding, BindingState, Bindings, Mode, Output, Pressed, Source, Target,
+};
+use shooter_sim::mechanics::Layout;
 use shooter_sim::physics::Vec3i;
 use shooter_sim::robot::parts::{LASER, RAIL_GUN};
 use shooter_sim::robot::{BETA, BRAWLER, PartId, RAIL_RACK, STANDARD};
 use shooter_sim::salvage::{LIFETIME_TICKS, Salvage};
-use shooter_sim::weapons::Select;
+use shooter_sim::weapons::{Select, cycled};
 use shooter_sim::wire::{decode_input, decode_snapshot, encode_input, encode_snapshot};
 use shooter_sim::{Arena, Assembly, Event, Input, Intent, Rules, Session, Spawn};
 
@@ -375,4 +379,120 @@ fn a_salvage_match_replays_bit_for_bit() {
     let (build, bytes) = play();
     assert_ne!(build, STANDARD, "A mounted salvage");
     assert!(play().1 == bytes, "the match replays bit for bit");
+}
+
+/// What slot 0's control layout `layout` fires this tick with `buttons` held, on its build now.
+fn group_fires(session: &Session, layout: &Bindings, buttons: u8) -> Vec<PartId> {
+    let a = &session.fighters[0];
+    let actuators = Layout::connected(&a.build, a.parts.lost());
+    let actions = layout.pruned(&actuators).act(
+        &actuators,
+        &mut BindingState::default(),
+        Pressed {
+            buttons,
+            ..Pressed::default()
+        },
+    );
+    actions.triggers.parts().to_vec()
+}
+
+#[test]
+fn the_weapon_cycle_and_groups_after_a_live_salvage() {
+    // shooter#74's follow-up: the cycle (wheel, Q/E) reaches a salvaged copy like any other,
+    // and the layout's weapon groups keep firing the copies they name.
+    let mut session = match_of(2, STANDARD);
+    let layout = Bindings::preset_of(&STANDARD);
+    let configured_guns = Layout::of(&STANDARD).guns;
+    assert_eq!(
+        group_fires(&session, &layout, 1 << ALL_GUNS_BUTTON),
+        configured_guns
+    );
+    let items = cut_rail(&mut session);
+    beside(&mut session, 0, &items[0]);
+    idle(&mut session, 5);
+    press(&mut session, &[0]);
+    let part = session
+        .events
+        .iter()
+        .find_map(|event| match *event {
+            Event::SalvageTaken { slot: 0, part, .. } => Some(part),
+            _ => None,
+        })
+        .expect("A took it");
+    assert!(STANDARD.part(part).is_none(), "on a new socket: a new part");
+
+    // The cycle steps through every copy it carries now, the salvaged one among them.
+    let armed = session.fighters[0].instances();
+    let mut at = session.fighters[0].arsenal.held;
+    let mut visited = Vec::new();
+    for _ in 0..armed.len() {
+        at = cycled(at, 1, &armed).unwrap();
+        visited.push(at.part);
+    }
+    assert!(visited.contains(&part), "{visited:?} misses {part:?}");
+    let select = Intent {
+        select: Some(Select::Part(part)),
+        ..Intent::IDLE
+    };
+    step(&mut session, &[select]);
+    assert_eq!(session.fighters[0].arsenal.held.part, part);
+
+    // The layout made for the configured build: its all-guns group still fires the copies it
+    // names, not the salvaged one (no group grows by itself); a group naming it fires it.
+    assert_eq!(
+        group_fires(&session, &layout, 1 << ALL_GUNS_BUTTON),
+        configured_guns
+    );
+    let mut own = layout.clone();
+    own.bindings.push(Binding {
+        source: Source::Button(4),
+        mode: Mode::Hold,
+        output: Output::Fire,
+        invert: false,
+        strength: 100,
+        targets: vec![Target {
+            part,
+            invert: false,
+        }],
+    });
+    let a = &session.fighters[0];
+    assert_eq!(
+        own.check(&Layout::connected(&a.build, a.parts.lost())),
+        Ok(())
+    );
+    assert_eq!(group_fires(&session, &own, 1 << 4), [part]);
+    let mut fired = false;
+    for _ in 0..60 {
+        let triggers = group_fires(&session, &own, 1 << 4).into_iter().collect();
+        step(
+            &mut session,
+            &[Intent {
+                triggers,
+                ..Intent::IDLE
+            }],
+        );
+        fired |= session.events.iter().any(
+            |event| matches!(event, Event::Fired { slot: 0, part: fired, .. } if *fired == part),
+        );
+    }
+    assert!(fired, "its group fires the salvaged copy");
+
+    // A salvaged copy that takes the held weapon's place keeps its part ID, so every group
+    // naming that part fires the new weapon.
+    let mut session = match_of(2, BRAWLER);
+    let layout = Bindings::preset_of(&BRAWLER);
+    let held = session.fighters[0].arsenal.held.part;
+    session.salvage.push(Salvage {
+        id: 900,
+        kind: LASER.id,
+        health: 30,
+        modification: None,
+        at: Vec3i::new(0, 0, -800),
+        from: 1,
+        expires_in: LIFETIME_TICKS,
+    });
+    press(&mut session, &[0]);
+    let a = &session.fighters[0];
+    assert_eq!(a.build.parts()[index_of(&a.build, held)].kind, LASER.id);
+    assert!(group_fires(&session, &layout, 1 << ALL_GUNS_BUTTON).contains(&held));
 }

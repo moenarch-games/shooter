@@ -867,15 +867,23 @@ impl Controls {
     /// What the control layout reads this tick (shooter#74, [`shooter_sim::bindings`]): every
     /// held key by its W3C code, the held mouse buttons and the mouse's movement `mouse`
     /// (counts since the last tick). The same keys still drive the movement actions above; a
-    /// layout reads them for the robot's actuators.
+    /// layout reads them for the robot's actuators. The precision aim ([`AIM`]) held through
+    /// whatever it is bound to (rebound in Settings → Controls, a pad's trigger, the touch Aim
+    /// button) holds the layout's tracking button ([`shooter_sim::bindings::AIM_BUTTON`]) too,
+    /// so turrets track wherever the zoom does.
     #[must_use]
     pub fn pressed(&self, mouse: [i32; 2]) -> shooter_sim::bindings::Pressed {
         let held = self.keys.keys().fold(
             shooter_sim::bindings::Pressed::default(),
             |pressed, code| pressed.with_key(&format!("{code:?}")),
         );
+        let aim = if self.aim_held() {
+            1 << shooter_sim::bindings::AIM_BUTTON
+        } else {
+            0
+        };
         shooter_sim::bindings::Pressed {
-            buttons: self.buttons,
+            buttons: self.buttons | aim,
             mouse,
             ..held
         }
@@ -1441,7 +1449,11 @@ mod tests {
         controls.mouse_up(2);
         controls.mouse_down(4);
         assert!(controls.aim_held());
+        // Rebound, it still holds the layout's tracking button: turrets track where it zooms.
+        let tracking = 1 << shooter_sim::bindings::AIM_BUTTON;
+        assert_eq!(controls.pressed([0, 0]).buttons & tracking, tracking);
         controls.mouse_up(4);
+        assert_eq!(controls.pressed([0, 0]).buttons & tracking, 0);
         controls.key_down(KeyCode::Backspace, false);
         assert_eq!(controls.take_destructs(), 0);
         controls.key_up(KeyCode::Backspace);
@@ -1459,6 +1471,7 @@ mod tests {
         assert_eq!(controls.take_salvages(), 1);
         controls.press_action(AIM, true);
         assert!(controls.aim_held());
+        assert_eq!(controls.pressed([0, 0]).buttons & tracking, tracking);
         controls.press_action(AIM, false);
         assert!(!controls.aim_held());
 

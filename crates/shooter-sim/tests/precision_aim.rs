@@ -687,3 +687,71 @@ fn an_occluded_gun_is_stopped_by_the_cover_in_front_of_its_muzzle() {
     let (_, end) = fire_at(&mut covered, sequence + 1, ahead).expect("it fired");
     assert!(end[2] < 100.0 && at[2] < 100.0, "{end:?} {at:?}");
 }
+
+/// shooter#74's follow-up: the turret keeps on the target while its chassis rolls under it, W
+/// held with the tracking button through the same preset.
+#[test]
+fn a_turret_keeps_tracking_while_its_chassis_moves() {
+    let mut host = host(fixtures::paired_turret());
+    let layout = Layout::of(&host.fighters[0].build);
+    let preset = Bindings::preset(&layout);
+    let mut state = BindingState::default();
+    let start = host.fighters[0].feet();
+    let mut off = Vec::new();
+    let mut hinge = 0.0;
+    for tick in 0..240u32 {
+        let (yaw, pitch) = aiming_at(&host, REACHABLE);
+        // A second of tracking standing, then rolling with W held.
+        let pressed = if tick < 60 {
+            aim_held()
+        } else {
+            aim_held().with_key("KeyW")
+        };
+        let actions = preset.act(&host.mechanics.robots()[0].layout, &mut state, pressed);
+        input(
+            &mut host,
+            tick + 1,
+            Intent {
+                yaw,
+                pitch,
+                motors: actions.motors,
+                ..Intent::IDLE
+            },
+        );
+        host.step().unwrap();
+        off.push(off_target(&host, BARREL, REACHABLE));
+        if tick == 59 {
+            hinge = joint_angle(&host, HINGE_PART);
+        }
+    }
+    let end = host.fighters[0].feet();
+    let moved = ((end[0] - start[0]).powi(2) + (end[2] - start[2]).powi(2)).sqrt();
+    // Closer under the target, the barrel had to rise as it rolled.
+    assert!(moved > 500.0, "the chassis rolled: {moved} units");
+    let raised = (joint_angle(&host, HINGE_PART) - hinge).abs();
+    assert!(raised > 0.2, "the hinge followed: {raised} rad");
+    let worst = off[120..].iter().copied().fold(0.0, f32::max);
+    assert!(
+        worst < 0.1,
+        "the barrel stays on the target: {worst} rad, {off:?}"
+    );
+
+    // The warden, a default build, tracks with its roof turret's rotor on the same button.
+    let warden = shooter_sim::robot::loadout("warden").unwrap();
+    let layout = Layout::of(&warden);
+    let preset = Bindings::preset(&layout);
+    assert_eq!(preset.check(&layout), Ok(()));
+    let actions = preset.act(&layout, &mut BindingState::default(), aim_held());
+    assert!(actions.motors.tracking());
+    assert!(
+        layout
+            .actuators
+            .iter()
+            .filter(|actuator| matches!(actuator.kind, shooter_sim::mechanics::Actuator::Joint(_)))
+            .all(|actuator| actuator_tracks(&actions.motors, actuator.part))
+    );
+}
+
+fn actuator_tracks(motors: &Motors, part: PartId) -> bool {
+    motors.get(part) == Some(Command::Track)
+}
