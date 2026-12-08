@@ -444,12 +444,15 @@ fn main() -> Result<(), String> {
         {
             let mut seen = run.app.hosted_people();
             // The browser clicks through its whole menu journey first.
-            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(600);
             while std::time::Instant::now() < deadline {
                 if seen.is_some_and(|seen| seen >= people) {
                     break;
                 }
                 run.frames(1)?;
+                // At the match's pace, not as fast as the GPU draws: the browser joining on
+                // the same machine needs its share of it.
+                std::thread::sleep(std::time::Duration::from_millis(16));
                 seen = run.app.hosted_people();
             }
             run.check(
@@ -457,7 +460,15 @@ fn main() -> Result<(), String> {
                 &format!("{people} people share the hosted match ({seen:?})"),
             )?;
         }
-        run.frames(120)?;
+        // Two seconds of the match, the camera kept on the nearest other robot (shooter#63: a
+        // view of the fight, not of wherever the spawn faced).
+        for _ in 0..12 {
+            run.app.face_nearest_fighter();
+            for _ in 0..10 {
+                run.frames(1)?;
+                std::thread::sleep(std::time::Duration::from_millis(16));
+            }
+        }
         run.shoot("hosted-match")?;
     }
     Ok(())

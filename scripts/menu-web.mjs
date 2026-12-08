@@ -19,7 +19,7 @@
 // SHOOTER_MENU_CONNECT and SHOOTER_MENU_CERTHASH join a running host at the end;
 // SHOOTER_MENU_PEOPLE=<n> then waits until that match holds n people (with the native
 // menu_views example joining the same match: a native and a browser client in one match,
-// shooter#63).
+// shooter#63), and SHOOTER_MENU_PLAY_SHOT=1 clicks into it (the pointer locked) before its shot.
 //
 // WebGPU runs on the machine's GPU (Vulkan), as scripts/capture-web.mjs; `?renderer=lite` (the
 // WebGL 2 renderer) by SHOOTER_MENU_RENDERER=lite.
@@ -121,10 +121,10 @@ async function until(ready, what, source = read) {
   return state;
 }
 
-async function shoot(name) {
+async function shoot(name, timeout = 30_000) {
   shots += 1;
   const file = path.join(out, `browser-${String(shots).padStart(2, "0")}-${name}.png`);
-  await page.screenshot({ path: file });
+  await page.screenshot({ path: file, timeout });
   console.log(`   ${file}`);
 }
 
@@ -502,8 +502,29 @@ try {
       state = await until((s) => (s.people ?? 0) >= people, `${people} people share the hosted match`);
       console.log(`   people: ${state.people}`);
     }
-    await page.waitForTimeout(2_000);
-    await shoot("hosted-match");
+    // With SHOOTER_MENU_PLAY_SHOT=1, into the game as a person clicks into it (shooter#63: the
+    // shot shows play, not the "click to play" prompt), then the pointer freed again for Leave.
+    // A screenshot of a pointer-locked hosted match can stall headless Chromium (on the assembly
+    // works it never finished in 4 runs, 2026-12-08), so this is opt-in.
+    if (process.env.SHOOTER_MENU_PLAY_SHOT === "1") {
+      // Up to three clicks: a loaded machine sometimes drops the first pointer-lock request.
+      for (let attempt = 0; attempt < 3 && !state.captured; attempt += 1) {
+        await page.waitForTimeout(1_500);
+        await page.mouse.click(640, 360);
+        for (let wait = 0; wait < 50 && !state.captured; wait += 1) {
+          await page.waitForTimeout(100);
+          state = (await read()) ?? state;
+        }
+      }
+      state = await until((s) => s.captured, "a click locks the pointer in the hosted match");
+      await page.waitForTimeout(2_000);
+      await shoot("hosted-match", 120_000);
+      await page.keyboard.press("Escape");
+      state = await until((s) => s.targets.some((t) => t.name === "Leave"), "the hosted match offers Leave");
+    } else {
+      await page.waitForTimeout(2_000);
+      await shoot("hosted-match");
+    }
     await click(state, "Leave");
     state = await until((s) => s.screen === "Main", "Leave ends the hosted match");
     // Rejoined (shooter#74): the connection again from Settings, the pointer locked by a click,
