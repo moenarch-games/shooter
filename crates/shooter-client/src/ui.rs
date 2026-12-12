@@ -168,6 +168,7 @@ impl Atlas {
                 mag_filter: wgpu::FilterMode::Nearest,
                 min_filter: wgpu::FilterMode::Nearest,
                 mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+                anisotropy_clamp: None,
             },
         });
         Self {

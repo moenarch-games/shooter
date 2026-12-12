@@ -9,9 +9,10 @@ use crate::effects::tint;
 use crate::gfx::StandardMaterial;
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, World};
 use render_engine::glam::{Mat3, Mat4, Quat, Vec3, Vec4};
+use render_engine::grading::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use render_engine::mesh::{MeshData, Shape};
 use render_engine::scene::{
-    Ambient, Camera, Fog, FogFalloff, PointLight, Scene, ShadowFilter, ShadowMapSizes, Sun,
+    Ambient, Camera, Fog, FogFalloff, PointLight, Scene, ShadowFilter, ShadowMapSizes, Sky, Sun,
     SunShadows, Tonemapping,
 };
 use shooter_sim::physics::RampRise;
@@ -961,6 +962,11 @@ pub struct Lighting {
     /// cd/m².
     pub ambient_brightness: f32,
     pub haze: Option<Haze>,
+    /// A physical sky over the open roof (render-engine draws it where the device can, the
+    /// lite renderer its clear colour): its light fills the shade and shines on metal, and its
+    /// aerial perspective hazes the far side. The sun is then its light above the atmosphere.
+    pub sky: bool,
+    pub grade: Grade,
 }
 
 impl Lighting {
@@ -974,37 +980,51 @@ impl Lighting {
         ambient_color: Vec3::new(0.85, 0.9, 1.0),
         ambient_brightness: 2_500.0,
         haze: None,
+        sky: false,
+        grade: Grade {
+            temperature: 0.0,
+            saturation: 1.06,
+        },
     };
 
     /// The proving cell (shooter#151): a clean test cell under a white overhead key, almost
-    /// straight down so the 32 m cell keeps few shadows, a warm-white fill and an amber glow
-    /// over the open roof; no haze at its short ranges.
+    /// straight down so the 32 m cell keeps few shadows, a warm-white fill and the open sky
+    /// over the roof (amber where it cannot be drawn); no haze at its short ranges.
     pub const PROVING_CELL: Self = Self {
         clear_color: Vec3::new(0.9, 0.62, 0.3),
         sun_direction: Vec3::new(0.0, -1.0, -0.22),
         sun_color: Vec3::new(1.0, 1.0, 0.98),
-        sun_illuminance: 26_000.0,
+        sun_illuminance: 32_000.0,
         ambient_color: Vec3::new(1.0, 0.92, 0.8),
-        ambient_brightness: 3_400.0,
+        ambient_brightness: 3_000.0,
         haze: None,
+        sky: true,
+        grade: Grade {
+            temperature: 0.003,
+            saturation: 1.1,
+        },
     };
 
-    /// The assembly works (shooter#152): cool, clean industrial light, a blue-white sun along
-    /// the works' north-south axis, a steel-teal fill and sky, and a thin cool haze over the
-    /// far bays.
+    /// The assembly works (shooter#152): bright, clean industrial light, a warm-white sun along
+    /// the works' north-south axis, a cool fill and a clear sky whose haze softens the far bays.
     pub const ASSEMBLY_WORKS: Self = Self {
-        clear_color: Vec3::new(0.16, 0.25, 0.33),
+        clear_color: Vec3::new(0.36, 0.52, 0.78),
         sun_direction: Vec3::new(0.0, -1.0, 0.42),
-        sun_color: Vec3::new(0.84, 0.93, 1.0),
-        sun_illuminance: 21_000.0,
-        ambient_color: Vec3::new(0.62, 0.84, 1.0),
-        ambient_brightness: 2_900.0,
+        sun_color: Vec3::new(1.0, 0.95, 0.88),
+        sun_illuminance: 30_000.0,
+        ambient_color: Vec3::new(0.7, 0.84, 1.0),
+        ambient_brightness: 1_800.0,
         haze: Some(Haze {
-            color: Vec3::new(0.16, 0.25, 0.33),
+            color: Vec3::new(0.36, 0.52, 0.78),
             start: 20.0,
             end: 110.0,
             density: 0.22,
         }),
+        sky: true,
+        grade: Grade {
+            temperature: 0.0,
+            saturation: 1.1,
+        },
     };
 
     /// The drydock (shooter#153): an expansive open yard, a strong warm sun from the
@@ -1014,15 +1034,20 @@ impl Lighting {
         clear_color: Vec3::new(0.42, 0.6, 0.9),
         sun_direction: Vec3::new(0.0, -1.0, -1.05),
         sun_color: Vec3::new(1.0, 0.87, 0.68),
-        sun_illuminance: 26_000.0,
+        sun_illuminance: 32_000.0,
         ambient_color: Vec3::new(0.68, 0.8, 1.0),
-        ambient_brightness: 3_000.0,
+        ambient_brightness: 1_800.0,
         haze: Some(Haze {
             color: Vec3::new(0.5, 0.64, 0.86),
             start: 40.0,
             end: 200.0,
             density: 0.25,
         }),
+        sky: true,
+        grade: Grade {
+            temperature: 0.003,
+            saturation: 1.1,
+        },
     };
 
     /// `map`'s light: its own for a kit-built map, [`Lighting::GREYBOX`] for the greybox ones.
@@ -1034,6 +1059,34 @@ impl Lighting {
             MapId::AssemblyWorks => Self::ASSEMBLY_WORKS,
             MapId::Drydock => Self::DRYDOCK,
         }
+    }
+}
+
+/// A map's colour grade on render-engine (the lite renderer has none): white balance
+/// `temperature` (the white point's CIE x moved by its negative, so a hundredth is already a
+/// clear warm or cool cast) and `saturation`. No contrast: render-engine pivots it about 0.5 in
+/// linear light before tone mapping, which crushes these halls' exposed values (most below 0.1);
+/// the ACES tone mapping gives the frame its contrast.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Grade {
+    pub temperature: f32,
+    pub saturation: f32,
+}
+
+impl Grade {
+    /// The grade as render-engine takes it.
+    #[must_use]
+    pub fn grading(self) -> ColorGrading {
+        ColorGrading::with_identical_sections(
+            ColorGradingGlobal {
+                temperature: self.temperature,
+                ..ColorGradingGlobal::default()
+            },
+            ColorGradingSection {
+                saturation: self.saturation,
+                ..ColorGradingSection::default()
+            },
+        )
     }
 }
 
@@ -1054,7 +1107,7 @@ pub fn frame(
             near: 0.05,
             ev100: 13.0,
             shadow_filter: ShadowFilter::Gaussian,
-            tonemapping: Tonemapping::TonyMcMapface,
+            tonemapping: Tonemapping::AcesFitted,
         },
         clear_color: lighting.clear_color,
         sun: Some(Sun {
@@ -1069,7 +1122,7 @@ pub fn frame(
             }),
         }),
         moon: None,
-        sky: None,
+        sky: lighting.sky.then(Sky::default),
         point_lights,
         spot_lights: Vec::new(),
         shadow_maps: ShadowMapSizes::default(),
@@ -1109,6 +1162,7 @@ mod tests {
             let sun = lighting.sun_direction.normalize();
             assert!(sun.x.abs() < 1e-6, "{sun}");
             assert!(-sun.y > 0.68, "{sun}");
+            assert!(lighting.sky);
         }
     }
 
@@ -1118,7 +1172,11 @@ mod tests {
         let scene = frame(Vec3::ZERO, Vec3::NEG_Z, Vec::new(), &lighting);
         assert_eq!(scene.clear_color, lighting.clear_color);
         assert!(scene.fog.is_some());
+        // The kit maps under the open sky (the renderer keeps the haze where it cannot draw
+        // it), the greybox ones under their clear colour.
+        assert!(scene.sky.is_some());
         let scene = frame(Vec3::ZERO, Vec3::NEG_Z, Vec::new(), &Lighting::GREYBOX);
         assert!(scene.fog.is_none());
+        assert!(scene.sky.is_none());
     }
 }

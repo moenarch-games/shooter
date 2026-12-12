@@ -8,7 +8,10 @@ use crate::gfx::World;
 use crate::gfx::lite::{FrameSizes, LiteRenderer, LiteWorld, RenderScale};
 use crate::ui::Atlas;
 use crate::ui::Item;
-use render_engine::renderer::{Renderer, Viewport, Warmup};
+use render_engine::renderer::{
+    AmbientOcclusion, AmbientOcclusionDepth, AmbientOcclusionQuality, Bloom, Renderer, Viewport,
+    Warmup,
+};
 use render_engine::scene::Scene;
 use render_engine::wgpu;
 use std::sync::Arc;
@@ -115,13 +118,16 @@ pub fn lite_requested() -> bool {
     requested.is_some_and(|renderer| renderer.eq_ignore_ascii_case("lite"))
 }
 
-/// The adapter's device, with unclipped sun-shadow depth where it has it (render-engine falls
-/// back otherwise).
+/// The adapter's device, with unclipped sun-shadow depth and the ambient occlusion's depth
+/// formats where it has them (render-engine falls back, or leaves the occlusion off, otherwise).
 async fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
     adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("shooter"),
-            required_features: adapter.features() & wgpu::Features::DEPTH_CLIP_CONTROL,
+            required_features: adapter.features()
+                & (wgpu::Features::DEPTH_CLIP_CONTROL
+                    | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
+                    | wgpu::Features::FLOAT32_FILTERABLE),
             ..Default::default()
         })
         .await
@@ -152,7 +158,8 @@ fn engine(
 ) -> (Backend, World) {
     let renderer = Renderer::new(device, queue, view_format);
     let world = World::engine(render_engine::world::World::new(&renderer));
-    let viewport = Viewport::new(&renderer, width, height);
+    let mut viewport = Viewport::new(&renderer, width, height);
+    finish(&renderer, &mut viewport);
     (
         Backend::Engine {
             renderer: Box::new(renderer),
@@ -160,6 +167,35 @@ fn engine(
         },
         world,
     )
+}
+
+/// The glow over emissive parts, flashes and tracers: only light exposed brighter than a sunlit
+/// panel blooms, added on top, so lit surfaces neither glow nor dim.
+const BLOOM: Bloom = Bloom {
+    intensity: 0.3,
+    threshold: 0.5,
+    threshold_softness: 0.5,
+    ..Bloom::EMISSIVE
+};
+
+/// Contact shadows where robots stand, in corners and under cover, from the main pass's depth
+/// (no second geometry pass).
+const AMBIENT_OCCLUSION: AmbientOcclusion = AmbientOcclusion {
+    quality: AmbientOcclusionQuality::High,
+    radius: 0.9,
+    thickness: 0.3,
+    depth: AmbientOcclusionDepth::MainPass,
+};
+
+/// How every render-engine frame is finished, whatever the map (its grade is its own,
+/// [`Gpu::set_grade`]): bloom, ambient occlusion where the device runs it, and a deband dither
+/// over the haze and the sky.
+fn finish(renderer: &Renderer, viewport: &mut Viewport) {
+    viewport.set_bloom(renderer, Some(BLOOM));
+    if let Err(error) = viewport.set_ambient_occlusion(renderer, Some(AMBIENT_OCCLUSION)) {
+        crate::log(&format!("no ambient occlusion: {error}"));
+    }
+    viewport.set_deband_dither(true);
 }
 
 /// The lite backend and its world.
@@ -476,19 +512,32 @@ impl Gpu {
         }
     }
 
+    /// Grades the frames that follow with `grade` (a map's, [`crate::scene::Lighting::grade`]);
+    /// the lite renderer has no grading. Cheap when nothing changed, so call it every frame.
+    pub fn set_grade(&mut self, grade: crate::scene::Grade) {
+        if let Backend::Engine { viewport, .. } = &mut self.backend {
+            viewport.set_color_grading(grade.grading());
+        }
+    }
+
     /// Compiles, behind the loading, the render-engine pipelines the world's content can draw
     /// with ([`Warmup::of`]: its skinned robots, its materials' blend and face variants, its
     /// particles), so a first frame or a first effect mid-play compiles nothing (render-engine
-    /// #245). The shooter's scene has no sky, no water and no light-cast shadows but the sun's, so
-    /// nothing is added on top. Called again as kits arrive, it compiles only what is new; the
-    /// lite renderer has nothing to compile. How many pipelines it compiled.
+    /// #245), and the sky's where the device draws one. The shooter's scene has no water and no
+    /// light-cast shadows but the sun's, so nothing else is added on top. Called again as kits
+    /// arrive, it compiles only what is new; the lite renderer has nothing to compile. How many
+    /// pipelines it compiled.
     pub fn warm_up(&self) -> usize {
         let (Backend::Engine { renderer, viewport }, World::Engine(world)) =
             (&self.backend, &self.world)
         else {
             return 0;
         };
-        renderer.warm_up(viewport, &Warmup::of(&world.world))
+        let warmup = Warmup {
+            sky: renderer.capabilities().sky,
+            ..Warmup::of(&world.world)
+        };
+        renderer.warm_up(viewport, &warmup)
     }
 
     /// Draws `scene` and over it the UI `ui` ([`crate::ui`], as the overlay: `scene.overlay` is
@@ -543,6 +592,15 @@ impl Gpu {
         let tick = 1.0 / f32::from(shooter_sim::TICK_HZ);
         match (&mut self.backend, &mut self.world) {
             (Backend::Engine { renderer, viewport }, World::Engine(world)) => {
+                // The sky's aerial perspective hazes the distance in place of the map's linear
+                // haze; a device without the sky keeps the haze and the clear colour.
+                if scene.sky.is_some() {
+                    if renderer.capabilities().sky {
+                        scene.fog = None;
+                    } else {
+                        scene.sky = None;
+                    }
+                }
                 renderer.prepare(viewport, &world.world, scene, &[]);
                 for _ in 0..particle_steps {
                     world.world.step_particles(&mut encoder, tick, None);

@@ -15,8 +15,9 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The kit's emissive factor 1 in render-engine's units (nits): its glows (the lens,
-/// the charge window) read under the arena's exposure (EV100 13).
-const KIT_EMISSIVE_NITS: f32 = 3_000.0;
+/// the charge window, the arena's light strips) read as neon under the arena's exposure (EV100 13),
+/// bright enough to bloom.
+const KIT_EMISSIVE_NITS: f32 = 10_000.0;
 /// Where an unused instance is drawn: under the floor.
 const HIDDEN: Mat4 = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
 /// How bright a part lit for field repair glows (nits).

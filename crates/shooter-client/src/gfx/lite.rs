@@ -446,6 +446,8 @@ impl LiteWorld {
     fn material_uniform(material: &StandardMaterial) -> MaterialUniform {
         let (mask, cutoff) = match material.alpha_mode {
             AlphaMode::Mask(cutoff) => (1.0, cutoff),
+            // No MSAA here: coverage falls back to a mask at half.
+            AlphaMode::AlphaToCoverage => (1.0, 0.5),
             AlphaMode::Opaque | AlphaMode::Blend => (0.0, 0.0),
         };
         MaterialUniform {

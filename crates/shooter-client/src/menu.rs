@@ -190,6 +190,7 @@ fn decode(bytes: &[u8]) -> Result<TextureData, String> {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Nearest,
+            anisotropy_clamp: None,
         },
     })
 }
