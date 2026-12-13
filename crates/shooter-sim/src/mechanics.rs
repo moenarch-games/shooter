@@ -120,7 +120,8 @@ const HIP_LIMITS: [f32; 2] = [-1.2, 1.2];
 const KNEE_LIMITS: [f32; 2] = [0.0, 2.2];
 /// A leg's hip and knee limits in the match ([`Mechanics::for_match`]): the gait presets' own
 /// range (their widest stride and highest step), so the movement drive's bumps and landings
-/// cannot fold a leg its servos could not straighten again under the robot's weight.
+/// cannot fold a leg its servos could not straighten again under the robot's weight. A hip
+/// turned against the chassis' lean (shooter#244) strides only within what is left of it.
 const CARRIED_HIP: [f32; 2] = [-0.4, 0.4];
 const CARRIED_KNEE: [f32; 2] = [0.0, 0.8];
 /// A leg's radius, and its foot's half extents along its X and Y and half thickness.
@@ -1244,7 +1245,16 @@ pub struct Controls {
     /// steps on the spot instead of striding along its own forward axis. The match sets it
     /// ([`Self::stepping`]); it is not a person's command and travels on no wire.
     pub in_place: bool,
+    /// How far the movement drive leans the chassis with the aim (shooter#244: binary angle,
+    /// 65 536 a turn, positive nose up, within [`MAX_LEAN`]): each leg's hip turns the other way
+    /// as far, so the legs stay under the robot. The match sets it from the aim's pitch; it
+    /// travels on no wire.
+    pub lean: i16,
 }
+
+/// How far the movement drive leans a legged robot's chassis back or forward with the aim's
+/// pitch (shooter#244, the owner's 20°): its fixed guns point that much up or down.
+pub const MAX_LEAN: i16 = 3_641;
 
 impl Default for Controls {
     fn default() -> Self {
@@ -1257,6 +1267,7 @@ impl Controls {
         commands: [Command::Idle; PART_IDS],
         gait: GaitChoice::Suggested,
         in_place: false,
+        lean: 0,
     };
 
     /// These controls with every leg of `layout` stepping in place at a full step
@@ -2471,7 +2482,23 @@ impl Mechanics {
                                 cycle,
                                 controls.in_place,
                             );
-                            vec![servo(hip), servo(knee)]
+                            // Against the chassis' lean (shooter#244): the lean turns the
+                            // robot about its right (+Z), so a hip on that axis turns back as
+                            // far and the leg stays as upright as the gait has it.
+                            let counter = actuator
+                                .hinges
+                                .first()
+                                .and_then(|&hinge| robot.layout.hinges.get(hinge))
+                                .map_or(0.0, |hinge| -radians(controls.lean) * hinge.axis[2]);
+                            // Its stride within what the match's hip range leaves it
+                            // ([`CARRIED_HIP`]): a leaning robot takes shorter steps.
+                            let room = (CARRIED_HIP[1] - counter.abs()).max(0.0);
+                            let hip = if cycle.stride > room {
+                                hip * room / cycle.stride
+                            } else {
+                                hip
+                            };
+                            vec![servo(hip + counter), servo(knee)]
                         }
                         Command::Idle | Command::Track => {
                             unreachable!("idle actuators are not powered")

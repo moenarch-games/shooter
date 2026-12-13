@@ -463,7 +463,10 @@ profile run's `--scene cover` / `?scene=cover`): [docs/captures/102](docs/captur
 target only when the target lies within 10° of the gun's barrel as mounted (its part's own
 outward axis, turned with every joint that carries it); otherwise it flies straight along the
 barrel. A gun fixed on the chassis front therefore hits what the robot faces (the robot turns
-to face your aim) but not a target well above, below or to the side of where it points, nor, up
+to face your aim, and a robot on legs leans its chassis back or forward with your aim's pitch,
+at most 20° either way, its hips turning against it so its legs stay under it: #244, so its
+fixed guns reach 30° up or down with the cone) but not a target well above, below or to the
+side of where it points, nor, up
 close, a point the camera's right-shoulder view sees but the gun's offset mount cannot: a rocket
 jump needs a launcher a joint can turn to the floor (the `ROCKET_JUMPER` fixture: the launcher
 on a hinge). Every gun the robot still has draws its own small mark where its shot would land

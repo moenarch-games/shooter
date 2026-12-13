@@ -59,10 +59,11 @@ impl Drive {
     }
 }
 
-/// A life that never gets this far (units) from its spawn point in 20 s is stranded there: 2 m
-/// (3 m before shooter#133's slower walk, at which a robot fighting from its spawn strafes back
-/// and forth within about 3 m; a wedged one moves centimetres).
-pub const STRANDED_UNITS: f32 = 200.0;
+/// A life that never gets this far (units) from its spawn point in 20 s is stranded there: 1 m
+/// (3 m before shooter#133's slower walk, 2 m before the chassis leaned with the aim,
+/// shooter#244, at which a robot fighting from its spawn strafes back and forth within about
+/// 2 m, its guns down at a lower foe; a wedged one moves centimetres).
+pub const STRANDED_UNITS: f32 = 100.0;
 
 /// How the lives that started on one spawn point went.
 #[derive(Clone, Copy, Debug, Default)]
