@@ -97,7 +97,9 @@ fn aim_at(session: &Session, point: [f32; 3]) -> (u16, i16) {
 }
 
 /// A takes up `weapon`, waits for a full pool, then fires it once at `point`: the tick's
-/// events.
+/// events. The rocket targets stand 6 m or more from A's spawn: the bazooka's muzzle, 80 cm
+/// out in front (shooter#243), reaches low cover nearer than that only outside its
+/// convergence cone.
 fn fire_at(session: &mut Session, weapon: Weapon, point: [f32; 3]) -> Vec<Event> {
     let take = Intent {
         select: Some(weapon.into()),
@@ -265,10 +267,10 @@ fn hitscan_breaks_a_barrier_and_opens_the_line() {
 #[test]
 fn blasts_and_shots_break_overlapping_cover_front_first() {
     let mut session = duel(vec![
-        Placement::new(Module::CoverLow, [0, 0, -100], Turn::None).destructible(),
-        Placement::new(Module::Barrier, [0, 0, 0], Turn::None).destructible(),
+        Placement::new(Module::CoverLow, [0, 0, 100], Turn::None).destructible(),
+        Placement::new(Module::Barrier, [0, 0, 200], Turn::None).destructible(),
     ]);
-    let events = fire_at(&mut session, Weapon::RocketLauncher, [0.0, 90.0, -140.0]);
+    let events = fire_at(&mut session, Weapon::RocketLauncher, [0.0, 90.0, 60.0]);
     assert!(events.iter().any(|e| matches!(e, Event::Fired { .. })));
     for _ in 0..60 {
         if session
@@ -290,7 +292,7 @@ fn blasts_and_shots_break_overlapping_cover_front_first() {
         "{after_blast:?}"
     );
     // Rail shots at the cover's top: the cover takes them until it breaks, then the barrier.
-    let point = [0.0, 100.0, -100.0];
+    let point = [0.0, 100.0, 100.0];
     let mut cover_health = cover.health;
     while cover_health > 0 {
         fire_at(&mut session, Weapon::RailGun, point);
@@ -309,12 +311,12 @@ fn blasts_and_shots_break_overlapping_cover_front_first() {
 #[test]
 fn a_blast_breaks_a_crate_but_not_the_one_under_a_stack() {
     let mut session = duel(vec![
-        Placement::new(Module::Crate, [-200, 0, 0], Turn::None).destructible(),
-        Placement::new(Module::Crate, [200, 0, 0], Turn::None).destructible(),
-        Placement::new(Module::Crate, [200, 80, 0], Turn::None).destructible(),
+        Placement::new(Module::Crate, [-200, 0, 200], Turn::None).destructible(),
+        Placement::new(Module::Crate, [200, 0, 200], Turn::None).destructible(),
+        Placement::new(Module::Crate, [200, 80, 200], Turn::None).destructible(),
     ]);
     for x in [-200.0, 200.0] {
-        fire_at(&mut session, Weapon::RocketLauncher, [x, 70.0, -40.0]);
+        fire_at(&mut session, Weapon::RocketLauncher, [x, 70.0, 160.0]);
         for _ in 0..60 {
             if session
                 .events
@@ -373,12 +375,12 @@ fn a_broken_barrier_opens_a_jump_route() {
 #[test]
 fn a_new_round_restores_every_placeable() {
     let mut session = duel_with(
-        vec![Placement::new(Module::Crate, [0, 0, 0], Turn::None).destructible()],
+        vec![Placement::new(Module::Crate, [0, 0, 200], Turn::None).destructible()],
         600,
     );
     let whole_arena = session.arena.clone();
     let whole_statics = session.scenery.statics(&session.arena);
-    fire_at(&mut session, Weapon::RocketLauncher, [0.0, 70.0, -40.0]);
+    fire_at(&mut session, Weapon::RocketLauncher, [0.0, 70.0, 160.0]);
     for _ in 0..60 {
         step(&mut session, Intent::IDLE);
     }

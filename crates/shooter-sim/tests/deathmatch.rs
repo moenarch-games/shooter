@@ -1609,11 +1609,11 @@ fn a_bot_match_on_the_drydock_replays_exactly() {
     }
 }
 
-/// The rocket pod's launches alternate between its two tubes (shooter#102): the simulation
-/// picks the tube, fires from it, says which in its `Fired`, and its snapshots carry the tube
-/// each launcher fires next from, so a predicting client and the drawn robot use the host's.
+/// The bazooka has one tube (shooter#243; the twin rocket pod's alternated, shooter#102): every
+/// launch leaves the muzzle the simulation names, from the same place, tube 0 in its `Fired`,
+/// and the snapshots carry the launchers' tube state as the host has it.
 #[test]
-fn the_rocket_pod_alternates_its_tubes_and_says_which() {
+fn the_bazooka_fires_every_rocket_from_its_one_muzzle() {
     let (mut session, mut step) = duel_on(duel_arena(), ROCKET_POD);
     let (yaw, pitch) = at_chassis(&session, 0, 1);
     let aiming = Intent {
@@ -1665,18 +1665,17 @@ fn the_rocket_pod_alternates_its_tubes_and_says_which() {
         }
     }
     let tubes: Vec<u8> = fired.iter().map(|(tube, _)| *tube).collect();
-    assert_eq!(tubes, [0, 1, 0, 1]);
-    // The two tubes sit 20 cm apart; each fires from the same place every time (the robot
-    // barely sways).
+    assert_eq!(tubes, [0, 0, 0, 0]);
+    // Every launch from the same place (the robot barely sways).
     let apart = |a: [f32; 3], b: [f32; 3]| {
         (0..3)
             .map(|axis| (a[axis] - b[axis]).powi(2))
             .sum::<f32>()
             .sqrt()
     };
-    assert!((apart(fired[0].1, fired[1].1) - 20.0).abs() < 1.0);
-    assert!(apart(fired[0].1, fired[2].1) < 0.1);
-    assert!(apart(fired[1].1, fired[3].1) < 0.1);
+    for (_, from) in &fired[1..] {
+        assert!(apart(fired[0].1, *from) < 0.1);
+    }
 }
 
 /// A predicting client: a one-fighter session on the duel arena placed where the host has A,
@@ -1706,7 +1705,7 @@ fn close(a: [f32; 3], b: [f32; 3], within: f32) -> bool {
 /// Online prediction aims every ranged shot as the host does (shooter#102), not only hitscan:
 /// the camera picks B among the others as the client draws them, so the predicted rocket's,
 /// shotgun blast's and flame's `Fired` (and the rifle's beam and the flame) leave the same
-/// muzzle (the rocket pod's same tube) in the same direction as the host's, though the
+/// muzzle in the same direction as the host's, though the
 /// predicting session itself has no B to aim at.
 #[test]
 fn prediction_aims_rockets_pellets_and_flame_like_the_host() {

@@ -280,8 +280,27 @@ pub const ROCKET_JUMP: Scenario = Scenario {
             },
             8,
         ),
-        walk("steer onto the ledge", SOUTH, 50),
-        stand("on the ledge", 60),
+        // The hinge tracks a level aim again, so the 80 cm bazooka (shooter#243) swings up and
+        // does not prop the robot on the ledge.
+        hold(
+            "steer onto the ledge",
+            Intent {
+                forward: 1,
+                yaw: SOUTH,
+                motors: TRACK_LAUNCHER,
+                ..Intent::IDLE
+            },
+            50,
+        ),
+        hold(
+            "on the ledge",
+            Intent {
+                yaw: SOUTH,
+                motors: TRACK_LAUNCHER,
+                ..Intent::IDLE
+            },
+            120,
+        ),
     ],
 };
 

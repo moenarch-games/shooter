@@ -25,7 +25,7 @@
 //! are not played: the simulation's gait strides the legs.
 //!
 //! The weapons play the weapons kit's states: a shot's recoil and flash, the continuous weapons'
-//! loops, the rail gun's recharge and the rocket pod's reload, the grapple's launch and retract
+//! loops, the rail gun's recharge and the bazooka's reload, the grapple's launch and retract
 //! (its hook flying to where the host set it), the blade's extend, retract and quick-melee swing
 //! (the kit's `swing` about the blade's wrist), and their glow channels; each mod sits on its
 //! weapon's anchor and moves with it. A legged robot moving sideways steps in place: the
@@ -70,8 +70,8 @@ pub struct RobotState {
     /// (shooter#125: only that copy shows the shot).
     pub since_fired: f32,
     pub fired: Instance,
-    /// The tube its last shot left (0 the first; the rocket pod's alternate, as the
-    /// simulation fired them, shooter#102).
+    /// The tube its last shot left (0 the first; always 0 since the bazooka, shooter#243; the
+    /// twin rocket pod alternated, shooter#102).
     pub tube: u8,
     /// Seconds since each of its copies that fired lately last did (shooter#127: copies fire
     /// together, each showing its own shot); a copy not in it shows `fired`'s.
@@ -503,13 +503,8 @@ pub fn pose(
                         (frame, muzzle)
                     })
                 });
-                let name = match held {
-                    Weapon::RocketLauncher if state.tube == 1 => "muzzle-b",
-                    Weapon::RocketLauncher => "muzzle-a",
-                    _ => "muzzle",
-                };
                 let found = mod_muzzle.or_else(|| {
-                    let anchor = gear.anchor(name)?;
+                    let anchor = gear.anchor("muzzle")?;
                     Some((world_from_local * anchored(rig, &palette, anchor), anchor))
                 });
                 if let Some((frame, anchor)) = found {

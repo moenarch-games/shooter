@@ -451,8 +451,8 @@ muzzle where your robot carries it (the weapons kit's muzzle anchor on the weapo
 barrel's when it has one) and flies toward that point, so cover beside your robot that the
 camera sees past stops it: a red marker then shows where the shot will really land. The host
 resolves every shot with the same functions (`shooter_sim::aim`), lag-compensated as before, and
-draws its flash, beam, pellets and rockets from that muzzle; the rocket pod's launches alternate
-between its two tubes, the simulation choosing which (wire 28). Online, your client shows your
+draws its flash, beam, pellets and rockets from that muzzle; the bazooka has one tube (#243;
+the twin rocket pod it replaced alternated between two, wire 28). Online, your client shows your
 own shots at once, every ranged one (beams, rockets, shotgun blasts and flame) aimed again as the
 host aims it among the others as you see them (`Session::predicted_shots`). The grapple module's
 hook leaves its own muzzle toward the same point (#104; its rope is tied there too), the blade
@@ -517,7 +517,7 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | --- | --- | --- |
 | 1 | Energy rifle | Hitscan bolts, 12 damage, 10 a second |
 | 2 | Rail gun | One hitscan beam, 85 damage, every 1.2 s |
-| 3 | Rocket launcher | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
+| 3 | Rocket launcher (the bazooka: two cells on its mount, 80 cm long, #243) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
 | 4 | Shotgun | A blast of 10 pellets in a fixed 4.5° spread, every 0.9 s: 240 m/s projectiles slowed by drag, 9 damage each up close down to 6 at their 25 m range |
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
@@ -527,7 +527,8 @@ stray up to ±2.5° with your speed against a sprint (about ±1.9° walking) and
 standing or crouching, your aim settles within 0.3 s. Damage and refire are unchanged.
 
 Rocket jump by firing at your feet as you jump, with a launcher a hinge has turned down (#132;
-a fixed launcher keeps pointing ahead): the blast throws you about 5 m up. Your own
+a fixed launcher keeps pointing ahead): the blast throws you 5 m or more up (the bazooka turned
+down holds its muzzle at the floor, so the blast is right under you). Your own
 rocket hurts you at half damage (a rocket jump costs every part near your feet up to 50, the legs most).
 
 **The grapple module** (#104, Atlas D2.i104.1, D2.i104.2) is an optional robot part, not a gun: a
@@ -1088,8 +1089,8 @@ road wheel) has turned about its axle; a hinge's or rotor's moving piece, and ev
 turns as the body it carries has turned. The kit's leg clips are not played. Without a mechanical
 robot (the builder's bench) a robot stands at rest on its feet. The weapons play the kit's
 states from the match (`robots::weapon`): a shot's recoil and muzzle flash, the laser's and
-flamethrower's loops while firing, the rail gun's recharge and the kick of the rocket pod's tube
-that fired (the simulation alternates them, #102) and reload over their (mod-tuned) refire time,
+flamethrower's loops while firing, the rail gun's recharge and the bazooka's rocket leaving its
+tube and the next one sliding up it (#243) over their (mod-tuned) refire time,
 the grapple's launch (its hook flies to where the host set it, the cable runs from the launcher)
 and retract, and the blade extending when held or
 swung, retracting otherwise, and the kit's quick-melee swing about its wrist (the part it is

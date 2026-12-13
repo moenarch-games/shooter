@@ -217,14 +217,12 @@ impl Weapon {
         }
     }
 
-    /// How many tubes (muzzles) it fires from in turn: the rocket pod's two, one for the rest
-    /// (shooter#102, [`Arsenal::tube`]).
+    /// How many tubes (muzzles) it fires from in turn ([`Arsenal::tube`]): one each since the
+    /// bazooka replaced the twin rocket pod (shooter#243; the pod's two alternated, shooter#102).
     #[must_use]
     pub const fn tubes(self) -> u8 {
-        match self {
-            Self::RocketLauncher => 2,
-            _ => 1,
-        }
+        let _ = self;
+        1
     }
 
     /// Whether it may be bound to fire directly, alone or in a group (shooter#127): the guns.
@@ -532,9 +530,9 @@ pub struct Arsenal {
     /// Ticks in a row a flamethrower has fired.
     flaming: u32,
     /// The tube each multi-tube launcher fires its next shot from, by its part's index in the
-    /// build (bit set: its second tube): the rocket pod's tubes alternate launch by launch
-    /// (shooter#102, [`Arsenal::tube`]). In the snapshots, so a predicting client and the
-    /// drawn robot use the tube the host does.
+    /// build (bit set: its second tube): the twin rocket pod's alternated launch by launch
+    /// (shooter#102, [`Arsenal::tube`]); the bazooka has one (shooter#243), so it stays 0. In the
+    /// snapshots, so a predicting client and the drawn robot use the tube the host does.
     pub tubes: u32,
 }
 

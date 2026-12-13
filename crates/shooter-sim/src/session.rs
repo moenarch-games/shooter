@@ -505,12 +505,12 @@ impl Fighter {
     }
 
     /// Where the weapon copy `which` names ([`Fighter::copy`]) shoots from now
-    /// ([`aim::tube_muzzle`]; the rocket pod's next tube, [`Fighter::tube`]): `None` while dead,
+    /// ([`aim::muzzle`]): `None` while dead,
     /// or when that copy is no longer connected or the weapon has no muzzle (the blade).
     #[must_use]
     pub fn muzzle(&self, which: impl Into<Select>) -> Option<aim::Muzzle> {
         let copy = self.copy(which)?;
-        aim::tube_muzzle(&self.build, &self.hitboxes(), copy, self.tube(copy))
+        aim::muzzle(&self.build, &self.hitboxes(), copy)
     }
 
     /// Where its grapple's rope is tied on the robot (units): the muzzle of its first grapple
@@ -1069,8 +1069,8 @@ pub struct StepReport {
 pub enum Event {
     /// A shot (or the grapple module's hook) left `from` (units: its muzzle, the eye for the blade,
     /// [`aim`]) along `direction` (unit vector). `part` is the weapon copy that fired
-    /// (shooter#125), `tube` the tube it left (0 the first: the rocket pod's alternate,
-    /// shooter#102, [`aim::tube_muzzle`]).
+    /// (shooter#125), `tube` the tube it left (always 0 since the bazooka, shooter#243; the twin
+    /// rocket pod alternated, shooter#102).
     Fired {
         slot: u8,
         weapon: Weapon,
