@@ -805,11 +805,11 @@ mod tests {
         };
         assert_eq!(
             names(&bench),
-            ["Rockets 1/4", "Rockets 2/4", "Rockets 3/4", "Rockets 4/4"]
+            ["Bazooka 1/4", "Bazooka 2/4", "Bazooka 3/4", "Bazooka 4/4"]
         );
         bench.selected = Some(PartId(8));
         bench.remove().unwrap();
-        assert_eq!(names(&bench), ["Rockets 1/3", "Rockets 2/3", "Rockets 3/3"]);
+        assert_eq!(names(&bench), ["Bazooka 1/3", "Bazooka 2/3", "Bazooka 3/3"]);
         assert!(bench.check().is_ok());
     }
 

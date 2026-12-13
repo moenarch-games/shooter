@@ -156,10 +156,7 @@ pub fn locals(
         }
         Weapon::Laser | Weapon::Flamethrower => {}
         Weapon::RailGun => then_recover(rig, ["fire", "charge"], since, refire, &mut locals),
-        Weapon::RocketLauncher => {
-            let tube = if state.tube == 1 { "fire-b" } else { "fire-a" };
-            then_recover(rig, [tube, "reload"], since, refire, &mut locals);
-        }
+        Weapon::RocketLauncher => then_recover(rig, ["fire", "reload"], since, refire, &mut locals),
         Weapon::Grapple => {
             let launch = duration(rig, "launch").max(1e-3);
             let retract = duration(rig, "retract").max(1e-3);

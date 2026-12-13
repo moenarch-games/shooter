@@ -1,6 +1,6 @@
 //! What the robots' poses need beyond a snapshot, followed per fighter slot from the match's
 //! events: seconds since each fighter's last shot, with which weapon and the tube it left (the
-//! rocket pod's alternate, as the simulation fired them), where each one died (a dead fighter
+//! twin rocket pod's alternated; the bazooka has one), where each one died (a dead fighter
 //! has no position in a snapshot), so it can topple there until it respawns, and where each part it has
 //! lost this life came off, so the part falls from there to the floor and lies there until the
 //! fighter respawns (presentation only: the host decides what is lost, [`shooter_sim::damage`]).

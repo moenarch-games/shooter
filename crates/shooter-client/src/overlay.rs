@@ -74,7 +74,7 @@ pub const fn weapon_name(weapon: Weapon) -> &'static str {
     match weapon {
         Weapon::EnergyRifle => "Energy rifle",
         Weapon::RailGun => "Rail gun",
-        Weapon::RocketLauncher => "Rockets",
+        Weapon::RocketLauncher => "Bazooka",
         Weapon::Grapple => "Grapple",
         Weapon::EnergyBlade => "Energy blade",
         Weapon::Shotgun => "Shotgun",
@@ -123,7 +123,7 @@ const fn short_name(weapon: Weapon) -> &'static str {
     match weapon {
         Weapon::EnergyRifle => "Rifle",
         Weapon::RailGun => "Rail",
-        Weapon::RocketLauncher => "Rockets",
+        Weapon::RocketLauncher => "Bazooka",
         Weapon::Grapple => "Grapple",
         Weapon::EnergyBlade => "Blade",
         Weapon::Shotgun => "Shotgun",
@@ -1478,7 +1478,7 @@ mod tests {
         session.rebuild(0, ROCKET_POD).unwrap();
         let vitals = Vitals::of(session.local(), session.ticks());
         assert_eq!(vitals.held, Instance::new(7, Weapon::RocketLauncher));
-        assert_eq!(vitals.held_name(), "Rockets 1/4");
+        assert_eq!(vitals.held_name(), "Bazooka 1/4");
         let numbers: Vec<Option<String>> = vitals.carried.iter().map(Mounted::number).collect();
         assert_eq!(
             numbers,
