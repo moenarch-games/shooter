@@ -115,7 +115,7 @@ impl Bundle {
 
     /// Whether `key` may be an entry of this kit: a robot part, a weapon or mod, a wheel or
     /// track, an arena module of the simulation's table (`shooter_sim::arena_kit`).
-    fn holds(self, key: &str) -> bool {
+    pub(crate) fn holds(self, key: &str) -> bool {
         let part = BETA.parts.iter().find(|part| part.key == key);
         let rolls = |kind: Kind| {
             matches!(

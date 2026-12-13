@@ -1,7 +1,7 @@
 {
   "release": "shooter-weapons",
   "tar": "https://github.com/moritzbrantner/asset-tooling/releases/download/shooter-weapons/shooter-weapons.kit.tar",
-  "sha256": "edf919d656a0bb8f1cd49242290adad7c7203fd28901ac0984597f04254234d8",
-  "manifestSha256": "34d3e4a5ad0eb9a55105392c11e0e3dfef168b8c13e40cbd1a3363a210a1c0e5",
-  "assetTooling": "c9030e009221123f5ce0ba71b7a01f55f30a089e"
+  "sha256": "c830a3d878938914aa3349db70b06ca33978900c323bc990045a313b8781394d",
+  "manifestSha256": "b35cf458c5e2d2fa6462b210285015084f5f86b5ef7cf344407bf61df937142d",
+  "assetTooling": "2f40f600210751239bc9e0f13758a2c3daa0b5a7"
 }

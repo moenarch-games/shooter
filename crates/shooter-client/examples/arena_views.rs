@@ -46,6 +46,7 @@ fn write_thumbnail(
     let lighting = shooter_client::scene::Lighting::of(map);
     let mut scene =
         shooter_client::scene::frame(eye, (target - eye).normalize(), Vec::new(), &lighting);
+    gpu.set_grade(lighting.grade);
     gpu.render(&mut scene, &[], 0)?;
     let (width, height, pixels) = gpu.read_frame()?;
     let (out_width, out_height) = (width / 2, height / 2);
@@ -281,6 +282,7 @@ fn main() -> Result<(), String> {
         let lighting = shooter_client::scene::Lighting::of(map);
         let mut scene =
             shooter_client::scene::frame(eye, (target - eye).normalize(), Vec::new(), &lighting);
+        gpu.set_grade(lighting.grade);
         gpu.render(&mut scene, &[], 0)?;
         let (width, height, pixels) = gpu.read_frame()?;
         let path = out.join(format!("{name}.ppm"));

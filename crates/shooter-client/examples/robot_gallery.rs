@@ -129,7 +129,8 @@ fn shoot(
     target: Vec3,
     path: &std::path::Path,
 ) -> Result<(), String> {
-    // Two updates: the first lays the builds out, the second poses them (phase 0 → as given).
+    // Two updates: the first lays the builds out, the second poses them (phase 0 → as given). Under the
+    // assembly works' sun and sky (on the greybox floor), which light the robots from the camera's side.
     robots.update(&mut gpu.world, views, 0.0)?;
     let drawn = robots.update(&mut gpu.world, views, 0.0)?;
     for robot in drawn {
@@ -139,8 +140,9 @@ fn shoot(
         eye,
         (target - eye).normalize(),
         Vec::new(),
-        &shooter_client::scene::Lighting::GREYBOX,
+        &shooter_client::scene::Lighting::ASSEMBLY_WORKS,
     );
+    gpu.set_grade(shooter_client::scene::Lighting::ASSEMBLY_WORKS.grade);
     gpu.render(&mut scene, &[], 0)?;
     let (width, height, pixels) = gpu.read_frame()?;
     shooter_client::write_ppm(path, width, height, &pixels)

@@ -5,7 +5,8 @@
 //! instances of them where the simulation puts them, and its floor laid with the kit's 2 m floor
 //! plates ([`ArenaArt::draw`]); each destruction candidate in the look the match's snapshot gives
 //! it, intact or the kit's broken variant ([`ArenaArt::show`]: the snapshot is the only word on it,
-//! shooter#60). The greybox maps have no placements and keep their boxes
+//! shooter#60), and the kit's signs and banners hung on the perimeter ([`dressing`]). The greybox
+//! maps have no placements and keep their boxes
 //! (`crate::scene`).
 
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, TextureId, World};
@@ -14,7 +15,7 @@ use crate::robots::kit::KitData;
 use crate::scene::METRES_PER_UNIT;
 use render_engine::glam::{Mat4, Quat, Vec3};
 use shooter_sim::Arena;
-use shooter_sim::arena_kit::{Module, Placement, Variant};
+use shooter_sim::arena_kit::{Module, Placement, Turn, Variant};
 use shooter_sim::scenery::PlaceableState;
 use std::collections::HashMap;
 
@@ -122,8 +123,21 @@ impl ArenaArt {
                 (id, *placement)
             })
             .collect();
+        let dressing = dressing(arena.half_size)
+            .iter()
+            .map(|placement| {
+                let (mesh, material) = self.look(placement);
+                world.add_instance(Instance {
+                    mesh,
+                    material,
+                    world_from_local: transform(placement),
+                    skin: None,
+                })
+            })
+            .collect();
         Placed {
             plates,
+            dressing,
             authored: placements,
         }
     }
@@ -161,15 +175,63 @@ impl ArenaArt {
 pub struct Placed {
     /// The floor plates' instances.
     plates: Vec<InstanceId>,
+    /// The signs' and banners' instances ([`dressing`]).
+    dressing: Vec<InstanceId>,
     authored: Vec<(InstanceId, Placement)>,
 }
 
 impl Placed {
-    /// Every instance the arena's modules and floor plates have in the world.
+    /// Every instance the arena's modules, floor plates and dressing have in the world.
     pub fn instances(&self) -> impl Iterator<Item = InstanceId> + '_ {
         self.plates
             .iter()
+            .chain(&self.dressing)
             .copied()
             .chain(self.authored.iter().map(|(id, _)| *id))
     }
+}
+
+/// The set dressing of a kit-built arena whose floor spans `±half_size` (centimetres) inside its
+/// 10 m perimeter: the kit's signs and banners, which have no collision, hung on the perimeter's
+/// inner faces. The simulation never sees them. On each side, a sector sign (A on the north and
+/// south walls, D on the east and west) at its middle, the works' name boards either side of it on
+/// the north and south walls, and banners every 12 m on the upper course. Each is centred between
+/// two wall posts (the perimeter's 2 m modules are centred on odd metres).
+#[must_use]
+pub fn dressing(half_size: i32) -> Vec<Placement> {
+    /// Where a sign's (2 cm) or a banner's (3 cm) centre stands off the wall face.
+    const SIGN: i32 = 2;
+    const BANNER: i32 = 3;
+    let between_posts = |along: i32| along.div_euclid(200) * 200 + 100;
+    // A placement on a side's inner face, facing into the arena: `side` 0 north (-Z), 1 south,
+    // 2 west (-X), 3 east.
+    let on = |module: Module, side: u8, along: i32, up: i32, off: i32| {
+        let (at, turn) = match side {
+            0 => ([along, up, -half_size + off], Turn::None),
+            1 => ([along, up, half_size - off], Turn::Half),
+            2 => ([-half_size + off, up, along], Turn::Quarter),
+            _ => ([half_size - off, up, along], Turn::ThreeQuarter),
+        };
+        Placement::new(module, at, turn)
+    };
+    let mut out = Vec::new();
+    for side in 0..4 {
+        let sector = if side < 2 {
+            Module::SignSectorA
+        } else {
+            Module::SignSectorD
+        };
+        out.push(on(sector, side, between_posts(0), 240, SIGN));
+        if side < 2 {
+            for along in [-half_size / 2, half_size / 2] {
+                out.push(on(Module::SignLogo, side, between_posts(along), 280, SIGN));
+            }
+        }
+        let mut along = -half_size + 600;
+        while along <= half_size - 600 {
+            out.push(on(Module::Banner, side, between_posts(along), 620, BANNER));
+            along += 1_200;
+        }
+    }
+    out
 }
