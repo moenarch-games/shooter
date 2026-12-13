@@ -2,7 +2,7 @@
 //! and per fighter slot the instances (and, for skinned parts, joint palettes) of its build and
 //! its weapons' mods, rebuilt when its build changes and posed every frame ([`super::pose`]).
 
-use super::kit::{KitData, KitMaterial};
+use super::kit::{Bundle, KitData, KitMaterial};
 use super::model::Model;
 use super::pose::{self, Muzzle, PartStates, RobotState};
 use super::weapon::Memory;
@@ -22,6 +22,25 @@ const KIT_EMISSIVE_NITS: f32 = 10_000.0;
 const HIDDEN: Mat4 = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
 /// How bright a part lit for field repair glows (nits).
 const HIGHLIGHT_NITS: f32 = 8_000.0;
+
+/// The fighters' colourways, by slot (cycling): linear factors on the robot kit's paint, so
+/// each robot in a match reads as its own, after the art direction's white, orange and teal
+/// robots. The white chassis paint takes the colour; the dark parts barely change. Red is left
+/// to the hit flash.
+const COLOURWAYS: [Vec3; 6] = [
+    Vec3::ONE,
+    Vec3::new(1.0, 0.36, 0.08),
+    Vec3::new(0.16, 0.66, 0.7),
+    Vec3::new(1.0, 0.78, 0.16),
+    Vec3::new(0.32, 0.48, 1.0),
+    Vec3::new(0.62, 0.45, 1.0),
+];
+
+/// Slot `slot`'s colourway ([`COLOURWAYS`]).
+#[must_use]
+pub fn colourway(slot: u8) -> Vec3 {
+    COLOURWAYS[usize::from(slot) % COLOURWAYS.len()]
+}
 
 /// One fighter this frame, as the match says.
 #[derive(Clone, Copy, Debug)]
@@ -60,6 +79,8 @@ struct SlotRobot {
     /// The quantised glow `materials` show (render-engine rebuilds a material's GPU buffer on
     /// each `set_material`, so they change only when this does).
     glow: Option<u8>,
+    /// Its colourway ([`colourway`]).
+    paint: Vec3,
     /// Its weapons' transitions, from its first frame.
     memory: Option<Memory>,
 }
@@ -69,6 +90,9 @@ pub struct Robots {
     kit: KitData,
     meshes: Vec<MeshId>,
     materials: Vec<StandardMaterial>,
+    /// Whether each of `materials` is the robot kit's (its parts take a fighter's colourway; the
+    /// weapons and the wheels and tracks keep theirs).
+    painted: Vec<bool>,
     /// The glow a part lit for field repair is drawn in.
     highlight_material: MaterialId,
     models: HashMap<Assembly, Rc<Model>>,
@@ -134,14 +158,21 @@ impl Robots {
             .iter_mut()
             .map(|entry| world.add_mesh(&std::mem::take(&mut entry.mesh)))
             .collect();
-        let materials = kit
+        let materials: Vec<StandardMaterial> = kit
             .materials
             .iter()
             .map(|kit| material(kit, &textures))
             .collect();
+        let mut painted = vec![false; materials.len()];
+        for entry in &kit.entries {
+            if Bundle::Robot.holds(&entry.key) {
+                painted[entry.material] = true;
+            }
+        }
         Ok(Self {
             meshes,
             materials,
+            painted,
             // The HUD's repair teal (0x4FD1A5), lit well above the arena's exposure.
             highlight_material: world
                 .add_material(&glowing(Vec4::new(0.08, 0.64, 0.38, 1.0), HIGHLIGHT_NITS)),
@@ -240,11 +271,29 @@ impl Robots {
         }
     }
 
-    fn spawn(&self, world: &mut World, build: Assembly, model: Rc<Model>) -> SlotRobot {
-        let materials: Vec<MaterialId> = self
-            .materials
-            .iter()
-            .map(|material| world.add_material(material))
+    /// The kit `materials` as fighter `paint` (a colourway, on the `painted` ones) shows them,
+    /// `glow` (0 to 1) after a hit: tinted toward red and glowing brighter.
+    fn lit<'a>(
+        materials: &'a [StandardMaterial],
+        painted: &'a [bool],
+        paint: Vec3,
+        glow: f32,
+    ) -> impl Iterator<Item = StandardMaterial> + 'a {
+        materials.iter().zip(painted).map(move |(base, &painted)| {
+            let mut lit = *base;
+            if painted {
+                lit.base_color *= paint.extend(1.0);
+            }
+            lit.base_color *= Vec4::ONE.lerp(Vec4::new(1.0, 0.45, 0.35, 1.0), glow);
+            lit.emissive *= 1.0 + 3.0 * glow;
+            lit
+        })
+    }
+
+    fn spawn(&self, world: &mut World, slot: u8, build: Assembly, model: Rc<Model>) -> SlotRobot {
+        let paint = colourway(slot);
+        let materials: Vec<MaterialId> = Self::lit(&self.materials, &self.painted, paint, 0.0)
+            .map(|material| world.add_material(&material))
             .collect();
         let instances = model
             .parts
@@ -283,6 +332,7 @@ impl Robots {
             mods,
             materials,
             glow: None,
+            paint,
             memory: None,
         }
     }
@@ -317,7 +367,7 @@ impl Robots {
                 if let Some(old) = self.slots[slot].take() {
                     Self::remove(world, old);
                 }
-                self.slots[slot] = Some(self.spawn(world, view.build, model));
+                self.slots[slot] = Some(self.spawn(world, view.slot, view.build, model));
             }
             let Some(robot) = &mut self.slots[slot] else {
                 continue;
@@ -333,10 +383,9 @@ impl Robots {
                 // The copies are in kit order: tinted toward red and glowing brighter when hit.
                 robot.glow = Some(glow);
                 let glow = f32::from(glow) / 8.0;
-                for (base, id) in self.materials.iter().zip(&robot.materials) {
-                    let mut lit = *base;
-                    lit.base_color *= Vec4::ONE.lerp(Vec4::new(1.0, 0.45, 0.35, 1.0), glow);
-                    lit.emissive *= 1.0 + 3.0 * glow;
+                for (lit, id) in Self::lit(&self.materials, &self.painted, robot.paint, glow)
+                    .zip(&robot.materials)
+                {
                     world.set_material(*id, &lit);
                 }
             }
