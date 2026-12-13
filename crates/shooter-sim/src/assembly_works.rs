@@ -58,25 +58,27 @@ const fn spawn_at(feet: [i32; 3], yaw: u16) -> Spawn {
 }
 
 /// The perimeter: two courses of tall wall modules (10 m, out of reach of a jump from the crane
-/// towers) on every side and a post at each corner.
+/// towers) on every side and a post at each corner, the upper course in the kit's upper-course
+/// modules (no plinth or teal band; the same collision).
 fn perimeter() -> Vec<Placement> {
     let mut out = Vec::new();
-    for y in [0, PERIMETER_HEIGHT / 2] {
+    for (y, wall, corner) in [
+        (0, Module::WallTall, Module::WallCornerTall),
+        (
+            PERIMETER_HEIGHT / 2,
+            Module::WallTallUpper,
+            Module::WallCornerTallUpper,
+        ),
+    ] {
         for i in 0..(HALF_SIZE / 100) {
             let along = -HALF_SIZE + 100 + 200 * i;
-            out.push(place(Module::WallTall, along, y, -WALL_LINE, Turn::None));
-            out.push(place(Module::WallTall, along, y, WALL_LINE, Turn::None));
-            out.push(place(Module::WallTall, -WALL_LINE, y, along, Turn::Quarter));
-            out.push(place(Module::WallTall, WALL_LINE, y, along, Turn::Quarter));
+            out.push(place(wall, along, y, -WALL_LINE, Turn::None));
+            out.push(place(wall, along, y, WALL_LINE, Turn::None));
+            out.push(place(wall, -WALL_LINE, y, along, Turn::Quarter));
+            out.push(place(wall, WALL_LINE, y, along, Turn::Quarter));
         }
         for (x, z) in [(-1, -1), (1, -1), (-1, 1), (1, 1)] {
-            out.push(place(
-                Module::WallCornerTall,
-                x * WALL_LINE,
-                y,
-                z * WALL_LINE,
-                Turn::None,
-            ));
+            out.push(place(corner, x * WALL_LINE, y, z * WALL_LINE, Turn::None));
         }
     }
     out

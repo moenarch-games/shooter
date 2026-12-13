@@ -119,8 +119,14 @@ pub fn lite_requested() -> bool {
 }
 
 /// The adapter's device, with unclipped sun-shadow depth and the ambient occlusion's depth
-/// formats where it has them (render-engine falls back, or leaves the occlusion off, otherwise).
+/// formats and storage textures where it has them (render-engine falls back, or leaves the
+/// occlusion off, otherwise).
 async fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), String> {
+    // The ambient occlusion's passes bind 5 storage textures; the default limits allow 4.
+    let storage = adapter
+        .limits()
+        .max_storage_textures_per_shader_stage
+        .min(8);
     adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("shooter"),
@@ -128,6 +134,11 @@ async fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), 
                 & (wgpu::Features::DEPTH_CLIP_CONTROL
                     | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
                     | wgpu::Features::FLOAT32_FILTERABLE),
+            required_limits: wgpu::Limits {
+                max_storage_textures_per_shader_stage: storage
+                    .max(wgpu::Limits::default().max_storage_textures_per_shader_stage),
+                ..wgpu::Limits::default()
+            },
             ..Default::default()
         })
         .await

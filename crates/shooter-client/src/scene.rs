@@ -1000,7 +1000,7 @@ impl Lighting {
         haze: None,
         sky: true,
         grade: Grade {
-            temperature: 0.003,
+            temperature: 0.0,
             saturation: 1.1,
         },
     };
@@ -1045,7 +1045,7 @@ impl Lighting {
         }),
         sky: true,
         grade: Grade {
-            temperature: 0.003,
+            temperature: 0.0,
             saturation: 1.1,
         },
     };
@@ -1066,7 +1066,9 @@ impl Lighting {
 /// `temperature` (the white point's CIE x moved by its negative, so a hundredth is already a
 /// clear warm or cool cast) and `saturation`. No contrast: render-engine pivots it about 0.5 in
 /// linear light before tone mapping, which crushes these halls' exposed values (most below 0.1);
-/// the ACES tone mapping gives the frame its contrast.
+/// the ACES tone mapping gives the frame its contrast. The highlights (the open sky, mostly)
+/// take [`Grade::SKY_SATURATION`] more: ACES pales bright blue toward white, and the art
+/// direction wants a deep blue sky over white walls.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Grade {
     pub temperature: f32,
@@ -1074,19 +1076,29 @@ pub struct Grade {
 }
 
 impl Grade {
+    /// The highlights' saturation over the rest of the frame's.
+    pub const SKY_SATURATION: f32 = 0.35;
+
     /// The grade as render-engine takes it.
     #[must_use]
     pub fn grading(self) -> ColorGrading {
-        ColorGrading::with_identical_sections(
-            ColorGradingGlobal {
-                temperature: self.temperature,
-                ..ColorGradingGlobal::default()
+        let section = ColorGradingSection {
+            saturation: self.saturation,
+            ..ColorGradingSection::default()
+        };
+        ColorGrading {
+            highlights: ColorGradingSection {
+                saturation: self.saturation + Self::SKY_SATURATION,
+                ..section
             },
-            ColorGradingSection {
-                saturation: self.saturation,
-                ..ColorGradingSection::default()
-            },
-        )
+            ..ColorGrading::with_identical_sections(
+                ColorGradingGlobal {
+                    temperature: self.temperature,
+                    ..ColorGradingGlobal::default()
+                },
+                section,
+            )
+        }
     }
 }
 
