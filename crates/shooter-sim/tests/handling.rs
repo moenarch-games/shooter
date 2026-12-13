@@ -273,31 +273,38 @@ fn tipping(build: Assembly, handling: Handling) -> [(f32, f32); 3] {
     ]
 }
 
-/// Tumbling only under Simulation (shooter#238): under Arcade and Assisted the upright assist
-/// keeps every wheeled and tracked loadout on its wheels through a full-lock turn at top speed,
-/// a drive off a ledge and a hard hit; under Simulation the hit turns them over.
+/// No living robot tips over (shooter#249, superseding shooter#238's Simulation-only tumbling):
+/// under every preset the upright assist keeps every wheeled and tracked loadout on its wheels
+/// through a full-lock turn at top speed, a drive off a ledge and a hard hit, and a custom
+/// handling cannot switch it off.
 #[test]
-fn only_simulation_lets_wheels_and_tracks_tumble() {
+fn no_preset_lets_wheels_and_tracks_tumble() {
     // The least height a robot's up axis may reach and still count as upright: 60° off.
     let tumbled = 0.5;
+    let custom = Handling {
+        upright: 0,
+        ..Handling::SIMULATION
+    }
+    .clamped();
+    assert_eq!(custom.upright, Handling::MIN_UPRIGHT);
     for name in ["interceptor", "rover", "steer-car", "bulwark", "mini-tank"] {
         let build = shooter_sim::robot::loadout(name).unwrap();
-        for preset in [Preset::Arcade, Preset::Assisted] {
+        for handling in [
+            Preset::Arcade.handling(),
+            Preset::Assisted.handling(),
+            Preset::Simulation.handling(),
+            custom,
+        ] {
             for (way, (least, end)) in ["full lock", "ledge", "hit"]
                 .into_iter()
-                .zip(tipping(build, preset.handling()))
+                .zip(tipping(build, handling))
             {
                 assert!(
                     least > tumbled && end > 0.9,
-                    "{preset:?} {name} {way}: leaned to {least}, ended at {end}"
+                    "{handling:?} {name} {way}: leaned to {least}, ended at {end}"
                 );
             }
         }
-        let [_, _, (least, end)] = tipping(build, Handling::SIMULATION);
-        assert!(
-            least < 0.0 && end < tumbled,
-            "simulation {name}: leaned to {least}, ended at {end}"
-        );
     }
 }
 

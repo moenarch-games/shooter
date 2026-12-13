@@ -6,8 +6,8 @@
 //! [`Preset::Simulation`], which is the handling the game had before the setting (but for its
 //! faster wheels and tracks, shooter#238) and stays the default. The presets cover every
 //! locomotion (shooter#238, Atlas D2.i238.1): wheels roll faster than legs sprint under each,
-//! tracks at least as fast as legs walk, and outside Simulation the upright assist keeps a robot
-//! on its own wheels and tracks from tumbling.
+//! tracks at least as fast as legs walk, and under every preset the upright assist keeps a robot
+//! on its own wheels and tracks from tumbling (shooter#249: no living robot tips over).
 //!
 //! Every knob is an integer (thousandths, or milliradians a second), so native and `wasm32`
 //! builds agree bit for bit. The Arcade and Assisted values are provisional starting points
@@ -46,7 +46,7 @@ pub struct Handling {
     pub steer: u16,
     /// The upright assist (shooter#238): how fast, at most, a robot on its own wheels and tracks
     /// is turned back toward upright once it leans past [`UPRIGHT_LEAN`], milliradians a second
-    /// (0: none, it tips over as physics has it).
+    /// (at least [`Handling::MIN_UPRIGHT`]: a living robot never tips over, shooter#249).
     pub upright: u16,
 }
 
@@ -59,7 +59,8 @@ const WHEEL: [u16; 3] = [1_900, 1_600, 1_230];
 const TRACK: [u16; 3] = [1_800, 1_550, 1_320];
 const TORQUE: [u16; 3] = [2_000, 1_750, 1_000];
 const STEER: [u16; 3] = [1_500, 1_500, 1_000];
-const UPRIGHT: [u16; 3] = [20_000, 10_000, 0];
+// The upright assist under every preset (shooter#249: a living robot never tips over).
+const UPRIGHT: [u16; 3] = [20_000, 20_000, 20_000];
 
 /// The named handling presets.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -173,6 +174,9 @@ impl Handling {
     /// second): beyond them a match would not be playable.
     pub const MAX_PERMILLE: u16 = 4_000;
     pub const MAX_TURN: u16 = 40_000;
+    /// The least upright assist a match may have (milliradians a second): no handling lets a
+    /// living robot tip over (shooter#249).
+    pub const MIN_UPRIGHT: u16 = 10_000;
 
     /// How many knobs there are.
     pub const KNOBS: usize = 11;
@@ -299,7 +303,7 @@ impl Handling {
             track_speed: permille(self.track_speed),
             wheel_torque: permille(self.wheel_torque),
             steer: permille(self.steer),
-            upright: self.upright.min(Self::MAX_TURN),
+            upright: self.upright.clamp(Self::MIN_UPRIGHT, Self::MAX_TURN),
         }
     }
 
