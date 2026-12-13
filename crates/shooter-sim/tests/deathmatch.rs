@@ -384,7 +384,8 @@ fn the_reticle_shot_is_where_the_hosted_beam_goes() {
     }
     // B's chassis, the pillar, the floor, nothing in range (the camera's aim at each), and
     // whether the bolt meets B: aimed at the sky, past the rifle's convergence cone, it flies
-    // along its mount and meets B straight ahead (shooter#132).
+    // along its mount (shooter#132), which the chassis leans 20° up with the aim (shooter#244),
+    // over B.
     let chassis = at_chassis(&session, 0, 1);
     let eye = session.fighters[0].eye();
     let aims: [((u16, i16), bool, bool); 4] = [
@@ -399,7 +400,7 @@ fn the_reticle_shot_is_where_the_hosted_beam_goes() {
             false,
             false,
         ),
-        ((0, 4_000), false, true),
+        ((0, 4_000), false, false),
     ];
     let mut met = Vec::new();
     for ((yaw, pitch), on_b, bolt_on_b) in aims {
@@ -442,7 +443,7 @@ fn the_reticle_shot_is_where_the_hosted_beam_goes() {
             met.push(actual.scenery.hit.is_some());
         }
     }
-    assert_eq!(met, [true, true], "the pillar, the floor");
+    assert_eq!(met, [true, true, false], "the pillar, the floor, the sky");
 }
 
 /// Shots leave the mounted weapon's muzzle, not the eye: the rifle's beam, a rocket and a

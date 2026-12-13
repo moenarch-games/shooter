@@ -46,8 +46,8 @@ fn zone([x, y, z]: [f32; 3]) -> &'static str {
     }
 }
 
-/// 2 and 6 fighters on each drive for 90 s. On every drive no robot is stranded at a spawn
-/// point (shooter#151: the booths' and the passage end's spawns held wheels and tracks) and no
+/// 2 and 6 fighters on each drive for 90 s (seed 3; on legs seeds 1 to 5 summed, shooter#244).
+/// On every drive no robot is stranded at a spawn point (shooter#151: the booths' and the passage end's spawns held wheels and tracks) and no
 /// respawn is killed within 3 s. On legs a fight is found within 20 s at the median (a
 /// close-quarters map), no one position (the open floor aside) makes most of the kills and
 /// every fighter gets well away from where it started; six on wheels or tracks fight and most
@@ -55,14 +55,20 @@ fn zone([x, y, z]: [f32; 3]) -> &'static str {
 /// in place only slowly, shooter#170.)
 #[test]
 fn duels_and_skirmishes_find_fights_without_spawn_traps() {
-    let seed = 3;
     let mut failures = Vec::new();
     for drive in ALL {
+        let legs = drive.legs();
+        // On legs five seeds summed: since the chassis leans with the aim (shooter#244) one
+        // seed's duel can take long to meet and one seed's skirmish can be won from the raised
+        // ground, which the five do not show.
+        let seeds = if legs { 1..=5 } else { 3..=3 };
         for fighters in [2, 6] {
-            let label = format!("{fighters} x {drive:?} (seed {seed})");
-            let test = playtest(fighters, drive, seed, 90);
+            let label = format!("{fighters} x {drive:?} (seeds {seeds:?})");
+            let mut test = Playtest::default();
+            for seed in seeds.clone() {
+                test.merge(playtest(fighters, drive, seed, 90));
+            }
             report(&label, &test);
-            let legs = drive.legs();
             let (top, share) = test.top_position("floor");
             let median = test.median_contact().unwrap_or(f32::INFINITY);
             let roamed = test.farthest.iter().filter(|far| **far > 500.0).count();

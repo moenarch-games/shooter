@@ -605,17 +605,58 @@ fn a_fixed_gun_converges_only_within_its_cone_about_its_mount() {
         .sqrt();
     assert!(miss < 5.0, "{end:?}");
 
-    // High up the wall, 30° above the mount: the bolt flies along the mount instead, and lands
-    // on the wall level with the muzzle, not on the reticle.
-    let high = [0.0, 900.0, 1_500.0];
+    // High up the wall, 50° above the muzzle: the chassis leans its 20° (shooter#244) and the
+    // bolt still flies along the mount, landing on the wall where the mount points, not on the
+    // reticle.
+    let high = [0.0, 1_900.0, 1_500.0];
     let mut host = self::host(STANDARD);
     let sequence = settle_facing(&mut host, high);
     let muzzle = host.fighters[0].muzzle(Select::Part(PartId(7))).unwrap();
     let axis = muzzle.axis.unwrap();
     let (direction, end) = fire_at(&mut host, sequence + 1, high).expect("it fired");
     assert!(dot(direction, axis) > 0.9999, "{direction:?} {axis:?}");
-    assert!((end[1] - muzzle.at[1]).abs() < 20.0, "{end:?} {muzzle:?}");
+    let along = (1_500.0 - muzzle.at[2]) / axis[2];
+    assert!(
+        (end[1] - (muzzle.at[1] + axis[1] * along)).abs() < 20.0,
+        "{end:?} {muzzle:?}"
+    );
     assert!((end[2] - 1_500.0).abs() < 1.0, "{end:?}");
+}
+
+/// The movement drive leans a legged robot's chassis with the aim's pitch, at most 20° either
+/// way (shooter#244): its fixed guns point up or down that far, so a target 25° up the wall,
+/// outside a level mount's 10° cone, takes the bolt, and an aim at the floor points the gun
+/// 20° down. Its legs turn against the lean and keep it on its feet where it stood.
+#[test]
+fn a_legged_robot_leans_with_its_aim_and_its_fixed_guns_follow() {
+    // The mount's rise over its length (unit axis): sin 20° is 0.342, within about 3°.
+    let rises = |axis: [f32; 3], sine: f32| (axis[1] - sine).abs() < 0.05;
+    // Up the wall.
+    let mut host = host(STANDARD);
+    let start = host.fighters[0].feet();
+    let up = [0.0, 820.0, 1_500.0];
+    let sequence = settle_facing(&mut host, up);
+    let muzzle = host.fighters[0].muzzle(Select::Part(PartId(7))).unwrap();
+    let axis = muzzle.axis.unwrap();
+    assert!(rises(axis, 0.342), "{axis:?}");
+    let feet = host.fighters[0].feet();
+    let drift = ((feet[0] - start[0]).powi(2) + (feet[2] - start[2]).powi(2)).sqrt();
+    assert!(drift < 30.0, "{start:?} {feet:?}");
+    assert!(host.fighters[0].stance.as_ref().unwrap().footing.feet);
+    let (_, end) = fire_at(&mut host, sequence + 1, up).expect("it fired");
+    let miss = (0..3).map(|i| (end[i] - up[i]).powi(2)).sum::<f32>().sqrt();
+    assert!(miss < 10.0, "{end:?}");
+    // At the floor ahead.
+    let mut host = self::host(STANDARD);
+    let down = [0.0, 0.0, 250.0];
+    settle_facing(&mut host, down);
+    let axis = host.fighters[0]
+        .muzzle(Select::Part(PartId(7)))
+        .unwrap()
+        .axis
+        .unwrap();
+    assert!(rises(axis, -0.342), "{axis:?}");
+    assert!(host.fighters[0].stance.as_ref().unwrap().footing.feet);
 }
 
 #[test]

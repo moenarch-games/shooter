@@ -819,13 +819,54 @@ fn upright(orientation: [f32; 4]) -> bool {
     1.0 - 2.0 * (x * x + z * z) > std::f32::consts::FRAC_1_SQRT_2
 }
 
+/// How far the movement drive leans a robot's chassis, its frame at `origin`, for an aim at
+/// `pitch` whose camera's target is `point` (shooter#244), nose up for an aim up, within
+/// [`mechanics::MAX_LEAN`] either way: the nearer level of the aim's pitch and the pitch from
+/// the chassis to the point, and level when they disagree. The camera's view from above and
+/// behind looks steeply down at what is close, and the chassis sees a wall the level camera
+/// meets as above it: neither leans the robot further than both agree.
+fn lean(origin: [f32; 3], pitch: i16, point: [f32; 3]) -> i16 {
+    let along = [0, 1, 2].map(|axis| point[axis] - origin[axis]);
+    let toward = aim::angles(along).map_or(0, |(_, toward)| toward);
+    let agreed = if (pitch > 0) == (toward > 0) && pitch != 0 && toward != 0 {
+        if pitch.unsigned_abs() < toward.unsigned_abs() {
+            pitch
+        } else {
+            toward
+        }
+    } else {
+        0
+    };
+    agreed.clamp(-mechanics::MAX_LEAN, mechanics::MAX_LEAN)
+}
+
+/// The robot's frame facing `yaw` and leaning `lean` nose up (binary angles): its turn about
+/// the world's up, then about its own right (+Z), from the integer table.
+fn leaning(yaw: u16, lean: i16) -> [f32; 4] {
+    let [ax, ay, az, aw] = mechanics::facing(yaw);
+    // Half the lean, as a yaw step (negative leans wrap round), for the quaternion's sine and
+    // cosine.
+    #[allow(clippy::cast_sign_loss)]
+    let (sine, cosine) = crate::trig::direction((lean / 2) as u16);
+    let one = crate::trig::TRIG_ONE as f32;
+    let (bz, bw) = (sine as f32 / one, cosine as f32 / one);
+    // facing × about-Z.
+    [
+        ax * bw + ay * bz,
+        ay * bw - ax * bz,
+        aw * bz + az * bw,
+        aw * bw - az * bz,
+    ]
+}
+
 /// The angular velocity (radians a second) that turns a robot's frame from `orientation`
-/// halfway to upright and facing `yaw` in a tick: the movement drive's balance and aim.
-/// Arithmetic only (no transcendental functions), so every platform agrees.
-fn steer(orientation: [f32; 4], yaw: u16, handling: Handling) -> [f32; 3] {
+/// halfway to upright, facing `yaw` and leaning `lean` (shooter#244), in a tick: the movement
+/// drive's balance and aim. Arithmetic only (no transcendental functions), so every platform
+/// agrees.
+fn steer(orientation: [f32; 4], yaw: u16, lean: i16, handling: Handling) -> [f32; 3] {
     // At most the match's turn (shooter#223): 6 rad/s in its simulation preset.
     let max_turn = f32::from(handling.turn) / 1_000.0;
-    let target = mechanics::facing(yaw);
+    let target = leaning(yaw, lean);
     let [qx, qy, qz, qw] = orientation;
     let (cx, cy, cz, cw) = (-qx, -qy, -qz, qw);
     let [tx, ty, tz, tw] = target;
@@ -2151,6 +2192,33 @@ impl Session {
                     .then(|| self.aim_point(slot))
             })
             .collect();
+        // How far the movement drive leans each robot on legs toward its camera's target
+        // (shooter#244); level between rounds.
+        let leans: Vec<i16> = (0..self.fighters.len())
+            .map(|slot| {
+                let fighter = &self.fighters[slot];
+                match fighter.stance.as_ref() {
+                    Some(stance) if playing && fighter.alive() && fighter.connected_leg() => {
+                        // Against the arena alone, so a predicting client, which has no
+                        // others, leans its robot as the host does.
+                        let point = aim::aimed(
+                            &self.world,
+                            fighter.eye(),
+                            None,
+                            fighter.intent.yaw,
+                            fighter.intent.pitch,
+                            body_of(fighter.slot),
+                            |hit| slot_of(hit).is_none(),
+                            std::iter::empty(),
+                        )
+                        .target
+                        .end;
+                        lean(stance.origin.position, fighter.intent.pitch, point)
+                    }
+                    _ => 0,
+                }
+            })
+            .collect();
         // What each robot's motors are told this tick, by slot.
         let mut motors: Vec<Option<Controls>> = vec![None; self.fighters.len()];
         for (slot, fighter) in self.fighters.iter_mut().enumerate() {
@@ -2324,7 +2392,11 @@ impl Session {
                 }
                 None => (intent, None),
             };
-            motors[slot] = controls;
+            // The chassis leans with the aim and the hips turn against it (shooter#244).
+            motors[slot] = controls.map(|controls| mechanics::Controls {
+                lean: leans[slot],
+                ..controls
+            });
             // A thruster jump is the tick's next request.
             let (jump_velocity, boosted) = pickups::jump(fighter.carried, fighter.energy);
             // The legs' own jump at the match's strength (shooter#223); thrusters are their own.
@@ -2359,7 +2431,12 @@ impl Session {
             };
             let velocity = step_up(&self.world, intent, stance.feet(), velocity);
             let velocity = per_second(velocity);
-            let angular_velocity = steer(origin.orientation, intent.yaw, self.rules.handling);
+            let angular_velocity = steer(
+                origin.orientation,
+                intent.yaw,
+                leans[slot],
+                self.rules.handling,
+            );
             self.mechanics.drive(id, velocity, angular_velocity)?;
             if moved.jumped
                 && boosted
