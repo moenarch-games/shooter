@@ -209,6 +209,11 @@ pub fn describe(build: &Assembly, error: AssemblyError, subject: Option<PartId>)
         AssemblyError::InteriorSocket(_) => {
             "that face rests on the part's parent: pick an outer face".to_owned()
         }
+        AssemblyError::Unseated(_) => {
+            "its two middle cells need the face under them: turn it along the face or pick a \
+             socket further in"
+                .to_owned()
+        }
         AssemblyError::DoesNotFit(..) | AssemblyError::NotAWeapon(_) => {
             format!("{error}: pick another mod")
         }

@@ -331,6 +331,10 @@ pub struct PartType {
     pub kind: Kind,
     /// Its cuboid in cells (x, y, z of its own frame; its base is x × y).
     pub cells: [u8; 3],
+    /// The first and last of its cells along its y that stand on the face it is mounted on, the
+    /// socket under the first (shooter#247): `[0, 0]`, its first cell, for every part but the
+    /// bazooka, which is held at its two middle cells and overhangs a cell either way.
+    pub seat: [u8; 2],
     /// The faces with sockets.
     pub sockets: Faces,
     pub mass: u16,
@@ -984,6 +988,9 @@ pub enum AssemblyError {
     Cycle(PartId),
     /// The second part's footprint covers a cell the first's holds.
     Overlap(PartId, PartId),
+    /// The part's seat is not all on its parent's face (shooter#247: the bazooka stands on its two
+    /// middle cells; its ends may overhang).
+    Unseated(PartId),
     /// A mod on a part that is not a weapon.
     NotAWeapon(PartId),
     /// The mod does not fit the weapon.
@@ -1022,6 +1029,13 @@ impl fmt::Display for AssemblyError {
             Self::Cycle(id) => write!(formatter, "part {} is not connected to the root", id.0),
             Self::Overlap(first, second) => {
                 write!(formatter, "parts {} and {} overlap", first.0, second.0)
+            }
+            Self::Unseated(id) => {
+                write!(
+                    formatter,
+                    "part {} does not stand on its parent's face",
+                    id.0
+                )
             }
             Self::NotAWeapon(id) => write!(formatter, "a mod on part {}, no weapon", id.0),
             Self::DoesNotFit(id, weapon) => {
@@ -1094,7 +1108,8 @@ fn turn_of(orientation: Orientation) -> Turn {
 /// The cells of a face of `grid` a part of `cells` mounted on its cell `(u, v)` and turned `turn`
 /// reserves: those its shadow on the face (the turned cuboid projected along the normal) reaches
 /// more than [`SHADOW_MARGIN_MM`] into, in socket order. The part turns about the centre of its
-/// first cell, which stands on the socket cell (as [`crate::mechanics`] places it; lifting it
+/// first cell (along y its cell `seat`, shooter#247), which stands on the socket cell (as
+/// [`crate::mechanics`] places it; lifting it
 /// onto the face does not move its shadow), so a part turned only by quarter turns reserves
 /// exactly the cells it covers, and a pitched or rolled part reserves what it lies over. Cells
 /// past the face's edge overhang and reserve nothing. Exact integer arithmetic: a separating-axis
@@ -1102,6 +1117,7 @@ fn turn_of(orientation: Orientation) -> Turn {
 /// projected edges).
 fn shadow(
     cells: [u8; 3],
+    seat: u8,
     turn: Turn,
     (u, v): (u8, u8),
     (columns, rows): (u8, u8),
@@ -1109,11 +1125,13 @@ fn shadow(
     let one = i64::from(crate::trig::TRIG_ONE);
     let cell = i64::from(CELL_MM);
     let size = cells.map(|count| i64::from(count) * cell);
+    // The cell standing on the socket cell: its first, or along y its seat's first (shooter#247).
+    let standing = [0, i64::from(seat) * cell, 0];
     // The projected edges and the shadow's centre from the socket cell's centre (Q16 mm).
     let edges: [[i64; 2]; 3] = [0, 1, 2].map(|k| [turn[k][0] * size[k], turn[k][1] * size[k]]);
     let centre: [i64; 2] = [0, 1].map(|row| {
         (0..3)
-            .map(|k| turn[k][row] * (size[k] / 2 - cell / 2))
+            .map(|k| turn[k][row] * (size[k] / 2 - cell / 2 - standing[k]))
             .sum()
     });
     let inner = (cell / 2 - i64::from(SHADOW_MARGIN_MM)) * one;
@@ -1255,11 +1273,37 @@ impl Catalog {
         }
         shadow(
             cells,
+            kind.seat[0],
             turn_of(orientation),
             (site.u, site.v),
             site.face.grid(parent.cells),
         )
         .into_iter()
+    }
+
+    /// Whether a part of type `kind` mounted on `site` of a parent of type `parent`, turned
+    /// `orientation`, has its whole seat on the face (shooter#247): every cell its seat's shadow
+    /// reaches lies within the face's grid. A part seated on its first cell alone always has.
+    fn seated(kind: &PartType, orientation: Orientation, site: Site, parent: &PartType) -> bool {
+        let [first, last] = kind.seat;
+        if first == last {
+            return true;
+        }
+        let seat = [kind.cells[0], last - first + 1, kind.cells[2]];
+        let turn = turn_of(orientation);
+        let (columns, rows) = site.face.grid(parent.cells);
+        // The seat's shadow on the face, and on a face wide enough to hold any of it.
+        let margin = 8;
+        let on = shadow(seat, 0, turn, (site.u, site.v), (columns, rows)).len();
+        let whole = shadow(
+            seat,
+            0,
+            turn,
+            (site.u + margin, site.v + margin),
+            (columns + 2 * margin, rows + 2 * margin),
+        )
+        .len();
+        on == whole
     }
 
     /// The sockets of `parent` in `build` that a part of type `kind` with `modification`,
@@ -1409,10 +1453,13 @@ impl Catalog {
             }
         }
 
-        // Footprints: no cell of a face claimed twice.
+        // Footprints: every seat on its face, no cell of a face claimed twice.
         let mut claimed: Vec<(PartId, Face, (u8, u8), PartId)> = Vec::new();
         for &(part, parent, site) in &sites {
             let mount = part.mount.expect("children have mounts");
+            if !Self::seated(type_of(part), mount.orientation, site, type_of(parent)) {
+                return Err(AssemblyError::Unseated(part.id));
+            }
             for cell in self.reserved(
                 type_of(part),
                 part.modification,

@@ -473,8 +473,15 @@ fn hosted_rapid_fire_is_predicted_at_every_latency() {
             let off = disagreed(&played, first);
             assert!(off.is_empty(), "{case}: {off:?}");
             let fired = predicted_the_hosts_shots(&played, first, &case);
-            // The copies fired several times between them, until their resources ran out.
-            assert!(fired >= 2 * copies, "{case}: {fired} shots");
+            // The copies fired several times between them, until their resources ran out: the
+            // rocket pod, whose four bazookas leave no room for a power plant (shooter#247), buys
+            // five rockets with its 100 electricity.
+            let several = if name == "rocket pod" {
+                copies + 1
+            } else {
+                2 * copies
+            };
+            assert!(fired >= several, "{case}: {fired} shots");
             replays_exactly(&link, &played);
         }
     }

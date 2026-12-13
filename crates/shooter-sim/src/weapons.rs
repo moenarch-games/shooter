@@ -232,6 +232,17 @@ impl Weapon {
         Self::ROTATION.contains(&self)
     }
 
+    /// Which of its part's own axes its barrel runs along (0 x, 1 y, 2 z): out of its socket (z)
+    /// for every gun but the bazooka, which lies along the face it is mounted on, its barrel its
+    /// y (shooter#247).
+    #[must_use]
+    pub const fn barrel(self) -> usize {
+        match self {
+            Self::RocketLauncher => 1,
+            _ => 2,
+        }
+    }
+
     /// The share of a strike's damage (percent) that passes an armor plate to the part behind
     /// it ([`crate::damage`]): the hitscan beams pierce, the rail gun most; pellets, rockets,
     /// the flame and the blade do not. Provisional (Atlas Q2.i70.1).

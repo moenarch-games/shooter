@@ -1486,7 +1486,7 @@ mod tests {
         );
         let fighter = &mut session.fighters[0];
         let build = fighter.build;
-        fighter.parts.hurt(&build, 5, 1_000);
+        fighter.parts.hurt(&build, 4, 1_000);
         let vitals = Vitals::of(session.local(), session.ticks());
         let armed: Vec<bool> = vitals.carried.iter().map(|mounted| mounted.armed).collect();
         assert_eq!(armed, [true, false, true, true]);
