@@ -36,6 +36,9 @@ struct PartEntry {
     label: String,
     kind: String,
     cells: [u8; 3],
+    /// The first and last of its cells along its y that stand on the socket's face (shooter#247);
+    /// its first cell alone when absent.
+    seat: Option<[u8; 2]>,
     sockets: String,
     mass: u16,
     #[serde(default)]
@@ -295,6 +298,12 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
                 "{at}: only joints and locomotion have a drive, and they need one"
             ));
         }
+        if part
+            .seat
+            .is_some_and(|[first, last]| first > last || last >= part.cells[1])
+        {
+            errors.push(format!("{at}: a seat is a run of its cells along y"));
+        }
         if part.cells.contains(&0) {
             errors.push(format!("{at}: a cuboid has at least one cell each way"));
         }
@@ -391,12 +400,13 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         doc(&mut out, "    ", part.note.as_deref());
         writeln!(
             out,
-            "    pub const {name}: PartType = PartType {{ id: PartTypeId({code}), key: {key:?}, label: {label:?}, kind: {kind}, cells: {cells:?}, sockets: {sockets}, mass: {mass}, capacity: {capacity}, fuel: {fuel}, burn: {burn}, blast: {blast}, magazine: {magazine}, feeds: {feeds}, health: {health}, points: {points}, drive: {drive}, asset: Asset {{ key: {asset_key:?}, fit: {asset_fit} }} }};",
+            "    pub const {name}: PartType = PartType {{ id: PartTypeId({code}), key: {key:?}, label: {label:?}, kind: {kind}, cells: {cells:?}, seat: {seat:?}, sockets: {sockets}, mass: {mass}, capacity: {capacity}, fuel: {fuel}, burn: {burn}, blast: {blast}, magazine: {magazine}, feeds: {feeds}, health: {health}, points: {points}, drive: {drive}, asset: Asset {{ key: {asset_key:?}, fit: {asset_fit} }} }};",
             name = part.name,
             code = part.code,
             key = part.key,
             label = part.label,
             cells = part.cells,
+            seat = part.seat.unwrap_or([0, 0]),
             sockets = sockets(&part.sockets).unwrap_or("Faces::NONE"),
             mass = part.mass,
             capacity = part.capacity,

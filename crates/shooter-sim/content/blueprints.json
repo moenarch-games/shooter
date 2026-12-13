@@ -100,7 +100,7 @@
         { "id": 11, "part": "robot.armor.plate", "parent": 0, "face": "-x", "cell": [0, 0] }
       ] },
     { "name": "heavy",
-      "note": "A heavy build: the medium chassis with, on its front facing the aim, the rail gun high on the left, the rocket launcher high on the right, the grapple below the rail gun and the blade below the rockets and, for the energy its rail shots and rockets take, a battery on its back (160 electricity, not 100).",
+      "note": "A heavy build: the medium chassis with, on its front facing the aim, the rail gun high on the left, the grapple below it and the blade on the right; the bazooka on its roof along its left side, held at its middle and facing forward (shooter#247: it overhangs the roof front and back), beside the sensor and the power plant; and, for the energy its rail shots and rockets take, a battery on its back (160 electricity, not 100).",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x40x80" },
         { "id": 2, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
@@ -108,10 +108,10 @@
         { "id": 6, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [1, 0] },
         { "id": 7, "part": "weapon.rail-gun", "parent": 0, "face": "+x", "cell": [1, 2] },
         { "id": 8, "part": "weapon.energy-blade", "parent": 0, "face": "+x", "cell": [0, 1] },
-        { "id": 9, "part": "weapon.rocket-launcher", "parent": 0, "face": "+x", "cell": [0, 2] },
+        { "id": 9, "part": "weapon.rocket-launcher", "parent": 0, "face": "+z", "cell": [0, 1], "yaw": 49152 },
         { "id": 10, "part": "weapon.grapple-hook", "parent": 0, "face": "+x", "cell": [1, 1] },
         { "id": 11, "part": "robot.battery", "parent": 0, "face": "-x", "cell": [3, 0] },
-        { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
+        { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [1, 0] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
     { "name": "skirmisher",
@@ -270,21 +270,18 @@
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
     { "name": "rocket-pod",
-      "note": "A fixture with four rocket launchers (shooter#125) filling the small chassis' front, two low and two high (IDs 7 to 10), with the power plant on its roof: 117 of the 118 build points. Its launchers share the rockets' salvo limit: never two rockets in one tick (shooter#127).",
+      "note": "A fixture with four bazookas (shooter#125, #247) lying along the medium chassis' sides and facing forward, one high and one low on each (IDs 7 to 10): 114 of the 118 build points, with no sensor or power plant (the smallest chassis that seats a bazooka facing forward leaves no room for them), so its 100 electricity buys five rockets. Its launchers share the rockets' salvo limit: never two rockets in one tick (shooter#127).",
       "parts": [
-        { "id": 0, "part": "robot.chassis.20x40x80" },
-        { "id": 2, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
+        { "id": 0, "part": "robot.chassis.40x40x80" },
         { "id": 5, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [0, 0] },
         { "id": 6, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [1, 0] },
-        { "id": 7, "part": "weapon.rocket-launcher", "parent": 0, "face": "+x", "cell": [1, 0] },
-        { "id": 8, "part": "weapon.rocket-launcher", "parent": 0, "face": "+x", "cell": [0, 0] },
-        { "id": 9, "part": "weapon.rocket-launcher", "parent": 0, "face": "+x", "cell": [1, 2] },
-        { "id": 10, "part": "weapon.rocket-launcher", "parent": 0, "face": "+x", "cell": [0, 2] },
-        { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
-        { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
+        { "id": 7, "part": "weapon.rocket-launcher", "parent": 0, "face": "+y", "cell": [3, 0] },
+        { "id": 8, "part": "weapon.rocket-launcher", "parent": 0, "face": "-y", "cell": [0, 3], "yaw": 49152 },
+        { "id": 9, "part": "weapon.rocket-launcher", "parent": 0, "face": "+y", "cell": [1, 0] },
+        { "id": 10, "part": "weapon.rocket-launcher", "parent": 0, "face": "-y", "cell": [0, 1], "yaw": 49152 }
       ] },
     { "name": "armory", "over_budget": true,
-      "note": "The test ranges' build: every weapon, unmodded, on the front of the large chassis (the light ones in the bottom two rows, the rail gun and the rocket launcher above), on the shared frame with the power plant. A fighter fires only what its build carries (shooter#92), so the scripted weapon scenarios and the weapon tests use it. It costs more build points than the catalog allows, so it is never a player's: the host refuses it like any invalid build.",
+      "note": "The test ranges' build: every weapon, unmodded, on the front of the large chassis (the light ones in the bottom two rows, the rail gun above) and the bazooka along its roof facing forward (shooter#247), on the shared frame with the power plant. A fighter fires only what its build carries (shooter#92), so the scripted weapon scenarios and the weapon tests use it. It costs more build points than the catalog allows, so it is never a player's: the host refuses it like any invalid build.",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x60x80" },
         { "id": 2, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
@@ -297,19 +294,20 @@
         { "id": 11, "part": "weapon.laser", "parent": 0, "face": "+x", "cell": [1, 1] },
         { "id": 12, "part": "weapon.flamethrower", "parent": 0, "face": "+x", "cell": [2, 1] },
         { "id": 13, "part": "weapon.rail-gun", "parent": 0, "face": "+x", "cell": [0, 2] },
-        { "id": 14, "part": "weapon.rocket-launcher", "parent": 0, "face": "+x", "cell": [1, 2] },
+        { "id": 14, "part": "weapon.rocket-launcher", "parent": 0, "face": "+z", "cell": [0, 2], "yaw": 49152 },
         { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },
     { "name": "rocket-jumper",
-      "note": "The rocket jump's build (shooter#132): the medium chassis on the shared frame with a hinge (ID 7) on its front, high on the right, carrying the rocket launcher (ID 8) on its top face, pointing forward at rest. A fixed gun keeps its mount's direction (Atlas D2.i123.8), so only a launcher a joint can turn toward the floor fires a rocket at the robot's feet: the hinge pitches about the robot's sideways axis, a quarter turn either way, when it tracks the aim. A fixture, never a player's preset loadout.",
+      "note": "The rocket jump's build (shooter#132): the medium chassis on the shared frame with a hinge (ID 7) on its front, high on the right, carrying a short beam (ID 8) out of its top face and the bazooka (ID 9) along the beam's side, held at its middle (shooter#247), pointing forward at rest. A fixed gun keeps its mount's direction (Atlas D2.i123.8), so only a launcher a joint can turn toward the floor fires a rocket at the robot's feet: the hinge pitches about the robot's sideways axis, a quarter turn either way, when it tracks the aim. A fixture, never a player's preset loadout.",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x40x80" },
         { "id": 2, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
         { "id": 5, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [0, 0] },
         { "id": 6, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [1, 0] },
         { "id": 7, "part": "robot.joint.hinge", "parent": 0, "face": "+x", "cell": [0, 2] },
-        { "id": 8, "part": "weapon.rocket-launcher", "parent": 7, "face": "+z", "cell": [0, 0] }
+        { "id": 8, "part": "robot.beam.20x20x40", "parent": 7, "face": "+z", "cell": [0, 0] },
+        { "id": 9, "part": "weapon.rocket-launcher", "parent": 8, "face": "+y", "cell": [0, 0], "yaw": 49152 }
       ] },
     { "name": "rail-rack",
       "note": "A fixture on mount rails (shooter#126): the medium chassis on two legs (IDs 1, 2) with a long rail (ID 3) standing up the right column of its front and a short one (ID 8) at the foot of its left column. The long rail's four hardpoints carry, bottom to top and facing the aim, the energy rifle, the shotgun, the blade and the grapple (IDs 4 to 7); the short rail's two the laser and the flamethrower (IDs 9, 10): six weapons on two supports, 107 of the 118 build points. Its IDs are in the order a bench places its parts.",

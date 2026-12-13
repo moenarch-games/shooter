@@ -71,7 +71,7 @@ pub const MUZZLE_ANCHORS_MM: [(Weapon, Option<ModId>, [i32; 3]); 10] = [
     (Weapon::EnergyRifle, Some(LONG_BARREL), [0, 400, 0]),
     (Weapon::RailGun, None, [0, 310, -100]),
     (Weapon::RailGun, Some(LONG_BARREL), [0, 400, -100]),
-    (Weapon::RocketLauncher, None, [0, 775, -100]),
+    (Weapon::RocketLauncher, None, [30, 110, -690]),
     (Weapon::Grapple, None, [0, 283, 0]),
     (Weapon::Shotgun, None, [0, 362, 0]),
     (Weapon::Laser, None, [0, 295, 0]),
@@ -336,7 +336,7 @@ pub fn muzzle(build: &Assembly, parts: &Hitboxes, instance: Instance) -> Option<
         Some(Muzzle {
             mount: part.center,
             at,
-            axis: weapon.gun().then_some(part.axes[2]),
+            axis: weapon.gun().then_some(part.axes[weapon.barrel()]),
         })
     })
 }

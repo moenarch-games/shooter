@@ -520,7 +520,7 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | --- | --- | --- |
 | 1 | Energy rifle | Hitscan bolts, 12 damage, 10 a second |
 | 2 | Rail gun | One hitscan beam, 85 damage, every 1.2 s |
-| 3 | Rocket launcher (the bazooka: two cells on its mount, 80 cm long, #243) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
+| 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
 | 4 | Shotgun | A blast of 10 pellets in a fixed 4.5° spread, every 0.9 s: 240 m/s projectiles slowed by drag, 9 damage each up close down to 6 at their 25 m range |
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |

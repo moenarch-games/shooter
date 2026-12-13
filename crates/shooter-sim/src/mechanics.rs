@@ -453,6 +453,7 @@ fn frames(build: &Assembly) -> Vec<(PartId, Frame)> {
                     mount.socket,
                     mount.orientation,
                     cells_of(part),
+                    part_type(part).seat[0],
                 )
                 .expect("validated sockets exist")
             }
@@ -476,7 +477,8 @@ pub struct Placement {
 }
 
 /// The frame of a part of `cells` mounted on `socket` of `parent` (whose frame is `at`), turned
-/// `orientation`, if `parent` has that socket: turned about the centre of its first cell (the
+/// `orientation`, if `parent` has that socket: turned about the centre of its first cell (along
+/// y its seat's first, shooter#247; the
 /// cube standing on the socket cell), then lifted along the face's normal until its lowest
 /// corner rests on the face (shooter#124). A part turned only about the normal stands on the
 /// face as before; a pitched or rolled one stays seated on the face instead of sinking into its
@@ -487,11 +489,13 @@ fn mounted(
     socket: SocketId,
     orientation: Orientation,
     cells: [u8; 3],
+    seat: u8,
 ) -> Option<Frame> {
     let site = part_type(parent).site(socket)?;
     let socket = socket_frame(site.face, site.u, site.v, cells_of(parent));
     let turned = turn(orientation);
-    let pivot = [CELL / 2.0; 3];
+    // The centre of the cell that stands on the socket: its first, or along y its seat's first.
+    let pivot = [CELL / 2.0, CELL * (f32::from(seat) + 0.5), CELL / 2.0];
     let lowest = corners(size(cells))
         .into_iter()
         .map(|corner| turned.apply(sub(corner, pivot))[2])
@@ -554,7 +558,14 @@ pub fn placement_of(build: &Assembly, part: &Part) -> Option<Placement> {
         .into_iter()
         .find(|(id, _)| *id == mount.parent)?;
     let parent = build.part(mount.parent)?;
-    let frame = mounted(at, parent, mount.socket, mount.orientation, cells_of(part))?;
+    let frame = mounted(
+        at,
+        parent,
+        mount.socket,
+        mount.orientation,
+        cells_of(part),
+        part_type(part).seat[0],
+    )?;
     Some(placed(part, frame))
 }
 

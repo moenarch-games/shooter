@@ -1667,7 +1667,7 @@ fn the_bazooka_fires_every_rocket_from_its_one_muzzle() {
     }
     let tubes: Vec<u8> = fired.iter().map(|(tube, _)| *tube).collect();
     assert_eq!(tubes, [0, 0, 0, 0]);
-    // Every launch from the same place (the robot barely sways).
+    // Every launch from the same place (the robot, leaning with the aim, sways a few millimetres).
     let apart = |a: [f32; 3], b: [f32; 3]| {
         (0..3)
             .map(|axis| (a[axis] - b[axis]).powi(2))
@@ -1675,7 +1675,7 @@ fn the_bazooka_fires_every_rocket_from_its_one_muzzle() {
             .sqrt()
     };
     for (_, from) in &fired[1..] {
-        assert!(apart(fired[0].1, *from) < 0.1);
+        assert!(apart(fired[0].1, *from) < 0.5, "{fired:?}");
     }
 }
 

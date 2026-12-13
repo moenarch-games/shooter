@@ -196,19 +196,23 @@ fn main() -> Result<(), String> {
         .new_frame(CHASSIS_M.id)
         .map_err(|e| e.to_string())?;
     let socket = |face, u, v| CHASSIS_M.socket(face, u, v).ok_or("no socket");
-    for (kind, face, u, v) in [
-        (&TRACK, Face::PosY, 0, 0),
-        (&TRACK, Face::NegY, 0, 0),
-        (&RAIL_GUN, Face::PosX, 0, 2),
-        (&ROCKET_LAUNCHER, Face::PosX, 1, 2),
-        (&LEG, Face::NegZ, 0, 0),
+    // The bazooka lies along the roof, turned a quarter to face forward (shooter#247).
+    let forward = 3 * Orientation::QUARTER;
+    for (kind, face, u, v, yaw) in [
+        (&TRACK, Face::PosY, 0, 0, 0),
+        (&TRACK, Face::NegY, 0, 0, 0),
+        (&RAIL_GUN, Face::PosX, 0, 2, 0),
+        (&ROCKET_LAUNCHER, Face::PosZ, 0, 1, forward),
+        (&LEG, Face::NegZ, 0, 0, 0),
     ] {
         builder.bench.hand = Some(kind.id);
+        builder.bench.turn = Orientation::canonical(yaw, 0, 0);
         builder
             .bench
             .place(PartId(0), socket(face, u, v)?)
             .map_err(|refusal| format!("{}: {refusal}", kind.key))?;
     }
+    builder.bench.turn = Orientation::canonical(0, 0, 0);
     builder.bench.hand = None;
     builder.look_from(0.9, 0.25);
     shoot(&mut builder, "between-lives.ppm")

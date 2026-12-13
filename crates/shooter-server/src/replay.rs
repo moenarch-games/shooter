@@ -773,8 +773,10 @@ mod tests {
                 .filter(|(of, _)| *of == build)
                 .map(|(_, part)| *part)
                 .collect();
+            // More than one copy fired (the rocket pod's 100 electricity buys five rockets,
+            // shooter#247, which its first two copies may spend between them).
             assert!(
-                fired.contains(&PartId(7)) && fired.contains(&PartId(9)),
+                fired.contains(&PartId(7)) && fired.iter().any(|part| *part != PartId(7)),
                 "{fired:?}"
             );
         }

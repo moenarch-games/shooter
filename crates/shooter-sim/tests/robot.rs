@@ -243,7 +243,7 @@ fn orientations_fold_into_one_canonical_form_of_the_same_rotation() {
 }
 
 /// A mini-tank: the large chassis on two tracks (the left one turned a quarter so it lies along
-/// the side), a rocket turret on a rotor pitched to aim ahead, armor on the front.
+/// the side), a rail-gun turret on a rotor pitched to aim ahead, armor on the front.
 fn mini_tank() -> Candidate {
     build(vec![
         root(0, &CHASSIS_L),
@@ -256,7 +256,7 @@ fn mini_tank() -> Candidate {
         on(3, &TRACK, 0, &CHASSIS_L, Face::NegY, 0, 0),
         on(4, &ROTOR, 0, &CHASSIS_L, Face::PosZ, 1, 1),
         turned(
-            on(5, &ROCKET_LAUNCHER, 4, &ROTOR, Face::PosZ, 0, 0),
+            on(5, &RAIL_GUN, 4, &ROTOR, Face::PosZ, 0, 0),
             0,
             3 * QUARTER,
             0,
@@ -368,10 +368,10 @@ fn every_form_is_valid_from_the_same_parts_and_rules() {
     assert_eq!(locomotion(&stationary()), 0);
     assert_eq!(locomotion(&grappler()), 0);
     assert_eq!(locomotion(&lopsided()), 2);
-    // Orientations are stored canonically: the rocket turret's pitch, the lopsided sensor's turn.
+    // Orientations are stored canonically: the rail-gun turret's pitch, the lopsided sensor's turn.
     let tank = BETA.validate(&mini_tank()).unwrap();
-    let rockets = tank.part(PartId(5)).unwrap().mount.unwrap();
-    assert_eq!(rockets.orientation.pitch, -i16::try_from(QUARTER).unwrap());
+    let turret = tank.part(PartId(5)).unwrap().mount.unwrap();
+    assert_eq!(turret.orientation.pitch, -i16::try_from(QUARTER).unwrap());
     let sensor = BETA.validate(&lopsided()).unwrap();
     let sensor = sensor.part(PartId(1)).unwrap().mount.unwrap();
     assert_eq!(sensor.orientation, Orientation::canonical(1_234, 40_000, 7));
@@ -382,6 +382,53 @@ fn every_form_is_valid_from_the_same_parts_and_rules() {
             .map(|part| part.id)
             .collect::<Vec<_>>(),
         [PartId(5)]
+    );
+}
+
+/// The bazooka is held at its middle (shooter#247): it stands on its two middle cells, which must
+/// both be on the face, and its ends overhang the face's edge; the cells it lies over are its
+/// footprint.
+#[test]
+fn the_bazooka_stands_on_its_two_middle_cells_and_its_ends_overhang() {
+    let forward = 3 * QUARTER;
+    let on_roof = |chassis: &PartType, u: u8, v: u8, yaw: u16| {
+        build(vec![
+            root(0, chassis),
+            turned(
+                on(1, &ROCKET_LAUNCHER, 0, chassis, Face::PosZ, u, v),
+                yaw,
+                0,
+                0,
+            ),
+        ])
+    };
+    // Along the medium chassis' 40 cm roof, facing forward: its ends hang 20 cm over the front
+    // and the back, and it reserves the two roof cells under its middle.
+    let held = BETA.validate(&on_roof(&CHASSIS_M, 0, 0, forward)).unwrap();
+    let socket = CHASSIS_M.socket(Face::PosZ, 0, 0).unwrap();
+    let mut footprint = BETA.footprint(
+        &held,
+        PartId(0),
+        socket,
+        ROCKET_LAUNCHER.id,
+        None,
+        Orientation::canonical(forward, 0, 0),
+    );
+    footprint.sort();
+    let mut middle = [(0, 0), (1, 0)].map(|(u, v)| CHASSIS_M.socket(Face::PosZ, u, v).unwrap());
+    middle.sort();
+    assert_eq!(footprint, middle);
+    // Its socket on the roof's front cell: its second middle cell would be off the roof.
+    assert_eq!(
+        BETA.validate(&on_roof(&CHASSIS_M, 1, 0, forward)),
+        Err(AssemblyError::Unseated(PartId(1)))
+    );
+    // Across the roof it lies over both of its columns.
+    assert!(BETA.validate(&on_roof(&CHASSIS_M, 0, 0, 0)).is_ok());
+    // The small chassis' roof is a cell deep: no way to seat it facing forward.
+    assert_eq!(
+        BETA.validate(&on_roof(&CHASSIS_S, 0, 0, forward)),
+        Err(AssemblyError::Unseated(PartId(1)))
     );
 }
 
@@ -634,18 +681,23 @@ fn a_weapon_may_be_mounted_again_on_other_sockets_within_the_budget() {
     assert_ne!(front.axes, turned_box.axes);
     // The sockets bound the copies: a fifth launcher on a cell another holds overlaps it...
     let mut crowded = ROCKET_POD.candidate().parts;
-    crowded.push(on(11, &ROCKET_LAUNCHER, 0, &CHASSIS_S, Face::PosX, 1, 1));
+    crowded.push(on(11, &ROCKET_LAUNCHER, 0, &CHASSIS_M, Face::PosY, 3, 0));
     assert_eq!(
         BETA.validate(&build(crowded)),
         Err(AssemblyError::Overlap(PartId(7), PartId(11)))
     );
-    // ...and the build points: on a free face it costs 137 of the 118.
+    // ...and the build points: along the free roof it costs 134 of the 118.
     let mut over = ROCKET_POD.candidate().parts;
-    over.push(on(11, &ROCKET_LAUNCHER, 0, &CHASSIS_S, Face::NegX, 0, 0));
+    over.push(turned(
+        on(11, &ROCKET_LAUNCHER, 0, &CHASSIS_M, Face::PosZ, 0, 0),
+        3 * QUARTER,
+        0,
+        0,
+    ));
     assert_eq!(
         BETA.validate(&build(over)),
         Err(AssemblyError::OverBudget {
-            points: 137,
+            points: 134,
             build_points: 118
         })
     );

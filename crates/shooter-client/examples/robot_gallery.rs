@@ -581,9 +581,9 @@ fn rails(
 
 /// A tracked build (not a simulation fixture: where tracks should sit is shooter#58): the large
 /// chassis on two tracks along its lower sides, the belts' bottoms flush with the hull's, a
-/// rotor on the roof carrying the rocket pod pitched to aim ahead.
+/// rotor on the roof carrying a rail gun pitched to aim ahead.
 fn mini_tank() -> Assembly {
-    use shooter_sim::robot::parts::{CHASSIS_L, ROCKET_LAUNCHER, ROTOR, TRACK};
+    use shooter_sim::robot::parts::{CHASSIS_L, RAIL_GUN, ROTOR, TRACK};
     use shooter_sim::robot::{BETA, Candidate, Face, Orientation, PartType, RawMount, RawPart};
     let on = |id: u8, kind: &PartType, parent: u8, to: &PartType, face, yaw, pitch| RawPart {
         id,
@@ -608,7 +608,7 @@ fn mini_tank() -> Assembly {
         on(1, &TRACK, 0, &CHASSIS_L, Face::PosY, 0, 0),
         on(2, &TRACK, 0, &CHASSIS_L, Face::NegY, 3 * quarter, 0),
         on(3, &ROTOR, 0, &CHASSIS_L, Face::PosZ, 0, 0),
-        on(4, &ROCKET_LAUNCHER, 3, &ROTOR, Face::PosZ, 0, 3 * quarter),
+        on(4, &RAIL_GUN, 3, &ROTOR, Face::PosZ, 0, 3 * quarter),
     ];
     BETA.validate(&Candidate::of(parts))
         .expect("the mini-tank is a valid build")
