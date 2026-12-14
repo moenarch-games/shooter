@@ -1001,14 +1001,13 @@ mod mechanics {
     }
 }
 
-/// Collision damage and debris (shooter#75), narrowed as the routes above are: a robot standing
-/// on a beam with a battery on it falls 30 m onto the floor on each backend; both measure an
-/// impact on the same tick (within one), strike the same part (the beam's foot) for damage
-/// within a fifth of each other, break it and leave the battery as debris that comes to rest on
-/// the floor and retires; and a fall from 8 m does nothing on either. Narrowed: the battery
-/// tumbles to rest on another face on each backend (engine about 19 units up, Rapier about 7.5:
-/// a 10-unit half extent a little into the floor), so only "on the floor" is compared; it retires
-/// after a different time (still at rest a second, or its 5 s lifetime).
+/// A fall and debris (shooter#75; collision damage dropped by shooter#251), narrowed as the routes
+/// above are: a robot standing on a beam with a battery on it falls 30 m onto the floor on each
+/// backend and nothing is struck; its beam broken (scripted damage), the battery comes off as
+/// debris that comes to rest on the floor and retires on both. Narrowed: the battery tumbles to
+/// rest on another face on each backend (engine about 19 units up, Rapier about 7.5: a 10-unit
+/// half extent a little into the floor), so only "on the floor" is compared; it retires after a
+/// different time (still at rest a second, or its 5 s lifetime).
 #[test]
 fn a_fall_and_its_debris_land_alike_on_the_rapier_oracle() {
     use shooter_sim::robot::parts::{BATTERY, BEAM_LONG};
@@ -1045,28 +1044,28 @@ fn a_fall_and_its_debris_land_alike_on_the_rapier_oracle() {
         modification: None,
     });
     let pole = BETA.validate(&candidate).unwrap();
-    // (tick of the impact, part, damage), the debris' lowest height, ticks until it retired.
-    let fall = |backend, height: f32| {
+    // The blows of the fall, the debris' lowest height, the tick it retired.
+    let fall = |backend| {
         using_backend(backend, || {
             let mut session = session_on(Arena::greybox());
             session.rebuild(0, pole).unwrap();
-            session.stand(0, [0.0, height, -800.0]).unwrap();
-            let mut struck = Vec::new();
+            session.stand(0, [0.0, 3_000.0, -800.0]).unwrap();
+            let mut struck: Vec<Event> = Vec::new();
             let mut lowest = f32::MAX;
             let mut retired = None;
             let mut seen = false;
             for tick in 0..600u32 {
+                if tick == 200 {
+                    session.damage_part(0, PartId(3), 1_000);
+                }
                 session.tick(Intent::IDLE).unwrap();
-                for event in &session.events {
-                    if let Event::Hit {
-                        attacker: None,
-                        part,
-                        damage,
-                        ..
-                    } = *event
-                    {
-                        struck.push((tick, part, damage));
-                    }
+                if tick < 200 {
+                    struck.extend(
+                        session
+                            .events
+                            .iter()
+                            .filter(|event| matches!(event, Event::Hit { attacker: None, .. })),
+                    );
                 }
                 match session.mechanics.debris().first() {
                     Some(piece) => {
@@ -1078,23 +1077,14 @@ fn a_fall_and_its_debris_land_alike_on_the_rapier_oracle() {
                     None => {}
                 }
             }
-            (struck, lowest, retired)
+            (struck.len(), lowest, retired)
         })
     };
     for backend in [Backend::Engine, Backend::Rapier] {
-        let (struck, _, _) = fall(backend, 800.0);
-        assert!(struck.is_empty(), "{backend:?}: {struck:?}");
+        let (struck, lowest, retired) = fall(backend);
+        println!("{backend:?}: {struck} blows, lowest {lowest}, retired {retired:?}");
+        assert_eq!(struck, 0, "{backend:?}");
+        assert!(lowest > 0.0 && lowest < 40.0, "{backend:?}: {lowest}");
+        assert!(retired.is_some(), "{backend:?}");
     }
-    let engine = fall(Backend::Engine, 3_000.0);
-    let rapier = fall(Backend::Rapier, 3_000.0);
-    println!("engine {engine:?}\nrapier {rapier:?}");
-    for (struck, lowest, retired) in [&engine, &rapier] {
-        assert_eq!(struck.len(), 1, "{struck:?}");
-        assert_eq!(struck[0].1, PartId(3));
-        assert!(*lowest > 0.0 && *lowest < 40.0, "{lowest}");
-        assert!(retired.is_some());
-    }
-    let (a, b) = (engine.0[0], rapier.0[0]);
-    assert!(a.0.abs_diff(b.0) <= 1, "{a:?} {b:?}");
-    assert!((a.2 - b.2).abs() * 5 <= a.2.max(b.2), "{a:?} {b:?}");
 }
