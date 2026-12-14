@@ -39,12 +39,11 @@
 //! wheel or track on the ground is footing, and the wished speeds scale by the share of its
 //! locomotion it still has ([`crate::player::Traction`]).
 //!
-//! **Collisions and debris** (shooter#75, Atlas D2.i70.10). After the step, a robot that a hard
-//! impact (another robot, debris, the arena, a high fall) changed fast enough takes a blow on the
-//! part reaching furthest toward what it hit ([`crate::impact`]), nobody's (a collision kill
-//! costs a frag, as a fall does). A large part carried away whole stays a physical body for a
-//! while ([`Mechanics::break_off`], [`crate::mechanics::DebrisState`]); destroyed and small ones
-//! do not. Debris retires deterministically (lifetime, rest, budget, its robot's respawn) at the
+//! **Debris** (shooter#75, Atlas D2.i70.10; collision damage dropped by shooter#251, D2.i251.1).
+//! A large part a robot loses whole stays a physical body for
+//! a while ([`Mechanics::break_off`], [`crate::mechanics::DebrisState`]); destroyed and small ones
+//! do not; nothing a robot runs into, and no fall, damages it.
+//! Debris retires deterministically (lifetime, rest, budget, its robot's respawn) at the
 //! start of a tick and travels in snapshots, so a predicting client holds it exactly.
 //!
 //! Hitscan shots and blade swings are lag-compensated: a person's shot is checked against the
@@ -1240,7 +1239,7 @@ struct Frame {
 }
 
 /// A destroyed battery's blast waiting to go off this tick: where, and who and what destroyed
-/// the battery (nobody and nothing: a collision, [`crate::impact`]).
+/// the battery (nobody and nothing: scripted damage, [`Session::damage_part`]).
 #[derive(Clone, Copy, Debug)]
 struct Blast {
     at: [f32; 3],
@@ -2166,13 +2165,6 @@ impl Session {
         // Self-destruct presses arm or cancel a countdown ([`crate::destruct`]).
         self.arm_destructs(playing);
 
-        // How each robot moved after the last step, before this tick's drives: what collision
-        // damage measures against ([`crate::impact`]).
-        let before: Vec<Option<[f32; 3]>> = self
-            .fighters
-            .iter()
-            .map(|fighter| fighter.stance.as_ref().map(|stance| stance.velocity))
-            .collect();
         let mut moves = crate::player::Moves::default();
         // Each robot's electricity before its first request: what the tick used of it.
         let starts: Vec<(u32, u32)> = self
@@ -2750,20 +2742,12 @@ impl Session {
                 }
             }
         }
-        // How the tick's drives, pulls and pushes set each robot moving.
-        let set: Vec<Option<[f32; 3]>> = (0..self.fighters.len())
-            .map(|slot| {
-                self.mechanics
-                    .velocity(u8::try_from(slot).unwrap_or(u8::MAX))
-            })
-            .collect();
         self.mechanics.step(&controls)?;
         self.world.step()?;
         self.tick += 1;
         for slot in 0..self.fighters.len() {
             self.refresh(slot)?;
         }
-        self.collide(&before, &set);
         #[allow(clippy::cast_precision_loss)]
         for slot in 0..self.fighters.len() {
             let fighter = &self.fighters[slot];
@@ -3197,7 +3181,7 @@ impl Session {
     }
 
     /// One blow on one of `victim`'s parts ([`crate::damage`]) by `attacker`'s `weapon`
-    /// (nobody's and none: a collision, [`crate::impact`]): its health goes down; at zero
+    /// (nobody's and none: scripted damage, [`Self::damage_part`]): its health goes down; at zero
     /// it comes off with what hung from it, a lost battery takes its capacity and its share of
     /// the charge, a destroyed one queues its blast, and a destroyed root chassis
     /// kills.
@@ -3274,35 +3258,28 @@ impl Session {
         }
     }
 
-    /// Collision damage ([`crate::impact`]), in slot order: each living robot's impact this
-    /// step, measured from how it moved `before` the tick's drives, how they `set` it moving and
-    /// how it moves now, strikes its part reaching furthest toward what it hit. Nobody is the
-    /// attacker: a robot that dies of it loses a frag, as for a fall.
-    fn collide(&mut self, before: &[Option<[f32; 3]>], set: &[Option<[f32; 3]>]) {
-        let gravity = self
-            .mechanics
-            .gravity()
-            // m/s² to units (centimetres) a second, one step's worth.
-            .map(|axis| axis * 100.0 / f32::from(crate::TICK_HZ));
-        for slot in 0..self.fighters.len() {
-            let fighter = &self.fighters[slot];
-            let (Some(before), Some(set), Some(stance)) = (
-                before.get(slot).copied().flatten(),
-                set.get(slot).copied().flatten(),
-                fighter.stance.as_ref().filter(|_| fighter.alive()),
-            ) else {
-                continue;
-            };
-            let Some(impact) = crate::impact::measure(before, set, stance.velocity, gravity) else {
-                continue;
-            };
-            let damage = crate::impact::damage(impact.speed);
-            let blows = crate::impact::strike(&stance.hitboxes, impact.direction, damage);
-            for blow in blows {
-                self.hurt_part(slot, None, blow, None);
-            }
-            self.settle_blasts();
-        }
+    /// Scripted damage, by nobody (tests and staged scenes): `damage` on part `part` of the
+    /// fighter in `slot`, at its centre, under the same rules as any strike ([`Self::hurt_part`]):
+    /// at zero it comes off with what hung from it, and a destroyed root chassis kills (a frag
+    /// lost, as for a fall). Nothing if the fighter is dead or has no such connected part.
+    pub fn damage_part(&mut self, slot: usize, part: PartId, damage: i32) {
+        let Some(fighter) = self.fighters.get(slot).filter(|fighter| fighter.alive()) else {
+            return;
+        };
+        let Some(index) = fighter.build.parts().iter().position(|p| p.id == part) else {
+            return;
+        };
+        let Some(at) = fighter
+            .hitboxes()
+            .boxes
+            .iter()
+            .find(|placed| placed.index == index)
+            .map(|placed| placed.center)
+        else {
+            return;
+        };
+        self.hurt_part(slot, None, Blow { index, damage, at }, None);
+        self.settle_blasts();
     }
 
     /// The queued battery blasts, in order: each damages every connected part within its

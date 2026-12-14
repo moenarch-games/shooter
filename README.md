@@ -887,26 +887,18 @@ with a prompt naming the key, the weapon and its health; the others as their kit
 the floor (`--scene salvage`: [captures](docs/captures/184/), before and after the press). Only
 weapons so far: armor, batteries and other modules, and live rearrangement, are later slices.
 
-**Collisions and debris** (`shooter_sim::impact`, `shooter_sim::mechanics`, Atlas D2.i70.10,
-#75). A hard impact damages the part actually hit, under the same rules: after each step the
-host measures how much a robot's contacts changed its centre of mass's velocity (less gravity,
-and less what its own movement drive put in that tick, so walking or leaning into a wall counts
-for nothing), and above 20 m/s (provisional, Atlas Q2.i70.5: a sprint, the grapple's
-reel, jump and pad landings and the maps' drops stay below it; a fall of about 20 m under the
-match's 9.84 m/s² or a broadside ram at 20 m/s each reach it) every metre a second more deals 20 to the part reaching furthest toward what it
-hit, through the weapons' ray resolution with no penetration (an armor plate there takes it all);
-the root chassis broken so is the kill, costing a frag like a fall. A resting or pressed robot is
-never hurt tick after tick. A part carried away whole when its parent breaks, at least 12 kg,
+**Collisions and debris** (`shooter_sim::mechanics`, Atlas D2.i70.10, #75; D2.i251.1, #251).
+Nothing a robot runs into and no fall damages it: rams, walls at speed and long falls only push
+it (collision damage was dropped with the ragdoll direction, #251). A part carried away whole
+when its parent breaks, at least 12 kg,
 stays a physical body for a while (debris: it falls, collides with the arena, robots and other
 debris), retiring after 5 s, after lying still 1 s, at its robot's respawn, or as the oldest past
 16 at once (provisional, Q2.i70.6); destroyed and lighter parts shatter (clients let them fall
 on their own). Snapshots carry the debris exactly (wire 20), the prediction resumes among it, and
-clients draw those parts where the debris is. physics-engine does not report contact impulses
-yet (moritzbrantner/physics-engine#575), hence the whole-robot measure.
-`cargo test -p shooter-sim --test collisions` checks rams, a glancing hit, falls, low-speed and
-resting contact, the struck part against contact order, plates, a broken parent's branch as
-debris, the impact kill, the budget, exact continuation and the wire; with `--release --
---ignored --nocapture` it measures twelve robots shedding debris.
+clients draw those parts where the debris is.
+`cargo test -p shooter-sim --test collisions` checks that a ram, a wall at speed and 60 m falls
+hurt nothing, a broken parent's branch as debris, the budget, exact continuation and the wire;
+with `--release -- --ignored --nocapture` it measures twelve robots shedding debris.
 
 **Field repair** (`shooter_sim::repair`, Atlas D2.i70.9, #61). A build may mount repair modules
 (`robot.repair-module`: 20 × 20 × 20 cm, 12 kg, 8 points, 40 health; the `mechanic` loadout has

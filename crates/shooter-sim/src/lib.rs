@@ -22,7 +22,6 @@ pub mod energy;
 pub mod fixed;
 pub mod grapple;
 pub mod handling;
-pub mod impact;
 pub mod maps;
 pub mod mechanics;
 pub mod melee;

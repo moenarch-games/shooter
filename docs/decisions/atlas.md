@@ -300,7 +300,8 @@ today and which issue migrates it. Each capability has one owning issue (D5.i70.
   the part's box where the robot's bodies carry them each tick. Snapshots carry each fighter's
   repair (part, module, progress, pause) and its repairable parts; the client predicts its own;
   bots do not repair. Tuning is provisional (Q2.i70.3).
-- **D2.i70.10** (owner, 2026-11-13; shooter#70): High-energy collisions between robots or objects,
+- **D2.i70.10** (owner, 2026-11-13; shooter#70; its collision damage superseded by D2.i251.1,
+  its debris stays): High-energy collisions between robots or objects,
   and high falls, damage the components actually hit, from relative impact speed, effective mass or
   impulse and contact geometry, under the same health and detachment rules as weapon hits
   (D2.i70.8). Ordinary walking, driving, small bumps and resting contact do no damage. Large
@@ -1275,6 +1276,16 @@ whether resupply locks movement or firing (Q2.i123.3).
   `tests/locomotion.rs` (the windup, the turn on the spot and in reverse, the camera turning
   nothing, the steer-car), `tests/match_robots.rs`'s strafer driving sideways,
   `tank`'s unit tests.
+- **D2.i251.1** (owner, 2026-12-14; shooter#251; under D2.i249.1; supersedes D2.i70.10's
+  collision damage, its debris stays): Collision damage is dropped with the ragdoll direction:
+  nothing a robot runs into (robots, walls, debris) and no fall damages it. Kept: knockback and
+  rocket jumps, lost parts falling as debris, dead robots collapsing. **Ships since
+  shooter#251:** `shooter_sim::impact` and the session's collision pass are gone;
+  `Session::damage_part` deals scripted damage by nobody (tests and staged scenes) through the
+  same rules as any strike. Tests: `tests/collisions.rs`'s
+  `nothing_a_robot_runs_into_and_no_fall_damages_it` (a broadside ram at 30 m/s each, a wall at
+  30 m/s, 60 m falls on its feet and on its bare chassis: no blow, no kill), its debris tests
+  breaking the beam by scripted damage.
 
 ## 3. Platforms
 
