@@ -978,21 +978,22 @@ host takes only commands the robot's connected actuators can take and rests ever
 actuator, and fires only guns the robot still has, so a tampered input moves or fires nothing
 a layout could not. Bots press their build's preset from their movement. The layout lives for
 the session (not saved yet).
-**The bindings carry a robot on wheels or tracks alone** (#58, Atlas D2.i74.1): W and S roll
-its wheels and tracks, A and D turn it differentially (a skid steer turns slowly on the spot),
-the camera turns nothing, Space does nothing unless it carries the thruster module, and the
-jump pads still throw it; its locomotion pays by its commands, so with its electricity (or, on a
-combustion chassis, its fuel) gone it stops. A car tops out at about 5 m/s and a tank at about
-3.5 m/s (provisional). A wheel's traction control (#170, Atlas D2.i170.1) holds its motor within
-2 rad/s of the rate its hub's speed over the ground would roll it, so it spins up as fast as its
-tyre grips: from rest on a 1:4 ramp a car climbs straight and upright instead of spinning its
-light front wheels and sliding off the side. Both climb the arena kit's 1:4 ramps (#174): a wheel's motor gives 33 N·m
-(#174's 60 scaled to the match's 9.84 m/s², #58) and its tyre has friction 0.8 (provisional,
-#170: enough to climb, little enough that a skid-steered car turns on the spot, 90° in about
-2 s); a track's road wheels reach 4 cm past its cuboid, so a track level with
-its hull's bottom holds the hull off the ground (the kit's drawn road wheels are 4 cm smaller).
-Bots on wheels or tracks steer their chassis themselves and fire their chassis' guns once they
-face their target. What it does not do yet: **legs.** A robot with a connected leg is still
+**The tank drive carries a robot on wheels or tracks alone** (#250, Atlas D2.i250.1): W and S
+drive it forward and back the way its wheels and tracks roll (along its chassis on an ordinary
+build), reaching its top speed in about half a second and stopping as quickly; A and D turn it
+sharply (3 rad/s, on the spot too, the same way in reverse); it never slides sideways and the
+camera turns nothing. Its wheels and tracks roll free under it as the ground passes; steering
+servos still show A and D. Space does nothing unless it carries the thruster module, and the
+jump pads still throw it; in the air it flies as it was thrown. Driving pays its locomotion's
+draw from the chassis' drive resource, so with its electricity (or, on a combustion chassis,
+its fuel) gone it stops; with its wheels and tracks all lost it lies where it is, and lost ones
+slow it as lost legs do. A car tops out at about 6.2 m/s and a tank at about 4.6 m/s under
+Simulation, faster under Assisted and Arcade (the handling's wheel and track knobs,
+`shooter_sim::tank`, provisional). A track's road wheels reach 4 cm past its cuboid, so a
+track level with its hull's bottom holds the hull off the ground (the kit's drawn road wheels
+are 4 cm smaller). Bots on wheels or tracks turn their chassis toward where they go and fire
+their chassis' guns once they face their target. (Before #250 the wheels and tracks drove on
+their own motors, #58, with a wheel's traction control, #170.) What it does not do yet: **legs.** A robot with a connected leg is still
 moved by the interim movement drive below (WASD, Shift, C, Space with its legs, the camera
 turning it), the bounded fallback until legs balance on their own servos (Atlas D2.i74.1
 records the experiments: four-legged loadouts walk straight at about 1 m/s on a leg balance

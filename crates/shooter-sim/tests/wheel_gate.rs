@@ -185,13 +185,8 @@ fn ramp(build: Assembly, handling: Handling, rolling: Option<bool>) -> f32 {
                 yaw: toward,
                 ..keys(1, 0)
             },
-            Some(steered) => {
+            Some(_) => {
                 let (forward, side) = shooter_sim::bots::steer(s.local().heading(), toward, 1);
-                let (forward, side) = if steered {
-                    shooter_sim::bots::steered(forward, side)
-                } else {
-                    (forward, side)
-                };
                 keys(forward, side)
             }
         };

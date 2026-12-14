@@ -759,34 +759,31 @@ fn power(
     (intent, controls, stalled)
 }
 
-/// [`power`] for a robot that moves on its own wheels and tracks (shooter#58): each actuator
-/// asks for what `controls` command it ([`mechanics::draw`]), in part-ID order, locomotion from
-/// what `pool`'s drive runs on and joints from the electricity. A refused wheel or track brakes,
-/// which costs nothing; a refused joint is idle this tick. The controls to act on, and whether
-/// any locomotion was refused.
-fn power_own(
+/// [`power`] for a robot on the tank drive (shooter#250): its wheels and tracks ask for a tick
+/// of driving while it drives or turns ([`walk_draw`] at full activity, one request from what
+/// `pool`'s drive runs on), then each joint for what `controls` command it, from the electricity.
+/// The wheels and tracks themselves roll free under the drive ([`mechanics::Command::Idle`]); a
+/// refused joint is idle this tick. The controls to act on, and whether the drive was refused
+/// (it then stops the robot, which costs nothing).
+fn power_tank(
     (pool, charge, fuel): (Pool, &mut u32, &mut u32),
     load_kg: u32,
     layout: &mechanics::Layout,
     controls: Controls,
+    driving: bool,
 ) -> (Controls, bool) {
+    let drive = walk_draw(layout, if driving { 1_000 } else { 0 }, load_kg);
+    let stalled = !energy::pay(pool.drive(), charge, fuel, drive);
     let mut controls = controls;
-    let mut stalled = false;
     for actuator in &layout.actuators {
-        let at = usize::from(actuator.part.0);
-        let work = mechanics::draw(actuator, controls.commands[at], load_kg);
-        let paid = match actuator.kind {
-            mechanics::Actuator::Locomotion(_) => energy::pay(pool.drive(), charge, fuel, work),
-            mechanics::Actuator::Joint(_) => energy::spend(charge, work),
-        };
-        if !paid {
-            controls.commands[at] = match actuator.kind {
-                mechanics::Actuator::Locomotion(_) => {
-                    stalled = true;
-                    mechanics::Command::Rate(0)
+        let command = &mut controls.commands[usize::from(actuator.part.0)];
+        match actuator.kind {
+            mechanics::Actuator::Locomotion(_) => *command = mechanics::Command::Idle,
+            mechanics::Actuator::Joint(_) => {
+                if !energy::spend(charge, mechanics::draw(actuator, *command, load_kg)) {
+                    *command = mechanics::Command::Idle;
                 }
-                mechanics::Actuator::Joint(_) => mechanics::Command::Idle,
-            };
+            }
         }
     }
     (controls, stalled)
@@ -2228,12 +2225,11 @@ impl Session {
             let Some(stance) = fighter.stance.as_ref() else {
                 continue;
             };
-            // A robot without a connected leg moves on its own wheels and tracks alone
-            // (shooter#58, Atlas D2.i74.1): no drive carries or turns it, its locomotion pays by
-            // its commands, a jump press fires the thrusters it carries and nothing else, and the
-            // arena's jump pads throw it. The interim movement drive below carries only robots
-            // with a connected leg (the bounded fallback until legs balance and walk on their
-            // own servos in the match).
+            // A robot without a connected leg moves on its own wheels and tracks under the tank
+            // drive (shooter#250, Atlas D2.i250.1; on its own motors since shooter#58 before it):
+            // its locomotion pays for its driving, a jump press fires the thrusters it carries and
+            // nothing else, and the arena's jump pads throw it. The movement drive below carries
+            // the robots with a connected leg.
             if !fighter.connected_leg() {
                 let id = u8::try_from(slot).unwrap_or(u8::MAX);
                 let intent = if playing {
@@ -2282,14 +2278,66 @@ impl Session {
                     let carried =
                         crate::mechanics::load(&fighter.build, |index| parts.attached(index));
                     let pool = fighter.pool();
-                    let (controls, stalled) = power_own(
+                    let (controls, stalled) = power_tank(
                         (pool, &mut fighter.energy, &mut fighter.fuel),
                         carried,
                         &robot.layout,
                         commanded.controls(&robot.layout),
+                        intent.forward != 0 || intent.strafe != 0,
                     );
                     fighter.flow.stalled = stalled;
                     motors[slot] = Some(controls);
+                }
+                // On the ground, the tank drive (shooter#250): W and S along its chassis, A and D
+                // turning it, half a second to its top speed, never sideways; it stops when its
+                // drive is refused. Without wheels or tracks it lies where it is.
+                let traction = fighter.traction();
+                if traction.connected > 0
+                    && footing.grounded
+                    && fighter.hook.is_none()
+                    && launch.velocity.is_none()
+                {
+                    let tracked = fighter
+                        .build
+                        .parts()
+                        .iter()
+                        .enumerate()
+                        .any(|(index, part)| {
+                            fighter.parts.attached(index)
+                                && BETA.part_type(part.kind).is_some_and(|kind| {
+                                    kind.kind == Kind::Locomotion(Locomotion::Track)
+                                })
+                        });
+                    let (forward, strafe) = if fighter.flow.stalled {
+                        (0, 0)
+                    } else {
+                        (intent.forward, intent.strafe)
+                    };
+                    let top = crate::tank::top_speed(
+                        self.rules.handling,
+                        tracked,
+                        traction.connected,
+                        traction.mounted,
+                    );
+                    if let (Some(heading), Some(root)) = (
+                        crate::tank::heading(
+                            stance.origin.orientation,
+                            mechanics::roll_direction(&fighter.build, |index| {
+                                fighter.parts.attached(index)
+                            })
+                            .unwrap_or([1.0, 0.0]),
+                        ),
+                        self.mechanics.root_motion(slot),
+                    ) {
+                        let velocity =
+                            crate::tank::velocity(heading, stance.velocity, forward, top);
+                        let spin = [
+                            root.angular_velocity[0],
+                            crate::tank::turn(strafe),
+                            root.angular_velocity[2],
+                        ];
+                        self.mechanics.drive(id, velocity, spin)?;
+                    }
                 }
                 // A thruster jump is the tick's next request; a pad's throw costs nothing.
                 let mut moves_now = launch.moves;
@@ -2839,15 +2887,6 @@ impl Session {
                             fighter.parts.instances(&fighter.build).collect();
                         fighter.intent =
                             bot.think(slot, &sights, &self.world, &self.arena, &copies, goal, tick);
-                        // Steering servos turn the chassis only while it rolls (shooter#170).
-                        if self
-                            .mechanics
-                            .robot(fighter.slot)
-                            .is_some_and(|robot| !robot.layout.steering_joints().is_empty())
-                        {
-                            (fighter.intent.forward, fighter.intent.strafe) =
-                                crate::bots::steered(fighter.intent.forward, fighter.intent.strafe);
-                        }
                         // Its robot's actuators through its build's preset layout, from the
                         // keys its movement would press: the same commands a person's layout
                         // sends ([`crate::bindings`]).

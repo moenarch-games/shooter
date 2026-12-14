@@ -1,10 +1,10 @@
-//! Robots on wheels or tracks alone move on their own actuators in the match (shooter#58, Atlas
-//! D2.i74.1): no drive carries or turns them. W and S roll their wheels and tracks through the
-//! build's preset and A and D turn them differentially, the camera turns nothing, their tracks
-//! hold their hulls off the ground, Space jumps only with a dedicated jump mechanism (the
-//! thruster module) and never on wheels or tracks alone, depletion stops their locomotion, a
-//! client predicts them exactly, and bots on wheels play and replay exactly. Robots with a
-//! connected leg stay on the interim movement drive (the bounded fallback) and still jump.
+//! Robots on wheels or tracks alone move on the tank drive (shooter#250, Atlas D2.i250.1): W and
+//! S drive them along their chassis, to their top speed in about half a second, and A and D turn
+//! them sharply, on the spot too, the same way in reverse; they never slide sideways and the
+//! camera turns nothing. Their tracks hold their hulls off the ground, Space jumps only with a
+//! dedicated jump mechanism (the thruster module) and never on wheels or tracks alone,
+//! depletion stops them, a client predicts them exactly, and bots on wheels play and replay
+//! exactly. Robots with a connected leg stay on the movement drive and still jump.
 // The platform's floats only check results here; the simulation uses libm (clippy.toml).
 #![allow(clippy::disallowed_methods)]
 
@@ -66,13 +66,35 @@ fn turn(from: u16, to: u16) -> i32 {
     i32::from(to.wrapping_sub(from).cast_signed())
 }
 
+/// The tank drive (shooter#250): W drives a car straight along its chassis whatever the camera
+/// does, reaching its top speed in half a second; A and D turn it sharply on the spot, D to the
+/// right; it never slides sideways.
 #[test]
-fn wheels_roll_a_car_along_its_heading_and_turn_it_only_differentially() {
+fn the_tank_drive_rolls_along_the_chassis_and_turns_it_on_the_spot() {
     let mut session = solo(fixtures::car());
     settle(&mut session);
     let (start, heading) = (session.local().feet(), session.local().heading());
-    // W for 2 s with the camera sweeping round: it rolls straight ahead along its heading; the
-    // camera turns nothing.
+    // W: most of its top speed in half a second, all of it soon after.
+    let top = shooter_sim::tank::top_speed(session.rules.handling, false, u8::MAX, u8::MAX);
+    let speed_after = |session: &mut Session, ticks: usize| {
+        for _ in 0..ticks {
+            drive(
+                session,
+                Intent {
+                    forward: 1,
+                    ..Intent::IDLE
+                },
+            );
+        }
+        let velocity = session.fighters[0].stance.as_ref().unwrap().velocity;
+        velocity[0].hypot(velocity[2])
+    };
+    let half_second = speed_after(&mut session, 30);
+    assert!(half_second > 0.85 * top, "{half_second} of {top}");
+    let soon = speed_after(&mut session, 12);
+    assert!(soon > 0.97 * top, "{soon} of {top}");
+    // W for 2 s more with the camera sweeping round: it rolls straight ahead along its heading;
+    // the camera turns nothing.
     for tick in 0..120u16 {
         drive(
             &mut session,
@@ -96,13 +118,12 @@ fn wheels_roll_a_car_along_its_heading_and_turn_it_only_differentially() {
     )
     .unwrap();
     assert!(turn(heading, ahead).abs() < 1_000, "{heading} {ahead}");
-    // Stopped, then D for 1.5 s: it turns right (its yaw falls) on the spot, its sides rolling
-    // opposite ways and its wheels skidding sideways (a skid steer turns slowly in place).
+    // Stopped, then D for half a second: it turns right (its yaw falls) on the spot, sharply.
     for _ in 0..150 {
         drive(&mut session, Intent::IDLE);
     }
     let (at, before) = (session.local().feet(), session.local().heading());
-    for _ in 0..90 {
+    for _ in 0..30 {
         drive(
             &mut session,
             Intent {
@@ -112,7 +133,7 @@ fn wheels_roll_a_car_along_its_heading_and_turn_it_only_differentially() {
         );
     }
     assert!(
-        turn(before, session.local().heading()) < -1_000,
+        turn(before, session.local().heading()) < -8_000,
         "{before} {}",
         session.local().heading()
     );
@@ -420,13 +441,9 @@ fn steering_turns_toward_and_rolls_only_when_roughly_facing() {
     assert_eq!(steer(0, 16_384, 1), (0, -1));
     // 30° to the right: turn right while rolling.
     assert_eq!(steer(0, 0u16.wrapping_sub(5_461), 1), (1, 1));
-    // Backing off still turns toward the target.
+    // Backing off still turns toward the target: the tank drive turns the same way in reverse
+    // (shooter#250), steering servos or not.
     assert_eq!(steer(0, 3_000, -1), (-1, -1));
-    // On steering servos (shooter#170) a turn rolls ahead, and backing up turns the other way.
-    assert_eq!(shooter_sim::bots::steered(0, -1), (1, -1));
-    assert_eq!(shooter_sim::bots::steered(1, 1), (1, 1));
-    assert_eq!(shooter_sim::bots::steered(-1, -1), (-1, 1));
-    assert_eq!(shooter_sim::bots::steered(-1, 0), (-1, 0));
 }
 
 /// The steer-car's two steering servos (shooter#170).
@@ -520,13 +537,11 @@ fn a_steered_car_turns_on_its_steering_servos() {
     );
 }
 
-/// Backing up the steer-car rolls straight with its servos centred. Starting back with D, it
-/// holds its servos as for a right turn, so the car's nose swings left as a car's does in
-/// reverse. (Backing up at full speed its rear wheels lead their kingpins, and their tyres turn
-/// one servo back toward straight: it hardly turns then, shooter#170.) Standing, D turns its
-/// servos and not the car (no chassis yaw, no free torque).
+/// The steer-car on the tank drive (shooter#250): backing up it rolls straight with its servos
+/// centred; D turns it right whether it backs up or stands (no car-like nose swing in reverse),
+/// its servos showing the turn.
 #[test]
-fn a_steered_car_backs_up_and_stands_as_a_car() {
+fn a_steered_car_backs_up_and_turns_like_a_tank() {
     let mut session = steer_car();
     let (turned, moved) = hold(&mut session, keys(-1, 0), 105);
     assert!(moved > 300.0 && turned.abs() < 1_000, "{turned} {moved}");
@@ -536,12 +551,12 @@ fn a_steered_car_backs_up_and_stands_as_a_car() {
         servos(&session)
     );
     let mut session = steer_car();
-    let (turned, moved) = hold(&mut session, keys(-1, 1), 75);
-    assert!(turned > 2_000 && moved > 150.0, "{turned} {moved}");
+    let (turned, moved) = hold(&mut session, keys(-1, 1), 30);
+    assert!(turned < -8_000 && moved > 50.0, "{turned} {moved}");
 
     let mut session = steer_car();
-    let (turned, moved) = hold(&mut session, keys(0, 1), 60);
-    assert!(moved < 20.0 && turned.abs() < 1_000, "{turned} {moved}");
+    let (turned, moved) = hold(&mut session, keys(0, 1), 30);
+    assert!(moved < 20.0 && turned < -8_000, "{turned} {moved}");
     assert!(
         servos(&session).iter().all(|angle| *angle > 0.15),
         "{:?}",

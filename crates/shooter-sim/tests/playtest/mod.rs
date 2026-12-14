@@ -483,17 +483,8 @@ pub fn drive_route(
             continue;
         }
         let toward = shooter_sim::trig::yaw_from_vector(dx as i32, dz as i32).unwrap_or(0);
+        // As the bots do: the tank drive turns every chassis alike (shooter#250).
         let (forward, strafe) = steer(session.local().heading(), toward, 1);
-        // As the bots do on steering servos (shooter#170).
-        let (forward, strafe) = if session
-            .mechanics
-            .robot(0)
-            .is_some_and(|robot| !robot.layout.steering_joints().is_empty())
-        {
-            shooter_sim::bots::steered(forward, strafe)
-        } else {
-            (forward, strafe)
-        };
         let intent = session.with_preset(
             0,
             Intent {

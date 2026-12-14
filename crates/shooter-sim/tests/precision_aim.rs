@@ -753,6 +753,9 @@ fn a_turret_keeps_tracking_while_its_chassis_moves() {
             &mut host,
             tick + 1,
             Intent {
+                // W, as the client sends its movement keys beside its layout's motors (the
+                // tank drive reads them, shooter#250).
+                forward: i8::from(tick >= 60),
                 yaw,
                 pitch,
                 motors: actions.motors,

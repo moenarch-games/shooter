@@ -1,0 +1,115 @@
+//! The tank drive (shooter#250, Atlas D2.i250.1): how a robot on its own wheels and tracks
+//! moves. W and S drive it forward and back along its chassis, reaching its top speed in half
+//! a second and stopping as quickly; A and D turn it sharply, on the spot too; it never slides
+//! sideways. The drive sets its chassis' velocity and turn each tick on the ground, the way the
+//! movement drive carries a robot on legs; its wheels and tracks roll free under it, so they
+//! turn as the ground passes. In the air it flies as it was thrown.
+//!
+//! Arithmetic only (no transcendental functions), so native and `wasm32` builds agree bit for
+//! bit.
+
+use crate::handling::Handling;
+
+/// A robot on wheels' top speed (units a second) at a handling's 1 000 thousandths: about
+/// 6.2 m/s under Simulation, 8 under Assisted and 9.5 under Arcade (their wheel knobs).
+pub const WHEEL_SPEED_UNITS: f32 = 500.0;
+/// A robot on tracks' (or on tracks and wheels'): about 4.6, 5.4 and 6.3 m/s.
+pub const TRACK_SPEED_UNITS: f32 = 350.0;
+/// The ticks from standing to its top speed, and from its top speed to standing: half a second.
+pub const WINDUP_TICKS: f32 = 30.0;
+/// How fast A and D turn it (radians a second): a half turn in about a second.
+pub const TURN_RATE: f32 = 3.0;
+
+/// The top speed (units a second) of a robot `tracked` (it has a connected track) or on wheels
+/// alone, under `handling`, `connected` of its `mounted` wheels and tracks still on it: lost ones
+/// slow it as the handling's damage slowdown has lost legs slow a robot.
+#[must_use]
+pub fn top_speed(handling: Handling, tracked: bool, connected: u8, mounted: u8) -> f32 {
+    let (base, knob) = if tracked {
+        (TRACK_SPEED_UNITS, handling.track_speed)
+    } else {
+        (WHEEL_SPEED_UNITS, handling.wheel_speed)
+    };
+    let lost = 1.0 - f32::from(connected) / f32::from(mounted.max(1));
+    let slowed = 1.0 - lost * f32::from(handling.damage) / 1_000.0;
+    Handling::scaled(base, knob) * slowed.max(0.0)
+}
+
+/// The way the robot drives on the ground (unit, x and z of the world): `rolls`, the way its
+/// wheels and tracks roll in its own frame (x forward, z right,
+/// [`crate::mechanics::roll_direction`]; its +X along the chassis when it has none), turned by
+/// its root's `orientation` and laid flat. `None` while that points straight up or down.
+#[must_use]
+pub fn heading(orientation: [f32; 4], rolls: [f32; 2]) -> Option<[f32; 2]> {
+    let [qx, qy, qz, w] = orientation;
+    let v = [rolls[0], 0.0, rolls[1]];
+    // v + 2w (q × v) + 2 q × (q × v), for the quaternion's vector q.
+    let q = [qx, qy, qz];
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let t = cross(q, v);
+    let u = cross(q, t);
+    let turned = [0, 1, 2].map(|k| v[k] + 2.0 * w * t[k] + 2.0 * u[k]);
+    let length = (turned[0] * turned[0] + turned[2] * turned[2]).sqrt();
+    (length > 1e-3).then(|| [turned[0] / length, turned[2] / length])
+}
+
+/// Its velocity (units a second) after a tick of the drive: from `velocity` along `heading`
+/// toward `forward` (1 ahead, -1 back, 0 stopping) times `top`, by at most a tick's windup, and
+/// nothing sideways; its fall or climb as it was.
+#[must_use]
+pub fn velocity(heading: [f32; 2], velocity: [f32; 3], forward: i8, top: f32) -> [f32; 3] {
+    let along = velocity[0] * heading[0] + velocity[2] * heading[1];
+    let target = top * f32::from(forward.signum());
+    let step = top / WINDUP_TICKS;
+    let speed = if along < target {
+        (along + step).min(target)
+    } else {
+        (along - step).max(target)
+    };
+    [heading[0] * speed, velocity[1], heading[1] * speed]
+}
+
+/// Its turn about the world's up (radians a second) for `strafe` (A is -1, D is 1): A turns it
+/// left, toward a growing yaw.
+#[must_use]
+pub fn turn(strafe: i8) -> f32 {
+    -f32::from(strafe.signum()) * TURN_RATE
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn it_winds_up_in_half_a_second_and_never_slides() {
+        let ahead = [0.0, 1.0];
+        let mut v = [40.0, -3.0, 0.0];
+        v = velocity(ahead, v, 1, 600.0);
+        // The sideways 40 is gone at once; the fall stays.
+        assert_eq!([v[0], v[1]], [0.0, -3.0]);
+        for _ in 0..29 {
+            v = velocity(ahead, v, 1, 600.0);
+        }
+        assert!((v[2] - 600.0).abs() < 1e-3, "{v:?}");
+        for _ in 0..30 {
+            v = velocity(ahead, v, 0, 600.0);
+        }
+        assert!(v[2].abs() < 1e-3, "{v:?}");
+    }
+
+    #[test]
+    fn a_turns_left_and_its_heading_is_its_frame_laid_flat() {
+        assert!(turn(-1) > 0.0 && turn(1) < 0.0 && turn(0) == 0.0);
+        let level = heading([0.0, 0.0, 0.0, 1.0], [1.0, 0.0]).unwrap();
+        assert!((level[0] - 1.0).abs() < 1e-6 && level[1].abs() < 1e-6);
+        let lost = top_speed(Handling::SIMULATION, false, 3, 4);
+        let whole = top_speed(Handling::SIMULATION, false, 4, 4);
+        assert!(lost < whole && whole > 600.0);
+    }
+}
