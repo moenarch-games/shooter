@@ -243,6 +243,8 @@ pub struct App {
     /// The pointer is locked to the game (native: grabbed; web: Pointer Lock), or the touch
     /// controls play.
     captured: bool,
+    #[cfg(target_arch = "wasm32")]
+    pointer_requested: bool,
     /// The person's control layout for the robot's actuators (shooter#74).
     driver: Driver,
     /// The browser profile run (`?frames=<n>`), timing each animation frame.
@@ -453,6 +455,8 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             touch: crate::touch::Touch::default(),
             captured: false,
+            #[cfg(target_arch = "wasm32")]
+            pointer_requested: false,
             driver: Driver::default(),
             #[cfg(target_arch = "wasm32")]
             profile: None,
@@ -1216,6 +1220,8 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             builder_readout: String::new(),
             captured: false,
+            #[cfg(target_arch = "wasm32")]
+            pointer_requested: false,
             driver: Driver::default(),
         };
         // The rebound controls kept in Settings (shooter#74).
@@ -1805,6 +1811,13 @@ impl App {
             window.set_cursor_visible(true);
         }
         self.captured = captured;
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Browser lock requests complete asynchronously. Releasing a pending
+            // request on the next frame can cancel the click that initiated it.
+            self.pointer_requested = captured && !self.touch.on() && !crate::web::pointer_locked();
+            self.captured = captured && !self.pointer_requested;
+        }
         self.wanted_look = self.look;
     }
 
@@ -2143,7 +2156,10 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         self.poll_arena();
         #[cfg(target_arch = "wasm32")]
-        if self.captured && !self.touch.on() && !crate::web::pointer_locked() {
+        if self.pointer_requested && crate::web::pointer_locked() {
+            self.pointer_requested = false;
+            self.captured = true;
+        } else if self.captured && !self.touch.on() && !crate::web::pointer_locked() {
             // The browser let go of the pointer (Escape): stop playing until the next click.
             self.capture(false);
         }
@@ -2715,8 +2731,7 @@ impl App {
             .as_mut()
             .map(|effects| effects.lights(seconds, &rockets, &warnings))
             .unwrap_or_default();
-        // A station serving a robot lights up in its colour over its beacon (shooter#129): only
-        // the ones in use, so the lite renderer's few lights stay for the weapons.
+        // A station serving a robot lights up in its colour over its beacon (shooter#129).
         #[allow(clippy::cast_precision_loss)]
         point_lights.extend(
             self.stations

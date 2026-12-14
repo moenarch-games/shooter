@@ -18,8 +18,8 @@
 // WebGPU runs on the machine's GPU (Vulkan). SHOOTER_CAPTURE_SWIFTSHADER=1 uses the profile
 // lane's SwiftShader adapter (profiles/web-client.yaml) instead: it renders, but its frames
 // do not reach the page's screenshot (the canvas comes out blank), so it only checks the run.
-// See docs/foundation-data.md. SHOOTER_CAPTURE_RENDERER=lite forces the WebGL 2 lite renderer
-// (&renderer=lite). Each line ends with the run's frame work times.
+// See docs/foundation-data.md. SHOOTER_CAPTURE_RENDERER=webgl2 forces the render-engine WebGL 2 fallback
+// (&renderer=webgl2). Each line ends with the run's frame work times.
 import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
@@ -104,9 +104,13 @@ try {
       const file = path.join(out, `${name}.png`);
       await page.screenshot({ path: file });
       const adapter = await page.evaluate(async () => {
+        if (document.querySelector('canvas[data-renderer="webgl2"]')) return "render-engine WebGL 2";
         const info = (await navigator.gpu?.requestAdapter())?.info;
         return info ? `${info.vendor} ${info.architecture} ${info.description}`.trim() : "?";
       });
+      if (renderer === "webgl2" && adapter !== "render-engine WebGL 2") {
+        throw new Error("Requested WebGL 2 but the fallback did not start");
+      }
       const broken = result.broken?.length ? `, broken cover: ${result.broken.join(" ")}` : "";
       const work = result.workMs
         ? `, work ms mean ${result.workMs.mean} p95 ${result.workMs.p95}`

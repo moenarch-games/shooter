@@ -1,0 +1,158 @@
+//! Browser bridge to render-engine's WorldMirror and ParticleEmitter.
+//! The mirror owns the scene. The page paints UI items over it in frame pixels.
+use crate::{gfx::World, ui::Item};
+use render_engine::{
+    particles::{ColorBlend, Emitter, InitModifier, Orient, ParticleBlend, ShapeDimension, Value},
+    scene::Scene,
+};
+use serde_json::{Value as Json, json};
+use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen(raw_module = "./webgl.js")]
+extern "C" {
+    #[wasm_bindgen(catch)]
+    pub async fn start(canvas: JsValue) -> Result<(), JsValue>;
+    pub fn grade(temperature: f32, saturation: f32, highlights: f32);
+    fn add_emitter(description: &str) -> u32;
+    pub fn burst(id: u32, count: u32, transform: &[f32]);
+    #[wasm_bindgen(catch)]
+    fn draw(
+        commands: &str,
+        data: &[u8],
+        scene: &str,
+        ui: &[f32],
+        size: &[u32],
+        steps: u32,
+        dt: f32,
+    ) -> Result<(), JsValue>;
+}
+
+pub fn requested() -> bool {
+    crate::web::query("renderer").as_deref() == Some("webgl2")
+}
+
+pub fn error(reason: JsValue) -> String {
+    format!("WebGL 2: {}", js_sys::Error::from(reason).to_string())
+}
+
+fn scalar(value: Value<f32>) -> Json {
+    mapped(value, |v| json!(v))
+}
+
+fn mapped<T>(value: Value<T>, encode: impl Fn(T) -> Json) -> Json {
+    match value {
+        Value::Const(v) => encode(v),
+        Value::Uniform { min, max } => json!({"min":encode(min),"max":encode(max)}),
+    }
+}
+
+// Shipped effects use burst-only emitters with overwrite colour gradients.
+pub fn emitter(e: &Emitter) -> u32 {
+    let init: Vec<_> = e.init.iter().map(|&modifier| match modifier {
+        InitModifier::PositionSphere { center, radius, dimension } => {
+            let dimension = if dimension == ShapeDimension::Volume { "volume" } else { "surface" };
+            json!({"kind": "positionSphere", "center": center.to_array(), "radius": radius, "dimension": dimension})
+        }
+        InitModifier::VelocitySphere { center, speed } => {
+            json!({"kind": "velocitySphere", "center": center.to_array(), "speed": scalar(speed)})
+        }
+        InitModifier::VelocityCone { direction, spread, speed } => {
+            json!({"kind": "velocityCone", "direction": direction.to_array(), "spread": spread, "speed": scalar(speed)})
+        }
+        InitModifier::Velocity(v) => json!({"kind":"velocity","value":mapped(v, |x| json!(x.to_array()))}),
+        InitModifier::Position(v) => json!({"kind":"position","value":mapped(v, |x| json!(x.to_array()))}),
+        InitModifier::Color(v) => json!({"kind":"color","value":mapped(v, |x| json!(x.to_array()))}),
+        InitModifier::Lifetime(v) => json!({"kind":"lifetime","value":scalar(v)}),
+        InitModifier::Size(v) => json!({"kind":"size","value":scalar(v)}),
+        InitModifier::Age(v) => json!({"kind":"age","value":scalar(v)}),
+    }).collect();
+    let sizes = e.size_over_life.as_ref().map(|g| {
+        g.keys
+            .iter()
+            .map(|(t, v)| (*t, v.to_array()))
+            .collect::<Vec<_>>()
+    });
+    let colors = e.color_over_life.as_ref().map(|g| {
+        let gradient = g
+            .gradient
+            .keys
+            .iter()
+            .map(|(t, v)| (*t, v.to_array()))
+            .collect::<Vec<_>>();
+        let blend = match g.blend {
+            ColorBlend::Overwrite => "overwrite",
+            ColorBlend::Multiply => "multiply",
+            ColorBlend::Add => "add",
+        };
+        json!({"gradient": gradient, "blend": blend})
+    });
+    add_emitter(&json!({
+        "capacity":e.capacity,"seed":e.seed,"init":init,"active":e.active,
+        "spawner":{"count":e.spawner.count,"spawnDuration":e.spawner.spawn_duration,"period":e.spawner.period,"cycles":e.spawner.cycles},
+        "accel":e.accel.to_array(),"roundness":e.roundness,"depthFade":e.depth_fade,
+        "orient":if e.orient==Orient::AlongVelocity {"alongVelocity"}else{"cameraPlane"},
+        "blend":if e.blend==ParticleBlend::Alpha {"alpha"}else{"add"},
+        "sizeOverLife":sizes,"colorOverLife":colors
+    }).to_string())
+}
+
+#[allow(clippy::cast_precision_loss)]
+pub fn render(
+    world: &mut World,
+    scene: &Scene,
+    ui: &[Item],
+    size: (u32, u32),
+    steps: u32,
+) -> Result<(), String> {
+    let changes = world.world.mirror_changes(&[]);
+    // Ten floats per item. A negative tag encodes a glyph, zero a filled
+    // rectangle, and a positive tag the mirror's texture id plus one.
+    let mut items = Vec::with_capacity(ui.len() * 10);
+    for &item in ui {
+        let (tag, at, extent, radius, color) = match item {
+            Item::Glyph {
+                pen,
+                character,
+                size,
+                color,
+            } => (
+                -(character as u32 as f32),
+                pen,
+                render_engine::glam::Vec2::splat(size),
+                0.,
+                color,
+            ),
+            Item::Rect {
+                position,
+                size,
+                radius,
+                color,
+            } => (0., position, size, radius, color),
+            Item::Image {
+                position,
+                size,
+                radius,
+                color,
+                texture,
+            } => {
+                let Some(id) = world.mirror_texture(texture) else {
+                    continue;
+                };
+                (id as f32 + 1., position, size, radius, color)
+            }
+        };
+        items.extend([
+            tag, at.x, at.y, extent.x, extent.y, radius, color.x, color.y, color.z, color.w,
+        ]);
+    }
+    draw(
+        &changes.commands,
+        &changes.data,
+        &render_engine::mirror::scene_json(scene),
+        &items,
+        &[size.0, size.1],
+        steps,
+        1. / f32::from(shooter_sim::TICK_HZ),
+    )
+    .map_err(error)
+}

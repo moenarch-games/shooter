@@ -62,8 +62,8 @@ until asset-tooling delivers them.
 
 **Main menu** (`shooter_client::menu`, Atlas D2.i154.1, #154). The native client without
 arguments and the browser build (Pages) without a query open on a menu drawn with the client's
-own UI over a live view of the assembly works with your robot standing in it (either renderer;
-a tap is a click on a touch screen). Nothing connects anywhere from it unless you ask:
+own UI over a live view of the assembly works with your robot standing in it. A tap acts as a
+click on a touch screen. Nothing connects anywhere from it unless you ask:
 
 - **Play Online** (#156, Atlas D2.i156.1) joins a public match on the deployed host
   (`https://moenarch.com:4433/shooter`, `docs/hosting.md`): the proving cell (6 slots), the
@@ -170,17 +170,16 @@ in `window.shooterTouch` and the client presses the same keys and mouse buttons 
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
 new. In the builder a finger is the left mouse button (tap Ready to start).
 
-**Without WebGPU.** The browser build draws with render-engine on WebGPU where the browser has
-it, and otherwise with the client's lite renderer on WebGL 2 (`shooter_client::gfx::lite`;
-render-engine has no WebGL 2 backend). The lite renderer draws the same arenas, robots, effects
-and HUD with the sun, ambient, point lights and the maps' haze, but without shadows, normal maps or
-MSAA.
-`?renderer=lite` forces it in the browser, `SHOOTER_RENDERER=lite` natively (with
-`WGPU_BACKEND=gl` it runs on OpenGL under WebGL 2's limits, as in the browser). In the browser
-it scales the 3D scene's resolution to the frame rate (down to 0.3 of the window; the HUD is
-drawn at full size, or at half size once the scene is at half or below), so WebGL 2 drawn in
-software without a GPU stays close to 60 frames a second; with a GPU it stays at full size.
-`?scale=0.5` fixes the scene's scale (`SHOOTER_RENDER_SCALE` natively).
+**Browser rendering.** The client tries WebGPU first. If the browser lacks WebGPU or cannot
+create a device, the page loads render-engine's WebGL 2 package, `three-lighting`, and its
+Three.js dependency. This requires WebGL 2 with floating-point render targets. Both paths use
+the same Rust scene. On WebGL 2, `WorldMirror` draws its meshes, `ParticleEmitter` runs the
+effects and a transparent canvas paints the game's UI items over the scene.
+
+Use `?renderer=webgl2` to test the fallback, or set `SHOOTER_CAPTURE_RENDERER=webgl2` for
+`scripts/capture-web.mjs`. The build stages the packages locally using `scripts/fetch-webgl.sh`.
+When updating render-engine, pin the corresponding `dist/three-lighting` commit and archive
+checksum there. The build checks its `SOURCE_SHA` against the Rust dependency.
 
 **Maps.** Every match is played on a map from one catalog in the simulation
 (`shooter_sim::maps`), which both clients and the host share: a stable ID, its arena
@@ -362,7 +361,7 @@ every placeable broken ([docs/captures/60](docs/captures/60)).
 ```sh
 scripts/fetch-robot-kit.sh                 # the pinned robot, weapons, locomotion and arena kits into target/*-kit
 cargo run -p shooter-client --release      # native window, practice
-scripts/build-web.sh                       # browser build (and the kit) into web/dist (WebGPU, else WebGL 2)
+scripts/build-web.sh                       # browser build (and the kit) into web/dist (WebGPU and WebGL 2)
 python3 -m http.server -d web/dist
 ```
 
@@ -427,8 +426,8 @@ other weapons' electricity. Above them, in teal, the field repair panel (the qui
 menu while it is open, else the repair under way, else how many parts may be repaired).
 The client's UI (the HUD, the builder and the death prompt) is drawn as the renderer's screen
 overlay (`ui`): rounded rectangles, and text as quads showing glyphs of an atlas texture in the
-frame's world (render-engine's `OverlayQuad` corner radius and images, render-engine#163; the lite renderer
-draws the same on WebGL 2), the text in Barlow Semi Condensed SemiBold (SIL Open Font License,
+frame's world (render-engine's `OverlayQuad` corner radius and images, render-engine#163),
+the text in Barlow Semi Condensed SemiBold (SIL Open Font License,
 `crates/shooter-client/assets/fonts/OFL.txt`) rasterized into the atlas at the size it is
 drawn. The rest (the parts damaged and lost, frags and place, the round clock, the equipped mods,
 the carried module and its uses left, the kill and pickup feed, banners and the scoreboard) is
@@ -741,8 +740,7 @@ to an eighth and a degree), placed, turned on its socket, undone and redone to t
 a refused placement, a cancelled drag and Ready into the match. Each step checks the page's
 builder readout (`window.shooterBuilder`: the build's bytes, the part in hand, the placement
 under the pointer and its verdict, where the sockets and buttons are) and is screenshotted
-([browser captures](docs/captures/124/), `browser-*.png`; `SHOOTER_BUILDER_RENDERER=lite` runs
-it on the WebGL 2 renderer).
+([browser captures](docs/captures/124/), `browser-*.png`).
 
 **Energy and fuel** (#128, Atlas D2.i123.1–4). Every robot has two pools (`shooter_sim::energy`,
 Atlas D2.i70.3, D2.i70.4, D2.i89.1): electricity and fuel. The root chassis stores 100

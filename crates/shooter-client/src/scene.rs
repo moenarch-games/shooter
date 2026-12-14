@@ -949,7 +949,7 @@ pub struct Haze {
 /// light and an optional distance haze. Presentation only: each kit-built map has its own
 /// profile (shooter#151, #152, #153), its sun high (43° and more) and from the north or the
 /// south, so the east and west halves sit in the same light, and its robots stay as readable
-/// as in the greybox's. The lite renderer draws the haze too (`gfx::lite`).
+/// as in the greybox's.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Lighting {
     pub clear_color: Vec3,
@@ -962,8 +962,8 @@ pub struct Lighting {
     /// cd/m².
     pub ambient_brightness: f32,
     pub haze: Option<Haze>,
-    /// A physical sky over the open roof (render-engine draws it where the device can, the
-    /// lite renderer its clear colour): its light fills the shade and shines on metal, and its
+    /// A physical sky over the open roof (render-engine draws it on supported devices).
+    /// Its light fills the shade and shines on metal, and its
     /// aerial perspective hazes the far side. The sun is then its light above the atmosphere.
     pub sky: bool,
     pub grade: Grade,
@@ -1062,7 +1062,7 @@ impl Lighting {
     }
 }
 
-/// A map's colour grade on render-engine (the lite renderer has none): white balance
+/// A map's colour grade on render-engine: white balance
 /// `temperature` (the white point's CIE x moved by its negative, so a hundredth is already a
 /// clear warm or cool cast) and `saturation`. No contrast: render-engine pivots it about 0.5 in
 /// linear light before tone mapping, which crushes these halls' exposed values (most below 0.1);

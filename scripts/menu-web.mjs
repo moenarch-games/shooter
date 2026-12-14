@@ -32,8 +32,8 @@
 // 2-fighter room created on the proving cell, a second page joining from its invitation link
 // (`?room=`), a third refused as full and a fourth for an unknown code, then both leave.
 //
-// WebGPU runs on the machine's GPU (Vulkan), as scripts/capture-web.mjs; `?renderer=lite` (the
-// WebGL 2 renderer) by SHOOTER_MENU_RENDERER=lite.
+// WebGPU runs on the machine's GPU (Vulkan), as scripts/capture-web.mjs; `?renderer=webgl2` (the
+// WebGL 2 renderer) by SHOOTER_MENU_RENDERER=webgl2.
 import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";

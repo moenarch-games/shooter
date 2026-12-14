@@ -1,19 +1,4 @@
-//! The client's drawn content: meshes, textures, materials, skins, instances and particle
-//! emitters under the client's own handles, on one of two renderers.
-//!
-//! - **render-engine** (WebGPU in the browser, Vulkan, Metal or DX12 natively): the game's look,
-//!   with shadows, clustered lights and GPU particles.
-//! - **lite** ([`lite`]): a small forward renderer that needs neither compute shaders nor storage
-//!   buffers, so it runs on WebGL 2. The browser falls back to it where WebGPU is missing
-//!   (render-engine has no WebGL 2 backend: its `docs/webgl2-fallback.md`). It draws the same
-//!   [`Scene`](render_engine::scene::Scene) and world with the sun, ambient and point lights,
-//!   base-colour, emissive and metallic-roughness textures, CPU-simulated particles and the
-//!   overlay, without shadows, normal maps or MSAA.
-//!
-//! The handles are the client's, not render-engine's (whose cannot be made without its world),
-//! so the same code builds content for either.
-
-pub mod lite;
+//! The client's meshes, materials, instances and effects on render-engine.
 
 use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
 pub use render_engine::material::AlphaMode;
@@ -134,7 +119,7 @@ impl StandardMaterial {
 }
 
 /// Values under stable `u32` keys, freed keys reused.
-pub(crate) struct Slab<T> {
+struct Slab<T> {
     items: Vec<Option<T>>,
     free: Vec<u32>,
 }
@@ -174,24 +159,10 @@ impl<T> Slab<T> {
     pub(crate) fn get_mut(&mut self, key: u32) -> Option<&mut T> {
         self.items.get_mut(key as usize)?.as_mut()
     }
-
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, &T)> {
-        self.items
-            .iter()
-            .enumerate()
-            .filter_map(|(key, value)| Some((key as u32, value.as_ref()?)))
-    }
-
-    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = (u32, &mut T)> {
-        self.items
-            .iter_mut()
-            .enumerate()
-            .filter_map(|(key, value)| Some((key as u32, value.as_mut()?)))
-    }
 }
 
 /// render-engine's world under the client's handles.
-pub struct EngineWorld {
+pub struct World {
     pub(crate) world: engine::World,
     meshes: Slab<engine::MeshId>,
     textures: Slab<engine::TextureId>,
@@ -202,7 +173,7 @@ pub struct EngineWorld {
     instances: Slab<(engine::InstanceId, Instance)>,
 }
 
-impl EngineWorld {
+impl World {
     fn texture(&self, id: Option<TextureId>) -> Option<engine::TextureId> {
         id.and_then(|id| self.textures.get(id.0).copied())
     }
@@ -227,7 +198,7 @@ impl EngineWorld {
         }
     }
 
-    fn instance(&self, instance: Instance) -> engine::Instance {
+    fn engine_instance(&self, instance: Instance) -> engine::Instance {
         engine::Instance {
             mesh: *self
                 .meshes
@@ -248,15 +219,9 @@ impl EngineWorld {
     }
 }
 
-/// The drawn content, on render-engine or on the lite renderer.
-pub enum World {
-    Engine(Box<EngineWorld>),
-    Lite(Box<lite::LiteWorld>),
-}
-
 impl World {
     pub(crate) fn engine(world: engine::World) -> Self {
-        Self::Engine(Box::new(EngineWorld {
+        Self {
             world,
             meshes: Slab::default(),
             textures: Slab::default(),
@@ -264,27 +229,22 @@ impl World {
             emitters: Slab::default(),
             skins: Slab::default(),
             instances: Slab::default(),
-        }))
+        }
     }
 
     pub fn add_mesh(&mut self, mesh: &MeshData) -> MeshId {
-        MeshId(match self {
-            Self::Engine(e) => {
-                let id = e.world.add_mesh(mesh);
-                e.meshes.insert(id)
-            }
-            Self::Lite(l) => l.add_mesh(mesh),
-        })
+        let id = self.world.add_mesh(mesh);
+        MeshId(self.meshes.insert(id))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn mirror_texture(&self, id: TextureId) -> Option<u32> {
+        self.world.mirror_texture_id(*self.textures.get(id.0)?)
     }
 
     pub fn add_texture(&mut self, texture: &TextureData) -> TextureId {
-        TextureId(match self {
-            Self::Engine(e) => {
-                let id = e.world.add_texture(texture);
-                e.textures.insert(id)
-            }
-            Self::Lite(l) => l.add_texture(texture),
-        })
+        let id = self.world.add_texture(texture);
+        TextureId(self.textures.insert(id))
     }
 
     /// Overwrites a `size` region of `texture`'s level 0 at `origin` with tightly packed
@@ -296,13 +256,8 @@ impl World {
         size: (u32, u32),
         pixels: &[u8],
     ) {
-        match self {
-            Self::Engine(e) => {
-                if let Some(id) = e.textures.get(texture.0).copied() {
-                    e.world.write_texture(id, origin, size, pixels);
-                }
-            }
-            Self::Lite(l) => l.write_texture(texture.0, origin, size, pixels),
+        if let Some(id) = self.textures.get(texture.0).copied() {
+            self.world.write_texture(id, origin, size, pixels);
         }
     }
 
@@ -312,9 +267,6 @@ impl World {
         &self,
         quads: &[OverlayQuad],
     ) -> Vec<render_engine::scene::OverlayQuad> {
-        let Self::Engine(e) = self else {
-            return Vec::new();
-        };
         quads
             .iter()
             .map(|q| render_engine::scene::OverlayQuad {
@@ -324,7 +276,7 @@ impl World {
                 corner_radius: q.corner_radius,
                 image: q.image.and_then(|image| {
                     Some(render_engine::scene::OverlayImage {
-                        texture: e.textures.get(image.texture.0).copied()?,
+                        texture: self.textures.get(image.texture.0).copied()?,
                         uv_min: image.uv_min,
                         uv_max: image.uv_max,
                     })
@@ -334,140 +286,89 @@ impl World {
     }
 
     pub fn add_material(&mut self, material: &StandardMaterial) -> MaterialId {
-        MaterialId(match self {
-            Self::Engine(e) => {
-                let id = e.world.add_material(&e.material(material));
-                e.materials.insert(id)
-            }
-            Self::Lite(l) => l.add_material(material),
-        })
+        let id = self.world.add_material(&self.material(material));
+        MaterialId(self.materials.insert(id))
     }
 
     pub fn set_material(&mut self, id: MaterialId, material: &StandardMaterial) {
-        match self {
-            Self::Engine(e) => {
-                let converted = e.material(material);
-                let engine_id = *e
-                    .materials
-                    .get(id.0)
-                    .expect("set_material on a removed material");
-                e.world.set_material(engine_id, &converted);
-            }
-            Self::Lite(l) => l.set_material(id.0, material),
-        }
+        let converted = self.material(material);
+        let engine_id = *self
+            .materials
+            .get(id.0)
+            .expect("set_material on a removed material");
+        self.world.set_material(engine_id, &converted);
     }
 
     pub fn remove_material(&mut self, id: MaterialId) {
-        match self {
-            Self::Engine(e) => {
-                if let Some(engine_id) = e.materials.remove(id.0) {
-                    e.world.remove_material(engine_id);
-                }
-            }
-            Self::Lite(l) => l.remove_material(id.0),
+        if let Some(engine_id) = self.materials.remove(id.0) {
+            self.world.remove_material(engine_id);
         }
     }
 
     pub fn add_skin(&mut self, joints: &[Mat4]) -> SkinId {
-        SkinId(match self {
-            Self::Engine(e) => {
-                let id = e.world.add_skin(joints);
-                e.skins.insert(id)
-            }
-            Self::Lite(l) => l.add_skin(joints),
-        })
+        let id = self.world.add_skin(joints);
+        SkinId(self.skins.insert(id))
     }
 
     pub fn set_skin(&mut self, id: SkinId, joints: &[Mat4]) {
-        match self {
-            Self::Engine(e) => {
-                let engine_id = *e.skins.get(id.0).expect("set_skin on a removed skin");
-                e.world.set_skin(engine_id, joints);
-            }
-            Self::Lite(l) => l.set_skin(id.0, joints),
-        }
+        let engine_id = *self.skins.get(id.0).expect("set_skin on a removed skin");
+        self.world.set_skin(engine_id, joints);
     }
 
     pub fn remove_skin(&mut self, id: SkinId) {
-        match self {
-            Self::Engine(e) => {
-                if let Some(engine_id) = e.skins.remove(id.0) {
-                    e.world.remove_skin(engine_id);
-                }
-            }
-            Self::Lite(l) => l.remove_skin(id.0),
+        if let Some(engine_id) = self.skins.remove(id.0) {
+            self.world.remove_skin(engine_id);
         }
     }
 
     pub fn add_instance(&mut self, instance: Instance) -> InstanceId {
-        InstanceId(match self {
-            Self::Engine(e) => {
-                let id = e.world.add_instance(e.instance(instance));
-                e.instances.insert((id, instance))
-            }
-            Self::Lite(l) => l.add_instance(instance),
-        })
+        let id = self.world.add_instance(self.engine_instance(instance));
+        InstanceId(self.instances.insert((id, instance)))
     }
 
     pub fn set_instance(&mut self, id: InstanceId, instance: Instance) {
-        match self {
-            Self::Engine(e) => {
-                let converted = e.instance(instance);
-                let slot = e
-                    .instances
-                    .get_mut(id.0)
-                    .expect("set_instance on a removed instance");
-                slot.1 = instance;
-                let engine_id = slot.0;
-                e.world.set_instance(engine_id, converted);
-            }
-            Self::Lite(l) => l.set_instance(id.0, instance),
-        }
+        let converted = self.engine_instance(instance);
+        let slot = self
+            .instances
+            .get_mut(id.0)
+            .expect("set_instance on a removed instance");
+        slot.1 = instance;
+        let engine_id = slot.0;
+        self.world.set_instance(engine_id, converted);
     }
 
     /// The instance as last added or set.
     #[must_use]
     pub fn instance(&self, id: InstanceId) -> Instance {
-        match self {
-            Self::Engine(e) => {
-                e.instances
-                    .get(id.0)
-                    .expect("instance of a removed instance")
-                    .1
-            }
-            Self::Lite(l) => l.instance(id.0),
-        }
+        self.instances
+            .get(id.0)
+            .expect("instance of a removed instance")
+            .1
     }
 
     pub fn remove_instance(&mut self, id: InstanceId) {
-        match self {
-            Self::Engine(e) => {
-                if let Some((engine_id, _)) = e.instances.remove(id.0) {
-                    e.world.remove_instance(engine_id);
-                }
-            }
-            Self::Lite(l) => l.remove_instance(id.0),
+        if let Some((engine_id, _)) = self.instances.remove(id.0) {
+            self.world.remove_instance(engine_id);
         }
     }
 
     pub fn add_emitter(&mut self, emitter: &Emitter) -> EmitterId {
-        EmitterId(match self {
-            Self::Engine(e) => {
-                let id = e.world.add_emitter(emitter);
-                e.emitters.insert(id)
-            }
-            Self::Lite(l) => l.add_emitter(emitter),
-        })
+        #[cfg(target_arch = "wasm32")]
+        if self.world.is_mirrored() {
+            return EmitterId(crate::gpu::webgl::emitter(emitter));
+        }
+        let id = self.world.add_emitter(emitter);
+        EmitterId(self.emitters.insert(id))
     }
 
     /// `count` particles spawned at `world_from_emitter` in the next particle step.
     pub fn burst(&mut self, id: EmitterId, count: u32, world_from_emitter: Mat4) {
-        match self {
-            Self::Engine(e) => {
-                let engine_id = *e.emitters.get(id.0).expect("burst on a removed emitter");
-                e.world.burst(engine_id, count, world_from_emitter);
-            }
-            Self::Lite(l) => l.burst(id.0, count, world_from_emitter),
+        #[cfg(target_arch = "wasm32")]
+        if self.world.is_mirrored() {
+            crate::gpu::webgl::burst(id.0, count, &world_from_emitter.to_cols_array());
+            return;
         }
+        let engine_id = *self.emitters.get(id.0).expect("burst on a removed emitter");
+        self.world.burst(engine_id, count, world_from_emitter);
     }
 }
