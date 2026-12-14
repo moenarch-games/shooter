@@ -46,6 +46,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 43: snapshots carry in-progress installations.
+/// 42: inputs carry an optional field rebuild action. Loose items may be non-weapon parts.
 /// 41: snapshots carry the handling's twelve u16 knobs (shooter#238: the wheel and track
 /// knobs and the upright assist follow the six), in [`Handling::NAMES`]' order.
 /// 40: snapshots carry the control point (shooter#59) after the handling: a presence byte, then
@@ -87,7 +89,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 41;
+pub const WIRE_VERSION: u8 = 43;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -408,6 +410,13 @@ impl Session {
 struct Out(Vec<u8>);
 
 impl Out {
+    fn mount(&mut self, at: RawMount) {
+        self.u8(at.parent);
+        self.u8(at.socket);
+        self.u16(at.yaw);
+        self.u16(at.pitch);
+        self.u16(at.roll);
+    }
     fn u8(&mut self, value: u8) {
         self.0.push(value);
     }
@@ -567,6 +576,15 @@ impl Out {
 struct In<'a>(&'a [u8]);
 
 impl In<'_> {
+    fn mount(&mut self) -> Result<RawMount, WireError> {
+        Ok(RawMount {
+            parent: self.u8()?,
+            socket: self.u8()?,
+            yaw: self.u16()?,
+            pitch: self.u16()?,
+            roll: self.u16()?,
+        })
+    }
     fn take<const N: usize>(&mut self) -> Result<[u8; N], WireError> {
         let (head, rest) = self
             .0
@@ -832,7 +850,21 @@ pub fn encode_input(
     .iter()
     .filter(|(held, _)| *held)
     .fold(0, |flags, (_, flag)| flags | flag));
-    out.u8(u8::from(intent.salvage) | u8::from(intent.resupply) << 1);
+    use crate::salvage::Rebuild;
+    let edit = match intent.rebuild {
+        None => 0,
+        Some(Rebuild::Drop(_)) => 4,
+        Some(Rebuild::Mount { .. }) => 8,
+    };
+    out.u8(u8::from(intent.salvage) | u8::from(intent.resupply) << 1 | edit);
+    match intent.rebuild {
+        None => (),
+        Some(Rebuild::Drop(part)) => out.u8(part.0),
+        Some(Rebuild::Mount { item, at }) => {
+            out.u16(item);
+            out.mount(at);
+        }
+    }
     out.select(intent.select);
     out.u8(match intent.repair {
         None => NONE,
@@ -873,9 +905,16 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     let flags = input.u8()?;
     // The salvage press and resupply held.
     let presses = input.u8()?;
-    if presses > 0b11 {
-        return Err(WireError::Malformed("unknown input flag"));
-    }
+    use crate::salvage::Rebuild;
+    let rebuild = match presses & !3 {
+        0 => None,
+        4 => Some(Rebuild::Drop(PartId(input.u8()?))),
+        8 => Some(Rebuild::Mount {
+            item: input.u16()?,
+            at: input.mount()?,
+        }),
+        _ => return Err(WireError::Malformed("unknown input flag")),
+    };
     let (salvage, resupply) = (presses & 1 != 0, presses & 2 != 0);
     let select = input.select()?;
     let repair = match input.u8()? {
@@ -907,6 +946,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         grapple: flags & GRAPPLE != 0,
         destruct: flags & DESTRUCT != 0,
         salvage,
+        rebuild,
         resupply,
         select,
         repair,
@@ -1372,6 +1412,11 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         }
         out.u8(item.from);
         out.u32(item.expires_in);
+        out.u8(item.install.map_or(NONE, |i| i.slot));
+        if let Some(i) = item.install {
+            out.mount(i.at);
+            out.u8(i.remaining);
+        }
     }
     out.u16(snapshot.next_salvage);
     out.u8(count(snapshot.ammo_drops.len()));
@@ -1626,10 +1671,26 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 at: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
                 from: input.u8()?,
                 expires_in: input.u32()?,
+                install: match input.u8()? {
+                    NONE => None,
+                    slot => {
+                        let at = input.mount()?;
+                        let remaining = input.u8()?;
+                        if !fighters.iter().any(|fighter| fighter.slot == slot)
+                            || !(1..=crate::salvage::INSTALL_TICKS).contains(&remaining)
+                        {
+                            return Err(WireError::Malformed("invalid installation"));
+                        }
+                        Some(crate::salvage::Install {
+                            slot,
+                            at,
+                            remaining,
+                        })
+                    }
+                },
             };
             let catalog = BETA.part_type(item.kind).map(|kind| kind.health);
-            if item.weapon().is_none()
-                || catalog.is_none_or(|health| item.health == 0 || item.health > health)
+            if catalog.is_none_or(|health| item.health == 0 || item.health > health)
                 || item
                     .modification
                     .is_some_and(|id| BETA.modification(id).is_none())

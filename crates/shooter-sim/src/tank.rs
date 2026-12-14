@@ -13,8 +13,8 @@ use crate::handling::Handling;
 /// A robot on wheels' top speed (units a second) at a handling's 1 000 thousandths: about
 /// 6.2 m/s under Simulation, 8 under Assisted and 9.5 under Arcade (their wheel knobs).
 pub const WHEEL_SPEED_UNITS: f32 = 500.0;
-/// A robot on tracks' (or on tracks and wheels'): about 4.6, 5.4 and 6.3 m/s.
-pub const TRACK_SPEED_UNITS: f32 = 350.0;
+/// A robot on tracks' (or on tracks and wheels'): about 5.5, 6.5 and 7.6 m/s.
+pub const TRACK_SPEED_UNITS: f32 = 420.0;
 /// The ticks from standing to its top speed, and from its top speed to standing: half a second.
 pub const WINDUP_TICKS: f32 = 30.0;
 /// How fast A and D turn it (radians a second): a half turn in about a second.

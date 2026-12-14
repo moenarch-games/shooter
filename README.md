@@ -30,7 +30,7 @@ Open the native client or the browser build on Pages: the main menu's Play Onlin
 deathmatch at once (for now against bots in your own client, labelled offline; no public host
 exists yet), Practice picks an arena, how many fight and the mode (deathmatch, or two teams
 contesting a control point, #59), and the Robot Workshop builds your
-robot. Bots fill the empty slots. Move: walk (4.5 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
+robot. Bots fill the empty slots. Move: walk (5.4 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
 rocket jumps, the grapple hook (a module your robot mounts) and air control, under the match's
 9.84 m/s² (Earth's, near enough; #58: a jump rises about 1 m). Fight with energy guns and melee
 weapons.
@@ -80,7 +80,7 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   **Handling** (#223) picks how realistic the match moves, for everyone in it (bots too), and
   Play Offline's bot match uses the same choice (a public match plays its host's): **Simulation** (the default, the full physical
   handling), **Assisted** or **Arcade**. Arcade's legged robots walk a third faster
-  (6 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
+  (7.2 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
   hops), jump a fifth higher and their moving shots barely stray; Assisted is between the two.
   Every preset covers wheels and tracks too (#238): wheels roll faster than the legs sprint
   (about 6.2, 8 and 9.6 m/s in Simulation, Assisted and Arcade), tracks at least as fast as the
@@ -403,8 +403,7 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 (no air jump or slide since #133, Atlas D2.i133.2), Shift sprints, C crouches, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
-**Self-destruct**); G salvages the nearest intact weapon lying in reach (below, **Weapon
-salvage**); X held at an arena's station refills its energy, fuel or ammunition (below,
+**Self-destruct**); G opens live rebuilding and selects the nearest loose part in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
 **Resupply stations**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
@@ -473,6 +472,23 @@ on a hinge). Every gun the robot still has draws its own small mark where its sh
 now: green on the target, red where cover stops it short, amber where its mount cannot point at
 the target and the shot goes elsewhere, so a weapon group's guns each show whether they reach.
 The 10° cone is provisional (Atlas Q2.i123.2).
+
+**Aim arms.** In Robot Workshop, put a Small Aim Arm or Large Aim Arm on a free
+roof socket, then mount a gun on the top hinge. The gun starts level. The arm is
+one undoable edit. Its joints are ordinary parts for damage, power and saved builds.
+
+| Selected gun mount | Camera speed per axis | Travel |
+| --- | --- | --- |
+| Chassis | 90°/s | Chassis leans up to 20° up or down |
+| Small arm (rotor and wrist) | 170°/s | 45° yaw each way |
+| Large arm (rotor, elbow and wrist) | 340°/s | 75° yaw each way |
+
+Mouse, touch and right stick share these camera speed limits. Hold Aim (right mouse
+by default) to track the reticle. The large arm has faster servos and shares pitch
+between its elbow and wrist. A stationary walker turns its chassis only as far as
+needed when the reticle passes the arm's yaw limit. Moving or releasing Aim resumes
+the usual chassis turn. Wheels and tracks still steer with A and D. Custom control
+layouts need tracking bound to every joint of the arm.
 
 **Precision aim** (#132, Atlas D2.i123.8). Hold the right mouse button (`weapon.aim`, rebindable
 like every action) with the pointer captured: the view zooms in twice over (the field of view's
@@ -870,22 +886,34 @@ serving each fighter and for how long, so prediction and replays agree (wire 35,
 `--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
-**Weapon salvage** (`shooter_sim::salvage`, #184, Atlas D2.i184.1). An intact weapon that comes
-off a robot (its support destroyed, or the robot itself) lies on the floor where its part was, as
-a host-owned item with a stable ID, its health left and its mod; a destroyed weapon leaves
-nothing. G (the touch bar's Salvage button; rebindable as `robot.salvage`) claims the nearest item
-within 1.5 m: it is mounted on the first free socket of a connected part where it faces forward
-and the build stays valid (sockets, footprints, 32 parts, 118 points), as a new part with the next
-ID, keeping its health and mod; with no such socket it replaces the held weapon on that socket,
-which drops in its place (never discarded); otherwise the claim is refused and the item stays. A
-contested item goes to the nearest claimant, then the lowest slot, exactly once. The weapon is
-the robot's for this life (it comes back as its configured build) and joins the weapon cycle; it
-comes off again like any part. Items lie 30 s (at most 16, the oldest going first) and the round's
-end clears them. Snapshots carry the items and the next ID, so prediction and replays resolve the
-same claims (wire 33, replay format 26). The item in reach is drawn in the repair highlight's glow
-with a prompt naming the key, the weapon and its health; the others as their kit models lying on
-the floor (`--scene salvage`: [captures](docs/captures/184/), before and after the press). Only
-weapons so far: armor, batteries and other modules, and live rearrangement, are later slices.
+**Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Rebuild on touch,
+rebindable as `robot.salvage`) while alive. The camera orbits your robot in the arena.
+The match continues and you can take damage. Right-drag or drag empty space to orbit,
+scroll to zoom and press G or Escape to return. Your aim stays put.
+
+- G selects the nearest loose part within 1.5 m. Use 1–6 or click a card to select another,
+  and Tab for the next page. Hover over a recessed mount to preview the part in translucent
+  cyan. Click to mount it, or drag from a card to a socket. Installed parts glow green
+  under the pointer, even while you have a loose part selected.
+  R, T and F turn the part about yaw, pitch and roll. Shift reverses rotation and Ctrl
+  makes a fine adjustment. Right-click to clear your selection.
+- With nothing selected, click a part to remove it. Work from the outside in.
+  The root chassis stays attached. Each part lands at your feet and can be fitted elsewhere.
+  Other fighters can take it too. Items expire after 30 seconds, with at most 16 on the ground.
+- Removal is immediate. A new part slides in and locks over 0.6 seconds (36 ticks).
+  On chassis, beams, rails and adapters the collar turns 45° over the incoming
+  tabs before it pulls the part flush. Only the collar turns, preserving the chosen orientation.
+  During that time the part is reserved and inactive. You can return to play while it
+  fits. Losing the support or dying interrupts the fit and releases the part at your feet.
+  Parts retain damage and modifications.
+  Respawning restores the configured build. The host checks range, ownership of the socket,
+  available space, build points and connected parts. Contested pickups go to the nearest
+  claimant, then the lowest slot. Losing a support or dying still drops intact weapons.
+  The scripted `--scene salvage` uses the automatic claim for replay coverage.
+
+The host and client use wire version 43 and replay format 33. The offscreen
+`field_views` example exercises the live camera, placement and removal on the assembly works.
+Pass `dock` after the output directory for a zoomed side view of the installation.
 
 **Collisions and debris** (`shooter_sim::mechanics`, Atlas D2.i70.10, #75; D2.i251.1, #251).
 Nothing a robot runs into and no fall damages it: rams, walls at speed and long falls only push
@@ -979,7 +1007,7 @@ servos still show A and D. Space does nothing unless it carries the thruster mod
 jump pads still throw it; in the air it flies as it was thrown. Driving pays its locomotion's
 draw from the chassis' drive resource, so with its electricity (or, on a combustion chassis,
 its fuel) gone it stops; with its wheels and tracks all lost it lies where it is, and lost ones
-slow it as lost legs do. A car tops out at about 6.2 m/s and a tank at about 4.6 m/s under
+slow it as lost legs do. A car tops out at about 6.2 m/s and a tank at about 5.5 m/s under
 Simulation, faster under Assisted and Arcade (the handling's wheel and track knobs,
 `shooter_sim::tank`, provisional). A track's road wheels reach 4 cm past its cuboid, so a
 track level with its hull's bottom holds the hull off the ground (the kit's drawn road wheels
@@ -1024,6 +1052,18 @@ command). Part poses and per-part ray hits follow the bodies, and the state enco
 Masses, torques, rates, draws and gait timings are provisional; a 12-robot scene
 (66 joints) steps in about 0.18 ms a tick natively on physics-engine (0.21 ms on Rapier).
 
+**Movement and robot art.** Under Simulation an unloaded robot walks at 5.4 m/s,
+sprints at 6 m/s and jumps about 0.9 m. The match biped alternates feet every 14 ticks
+with a 13-tick return swing. The client uses Blender meshes from
+`crates/shooter-client/assets/shells.glb` in place of the kit chassis, legs, hinges and rotors
+and as panels over the other parts. Electric and combustion chassis share shells by size.
+At half health or below, the chassis switches to its `.damaged` mesh with the frame exposed.
+Field repair above half health restores the covers. Each mesh uses its part key and, for a rigged part,
+a colon and the joint name. The Workshop's rotor and first hinge use matched
+`.fold` variants with a shared rear bearing. Coordinates are local to the kit part. A two-link solve
+bends the longer legs between the simulated hip and ankle while preserving the foot pose.
+These visual changes leave collision, mounting and aim unchanged.
+
 **Mechanical robots in the match** (#73). Every living fighter is its robot in that world, in its
 slot (its bodies' ids follow from the slot; an open slot has none): no capsule. A spawn adds it
 standing at its spawn point, a death or a slot changing hands removes it, and a part shot off
@@ -1036,7 +1076,7 @@ of mass, and the drive keeps it upright and turns it to face the aim (at most 6 
 turn in about half a second, #133: its guns trail a fast camera turn). Its legs
 stride and its wheels and tracks roll as its control layout tells them (above, **Control layouts**; until #74 at the rate its speed gave them), and
 its motors pay first in the tick: its locomotion for the walk the drive carries it on, by speed
-and load (the standard robot's two legs: about 4.7 a second walking, 6.7 sprinting, nothing
+and load (the standard robot's two legs: about 6.1 a second walking, 6.7 sprinting, nothing
 standing; provisional, #128), its joints as commanded. The simplest mapping
 while the bindings do not carry a robot, with what it costs: the robot's bodies slide frictionless where the
 drive takes them (its feet do not drag it), its legs bend only within the gaits' range (±0.4 rad
@@ -1158,7 +1198,7 @@ the map's data (`shooter_sim::pickups`, `Arena::module_pads`). Any robot that wa
 low) onto a pad takes its module, whatever its build; the module works on top of the build and
 its mods and never changes the build. Two provisional modules: the *rail capacitor* (rail gun:
 150% damage, 75% refire time and 150% energy a shot, stacking on a rail mod; 5 boosted shots)
-and *thrusters* (every jump leaves at 6.75 m/s instead of 4.5: a 2.3 m jump onto
+and *thrusters* (every jump leaves at 6.75 m/s instead of 4.2: a 2.3 m jump onto
 the platform; 6 boosted jumps, each costing 15 energy; without the energy a jump is a plain one
 and keeps its use). On the greybox the capacitor lies on the platform's south-east corner, the perch
 that sees the whole hall, and the thrusters in the open south-west quarter under its sightline;

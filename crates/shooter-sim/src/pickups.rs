@@ -57,7 +57,7 @@ pub const REACH_UNITS: i32 = 60;
 /// How far above (or below) a pad's centre the feet may be and take it: a fighter jumping low
 /// over a pad still takes it.
 pub const REACH_HEIGHT_UNITS: i32 = 100;
-/// A thruster jump: 6.75 m/s up instead of 4.5 m/s, a 2.31 m jump under [`crate::player::GRAVITY`]
+/// A thruster jump: 6.75 m/s up instead of 4.2 m/s, a 2.31 m jump under [`crate::player::GRAVITY`]
 /// (onto the greybox's 2 m platform).
 pub const THRUSTER_JUMP_UNITS_PER_SECOND: i32 = 675;
 pub const THRUSTER_JUMP_SUBUNITS_PER_TICK: i32 = subunits_per_tick(THRUSTER_JUMP_UNITS_PER_SECOND);

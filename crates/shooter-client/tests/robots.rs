@@ -479,6 +479,23 @@ fn walking_strides_the_legs_where_the_simulation_has_them() {
                 actuator.angle
             );
             assert!((-0.05..=0.85).contains(&knee), "{ticks}: knee {knee}");
+            // The replacement links must meet at both moving pivots throughout a stride.
+            let rig = kit.entries[kit.entry("robot.leg", "default").unwrap()]
+                .rig
+                .as_ref()
+                .unwrap();
+            let palette = posed.parts[leg].palette.as_ref().unwrap();
+            for (above, below, pivot) in [
+                ("base", "hip", Vec3::new(0.0, 0.08, 0.0)),
+                ("hip", "knee", Vec3::new(0.0, 0.43, -0.115)),
+                ("knee", "ankle", Vec3::new(0.0, 0.73, 0.0)),
+            ] {
+                let position = |name| palette[rig.joint(name).unwrap()].transform_point3(pivot);
+                assert!(
+                    position(above).abs_diff_eq(position(below), 1e-5),
+                    "{ticks}: {below}"
+                );
+            }
             stepped |= hip.abs() > 0.05;
         }
         // The soles stay near the floor.

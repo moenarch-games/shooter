@@ -40,6 +40,88 @@ use crate::robot::{Assembly, BETA, Joint, Kind, LONG_BARREL, ModId, PartId};
 use crate::trig::{self, TRIG_ONE};
 use crate::weapons::{self, Instance, MAX_PITCH, Trace, Weapon};
 
+/// Workshop assemblies use ordinary joints, so their geometry, damage and bindings
+/// survive a save or a snapshot without an additional type on the wire.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ArmSize {
+    Small,
+    Large,
+}
+
+impl ArmSize {
+    #[must_use]
+    pub const fn yaw_degrees(self) -> u16 {
+        match self {
+            Self::Small => 45,
+            Self::Large => 75,
+        }
+    }
+
+    #[must_use]
+    pub const fn hinges(self) -> u16 {
+        match self {
+            Self::Small => 1,
+            Self::Large => 2,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct AimArm {
+    pub rotor: PartId,
+    pub elbow: Option<PartId>,
+    pub wrist: PartId,
+}
+
+impl AimArm {
+    /// The joint chain ending at this socket, before or after a gun is mounted.
+    #[must_use]
+    pub fn at(build: &Assembly, wrist: PartId) -> Option<Self> {
+        use crate::robot::parts::{HINGE, ROTOR};
+        let tip = build.part(wrist)?;
+        if tip.kind != HINGE.id {
+            return None;
+        }
+        let parent = build.part(tip.mount?.parent)?;
+        let (base, elbow) = if parent.kind == HINGE.id {
+            (build.part(parent.mount?.parent)?, Some(parent.id))
+        } else {
+            (parent, None)
+        };
+        (base.kind == ROTOR.id).then_some(Self {
+            rotor: base.id,
+            elbow,
+            wrist,
+        })
+    }
+
+    /// Identify the arm by the joints carrying the gun. Turning a weapon on
+    /// its socket does not change the travel or speed of the arm underneath.
+    #[must_use]
+    pub fn carrying(build: &Assembly, gun: PartId) -> Option<Self> {
+        let mount = build.part(gun)?.mount?;
+        if !BETA.instance(build, gun)?.weapon.gun() {
+            return None;
+        }
+        Self::at(build, mount.parent)
+    }
+
+    #[must_use]
+    pub const fn size(self) -> ArmSize {
+        if self.elbow.is_some() {
+            ArmSize::Large
+        } else {
+            ArmSize::Small
+        }
+    }
+
+    pub fn joints(self) -> impl Iterator<Item = PartId> {
+        [Some(self.rotor), self.elbow, Some(self.wrist)]
+            .into_iter()
+            .flatten()
+    }
+}
+
 /// How far (units) a client looks along its aim for the reticle: further than any arena.
 pub const RETICLE_RANGE_UNITS: i32 = 20_000;
 /// How far behind the eye the camera sits (units, along the aim).
@@ -550,7 +632,7 @@ pub fn turn_about(axis: [f32; 3], from: [f32; 3], to: [f32; 3]) -> Option<i32> {
 /// [`crate::mechanics::Command::Track`]): the angle that turns the first connected gun it
 /// carries (in part-ID order) to point from its muzzle at `point` (the camera's target), as
 /// far as a turn about its own axis can, from its `angle` now (radians, from its bodies) and
-/// within its `limits` (radians; a hinge's, none for a rotor). A target beyond its limits holds
+/// within its `limits` (radians; a hinge or an arm's rotor). A target beyond its limits holds
 /// it at the nearer limit: the joint refuses the rest, and the gun's shots then converge only
 /// within their cone ([`aimed`]). A joint that carries no connected gun, or whose gun or target
 /// lies along its axis, holds where it is. `None` when `joint` is not a connected joint in
@@ -592,14 +674,33 @@ pub fn track(
         }
         false
     };
-    let turn = BETA
+    let (turn, arm) = BETA
         .weapons(build)
         .filter(|instance| instance.weapon.gun() && carried(instance.part))
-        .find_map(|instance| muzzle(build, parts, instance))
-        .and_then(|gun| turn_about(axis, gun.axis?, sub(point, gun.at)))
-        .unwrap_or(0);
+        .find_map(|instance| {
+            let gun = muzzle(build, parts, instance)?;
+            let turn = turn_about(axis, gun.axis?, sub(point, gun.at))?;
+            Some((turn, AimArm::carrying(build, instance.part)))
+        })
+        .unwrap_or((0, None));
+    // Two pitch servos see the same error. Share the correction so the elbow
+    // and wrist together aim once, without oscillating past the target.
+    let turn = if kind == Joint::Hinge
+        && arm.is_some_and(|a| a.elbow.is_some() && (a.elbow == Some(joint) || a.wrist == joint))
+    {
+        turn / 2
+    } else {
+        turn
+    };
     // A joint's angle grows turning what it carries right-handed about its part's axis.
     let wanted = now + turn;
+    // A reversal across the yaw seam can add up to more than half a turn.
+    // Choose the equivalent heading before applying the rotor's travel stops.
+    let wanted = if kind == Joint::Rotor {
+        (wanted + 32_768).rem_euclid(65_536) - 32_768
+    } else {
+        wanted
+    };
     let wanted = match limits {
         Some([low, high]) => wanted.clamp(binary(low), binary(high)),
         None => wanted,

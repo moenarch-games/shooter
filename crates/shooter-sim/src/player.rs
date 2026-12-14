@@ -20,9 +20,8 @@ use crate::weapons::{Select, Triggers};
 pub const PLAYER_HALF_EXTENTS: Vec3i = Vec3i::new(30, 90, 30);
 /// Eye height above the feet.
 pub const EYE_HEIGHT_UNITS: i32 = 165;
-/// Walking speed in every direction: 4.5 m/s (7.2 before shooter#133's more deliberate pacing,
-/// Atlas D2.i123.7; provisional, at the top of Q2.i58.1's legged targets).
-pub const WALK_SPEED_UNITS_PER_SECOND: i32 = 450;
+/// Walking speed in every direction: 5.4 m/s before load and handling.
+pub const WALK_SPEED_UNITS_PER_SECOND: i32 = 540;
 pub const WALK_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(WALK_SPEED_UNITS_PER_SECOND);
 /// Sprinting speed, forward (or forward-diagonal) only: 6 m/s (10.5 before shooter#133,
 /// provisional).
@@ -34,9 +33,8 @@ pub const SPRINT_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(SPRINT_SPEED_U
 /// speed, so a flight goes no faster than a walk unless it already was; it is also what steps a
 /// robot hung on a lip off it, so it stays this strong.
 pub const AIR_ACCEL_SUBUNITS_PER_TICK: i32 = -GRAVITY.y;
-/// Upward velocity a grounded jump sets: 4.5 m/s, a 1.03 m jump under [`GRAVITY`] (Atlas
-/// Q2.i58.1's ~1 m natural jump).
-pub const JUMP_VELOCITY_UNITS_PER_SECOND: i32 = 450;
+/// Ordinary jump: 4.2 m/s, about 0.9 m under arena gravity.
+pub const JUMP_VELOCITY_UNITS_PER_SECOND: i32 = 420;
 pub const JUMP_VELOCITY_SUBUNITS_PER_TICK: i32 = subunits_per_tick(JUMP_VELOCITY_UNITS_PER_SECOND);
 /// Below this rise (0.6 m/s) a body on a jump pad still stands on it and is thrown: a walking
 /// robot's gait bobs its centre of mass up and down by centimetres a second, and a pad must not
@@ -100,6 +98,8 @@ pub struct Intent {
     /// Claim the nearest intact weapon lying in reach and mount it ([`crate::salvage`]): a press,
     /// sent once like a repair order; the host decides.
     pub salvage: bool,
+    /// An exact loose item and socket, or a leaf to drop, consumed once.
+    pub rebuild: Option<crate::salvage::Rebuild>,
     /// Resupply held ([`crate::resupply`]): while it is held within a station's reach, the robot
     /// refills there, a tick at a time; letting go stops it.
     pub resupply: bool,
@@ -133,6 +133,7 @@ impl Intent {
         repair: None,
         destruct: false,
         salvage: false,
+        rebuild: None,
         resupply: false,
         motors: crate::bindings::Motors::REST,
         triggers: Triggers::NONE,

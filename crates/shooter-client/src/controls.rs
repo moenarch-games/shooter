@@ -37,7 +37,7 @@ pub const REPAIR: &str = "robot.repair";
 /// so it is pressed on purpose) or a pad's Back button arms the robot's self-destruct countdown
 /// and, pressed again during it, cancels it.
 pub const SELF_DESTRUCT: &str = "robot.selfDestruct";
-/// Salvage (shooter#184): G claims the nearest intact weapon lying in reach and mounts it.
+/// Salvage (shooter#184): G opens live rebuilding with nearby parts.
 pub const SALVAGE: &str = "robot.salvage";
 /// Resupply (shooter#129): X held within a station's reach refills its resource, a tick at a time.
 pub const RESUPPLY: &str = "robot.resupply";
@@ -517,11 +517,7 @@ pub fn action_registry() -> ActionRegistry {
             "Self-destruct (press again to cancel)",
             vec![key("Backspace"), pad_button(standard::BACK)],
         ),
-        (
-            SALVAGE,
-            "Salvage the nearest weapon lying in reach",
-            vec![key("KeyG")],
-        ),
+        (SALVAGE, "Rebuild and equip nearby parts", vec![key("KeyG")]),
         (RESUPPLY, "Resupply at a station (hold)", vec![key("KeyX")]),
     ];
     ActionRegistry {
@@ -1065,6 +1061,28 @@ impl Look {
         Self { yaw, pitch: 0.0 }
     }
 
+    /// Limit both axes over elapsed play time, independent of input event
+    /// frequency. Always take the short way across the yaw seam.
+    pub fn approach(&mut self, target: Self, rate: f32, seconds: f32) {
+        use std::f32::consts::{PI, TAU};
+        let step = rate * seconds;
+        let yaw = (target.yaw - self.yaw + PI).rem_euclid(TAU) - PI;
+        let pitch = target.pitch - self.pitch;
+        self.turn(-yaw.clamp(-step, step), -pitch.clamp(-step, step));
+    }
+
+    /// Maximum camera speed in radians per second for the held weapon.
+    #[must_use]
+    pub fn rate(arm: Option<shooter_sim::aim::ArmSize>) -> f32 {
+        use shooter_sim::aim::ArmSize;
+        match arm {
+            None => 90.0_f32,
+            Some(ArmSize::Small) => 170.0,
+            Some(ArmSize::Large) => 340.0,
+        }
+        .to_radians()
+    }
+
     /// Mouse motion in counts: right turns right (yaw falls), up looks up.
     pub fn mouse(&mut self, dx: f64, dy: f64) {
         self.mouse_scaled(dx, dy, 1.0);
@@ -1354,6 +1372,30 @@ mod tests {
         let mut selection = Selection::default();
         assert_eq!(selection.intent(None, 1, right, &twin), Some(left.into()));
         assert_eq!(selection.intent(None, -1, right, &twin), Some(right.into()));
+    }
+
+    #[test]
+    fn camera_speed_follows_the_held_mount_on_both_axes() {
+        use shooter_sim::aim::ArmSize;
+        for (arm, degrees) in [
+            (None, 90.0),
+            (Some(ArmSize::Small), 170.0),
+            (Some(ArmSize::Large), 340.0),
+        ] {
+            for hz in [30_u16, 60, 120] {
+                let mut look = Look::new(0.0);
+                let target = Look {
+                    yaw: -1.5,
+                    pitch: 1.5,
+                };
+                for _ in 0..hz / 5 {
+                    look.approach(target, Look::rate(arm), 1.0 / f32::from(hz));
+                }
+                let turned = (std::f32::consts::TAU - look.yaw).to_degrees();
+                assert!((turned - degrees / 5.0).abs() < 0.01);
+                assert!((look.pitch.to_degrees() - degrees / 5.0).abs() < 0.01);
+            }
+        }
     }
 
     #[test]

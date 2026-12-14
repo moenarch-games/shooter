@@ -154,10 +154,10 @@ pub const THRUSTER_JUMP: Scenario = Scenario {
     },
     legs: &[
         stand("take the thrusters", 10),
-        walk("run up", SOUTH, 10),
+        walk("run up", SOUTH, 8),
         jump_toward("jump", SOUTH),
-        walk("climb", SOUTH, 50),
-        stand("on the ledge", 45),
+        walk("climb", SOUTH, 42),
+        stand("on the ledge", 60),
     ],
 };
 
@@ -528,9 +528,9 @@ pub const WORKS_RAMP_AND_BRIDGE: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the ramp", NORTH, 232),
-        walk("along the mezzanine", EAST, 240),
-        walk("along the bridge", SOUTH, 211),
+        walk("up the ramp", NORTH, 193),
+        walk("along the mezzanine", EAST, 200),
+        walk("along the bridge", SOUTH, 176),
         stand("on the bridge", 10),
         walk("off the edge", EAST, 64),
         stand("below", 60),
@@ -741,10 +741,10 @@ pub const DOCK_GANTRY: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the ramp", SOUTH, 256),
-        walk("along the gantry", SOUTH, 48),
+        walk("up the ramp", SOUTH, 213),
+        walk("along the gantry", SOUTH, 40),
         stand("on the gantry", 10),
-        walk("over the gangway", WEST, 112),
+        walk("over the gangway", WEST, 94),
         stand("on the foredeck", 20),
     ],
 };
@@ -854,10 +854,10 @@ pub const DOCK_PROW: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the gantry's ramp", NORTH, 128),
-        walk("onto the prow", EAST, 104),
+        walk("up the gantry's ramp", NORTH, 107),
+        walk("onto the prow", EAST, 87),
         stand("on the prow", 10),
-        walk("up the prow's ramp", NORTH, 192),
+        walk("up the prow's ramp", NORTH, 160),
         stand("on the foredeck", 20),
     ],
 };
@@ -873,9 +873,9 @@ pub const DOCK_BRIDGE: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the fore ramp", NORTH, 224),
+        walk("up the fore ramp", NORTH, 187),
         stand("on the bridge", 20),
-        walk("down the after ramp", NORTH, 176),
+        walk("down the after ramp", NORTH, 147),
         stand("on the after deck", 20),
     ],
 };
@@ -975,6 +975,7 @@ pub fn scripted_intent(index: u8, tick: u32) -> Intent {
         destruct: matches!((tick + 600 * person) % 3600, 1200 | 1230 | 1500),
         // No salvage claims: the scripted match keeps its replays (shooter#184 tests claim).
         salvage: false,
+        rebuild: None,
         // No resupply: the scripted match keeps its replays (shooter#129 tests resupply).
         resupply: false,
         // A weapon group: the parts 7 to 12 asked to fire together for 0.75 s every 4 s
@@ -1167,6 +1168,7 @@ impl SalvageScene {
         ]
         .into_iter()
         .map(|(id, kind, (ahead, aside))| crate::salvage::Salvage {
+            install: None,
             id,
             kind: kind.id,
             health: kind.health,
@@ -1239,7 +1241,7 @@ impl ResupplyScene {
 }
 
 /// A staged walk (shooter#58's captures): from the map's first spawn point the local fighter
-/// walks a circle about 13 m across, turning 40° a second, on its legs as they are or, `lame`,
+/// walks a circle about 13 m across, turning 48° a second, on its legs as they are or, `lame`,
 /// with its first leg shot off, so a biped hops (Atlas D2.i58.2). Played with `--loadout` it
 /// shows a build's walk: the loaded warden's or brawler's (`player::LEG_CAPACITY_KG`) or the
 /// robo-dog's four-legged gait.
@@ -1251,8 +1253,8 @@ pub struct WalkScene {
     pub lame: bool,
 }
 
-/// How far (binary yaw) the staged walk turns each tick: 40° a second.
-pub const WALK_TURN_PER_TICK: u16 = 121;
+/// How far (binary yaw) the staged walk turns each tick: 48° a second.
+pub const WALK_TURN_PER_TICK: u16 = 146;
 
 impl WalkScene {
     /// The staged walk on `map`, `lame` or not.

@@ -40,6 +40,9 @@
 //! The bench stands far above the arena ([`BENCH_AT`]), the robot facing +X with its root
 //! chassis' centre there, so the match goes on unseen while the person builds.
 
+mod field;
+pub(crate) use field::FieldView;
+
 use super::controls::{ControlsBench, gait_name, mode_name, output_name, source_name};
 use super::saved::{self, Confirm, SavedBuilds, Shelf};
 use super::{
@@ -54,11 +57,13 @@ use crate::robots::track::rest_frame;
 use crate::robots::{RobotState, RobotView, Robots};
 use crate::scene::{self, METRES_PER_UNIT};
 use crate::ui::Item;
-use render_engine::glam::{Quat, Vec2, Vec3, Vec4};
+use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::scene::Scene;
+use shooter_sim::aim::{AimArm, ArmSize};
 use shooter_sim::bindings::Bindings;
 use shooter_sim::energy::{Pool, Resource};
 use shooter_sim::mechanics::{Placement, placement_of, placements, sockets};
+use shooter_sim::robot::parts::{HINGE, ROTOR};
 use shooter_sim::robot::{
     Assembly, BETA, CELL_MM, Kind, LOADOUTS, MAX_PARTS, Orientation, PartId, PartType, PartTypeId,
     Power, SocketId,
@@ -73,6 +78,8 @@ pub const BENCH_SLOT: u8 = u8::MAX;
 /// Why the builder is open.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stage {
+    /// A living robot, editing in real time.
+    Field,
     /// Before the match: nothing plays until Ready.
     Setup,
     /// The robot is dead and its respawn suspended until Ready (Atlas D2.i70.11).
@@ -99,6 +106,7 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
     Catalogue(PartTypeId),
+    AimArm(ArmSize),
     /// Switches the robot's power, electric or combustion (shooter#130): its root chassis and
     /// the chassis the catalogue gives.
     Power,
@@ -203,7 +211,7 @@ const BAR_HEIGHT: f32 = 92.0;
 const ROW: f32 = 18.0;
 /// A catalogue or loadout row: tighter than [`ROW`], its text's height, so every catalogue part
 /// and loadout fits above the bar at 720 lines (shooter#182: with the demolition charge).
-const CATALOGUE_ROW: f32 = 14.0;
+const CATALOGUE_ROW: f32 = 13.5;
 const CELL: f32 = 2.0;
 /// The font cell of the smaller text: a glyph cell snaps to whole pixels, so below 2 it reads no
 /// smaller at 720 lines; it stays one name for the lines that would shrink first.
@@ -293,6 +301,12 @@ impl Layout {
         rows.push((Rect::new(x, y, width, CATALOGUE_ROW), Target::Power));
         y += CATALOGUE_ROW;
         for kind in catalogue_parts() {
+            if kind.id == ROTOR.id {
+                for size in [ArmSize::Small, ArmSize::Large] {
+                    rows.push((Rect::new(x, y, width, CATALOGUE_ROW), Target::AimArm(size)));
+                    y += CATALOGUE_ROW;
+                }
+            }
             rows.push((
                 Rect::new(x, y, width, CATALOGUE_ROW),
                 Target::Catalogue(kind.id),
@@ -319,7 +333,7 @@ impl Layout {
 
     /// Where the loadouts' heading is.
     fn loadouts_heading(&self) -> f32 {
-        self.catalogue.y + 26.0 + CATALOGUE_ROW * (catalogue_parts().count() + 1) as f32 + 6.0
+        self.catalogue.y + 26.0 + CATALOGUE_ROW * (catalogue_parts().count() + 3) as f32 + 6.0
     }
 
     /// The inspector's buttons.
@@ -559,10 +573,14 @@ fn boxes(build: &Assembly) -> Vec<PartBox> {
 
 /// A part's placement as its box on the bench.
 fn box_of(placement: Placement) -> PartBox {
+    placed_box(placement, Mat4::from_translation(BENCH_AT))
+}
+
+fn placed_box(placement: Placement, frame: Mat4) -> PartBox {
     PartBox {
         part: placement.part,
-        centre: BENCH_AT + Vec3::from(placement.centre) * METRES_PER_UNIT,
-        rotation: Quat::from_array(placement.orientation).normalize(),
+        centre: frame.transform_point3(Vec3::from(placement.centre) * METRES_PER_UNIT),
+        rotation: Quat::from_mat4(&frame) * Quat::from_array(placement.orientation).normalize(),
         half: Vec3::from(placement.half_extents) * METRES_PER_UNIT,
     }
 }
@@ -636,6 +654,7 @@ fn bench_center(build: &Assembly) -> Vec3 {
 /// The builder: the bench, the view round it and the pointer.
 #[derive(Clone, Debug)]
 pub struct Builder {
+    field: Option<field::Field>,
     pub bench: Workbench,
     /// The control layout for the robot on the bench ([`super::controls`]).
     pub controls: ControlsBench,
@@ -667,6 +686,7 @@ pub struct Builder {
     orbit: Option<(Vec2, bool)>,
     /// A catalogue part being dragged (the left button held since it was pressed on its row).
     dragging: bool,
+    arm: Option<ArmSize>,
     shift: bool,
     ctrl: bool,
     /// The sockets and part boxes of the last frame.
@@ -674,15 +694,17 @@ pub struct Builder {
     parts: Vec<PartBox>,
     eye: Vec3,
     camera: Camera,
+    preview_frame: Mat4,
     /// Which sockets the part in hand fits: for the bench state it was worked out for.
     fits: Vec<bool>,
-    fits_for: Option<(Assembly, Option<PartTypeId>, Orientation)>,
+    fits_for: Option<(Assembly, Option<PartTypeId>, Orientation, Option<ArmSize>)>,
 }
 
 impl Builder {
     #[must_use]
     pub fn new(build: Assembly, stage: Stage) -> Self {
         Self {
+            field: None,
             bench: Workbench::new(build),
             controls: ControlsBench::new(build, None),
             controls_open: false,
@@ -701,11 +723,13 @@ impl Builder {
             zoom: 1.0,
             orbit: None,
             dragging: false,
+            arm: None,
             shift: false,
             ctrl: false,
             spots: Vec::new(),
             parts: Vec::new(),
             eye: Vec3::ZERO,
+            preview_frame: Mat4::from_translation(BENCH_AT),
             camera: Camera::new(Vec3::X, Vec3::ZERO, (1280, 720)),
             fits: Vec::new(),
             fits_for: None,
@@ -829,8 +853,19 @@ impl Builder {
         if let Some((last, _)) = self.orbit {
             let moved = at - last;
             self.azimuth -= moved.x * 0.008;
-            self.elevation = (self.elevation + moved.y * 0.006).clamp(-0.2, 0.75);
+            let (low, high) = if self.field.is_some() {
+                (-1.35, 1.35)
+            } else {
+                (-0.2, 0.75)
+            };
+            self.elevation = (self.elevation + moved.y * 0.006).clamp(low, high);
             self.orbit = Some((at, moved.length() > 0.0 || self.orbit.is_some_and(|o| o.1)));
+        }
+        if self.field.is_some() && self.cursor.distance_squared(at) > 1. {
+            self.notice = None;
+            if let Some(field) = &mut self.field {
+                field.just_changed = false;
+            }
         }
         self.cursor = at;
     }
@@ -988,12 +1023,21 @@ impl Builder {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
+    fn on_panel(&self) -> bool {
+        if self.field.is_some() {
+            let p = self.pointer();
+            p.y < 65. || p.y >= 548.
+        } else {
+            self.layout().on_panel(self.pointer())
+        }
+    }
+
     /// The socket under the pointer, while a part is in hand, whether the part fits it or not:
     /// the socket cell the pointer's ray meets on the first part box it meets; where that is no
     /// socket face (a part without sockets there, or nothing), the nearest lit socket within
     /// [`SNAP_REACH`] of the pointer.
     fn pick(&self) -> Option<Spot> {
-        if self.bench.hand.is_none() || self.layout().on_panel(self.pointer()) {
+        if self.bench.hand.is_none() || self.on_panel() {
             return None;
         }
         let direction = self.pointer_ray();
@@ -1027,25 +1071,85 @@ impl Builder {
 
     /// The part under the pointer, the nearest along the view.
     fn hovered_part(&self) -> Option<PartId> {
-        if self.layout().on_panel(self.pointer()) {
+        if self.on_panel() {
             return None;
         }
         self.first_hit(self.pointer_ray())
             .map(|(part, _)| part.part)
     }
 
-    /// Places the part in hand on `spot` as the preview shows it; whether it was placed (else
-    /// the notice says why).
+    /// One preview and undo step for the arm joints. Saving, damage and
+    /// control presets all see the same parts as a hand-built arm.
+    fn held_proposal(&self, parent: PartId, socket: SocketId) -> Option<Proposal> {
+        let kind = self.bench.hand?;
+        // The hinge's cap faces up. Lay the gun across it, pointing forward at
+        // rest so the full pitch range is usable on both sides of the horizon.
+        let draft = self.bench.draft();
+        let on_arm = AimArm::at(draft, parent).is_some();
+        let turn = if on_arm
+            && BETA
+                .part_type(kind)
+                .and_then(weapon_of)
+                .is_some_and(|w| w.gun())
+        {
+            let (yaw, pitch, roll) = self.bench.turn.raw();
+            Orientation::canonical(
+                yaw.wrapping_sub(Orientation::QUARTER),
+                pitch.wrapping_add(Orientation::QUARTER),
+                roll,
+            )
+        } else {
+            self.bench.turn
+        };
+        let mut proposal = self.bench.propose(kind, parent, socket, turn);
+        if let Some(field) = &self.field {
+            let item = field.nearby.iter().find(|i| Some(i.id) == field.selected)?;
+            proposal.part.modification = item.modification;
+            // The Workshop allows over-budget drafts. A live click has to
+            // pass the match's full rules immediately, including the mod.
+            proposal.verdict = proposal.verdict.and_then(|build| {
+                let mut candidate = build.candidate();
+                if let Some(part) = candidate
+                    .parts
+                    .iter_mut()
+                    .find(|p| p.id == proposal.part.id.0)
+                {
+                    part.modification = item.modification.map(|m| m.0);
+                }
+                BETA.validate(&candidate)
+            });
+        }
+        if let Some(size) = self.arm.filter(|_| kind == ROTOR.id) {
+            let mut parent = proposal.part.id;
+            proposal.verdict = proposal.verdict.and_then(|mut build| {
+                for index in 0..size.hinges() {
+                    let (base, turn) = if index == 0 {
+                        (ROTOR, Orientation::canonical(Orientation::QUARTER, 0, 0))
+                    } else {
+                        (HINGE, Orientation::IDENTITY)
+                    };
+                    let top = base
+                        .socket(shooter_sim::robot::Face::PosZ, 0, 0)
+                        .ok_or(shooter_sim::robot::AssemblyError::NoSocket(parent))?;
+                    (build, parent) = Workbench::new(build).placed(HINGE.id, parent, top, turn)?;
+                }
+                Ok(build)
+            });
+        }
+        Some(proposal)
+    }
+
+    /// Places the part in hand on the previewed socket.
     fn place_at(&mut self, spot: Spot) -> bool {
-        let Some(kind) = self.bench.hand else {
+        let Some(proposal) = self.held_proposal(spot.part, spot.socket) else {
             return false;
         };
-        let proposal = self
-            .bench
-            .propose(kind, spot.part, spot.socket, self.bench.turn);
         let placed = self.bench.commit_proposal(&proposal);
         let done = placed.is_ok();
         self.refused(placed);
+        if done && self.arm.is_some() {
+            self.notice = Some("Mount a weapon on the hinge. Hold Aim to track.".to_owned());
+        }
         done
     }
 
@@ -1058,6 +1162,30 @@ impl Builder {
                 && !moved
             {
                 self.bench.hand = None;
+                if self.field.is_some() {
+                    self.field_select(usize::MAX);
+                }
+            }
+            return None;
+        }
+        if self.field.is_some() {
+            if !pressed && self.orbit.take().is_some() {
+                return None;
+            }
+            if pressed {
+                if !self.on_panel()
+                    && self.first_hit(self.pointer_ray()).is_none()
+                    && self.pick().is_none()
+                {
+                    self.orbit = Some((self.cursor, false));
+                    return None;
+                }
+                self.dragging =
+                    (0..field::PAGE).any(|n| self.field_card(n).contains(self.pointer()));
+                return self.field_click();
+            }
+            if std::mem::take(&mut self.dragging) && self.bench.hand.is_some() && !self.on_panel() {
+                return self.field_click();
             }
             return None;
         }
@@ -1069,7 +1197,7 @@ impl Builder {
                     if self.place_at(spot) {
                         self.bench.hand = None;
                     }
-                } else if !self.layout().on_panel(self.pointer()) {
+                } else if !self.on_panel() {
                     self.bench.hand = None;
                 }
             }
@@ -1078,7 +1206,7 @@ impl Builder {
         if let Some(target) = self.target() {
             return self.act(target);
         }
-        if self.layout().on_panel(self.pointer()) {
+        if self.on_panel() {
             return None;
         }
         if let Some(spot) = self.pick() {
@@ -1104,7 +1232,12 @@ impl Builder {
                 let switched = self.bench.set_power(next);
                 self.refused(switched);
             }
+            Target::AimArm(size) => {
+                self.act(Target::Catalogue(ROTOR.id));
+                self.arm = Some(size);
+            }
             Target::Catalogue(kind) => {
+                self.arm = None;
                 // A chassis row gives the chassis of the robot's power (shooter#130).
                 self.bench.hand = Some(with_power(kind, self.bench.power()));
                 self.bench.turn = Orientation::IDENTITY;
@@ -1298,6 +1431,9 @@ impl Builder {
 
     /// A key pressed; Ready on Enter.
     pub fn key(&mut self, code: KeyCode) -> Option<Action> {
+        if self.field.is_some() {
+            return self.field_key(code);
+        }
         // Waiting for a binding's key: this one binds it (Escape gives up).
         if self.controls.capturing {
             if code == KeyCode::Escape {
@@ -1362,57 +1498,99 @@ impl Builder {
 
     /// Works out which sockets the part in hand fits, when the bench changed.
     fn refresh_fits(&mut self, spots: &[shooter_sim::mechanics::SocketSpot]) {
-        let key = (*self.bench.draft(), self.bench.hand, self.bench.turn);
+        let key = (
+            *self.bench.draft(),
+            self.bench.hand,
+            self.bench.turn,
+            self.arm,
+        );
         if self.fits_for == Some(key) && self.fits.len() == spots.len() {
             return;
         }
         self.fits = spots
             .iter()
-            .map(|spot| self.bench.fits(spot.part, spot.socket))
+            .map(|spot| {
+                self.held_proposal(spot.part, spot.socket)
+                    .is_some_and(|p| p.verdict.is_ok())
+            })
             .collect();
         self.fits_for = Some(key);
     }
 
-    /// The frame: the robot on the bench (or what a placement would make, while the pointer is
-    /// on a socket it fits) drawn by `robots` in their world, if the kit is in, the camera round
-    /// it and the panels for a `width` × `height` frame: the scene and the UI over it.
-    pub fn frame(
+    /// One projection for drawing and picking. On the bench the robot is
+    /// at rest. In a match each socket rides its actual moving body.
+    fn prepare_view(
         &mut self,
-        robots: Option<(&mut World, &mut Robots)>,
-        width: u32,
-        height: u32,
-        seconds: f32,
-    ) -> (Scene, Vec<Item>) {
-        self.size = (width.max(1), height.max(1));
+        frames: Option<&crate::robots::Frames>,
+        world: Option<&shooter_sim::physics::World>,
+    ) -> Assembly {
         let draft = *self.bench.draft();
-        self.controls.follow(&draft);
         let socket_spots = sockets(&draft);
         self.refresh_fits(&socket_spots);
 
         // The camera round the robot's middle.
-        let parts = boxes(&draft);
+        let transform = |id: PartId, socket: bool| {
+            let Some(frames) = frames else {
+                return Mat4::from_translation(BENCH_AT);
+            };
+            let Some(part) = frames.part(id) else {
+                return frames.root();
+            };
+            let carried = socket
+                && draft
+                    .part(id)
+                    .and_then(|p| BETA.part_type(p.kind))
+                    .is_some_and(|p| matches!(p.kind, Kind::Joint(_)));
+            let body = if carried {
+                part.moving.first().copied().unwrap_or(part.base)
+            } else {
+                part.base
+            };
+            frames.body(body)
+        };
+        let parts: Vec<_> = if frames.is_some() {
+            placements(&draft)
+                .into_iter()
+                .map(|p| placed_box(p, transform(p.part, false)))
+                .collect()
+        } else {
+            boxes(&draft)
+        };
         let (low, high) = parts.iter().flat_map(PartBox::corners).fold(
             (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
             |(low, high), corner| (low.min(corner), high.max(corner)),
         );
-        let target = (low + high) / 2.0;
+        let mut target = (low + high) / 2.0;
+        if frames.is_some() {
+            target.y -= (high.y - low.y) * 0.10;
+        }
         let reach = ((high - low).length() / 2.0).max(0.3);
         let distance = (reach * 1.9 + 0.35) * self.zoom;
+        // Orbit about world up so a leaning or toppling robot never rolls the view.
+        let azimuth = self.azimuth;
         let direction = Vec3::new(
-            self.elevation.cos() * self.azimuth.cos(),
+            self.elevation.cos() * azimuth.cos(),
             self.elevation.sin(),
-            self.elevation.cos() * self.azimuth.sin(),
+            self.elevation.cos() * azimuth.sin(),
         );
-        self.eye = target + direction * distance;
+        // Below the chassis, slide along the floor instead of zooming into
+        // the robot as the camera boom points down.
+        let mut desired = target + direction * distance;
+        if let Some(frames) = frames {
+            let floor = frames.center.y - shooter_sim::session::HALF[1] * METRES_PER_UNIT;
+            desired.y = desired.y.max(floor + 0.18);
+        }
+        self.eye = world.map_or(desired, |world| field::unobstructed(world, target, desired));
         self.camera = Camera::new(self.eye, target, self.size);
-        let scale = self.scale();
+
         let camera = self.camera;
         let project = move |point: Vec3| camera.screen(point);
         self.spots = socket_spots
             .iter()
             .filter_map(|spot| {
-                let world = BENCH_AT + Vec3::from(spot.centre) * METRES_PER_UNIT;
-                let normal = Vec3::from(spot.normal);
+                let frame = transform(spot.part, true);
+                let world = frame.transform_point3(Vec3::from(spot.centre) * METRES_PER_UNIT);
+                let normal = frame.transform_vector3(Vec3::from(spot.normal));
                 Some(Spot {
                     part: spot.part,
                     socket: spot.socket,
@@ -1439,18 +1617,41 @@ impl Builder {
 
         // What is shown: the placement under the pointer if the rules take it, else the bench's
         // build.
-        self.proposal = self.pick().and_then(|spot| {
-            let kind = self.bench.hand?;
-            Some(
-                self.bench
-                    .propose(kind, spot.part, spot.socket, self.bench.turn),
-            )
-        });
-        let shown = self
-            .proposal
+        self.proposal = if self.orbit.is_some()
+            || self.field.as_ref().is_some_and(|field| field.just_changed)
+        {
+            None
+        } else {
+            self.pick()
+                .and_then(|spot| self.held_proposal(spot.part, spot.socket))
+        };
+        if let Some(proposal) = &self.proposal {
+            self.preview_frame = transform(proposal.parent(), true);
+        }
+        self.proposal
             .as_ref()
             .and_then(|proposal| proposal.verdict.ok())
-            .unwrap_or(draft);
+            .unwrap_or(draft)
+    }
+
+    /// The frame: the robot on the bench (or what a placement would make, while the pointer is
+    /// on a socket it fits) drawn by `robots` in their world, if the kit is in, the camera round
+    /// it and the panels for a `width` × `height` frame: the scene and the UI over it.
+    pub fn frame(
+        &mut self,
+        robots: Option<(&mut World, &mut Robots)>,
+        width: u32,
+        height: u32,
+        seconds: f32,
+    ) -> (Scene, Vec<Item>) {
+        self.size = (width.max(1), height.max(1));
+        let draft = *self.bench.draft();
+        self.controls.follow(&draft);
+        let shown = self.prepare_view(None, None);
+        let target = self.eye - self.camera.back;
+        let scale = self.scale();
+        let camera = self.camera;
+        let project = move |point: Vec3| camera.screen(point);
         let drawn = robots.map(|(world, robots)| {
             let view = RobotView {
                 slot: BENCH_SLOT,
@@ -1516,6 +1717,9 @@ impl Builder {
             if !spot.visible {
                 continue;
             }
+            if self.field.is_some() {
+                continue;
+            }
             let (size, color) = if holding && *fits {
                 (7.0, srgb(OLIVE, 0.95))
             } else {
@@ -1532,6 +1736,10 @@ impl Builder {
         // The placement under the pointer: where its box would be (the simulation's placement,
         // the same whether the rules take it or not) and the cells its footprint reserves.
         if let Some(proposal) = &self.proposal {
+            // The live ghost already shows the exact shape and orientation.
+            if self.field.is_some() && proposal.verdict.is_ok() {
+                return;
+            }
             let colour = if proposal.verdict.is_ok() {
                 ORANGE
             } else {
@@ -1550,7 +1758,12 @@ impl Builder {
                 }
             }
             if let Some(placement) = placement_of(self.bench.draft(), &proposal.part) {
-                dotted_box(painter, project, &box_of(placement), srgb(colour, 1.0));
+                dotted_box(
+                    painter,
+                    project,
+                    &placed_box(placement, self.preview_frame),
+                    srgb(colour, 1.0),
+                );
             }
             if let Some(spot) = self.spot(parent, proposal.socket()) {
                 painter.frame(
@@ -1627,6 +1840,16 @@ impl Builder {
                     OLIVE,
                     false,
                 ),
+                Target::AimArm(size) => (
+                    match size {
+                        ArmSize::Small => "Small aim arm",
+                        ArmSize::Large => "Large aim arm",
+                    }
+                    .to_owned(),
+                    (ROTOR.points + size.hinges() * HINGE.points).to_string(),
+                    ORANGE,
+                    self.arm == Some(size) && self.bench.hand == Some(ROTOR.id),
+                ),
                 Target::Catalogue(id) => {
                     let id = with_power(id, self.bench.power());
                     let Some(kind) = BETA.part_type(id) else {
@@ -1641,7 +1864,7 @@ impl Builder {
                         part_name(kind),
                         kind.points.to_string(),
                         colour,
-                        self.bench.hand == Some(id),
+                        self.arm.is_none() && self.bench.hand == Some(id),
                     )
                 }
                 Target::Loadout(index) => (
@@ -1703,7 +1926,24 @@ impl Builder {
         };
         painter.text(x, y, CELL, heading, srgb(MUTED, 1.0));
         y += 22.0;
-        if let Some(kind) = kind {
+        if let Some(size) = self.arm.filter(|_| self.bench.hand == Some(ROTOR.id)) {
+            for text in [
+                match size {
+                    ArmSize::Small => "SMALL AIM ARM",
+                    ArmSize::Large => "LARGE AIM ARM",
+                },
+                match size {
+                    ArmSize::Small => "MEDIUM / +/-45 DEG",
+                    ArmSize::Large => "FAST / +/-75 DEG",
+                },
+                "PLACE ON THE ROOF",
+                "ADD A WEAPON ON TOP",
+                "HOLD AIM TO TRACK",
+            ] {
+                painter.text(x, y, CELL, text, srgb(PALE, 1.0));
+                y += 22.0;
+            }
+        } else if let Some(kind) = kind {
             // A weapon mounted more than once: which copy this one is (shooter#125).
             let name = selected
                 .and_then(|part| BETA.instance(draft, part.id))
@@ -1827,7 +2067,7 @@ impl Builder {
         }
         let help_y = panel.y + panel.height - HELP_HEIGHT;
         let help = match self.stage {
-            Stage::Setup | Stage::BetweenLives => &HELP,
+            Stage::Field | Stage::Setup | Stage::BetweenLives => &HELP,
             Stage::Workshop => &WORKSHOP_HELP,
         };
         for (index, help) in help.iter().enumerate() {
@@ -2098,6 +2338,7 @@ impl Builder {
         );
         let text_x = x + 250.0;
         let stage = match self.stage {
+            Stage::Field => "LIVE REBUILD",
             Stage::Setup => "BEFORE THE MATCH",
             Stage::BetweenLives => "DESTROYED: RESPAWN WAITS FOR READY",
             Stage::Workshop => "ROBOT WORKSHOP: DONE MAKES THIS BUILD ACTIVE",
@@ -2356,6 +2597,116 @@ mod tests {
         let mut builder = Builder::new(STANDARD, stage);
         builder.frame(None, 1280, 720, 0.0);
         builder
+    }
+
+    fn armed_walker(size: ArmSize) -> shooter_sim::Session {
+        use shooter_sim::robot::parts::ENERGY_RIFLE;
+        let mut builder = drawn(Stage::Setup);
+        builder
+            .bench
+            .load(shooter_sim::mechanics::fixtures::biped());
+        let base = *builder.bench.draft();
+        builder.act(Target::AimArm(size));
+        let socket = shooter_sim::robot::parts::CHASSIS_L
+            .socket(Face::PosZ, 1, 1)
+            .unwrap();
+        let arm = builder.held_proposal(PartId(0), socket).unwrap();
+        builder.bench.commit_proposal(&arm).unwrap();
+        let hinges: Vec<_> = builder
+            .bench
+            .draft()
+            .parts()
+            .iter()
+            .filter(|p| p.kind == HINGE.id)
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(hinges.len(), usize::from(size.hinges()));
+        let hinge = *hinges.last().unwrap();
+        builder.bench.undo().unwrap();
+        assert_eq!(*builder.bench.draft(), base);
+        builder.bench.redo().unwrap();
+        builder.act(Target::Catalogue(ENERGY_RIFLE.id));
+        let gun = builder
+            .held_proposal(hinge, HINGE.socket(Face::PosZ, 0, 0).unwrap())
+            .unwrap();
+        let id = builder.bench.commit_proposal(&gun).unwrap();
+        let mut session = shooter_sim::Session::new(shooter_sim::Arena::greybox()).unwrap();
+        assert!(session.configure(0, *builder.bench.draft()));
+        let axis = session
+            .local()
+            .muzzle(shooter_sim::weapons::Select::Part(id))
+            .unwrap()
+            .axis
+            .unwrap();
+        assert!(axis[2] < -0.99, "{axis:?}");
+        assert_eq!(session.local().aim_arm().unwrap().size(), size);
+        session
+    }
+
+    #[test]
+    fn both_arms_turn_to_their_stops_then_the_chassis_follows() {
+        for (size, stop) in [(ArmSize::Small, 45.0_f32), (ArmSize::Large, 75.0)] {
+            let mut session = armed_walker(size);
+            let arm = session.local().aim_arm().unwrap();
+            let mut motors = shooter_sim::bindings::Motors::REST;
+            for joint in arm.joints() {
+                assert!(motors.push(joint, shooter_sim::mechanics::Command::Track));
+            }
+            let start = session.local().heading();
+            for side in [1.0_f32, -1.0] {
+                let yaw = start.wrapping_add_signed(if side > 0.0 { 16384 } else { -16384 });
+                for _ in 0..110 {
+                    session
+                        .tick(shooter_sim::Intent {
+                            yaw,
+                            pitch: 2500,
+                            motors,
+                            ..shooter_sim::Intent::IDLE
+                        })
+                        .unwrap();
+                }
+                let (angle, limits) = session.mechanics.joint(0, arm.rotor).unwrap();
+                assert_eq!(limits, Some([-stop.to_radians(), stop.to_radians()]));
+                assert!(
+                    (angle.to_degrees() - side * stop).abs() < 3.0,
+                    "{size:?} {angle}"
+                );
+                let turned = f32::from(session.local().heading().wrapping_sub(start).cast_signed())
+                    * 360.0
+                    / 65536.0;
+                assert!(
+                    (turned - side * (90.0 - stop)).abs() < 3.0,
+                    "{size:?} {turned}"
+                );
+                let axis = session
+                    .local()
+                    .muzzle(shooter_sim::Select::Part(session.local().arsenal.held.part))
+                    .unwrap()
+                    .axis
+                    .unwrap();
+                assert!(
+                    axis[0] * side < -0.92 && axis[1] > 0.15,
+                    "{size:?} {axis:?}"
+                );
+            }
+            for _ in 0..50 {
+                session
+                    .tick(shooter_sim::Intent {
+                        yaw: start,
+                        ..shooter_sim::Intent::IDLE
+                    })
+                    .unwrap();
+            }
+            assert!(
+                session
+                    .local()
+                    .heading()
+                    .wrapping_sub(start)
+                    .cast_signed()
+                    .abs()
+                    < 500
+            );
+        }
     }
 
     #[test]

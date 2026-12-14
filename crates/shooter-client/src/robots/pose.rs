@@ -9,7 +9,7 @@
 //! | What | Drawn from |
 //! | --- | --- |
 //! | the robot as a whole (standing, tilting, lying on its chassis without legs) | its root body |
-//! | a leg's stride | the hip (thigh against the body it hangs from) and knee (shin against thigh) angles about the leg's own X, on the kit's hip and knee; the ankle stays at rest (the simulation's foot is fixed to its shin) |
+//! | a leg's stride | the simulated hip and knee angles give the foot pose. The longer visual links bend between the hip and ankle |
 //! | a wheel's or track's roll | the kit's `roll` clip at the angle its body (a track's first road wheel) has turned about its axle (the descriptor's rule: `(angle mod 2π) / 2π` of its second) |
 //! | a hinge's or rotor's turn | its moving piece (and everything on it, which rides the carried body) turned as the carried body is against the joint's |
 //! | weapons | the weapons kit's states ([`super::weapon`]): no mechanics pose |
@@ -344,6 +344,36 @@ fn leg_rotations(rig: &Rig, [hip, knee, ankle]: [f32; 3]) -> Vec<Quat> {
     rotations
 }
 
+/// The curved shells have longer links than the straight kit leg. Solve the
+/// triangle in the leg's sagittal plane, keeping both ends and the sole on
+/// the simulation's pose. In the glTF frame +Y runs down and -Z is forward.
+fn leg_palette(rig: &Rig, hip: f32, knee: f32) -> Vec<Mat4> {
+    let mut palette = rig.palette(&leg_rotations(rig, [hip, knee, 0.0]));
+    let (Some(thigh), Some(shin), Some(foot)) =
+        (rig.joint("hip"), rig.joint("knee"), rig.joint("ankle"))
+    else {
+        return palette;
+    };
+    let hip_at = Vec3::new(0.0, 0.08, 0.0);
+    let pivot = Vec3::new(0.0, 0.43, -0.115);
+    let ankle = Vec3::new(0.0, 0.73, 0.0);
+    let end = palette[foot].transform_point3(ankle);
+    let distance = hip_at.distance(end);
+    let axis = (end - hip_at).normalize_or(Vec3::Y);
+    let upper = hip_at.distance_squared(pivot);
+    let lower = pivot.distance_squared(ankle);
+    let along = (upper - lower + distance * distance) / (2.0 * distance.max(1e-6));
+    let offset = (upper - along * along).max(0.0).sqrt();
+    let bent = hip_at + axis * along + axis.cross(Vec3::X) * offset;
+    let link = |a: Vec3, b: Vec3, c: Vec3, d: Vec3| {
+        let turn = Quat::from_rotation_arc((b - a).normalize(), (d - c).normalize());
+        Mat4::from_rotation_translation(turn, c - turn * a)
+    };
+    palette[thigh] = link(hip_at, pivot, hip_at, bent);
+    palette[shin] = link(pivot, ankle, bent, end);
+    palette
+}
+
 /// The robot's turn for a look direction: +X along its horizontal part.
 fn facing(forward: Vec3) -> Mat3 {
     let forward = Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z);
@@ -417,7 +447,7 @@ pub fn pose(
                 let [hip, knee] = frames
                     .and_then(|frames| leg_angles(part, frames))
                     .unwrap_or_default();
-                rig.palette(&leg_rotations(rig, [hip, knee, 0.0]))
+                leg_palette(rig, hip, knee)
             }
             Kind::Weapon(held) if attached && kit.entries[entry].gear.is_some() => {
                 let gear = kit.entries[entry]

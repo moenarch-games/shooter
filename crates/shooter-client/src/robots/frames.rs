@@ -32,6 +32,8 @@ pub struct PartBodies {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Frames {
     pub build: Assembly,
+    /// A render-only incoming part and the remaining match ticks.
+    pub installing: Option<(PartId, u8)>,
     pub lost: u32,
     /// The point the robot is drawn around (metres): its fighter's centre, where the match
     /// had it at the state's tick.
@@ -50,6 +52,57 @@ fn frame(pose: Pose) -> (Vec3, Quat) {
 }
 
 impl Frames {
+    /// Slide along the live socket normal, pause at the guide, then seat the latch.
+    /// This extra body exists only in the rendered copy of the build.
+    pub(crate) fn animate_install(
+        &mut self,
+        build: &mut Assembly,
+        item: &shooter_sim::salvage::Salvage,
+    ) {
+        use shooter_sim::{
+            damage::PartDamage,
+            mechanics::sockets,
+            robot::{BETA, Kind},
+            salvage,
+        };
+        let Some(i) = item.install else { return };
+        let Some(mounted) = salvage::mount_at(build, &PartDamage::fresh(build), item, i.at) else {
+            return;
+        };
+        let Some(socket) = sockets(build)
+            .into_iter()
+            .find(|s| s.part.0 == i.at.parent && s.socket.0 == i.at.socket)
+        else {
+            return;
+        };
+        let Some(parent) = self.part(socket.part) else {
+            return;
+        };
+        let joint = build
+            .part(socket.part)
+            .and_then(|p| BETA.part_type(p.kind))
+            .is_some_and(|t| matches!(t.kind, Kind::Joint(_)));
+        let base = if joint {
+            parent.moving.first().copied().unwrap_or(parent.base)
+        } else {
+            parent.base
+        };
+        let (origin, rotation) = self.bodies[base];
+        let travel = super::dock::motion(i.remaining).gap;
+        self.installing = Some((mounted.part, i.remaining));
+        let base = self.bodies.len();
+        self.bodies.push((
+            origin + rotation * Vec3::from(socket.normal) * travel,
+            rotation,
+        ));
+        self.parts.push(PartBodies {
+            part: mounted.part,
+            base,
+            moving: Vec::new(),
+        });
+        *build = mounted.build;
+    }
+
     /// The frames of `bodies` laid out as `layout` (the connected bodies of `build` without
     /// `lost`), drawn around `center` (metres). `None` if they do not match.
     #[must_use]
@@ -109,6 +162,7 @@ impl Frames {
         }
         Some(Self {
             build,
+            installing: None,
             lost,
             center,
             bodies,
