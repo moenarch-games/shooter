@@ -370,6 +370,40 @@ pub fn stride_offset(build: &Assembly, attached: impl Fn(usize) -> bool) -> Opti
     crate::trig::yaw_from_vector(-right, forward)
 }
 
+/// Which way `build`'s connected wheels and tracks (those `attached` says are) roll, as the tank
+/// drive carries the robot (shooter#250): the level line each rolls along (square to its axle,
+/// its part's +Z) turned toward the robot's front (or, square to it, toward its right), summed,
+/// as a unit vector in the robot's frame (x forward, z right). `None` when they cancel out or
+/// there is none: the drive then goes along the chassis.
+#[must_use]
+pub fn roll_direction(build: &Assembly, attached: impl Fn(usize) -> bool) -> Option<[f32; 2]> {
+    let (mut forward, mut right) = (0.0_f32, 0.0_f32);
+    for (index, ((_, frame), part)) in frames(build).into_iter().zip(build.parts()).enumerate() {
+        let rolls = matches!(
+            part_type(part).kind,
+            Kind::Locomotion(Locomotion::Wheel | Locomotion::Track)
+        );
+        if !rolls || !attached(index) {
+            continue;
+        }
+        let [x, _, z] = frame.direction([0.0, 0.0, 1.0]);
+        // Up × the axle: the way it rolls, laid flat.
+        let (mut along, mut across) = (z, -x);
+        let level = libm::sqrtf(along * along + across * across);
+        if level <= f32::EPSILON {
+            continue;
+        }
+        (along, across) = (along / level, across / level);
+        if along < -1e-3 || (along.abs() <= 1e-3 && across < 0.0) {
+            (along, across) = (-along, -across);
+        }
+        forward += along;
+        right += across;
+    }
+    let length = libm::sqrtf(forward * forward + right * right);
+    (length > 0.5).then(|| [forward / length, right / length])
+}
+
 /// How hard `command` works an actuator of `kind` turning at most `drive`'s top rate, in
 /// thousandths: a stride's length (a leg's), a rate against the top rate, a servo's angle away
 /// from centre against a quarter turn; nothing idle or at rest.

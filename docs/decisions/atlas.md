@@ -1250,6 +1250,31 @@ whether resupply locks movement or firing (Q2.i123.3).
   custom handling of 0 is raised to it). Tests: `tests/handling.rs`'s
   `no_preset_lets_wheels_and_tracks_tumble` (every preset and a custom handling of 0: the
   full-lock turn, the ledge and the hard hit never lean a loadout past 60°, and it ends upright).
+- **D2.i250.1** (owner, 2026-12-14; shooter#250; under D2.i249.1; supersedes D2.i74.1's robots
+  on their own wheels and tracks and D2.i170.1's motor tuning): Wheels and tracks no longer
+  drive on their own physics motors. The owner's words: "You can't walk sideways, A and D turn
+  you, but rather sharp turns, the acceleration to top speed should be minimal, like half a
+  second windup." **Outcome:** a robot on wheels or tracks drives like a tank: W and S along its
+  chassis, A and D turning it sharply, no sideways movement, its top speed in about half a
+  second. **Ships since shooter#250 (`shooter_sim::tank`, provisional):** on the ground the
+  drive sets the chassis' velocity along the way its connected wheels and tracks roll
+  (`mechanics::roll_direction`: square to their axles, turned toward its front; along the
+  chassis on an ordinary build, sideways on a build whose wheels are on its front and back),
+  winding up and down by a thirtieth of its top speed a tick, with nothing sideways, and its
+  turn about the world's up at 3 rad/s from A and D, the same in reverse; its tilt stays
+  physics' under the upright assist (D2.i249.1). Top speeds: wheels 5 m/s and tracks 3.5 m/s at
+  a knob of 1 000, scaled by the handling's wheel and track knobs (6.2 and 4.6 m/s under
+  Simulation, 8 and 5.4 under Assisted, 9.5 and 6.3 under Arcade, as the motors reached), lost
+  wheels and tracks slowing it by the handling's damage slowdown. Its wheels and tracks roll free
+  (`Command::Idle`); driving or turning pays a tick of their full-activity draw from the
+  chassis' drive resource (`session::power_tank`), and refused it stops; joints and steering
+  servos keep their commands (the servos still show A and D). Without connected wheels or
+  tracks it lies where it is; in the air or on a rope the drive leaves it to physics. The
+  handling's wheel torque knob no longer acts in a match (the motors are free). Bots and the
+  test drivers turn every chassis alike (`bots::steered`, the car-like reverse, is gone). Tests:
+  `tests/locomotion.rs` (the windup, the turn on the spot and in reverse, the camera turning
+  nothing, the steer-car), `tests/match_robots.rs`'s strafer driving sideways,
+  `tank`'s unit tests.
 
 ## 3. Platforms
 

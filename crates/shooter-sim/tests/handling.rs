@@ -535,18 +535,11 @@ fn walk_route(
         }
         #[allow(clippy::cast_possible_truncation)]
         let yaw = shooter_sim::trig::yaw_from_vector(dx as i32, dz as i32).unwrap_or(0);
-        // On legs it faces where it aims; on its own wheels and tracks it steers there with its
-        // keys, as a bot does (shooter#238).
+        // On legs it faces where it aims; on its own wheels and tracks it turns there with A and
+        // D, as a bot does (the tank drive, shooter#250).
         let (forward, strafe) = match rolling {
             None => (1, 0),
-            Some(steered) => {
-                let (forward, side) = shooter_sim::bots::steer(session.local().heading(), yaw, 1);
-                if steered {
-                    shooter_sim::bots::steered(forward, side)
-                } else {
-                    (forward, side)
-                }
-            }
+            Some(_) => shooter_sim::bots::steer(session.local().heading(), yaw, 1),
         };
         let intent = Intent {
             forward,

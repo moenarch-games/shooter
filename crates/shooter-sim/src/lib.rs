@@ -39,6 +39,7 @@ pub mod salvage;
 pub mod scenarios;
 pub mod scenery;
 pub mod session;
+pub mod tank;
 pub mod tour;
 pub mod trig;
 pub mod weapons;
