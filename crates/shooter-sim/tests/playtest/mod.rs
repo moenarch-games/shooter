@@ -112,7 +112,7 @@ pub struct Playtest {
 /// How far from its first spawn a fighter has crossed the map (units): 20 m.
 pub const TRAVERSAL_UNITS: f32 = 2_000.0;
 
-/// The handling the playtests (and the A/B routes and bot checks that share them) run under:
+/// The handling the playtests (and the bot checks that share them) run under:
 /// `SHOOTER_HANDLING=arcade|assisted|simulation` (shooter#223), the simulation's by default.
 ///
 /// # Panics

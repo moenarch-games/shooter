@@ -1,5 +1,4 @@
-//! The shooter's physics world over `physics_engine::approximate::World`, with a Rapier oracle
-//! behind the same API under the `physics-ab` feature (never in a client).
+//! The shooter's physics world over `physics_engine::approximate::World`.
 //! Mechanical robots have their own dynamic world, [`articulated`].
 //!
 //! Every moving body is an upright capsule character; everything else is static: the floor
@@ -14,10 +13,6 @@
 
 pub mod articulated;
 mod engine;
-#[cfg(feature = "physics-ab")]
-mod queries;
-#[cfg(feature = "physics-ab")]
-mod rapier;
 
 use std::fmt;
 
@@ -27,7 +22,7 @@ pub use crate::fixed::SUBUNITS_PER_UNIT;
 /// position is its game centre raised by this, so a body resting on the ground has its feet
 /// exactly on the ground in game coordinates.
 pub const CONTACT_OFFSET_UNITS: f32 = 0.25;
-/// Ground within the contact offset plus this (5 cm) counts as support, as in Rapier.
+/// Ground within the contact offset plus this (5 cm) counts as support.
 const GROUND_PREDICTION_UNITS: f32 = 5.0;
 /// A ceiling stops a rising body when it realizes less than this much (units) of its rise.
 const CEILING_TOLERANCE_UNITS: f32 = 1.0e-3;
@@ -287,9 +282,8 @@ pub struct MoveRequest {
 }
 
 /// `desired` with the horizontal part that presses into a touching character turned along it,
-/// so characters slide around each other instead of locking head-on (Rapier's controller only
-/// stops a kinematic body at another). Within 60 degrees of head-on, both step aside to
-/// opposite sides at full speed. Both backends turn their moves the same way.
+/// so characters slide around each other instead of locking head-on. Within 60 degrees of head-on, both step aside to
+/// opposite sides at full speed.
 fn slide_around<'a>(
     bodies: impl IntoIterator<Item = &'a RigidBody>,
     body: &RigidBody,
@@ -352,69 +346,15 @@ fn slide_around<'a>(
     [vx, vy, vz]
 }
 
-/// The physics backend of a [`World`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Backend {
-    Engine,
-    #[cfg(feature = "physics-ab")]
-    Rapier,
-}
-
-#[cfg(feature = "physics-ab")]
-thread_local! {
-    static BACKEND: std::cell::Cell<Backend> = const { std::cell::Cell::new(Backend::Engine) };
-}
-
-/// Runs `run` with every [`World::new`] on this thread built on `backend` (the A/B tests).
-#[cfg(feature = "physics-ab")]
-pub fn using_backend<R>(backend: Backend, run: impl FnOnce() -> R) -> R {
-    let previous = BACKEND.with(|cell| cell.replace(backend));
-    let result = run();
-    BACKEND.with(|cell| cell.set(previous));
-    result
-}
-
-// The engine variant is the production path and stays inline; only the oracle is boxed.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug)]
-enum Inner {
-    Engine(engine::World),
-    #[cfg(feature = "physics-ab")]
-    Rapier(Box<rapier::World>),
-}
-
 /// The arena's physics world.
 #[derive(Debug)]
-pub struct World(Inner);
-
-macro_rules! dispatch {
-    ($self:expr, $world:ident => $body:expr) => {
-        match $self {
-            Inner::Engine($world) => $body,
-            #[cfg(feature = "physics-ab")]
-            Inner::Rapier($world) => $body,
-        }
-    };
-}
+pub struct World(engine::World);
 
 impl World {
     /// An empty world; `gravity` is in subunits per tick squared.
     #[must_use]
     pub fn new(gravity: Vec3i) -> Self {
-        #[cfg(feature = "physics-ab")]
-        if BACKEND.with(std::cell::Cell::get) == Backend::Rapier {
-            return Self(Inner::Rapier(Box::new(rapier::World::new(gravity))));
-        }
-        Self(Inner::Engine(engine::World::new(gravity)))
-    }
-
-    #[must_use]
-    pub const fn backend(&self) -> Backend {
-        match self.0 {
-            Inner::Engine(_) => Backend::Engine,
-            #[cfg(feature = "physics-ab")]
-            Inner::Rapier(_) => Backend::Rapier,
-        }
+        Self(engine::World::new(gravity))
     }
 
     /// Adds `body`.
@@ -424,16 +364,16 @@ impl World {
     /// If its id is taken, its state is not finite, or the backend refuses it.
     pub fn add_body(&mut self, body: RigidBody) -> Result<(), PhysicsError> {
         body.check_finite()?;
-        dispatch!(&mut self.0, world => world.add_body(body))
+        self.0.add_body(body)
     }
 
     pub fn remove_body(&mut self, id: BodyId) -> Option<RigidBody> {
-        dispatch!(&mut self.0, world => world.remove_body(id))
+        self.0.remove_body(id)
     }
 
     #[must_use]
     pub fn body(&self, id: BodyId) -> Option<&RigidBody> {
-        dispatch!(&self.0, world => world.body(id))
+        self.0.body(id)
     }
 
     /// Sets a character's velocity, in subunits per tick.
@@ -442,11 +382,11 @@ impl World {
     ///
     /// If `id` is not a character.
     pub fn set_velocity(&mut self, id: BodyId, velocity: Vec3i) -> Result<(), PhysicsError> {
-        dispatch!(&mut self.0, world => world.set_velocity(id, from_subunits(velocity)))
+        self.0.set_velocity(id, from_subunits(velocity))
     }
 
     pub fn set_step_up(&mut self, step_up: Option<StepUp>) {
-        dispatch!(&mut self.0, world => world.set_step_up(step_up));
+        self.0.set_step_up(step_up);
     }
 
     /// Moves every character once (see the module docs).
@@ -455,19 +395,19 @@ impl World {
     ///
     /// If the backend fails a move.
     pub fn step(&mut self) -> Result<(), PhysicsError> {
-        dispatch!(&mut self.0, world => world.step())
+        self.0.step()
     }
 
     /// The move each character was handed in the last step, in body order.
     #[must_use]
     pub fn moves(&self) -> &[MoveRequest] {
-        dispatch!(&self.0, world => world.moves())
+        self.0.moves()
     }
 
     /// Whether character `id` stands on walkable static ground.
     #[must_use]
     pub fn grounded(&self, id: BodyId) -> bool {
-        dispatch!(&self.0, world => world.grounded(id))
+        self.0.grounded(id)
     }
 
     /// The first body accepted by `hits` on the segment from `origin` along `translation`
@@ -481,7 +421,7 @@ impl World {
         if translation == [0.0; 3] {
             return None;
         }
-        dispatch!(&self.0, world => world.cast_ray(origin, translation, &hits))
+        self.0.cast_ray(origin, translation, &hits)
     }
 
     /// Every body overlapping the box, in id order.
@@ -494,6 +434,6 @@ impl World {
         centre: [f32; 3],
         half_extents: [f32; 3],
     ) -> Result<Vec<BodyId>, PhysicsError> {
-        dispatch!(&self.0, world => world.overlap_box(centre, half_extents))
+        self.0.overlap_box(centre, half_extents)
     }
 }

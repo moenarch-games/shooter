@@ -92,7 +92,6 @@ impl World {
         let mut engine = physics_engine::approximate::World::new(Config {
             gravity: vector(gravity),
             length_unit: UNITS_PER_METRE,
-            // Rapier's four substeps with four passes each, as the engine's robot oracles run.
             substeps: 4,
             velocity_iterations: 4,
             // A world rebuilt from read-back state continues exactly only without warm starts.

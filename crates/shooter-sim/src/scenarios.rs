@@ -8,8 +8,7 @@
 //! crane tower), and the proving cell's (its ramp and gallery, its stage, its pad and a grapple
 //! from the stage onto the gallery), and the drydock's (its gantry ramp and a gangway onto a
 //! foredeck, the stern ramp, the outer lane's pad and a grapple on the bow mast). The movement
-//! and weapon tests check
-//! what each one does and the Rapier A/B test runs each on both backends.
+//! and weapon tests check each route.
 
 use crate::arena::{Arena, Piece, Post};
 use crate::bindings::Motors;
@@ -785,10 +784,7 @@ pub const DOCK_PAD: Scenario = Scenario {
 /// foredeck, (-2200, 670, -2200): atan(505 / 1100) ≈ 24.7°, raised about 1.6° so the line from
 /// the grapple module's muzzle (below the eye) still meets the mast's top, and about 0.5° more
 /// since the rope is tied at the module (shooter#104), so the robot's swing toward the mast
-/// leaves it over the foredeck when it lets go (on both physics backends). Since shooter#153 it is
-/// about 0.1° lower (4 897 → 4 880): the freighter's bow is unchanged, but with the cutter's new
-/// pieces in the world the Rapier oracle's swing came down 55 cm further west, tipped on the
-/// foredeck's edge, while physics-engine landed as before; at 4 880 both land level on it.
+/// leaves it over the foredeck when it lets go.
 const BOW_MAST_PITCH: i16 = 4_880;
 
 /// The drydock's west outer lane: hook the bow mast over the hull, get reeled up over the

@@ -3,7 +3,7 @@
 //! jump, jump pads, air control, rocket jumps), the energy weapons and where their shots land ([`aim`]), the shared robot energy pool ([`energy`]), per-part damage ([`damage`]), field repair ([`repair`]), self-destruct ([`destruct`]), deaths, respawns and
 //! the deathmatch score, the bots, the robot builds ([`robot`]) and their mechanics ([`mechanics`]), the control layouts that drive them ([`bindings`]), the contested module pickups ([`pickups`]) and the
 //! match on the wire. Physics is physics-engine through
-//! [`physics`] (Rapier only as the A/B oracle under the `physics-ab` feature).
+//! [`physics`].
 
 pub mod accuracy;
 pub mod aim;

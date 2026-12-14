@@ -2,7 +2,7 @@
 //! slide or air jump since shooter#133, Atlas D2.i133.2). Since shooter#73 the body these rules move is the fighter's mechanical robot
 //! ([`crate::mechanics`]): [`Motion::drive`] turns the intent and the velocity its root body
 //! realized into the velocity the movement drive sets ([`crate::mechanics::Mechanics::drive`]);
-//! the articulated world (physics-engine, or the Rapier oracle under `physics-ab`) resolves
+//! the articulated world (physics-engine) resolves
 //! contact, slopes and support.
 //!
 //! Every rule is integer: velocities are subunits per tick, directions Q16

@@ -1,6 +1,5 @@
 //! A scripted walk through the greybox arena: up the south ramp onto the platform, a jump there,
-//! down the west ramp, into the west wall, and a jump onto a crate. The movement tests and the
-//! Rapier A/B scenario both run it. [`crate::scenarios`] script the fast moves the same way.
+//! down the west ramp, into the west wall, and a jump onto a crate. [`crate::scenarios`] scripts the fast moves the same way.
 
 use crate::physics::PhysicsError;
 use crate::player::Intent;

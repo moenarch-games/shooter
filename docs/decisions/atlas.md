@@ -1297,9 +1297,8 @@ whether resupply locks movement or firing (Q2.i123.3).
 ## 4. Foundations and data
 
 - **D4.1** (owner, 2026-11-11): Use the owner's foundation crates from day one (physics-engine,
-  render-engine, game-audio, input-bindings, game-server), checked against a Rapier A/B oracle in
-  CI. When a crate lacks a feature, file an issue on that crate and use Rapier (or the
-  off-the-shelf equivalent) for that piece only until it lands.
+  render-engine, game-audio, input-bindings, game-server). Updated by the owner on 2026-12-15. Use physics-engine
+  alone for gameplay and validation. Report missing capabilities to the owning foundation.
 - **D4.2** (owner, 2026-11-11): Data flows back as (a) deterministic replays of bot matches, with
   chosen ones promoted to fixtures in the foundation repos (physics A/B, game-server lag
   compensation, render-engine scenes); (b) runtime-profiler traces from scripted bot matches on
@@ -1308,13 +1307,11 @@ whether resupply locks movement or firing (Q2.i123.3).
 - **D4.3** (owner, 2026-11-12): The shooter does not depend on mmorpg. It uses physics-engine
   directly through its own thin adapter (`shooter_sim::physics`) and builds every character move
   itself, choosing the most performant option; the integer trig, bot RNG and melee coverage
-  live in `shooter-sim`. The Rapier A/B oracle is a shooter-owned backend under `physics-ab`
-  (shooter#42).
+  live in `shooter-sim`. The owner retired the comparison backend on 2026-12-15.
 - **D4.i70.1** (owner, 2026-11-13; shooter#70): The robot beta keeps the existing owners. Build
   validation, energy, damage, repair, controls and debris are authoritative in `shooter-sim`; the
   native and browser UI only consume validated build state through the same rules path. Compound
-  bodies, joints and motors use physics-engine through `shooter_sim::physics`, checked against the
-  Rapier oracle (D4.3); a shared capability that is genuinely missing is filed on physics-engine,
+  bodies, joints and motors use physics-engine through `shooter_sim::physics`. A shared capability that is genuinely missing is filed on physics-engine,
   never solved by a duplicate solver in the shooter (D4.1). Controls build on
   `input-bindings-core`; render-engine and asset-tooling keep their ownership (D5.i46.1).
 - **D4.i181.1** (owner direction, 2026-12-04; shooter#181; tracks shooter#45, #47, #71): Robot

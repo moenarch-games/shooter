@@ -12,8 +12,7 @@
 //! rockets and pellets fly in subunits per tick (a pellet's drag and damage falloff are integer
 //! fractions of its speed), splash distances are integer square roots. Rays and rocket and pellet
 //! sweeps go through the physics world's `cast_ray` (the arena and the dummies) and the robots'
-//! part hitboxes ([`crate::damage`]), and the flame through its `overlap_box`, so physics-engine
-//! and the Rapier oracle answer them alike.
+//! part hitboxes ([`crate::damage`]), and the flame through its `overlap_box`.
 
 use crate::energy::Resource;
 use crate::fixed::subunits_per_tick;

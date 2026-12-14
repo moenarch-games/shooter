@@ -28,7 +28,6 @@ jobs:
       apt_packages: libasound2-dev libudev-dev
       format_command: cargo fmt --all -- --check
       lint_command: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      # Includes the Rapier A/B of the arena tour (crates/shooter-sim/tests/physics_ab.rs).
       # The robot kit tests read the pinned asset-tooling releases, robot parts and weapons
       # (scripts/fetch-robot-kit.sh).
       # The merge queue only re-checks format, Clippy and the wasm build (owner, 2026-12-07): the

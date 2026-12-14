@@ -39,7 +39,7 @@ weapons.
 
 | Need | Crate |
 | --- | --- |
-| Collision, the robots' compound bodies and motorised joints, rays, projectiles | physics-engine, used directly through `shooter_sim::physics` (Rapier A/B oracle in CI) |
+| Collision, the robots' compound bodies and motorised joints, rays, projectiles | physics-engine, used directly through `shooter_sim::physics` |
 | Grapple rope on a robot | shooter-sim stand-in (a velocity rule, `grapple::Hook::pull`) |
 | Lighting, particles (muzzle flashes, trims, impacts) | render-engine |
 | Positional gunfire and impacts, native and Web Audio | game-audio |
@@ -296,8 +296,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   and crates. No spawn point is in sight of another, and none is a dead end. The rail capacitor
   lies on the walkway's middle and thrusters on each platform. Plan and a view:
   [docs/captures/82](docs/captures/82).
-- `greybox`, the first 40 m hall (2 to 12 players, 13 spawn points), kept unchanged as the test
-  and Rapier A/B fixture.
+- `greybox`, the first 40 m hall (2 to 12 players, 13 spawn points), kept unchanged as the test fixture.
 
 **Arena kit.** A kit-built map lists the arena kit's module placements (a module, where its
 origin sits on whole centimetres, a quarter-turn yaw, intact or broken; `shooter_sim::arena_kit`),
@@ -327,7 +326,7 @@ so a joining client builds and predicts on that map; practice takes `--map <id>`
 `SHOOTER_MODE=deathmatch|control-point` (default deathmatch, #59; every match the host serves)
 and `shooter-replay record --mode MODE` records one in it. Replays record their map and
 handling (and mode) and restore them; an unknown map ID is
-refused everywhere. The bot playtests, the deathmatch's bot checks and the physics A/B routes run
+refused everywhere. The bot playtests, the deathmatch's bot checks and the physics timing runs run
 under `SHOOTER_HANDLING=arcade|assisted|simulation` too (default simulation), and `tests/handling.rs`
 times one ground-floor route per kit map walked under each preset (#223): the standard build crosses
 the proving cell's 45 m in 7.4 / 8.5 / 9.7 s (Arcade / Assisted / Simulation), the assembly
@@ -356,7 +355,7 @@ the kit's intact or broken mesh from the snapshot alone (no damage rule of their
 or placeholder art; the box fallback for a kit that cannot be read stays whole).
 `cargo test -p shooter-sim --test destruction` covers hitscan and blast destruction, overlapping
 cover, a shot and a jump blocked before and open after, restoration, the wire, a predictor and
-replays; `physics_ab` checks broken collision on the Rapier oracle;
+replays; `physics` checks rays and robot support on broken cover.
 `cargo run -p shooter-client --release --example arena_views -- MAP DIR broken` draws a map with
 every placeable broken ([docs/captures/60](docs/captures/60)).
 
@@ -1050,7 +1049,7 @@ actuator reports its angle, rate, torque and whether it stalled (at its torque, 
 command). Part poses and per-part ray hits follow the bodies, and the state encodes exactly
 (`wire::encode_mechanics`, `encode_controls`): a world restored from it continues bit for bit.
 Masses, torques, rates, draws and gait timings are provisional; a 12-robot scene
-(66 joints) steps in about 0.18 ms a tick natively on physics-engine (0.21 ms on Rapier).
+(66 joints) steps in about 0.18 ms a tick natively on physics-engine.
 
 **Movement and robot art.** Under Simulation an unloaded robot walks at 5.4 m/s,
 sprints at 6 m/s and jumps about 0.9 m. The match biped alternates feet every 14 ticks
@@ -1236,17 +1235,8 @@ and into a barrier; its pad, its work platforms and the grapple on the crane mas
 tower), the proving cell's (up its gallery ramp, along the gallery and off its edge; up the stage
 and down its other ramp; its pad and a grapple from the stage onto the gallery) and on scripted
 moves (sprint with crouch held, no air jump, a thruster-module jump, jump pad, ramp sprints, a thin wall, a
-step, a rocket jump, a grapple onto a ledge), each replaying exactly on both backends
-(`tests/tour.rs`, `tests/moves.rs`, `tests/maps.rs`). The Rapier A/B
-(`cargo test -p shooter-sim --features physics-ab --test physics_ab`) compares the match's robots
-sprinting, sliding and stopping on flat ground, whole and on one leg, the standard robot's routes
-up a step and a ramp (within 12 cm) and over a gantry, a thin wall, a grapple onto a ledge and
-every arena's pad (within 36 cm, thrown within a tick of each other), the shooting range and the
-close range for the shotgun, laser and flamethrower, and the mechanics fixtures (rolling,
-strafing, the stall, both turrets, tipping, per-part hits, the robo-dog walking). The paths still
-part where the solvers do (a foot on a cover's base lip, a landing from a jump onto a ledge, a
-sprint up a ramp's foot, a rope dragging a robot over an edge): those routes replay exactly on each
-backend and the proving cell's and drydock's compare where the robot comes to rest. The robots'
+step, a rocket jump, a grapple onto a ledge), each replaying exactly on physics-engine
+(`tests/tour.rs`, `tests/moves.rs`, `tests/maps.rs`). The robots'
 world holds the standing target dummies as boxes, so a robot walking or rolling into one stops
 against it (`tests/match_robots.rs`). A match's twelve robots step in about 0.45 ms a session
 tick natively (`--release -- --ignored twelve`). `cargo test -p shooter-sim --test mechanics` checks those fixtures, the
@@ -1256,7 +1246,7 @@ and a replay continue bit for bit.
 builds of every form (the loadouts, a mini-tank, a robo-dog, a humanoid, stationary and
 grappling-only machines), every rejection (the retired core code, cycles, double parents, overlaps, the part
 ceiling, mods), the budgets at their limits, tampered builds on the wire, modded fire and builds
-through a replayed match; the A/B also runs the shooting and close ranges as the modded loadouts.
+through a replayed match; `tests/physics.rs` also runs the shooting and close ranges as the modded loadouts.
 `cargo test -p shooter-sim --test grapple` checks the grapple module: no module, no grapple; the
 hook leaves the module's muzzle (turned with the robot) on its own key while a gun fires; the
 pull and the rope that only shortens; a pendulum swing under a ceiling without stretching; letting
@@ -1278,5 +1268,4 @@ target or on points at the time limit (a draw on equal points) and the next from
 fire off, respawns, snapshots, bots contesting the zone on the assembly works and a bot match
 replaying exactly; `shooter-server`'s replay tests record and verify one.
 
-When a crate can't do something yet, the shooter files an issue on that crate and uses Rapier
-(or the off-the-shelf equivalent) for that piece only, until the crate catches up.
+When a foundation lacks a feature, file an issue with its owner and use a temporary substitute for that piece only until the crate catches up.
