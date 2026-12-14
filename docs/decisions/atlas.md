@@ -1236,6 +1236,20 @@ whether resupply locks movement or firing (Q2.i123.3).
   `only_simulation_lets_wheels_and_tracks_tumble` (a full-lock turn at top speed, a drive off a
   2 m ledge and a hard hit: Arcade and Assisted never lean past 60° and end upright, the hit
   turns every loadout over under Simulation) and the prediction on wheels and tracks.
+  Simulation's tumbling superseded by D2.i249.1.
+- **D2.i249.1** (owner, 2026-12-14; shooter#249; supersedes D2.i238.1's Simulation-only
+  tumbling): The ragdoll direction is dropped. The owner's words: "I don't want the idea of
+  ragdoll physics anymore, especially not for the robots with wheels. It was an interesting
+  idea, we tried it, but driving is too hard and getting knocked over is just too much of a
+  burden." **Outcome:** nothing ever tips a living robot, under every handling: hits, blasts,
+  collisions, ramps and falls may push it but never knock it over. Kept: knockback and rocket
+  jumps, lost parts falling as debris, dead robots collapsing. Wheels and tracks drive like a
+  tank (shooter#250) and collision damage goes (shooter#251), each its own Decision with its
+  change. **Ships since shooter#249:** the upright assist acts under every preset at 20 rad/s
+  (Simulation's was 0), and no handling has less than 10 rad/s (`Handling::MIN_UPRIGHT`: a
+  custom handling of 0 is raised to it). Tests: `tests/handling.rs`'s
+  `no_preset_lets_wheels_and_tracks_tumble` (every preset and a custom handling of 0: the
+  full-lock turn, the ledge and the hard hit never lean a loadout past 60°, and it ends upright).
 
 ## 3. Platforms
 
