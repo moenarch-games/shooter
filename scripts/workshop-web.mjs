@@ -9,7 +9,7 @@
 //
 // Usage (after scripts/build-web.sh): node scripts/workshop-web.mjs OUT [ENTRIES]
 // e.g. node scripts/workshop-web.mjs docs/captures/180 3
-// SHOOTER_MENU_RENDERER=lite runs the WebGL 2 renderer (`?renderer=lite`). It exits non-zero
+// SHOOTER_MENU_RENDERER=webgl2 runs the WebGL 2 renderer (`?renderer=webgl2`). It exits non-zero
 // when a step does not do what it should.
 import { createServer } from "node:http";
 import { mkdir, readFile, writeFile } from "node:fs/promises";

@@ -380,6 +380,7 @@ impl Fighter {
                 // Presses toggle: two dropped together cancel out.
                 next.intent.destruct ^= dropped.intent.destruct;
                 next.intent.salvage |= dropped.intent.salvage;
+                next.intent.rebuild = next.intent.rebuild.or(dropped.intent.rebuild);
             }
         }
         self.backlog = usize::MAX;
@@ -612,6 +613,39 @@ impl Fighter {
         let ahead = [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * z - y * w)];
         let [ax, az] = ahead.map(|axis| (axis * 4_096.0).round() as i32);
         crate::trig::yaw_from_vector(ax, az).unwrap_or(0)
+    }
+
+    /// The arm carrying the selected, still connected gun.
+    #[must_use]
+    pub fn aim_arm(&self) -> Option<aim::AimArm> {
+        let held = self.arsenal.held;
+        if !self.parts.holdable(&self.build, held) {
+            return None;
+        }
+        aim::AimArm::carrying(&self.build, held.part)
+    }
+
+    /// The powered axes can track independently when the walker is stationary.
+    fn tracking_arm(&self) -> Option<aim::ArmSize> {
+        let motors = &self.intent.motors;
+        if self.intent.forward != 0 || self.intent.strafe != 0 || !motors.tracking() {
+            return None;
+        }
+        let arm = self.aim_arm()?;
+        arm.joints()
+            .all(|id| motors.get(id) == Some(mechanics::Command::Track))
+            .then_some(arm.size())
+    }
+
+    /// Let the arm take the first part of a turn. Beyond its reach the chassis
+    /// follows only the excess, so a held aim can still sweep across the arena.
+    fn chassis_yaw(&self, yaw: u16) -> u16 {
+        let Some(size) = self.tracking_arm() else {
+            return yaw;
+        };
+        let limit = i32::from(size.yaw_degrees()) * 65536 / 360;
+        let delta = i32::from(yaw.wrapping_sub(self.heading()).cast_signed());
+        yaw.wrapping_sub_signed(i16::try_from(delta.clamp(-limit, limit)).unwrap_or_default())
     }
 
     /// An operational leg is the interim movement drive's only source of natural jump and
@@ -1583,6 +1617,7 @@ impl Session {
         let id = self.next_salvage;
         self.next_salvage = self.next_salvage.wrapping_add(1);
         self.salvage.push(Salvage {
+            install: None,
             id,
             kind,
             health,
@@ -1592,7 +1627,12 @@ impl Session {
             expires_in: salvage::LIFETIME_TICKS,
         });
         if self.salvage.len() > salvage::MAX_ITEMS {
-            self.salvage.remove(0);
+            let oldest = self
+                .salvage
+                .iter()
+                .position(|i| i.install.is_none())
+                .expect("just dropped");
+            self.salvage.remove(oldest);
         }
         self.events.push(Event::SalvageDropped { id, from });
     }
@@ -1695,18 +1735,86 @@ impl Session {
         }
     }
 
+    fn refit(&mut self, slot: u8, build: Assembly, parts: PartDamage) -> Result<(), PhysicsError> {
+        let index = usize::from(slot);
+        let fighter = &mut self.fighters[index];
+        let magazines = fighter.magazines();
+        let mut tubes = 0;
+        for (i, p) in build.parts().iter().enumerate() {
+            if let Some(old) = fighter.build.parts().iter().position(|old| old.id == p.id) {
+                tubes |= ((fighter.arsenal.tubes >> old) & 1) << i;
+            }
+        }
+        fighter.arsenal.tubes = tubes;
+        fighter.build = build;
+        fighter.parts = parts;
+        fighter.repair = None;
+        fighter.ammo = ammo::shrink(magazines, fighter.magazines(), fighter.ammo);
+        let pool = fighter.pool();
+        fighter.energy = fighter.energy.min(pool.capacity);
+        fighter.fuel = fighter.fuel.min(pool.fuel);
+        if !parts.holdable(&build, fighter.arsenal.held) {
+            fighter.arsenal.held = fighter.first_weapon();
+        }
+        self.mechanics.refit(slot, build, parts.lost())?;
+        self.refresh(index)
+    }
+
     /// One tick of the salvage, after the pads ([`crate::salvage`]): every living robot that
     /// pressed salvage claims its nearest item in reach; each claimed item, in list order, goes
     /// to its nearest claimant (then the lowest slot), which mounts it ([`salvage::plan`]) or is
     /// refused; then every item left lies a tick less.
     fn run_salvage(&mut self) -> Result<(), PhysicsError> {
+        use salvage::Rebuild;
+        // A claimed item rides the robot, but contributes nothing until the latch closes.
+        let busy: Vec<_> = self
+            .salvage
+            .iter()
+            .filter_map(|s| s.install.map(|i| i.slot))
+            .collect();
+        for index in (0..self.salvage.len()).rev() {
+            let item = &mut self.salvage[index];
+            let Some(mut install) = item.install else {
+                continue;
+            };
+            let fighter = &self.fighters[usize::from(install.slot)];
+            item.at = whole(fighter.feet());
+            let (build, parts) = salvage::connected(&fighter.build, &fighter.parts);
+            if !fighter.alive() || build.part(PartId(install.at.parent)).is_none() {
+                item.install = None;
+                continue;
+            }
+            install.remaining -= 1;
+            if install.remaining > 0 {
+                item.install = Some(install);
+                continue;
+            }
+            item.install = None;
+            let Some(mounted) = salvage::mount_at(&build, &parts, item, install.at) else {
+                continue;
+            };
+            let id = item.id;
+            self.salvage.remove(index);
+            self.refit(install.slot, mounted.build, mounted.parts)?;
+            self.events.push(Event::SalvageTaken {
+                slot: install.slot,
+                id,
+                part: mounted.part,
+            });
+        }
         let claims: Vec<(usize, i64, u8)> = self
             .fighters
             .iter()
-            .filter(|fighter| fighter.alive() && fighter.intent.salvage)
+            .filter(|fighter| fighter.alive() && !busy.contains(&fighter.slot))
             .filter_map(|fighter| {
                 let feet = whole(fighter.feet());
-                let index = salvage::nearest(&self.salvage, feet)?;
+                let index = match fighter.intent.rebuild {
+                    Some(Rebuild::Mount { item, .. }) => {
+                        self.salvage.iter().position(|s| s.id == item)?
+                    }
+                    None if fighter.intent.salvage => salvage::nearest(&self.salvage, feet)?,
+                    _ => return None,
+                };
                 Some((index, self.salvage[index].reach(feet)?, fighter.slot))
             })
             .collect();
@@ -1723,18 +1831,29 @@ impl Session {
             let item = self.salvage[index];
             let fighter = &self.fighters[usize::from(slot)];
             let held = Some(fighter.arsenal.held.part);
-            let Some(mounted) = salvage::plan(&fighter.build, &fighter.parts, held, &item) else {
+            let requested = match fighter.intent.rebuild {
+                Some(Rebuild::Mount { at, .. }) => {
+                    let (build, parts) = salvage::connected(&fighter.build, &fighter.parts);
+                    salvage::mount_at(&build, &parts, &item, at)
+                }
+                _ => salvage::plan(&fighter.build, &fighter.parts, held, &item),
+            };
+            let Some(mounted) = requested else {
                 self.events
                     .push(Event::SalvageRefused { slot, id: item.id });
                 continue;
             };
+            if let Some(Rebuild::Mount { at, .. }) = fighter.intent.rebuild {
+                self.salvage[index].install = Some(salvage::Install {
+                    slot,
+                    at,
+                    remaining: salvage::INSTALL_TICKS,
+                });
+                continue;
+            }
             let at = whole(fighter.feet());
-            let magazines = fighter.magazines();
+            self.refit(slot, mounted.build, mounted.parts)?;
             let fighter = &mut self.fighters[usize::from(slot)];
-            fighter.build = mounted.build;
-            fighter.parts = mounted.parts;
-            // A weapon let go of takes its magazine's share; one mounted brings an empty one.
-            fighter.ammo = ammo::shrink(magazines, fighter.magazines(), fighter.ammo);
             if let Some(weapon) = item.weapon()
                 && mounted.replaced.is_some()
             {
@@ -1744,8 +1863,7 @@ impl Session {
                     weapon,
                 };
             }
-            self.mechanics.reassemble(slot, mounted.build)?;
-            self.refresh(usize::from(slot))?;
+
             taken.push(index);
             if let Some(replaced) = mounted.replaced {
                 released.push((replaced, at, slot));
@@ -1756,11 +1874,31 @@ impl Session {
                 part: mounted.part,
             });
         }
+        for index in 0..self.fighters.len() {
+            let fighter = &self.fighters[index];
+            if fighter.alive()
+                && !busy.contains(&fighter.slot)
+                && let Some(Rebuild::Drop(id)) = fighter.intent.rebuild
+                && let (live, damage) = salvage::connected(&fighter.build, &fighter.parts)
+                && let Some((build, parts, health)) = salvage::detach(&live, &damage, id)
+                && let Some(part) = fighter.build.part(id)
+            {
+                let slot = fighter.slot;
+                released.push((
+                    (part.kind, health, part.modification),
+                    whole(fighter.feet()),
+                    slot,
+                ));
+                self.refit(slot, build, parts)?;
+            }
+        }
         for index in taken.into_iter().rev() {
             self.salvage.remove(index);
         }
         for item in &mut self.salvage {
-            item.expires_in -= 1;
+            if item.install.is_none() {
+                item.expires_in -= 1;
+            }
         }
         self.salvage.retain(|item| item.expires_in > 0);
         // A weapon let go of to make room lies at the robot's feet, never discarded.
@@ -1990,6 +2128,11 @@ impl Session {
         self.mechanics
             .despawn(u8::try_from(slot).unwrap_or(u8::MAX))?;
         let fighter = &mut self.fighters[slot];
+        for item in &mut self.salvage {
+            if item.install.is_some_and(|i| i.slot == fighter.slot) {
+                item.install = None;
+            }
+        }
         let open = pilot == Pilot::Open;
         *fighter = Fighter::new(fighter.slot, pilot);
         if !open {
@@ -2187,7 +2330,12 @@ impl Session {
             .map(|slot| {
                 let fighter = &self.fighters[slot];
                 match fighter.stance.as_ref() {
-                    Some(stance) if playing && fighter.alive() && fighter.connected_leg() => {
+                    Some(stance)
+                        if playing
+                            && fighter.alive()
+                            && fighter.connected_leg()
+                            && fighter.tracking_arm().is_none() =>
+                    {
                         // Against the arena alone, so a predicting client, which has no
                         // others, leans its robot as the host does.
                         let point = aim::aimed(
@@ -2473,7 +2621,7 @@ impl Session {
             let velocity = per_second(velocity);
             let angular_velocity = steer(
                 origin.orientation,
-                intent.yaw,
+                fighter.chassis_yaw(intent.yaw),
                 leans[slot],
                 self.rules.handling,
             );
@@ -2854,6 +3002,7 @@ impl Session {
                         fighter.intent.repair = None;
                         fighter.intent.destruct = false;
                         fighter.intent.salvage = false;
+                        fighter.intent.rebuild = None;
                         fighter.starved = fighter.starved.saturating_add(1);
                         if fighter.starved >= HOLD_INPUT_TICKS {
                             fighter.intent = Intent {

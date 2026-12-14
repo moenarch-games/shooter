@@ -1,8 +1,8 @@
 //! The main menu (shooter#154, Atlas D2.i154.1): the first screen natively and in the browser
 //! unless the command line or the page's query starts something directly (`--connect` /
 //! `?connect`, `--map` / `?map`, the profile runs). Drawn with the client's UI ([`crate::ui`])
-//! over a live view of a real arena and the robot the person plays, the same on either renderer
-//! and on a touch screen (a tap is a click), with the same choices natively and in the browser:
+//! over a live view of a real arena and the robot the person plays. A tap acts as a click.
+//! Native and browser players have the same choices:
 //!
 //! - **Play Online**: a public match on the deployed host (shooter#156, [`crate::public`]): the
 //!   app reads the host's match list and joins the match it chooses; while it looks the entry says

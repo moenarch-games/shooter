@@ -427,6 +427,7 @@ impl Bot {
             // Bots never self-destruct (shooter#131, [`crate::destruct`]).
             destruct: false,
             salvage: false,
+            rebuild: None,
             // Bots do not resupply yet (shooter#129: a person's held binding).
             resupply: false,
             // The session resolves its build's preset from its movement ([`crate::bindings`]).

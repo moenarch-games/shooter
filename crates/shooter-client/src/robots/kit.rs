@@ -1451,9 +1451,169 @@ fn scene(
     })
 }
 
+/// A shared tile of fine powder-coat grain and directional scuffs. Chassis
+/// panels carry metre-scale UVs, so the finish stays fixed while orbiting.
+pub(super) fn coating() -> TextureData {
+    const SIZE: usize = 512;
+    let mut seed = 0x52d3_817bu32;
+    let mut random = || {
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        seed.to_be_bytes()[0]
+    };
+    let mut grain = Vec::with_capacity(SIZE * SIZE);
+    for _ in 0..SIZE {
+        let brush = random() % 9;
+        for _ in 0..SIZE {
+            grain.push(255 - brush - random() % 35);
+        }
+    }
+    for _ in 0..320 {
+        let x = usize::from(random()) * 2;
+        let y = usize::from(random()) * 2;
+        let slope = usize::from(random() % 7);
+        let length = usize::from(random() % 39) + 2;
+        for n in 0..length {
+            let at = ((y + n * slope / 21) % SIZE) * SIZE + (x + n) % SIZE;
+            grain[at] = grain[at].saturating_sub(random() % 65);
+        }
+    }
+    let mut levels = Vec::new();
+    let mut width = SIZE;
+    loop {
+        levels.push(grain.iter().flat_map(|&v| [v, v, v, 255]).collect());
+        if width == 1 {
+            break;
+        }
+        let mut smaller = Vec::with_capacity(width * width / 4);
+        for y in (0..width).step_by(2) {
+            for x in (0..width).step_by(2) {
+                let i = y * width + x;
+                let average = [i, i + 1, i + width, i + width + 1]
+                    .into_iter()
+                    .map(|p| u16::from(grain[p]))
+                    .sum::<u16>()
+                    / 4;
+                smaller.push(u8::try_from(average).unwrap_or(255));
+            }
+        }
+        grain = smaller;
+        width /= 2;
+    }
+    TextureData {
+        width: 512,
+        height: 512,
+        format: wgpu::TextureFormat::Rgba8UnormSrgb,
+        levels,
+        sampler: Sampler::default(),
+    }
+}
+
+fn shell_part(key: &str) -> &str {
+    key.strip_suffix(".fold")
+        .or_else(|| key.strip_suffix(".damaged"))
+        .unwrap_or(key)
+}
+
+/// Blender shell meshes in kit coordinates. The suffix names the kit joint each rigid
+/// panel follows. They share the original part's palette, including when severed.
+pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String> {
+    let file = gltf::Gltf::from_slice(include_bytes!("../../assets/shells.glb"))
+        .map_err(|error| error.to_string())?;
+    let bytes = file.blob.as_deref().ok_or("missing shell geometry")?;
+    let mut shells = HashMap::<String, MeshData>::new();
+    for mesh in file.meshes() {
+        let name = mesh.name().ok_or("unnamed shell")?;
+        let (key, joint) = name
+            .split_once(':')
+            .map_or((name, None), |(key, joint)| (key, Some(joint)));
+        let entry = if key.starts_with("dock.") {
+            None
+        } else {
+            Some(
+                kit.entries
+                    .iter()
+                    .find(|e| e.key == shell_part(key))
+                    .ok_or_else(|| format!("unknown shell part {key}"))?,
+            )
+        };
+        let shell = shells.entry(key.to_owned()).or_default();
+        for primitive in mesh.primitives() {
+            let panel = static_mesh(&primitive, Mat4::IDENTITY, |_| Some(bytes))
+                .ok_or_else(|| format!("missing geometry for {name}"))?;
+            if let Some(joint) = joint {
+                let index = entry
+                    .and_then(|e| e.rig.as_ref())
+                    .and_then(|rig| rig.joint(joint))
+                    .and_then(|index| u16::try_from(index).ok())
+                    .ok_or_else(|| format!("unknown shell joint {name}"))?;
+                let count = shell.positions.len() + panel.positions.len();
+                shell.joints.resize(count, [index, 0, 0, 0]);
+                shell.weights.resize(count, Vec4::X);
+            }
+            append(shell, panel);
+        }
+    }
+    Ok(shells)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn shell_panels_follow_the_kit_rigs() {
+        let kit = crate::robots::load::read().unwrap();
+        let shells = super::shells(&kit).unwrap();
+        for (key, mesh) in &shells {
+            assert_eq!(mesh.colors.len(), mesh.positions.len(), "{key}");
+            assert!(!mesh.indices.is_empty(), "{key}");
+            if key.starts_with("dock.") {
+                continue;
+            }
+            let entry = kit
+                .entries
+                .iter()
+                .find(|entry| entry.key == shell_part(key))
+                .unwrap();
+            if let Some(rig) = &entry.rig {
+                assert_eq!(mesh.joints.len(), mesh.positions.len(), "{key}");
+                assert_eq!(mesh.weights.len(), mesh.positions.len(), "{key}");
+                assert!(
+                    mesh.joints
+                        .iter()
+                        .all(|j| usize::from(j[0]) < rig.joints.len())
+                );
+            }
+        }
+        for size in ["20x40x80", "40x40x80", "40x60x80"] {
+            let key = format!("robot.chassis.{size}");
+            let closed = &shells[&key];
+            let opened = &shells[&format!("{key}.damaged")];
+            assert_ne!(closed.positions, opened.positions);
+            for mesh in [closed, opened] {
+                assert!(
+                    mesh.positions
+                        .iter()
+                        .all(|p| p.is_finite() && (-0.005..=0.805).contains(&p.y)),
+                    "{key}"
+                );
+            }
+        }
+        for key in ["robot.joint.hinge.fold", "robot.joint.rotor.fold"] {
+            let joints = &shells[key].joints;
+            assert!(joints.iter().any(|joint| joint != &joints[0]), "{key}");
+        }
+        let leg = &shells["robot.leg"];
+        assert_eq!(
+            leg.joints
+                .iter()
+                .map(|j| j[0])
+                .collect::<std::collections::BTreeSet<_>>()
+                .len(),
+            4
+        );
+    }
 
     #[test]
     fn bundle_paths_stay_inside_the_bundle() {

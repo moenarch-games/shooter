@@ -1059,11 +1059,13 @@ pub fn salvage_prompt(
         scale,
     };
     let centre = width / scale / 2.0;
-    let weapon = item.weapon().map_or("weapon", weapon_name);
+    let weapon = shooter_sim::robot::BETA
+        .part_type(item.kind)
+        .map_or("part", |p| p.label);
     let full = shooter_sim::robot::BETA
         .part_type(item.kind)
         .map_or(item.health, |kind| kind.health);
-    let line = format!("[{key}] SALVAGE {weapon} {}/{full}", item.health);
+    let line = format!("[{key}] EQUIP {weapon} {}/{full}", item.health);
     let cell = painter.snap_cell(SMALL);
     let text = text_width(&line, cell);
     let top = 236.0;

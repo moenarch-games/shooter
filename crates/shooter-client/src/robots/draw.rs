@@ -19,7 +19,8 @@ use std::rc::Rc;
 /// bright enough to bloom.
 const KIT_EMISSIVE_NITS: f32 = 10_000.0;
 /// Where an unused instance is drawn: under the floor.
-const HIDDEN: Mat4 = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
+pub(super) const HIDDEN: Mat4 =
+    Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
 /// How bright a part lit for field repair glows (nits).
 const HIGHLIGHT_NITS: f32 = 8_000.0;
 
@@ -51,7 +52,7 @@ pub struct RobotView<'a> {
     /// Hit glow, 1 just hit and fading to 0.
     pub glow: f32,
     pub parts: PartStates<'a>,
-    /// The part lit for field repair (the local robot's, [`crate::repair_menu`]).
+    /// The installed part under the pointer or selected for repair.
     pub highlight: Option<PartId>,
 }
 
@@ -68,10 +69,13 @@ pub struct Drawn {
 }
 
 struct SlotRobot {
+    docks: Vec<super::dock::Dock>,
     build: Assembly,
     model: Rc<Model>,
     /// One per model part, with its skin when skinned.
     instances: Vec<(InstanceId, Option<SkinId>)>,
+    /// Shells share the host part's skin and transform.
+    shells: Vec<(InstanceId, InstanceId)>,
     /// One per mod ([`Model::mods`]).
     mods: Vec<InstanceId>,
     /// This fighter's copies of the kit's materials (hit glow).
@@ -87,14 +91,18 @@ struct SlotRobot {
 
 /// Every fighter's robot.
 pub struct Robots {
+    dock_meshes: [MeshId; 3],
     kit: KitData,
     meshes: Vec<MeshId>,
+    shells: HashMap<String, MeshId>,
+    shell_material: usize,
     materials: Vec<StandardMaterial>,
     /// Whether each of `materials` is the robot kit's (its parts take a fighter's colourway; the
     /// weapons and the wheels and tracks keep theirs).
     painted: Vec<bool>,
     /// The glow a part lit for field repair is drawn in.
     highlight_material: MaterialId,
+    ghost_material: MaterialId,
     models: HashMap<Assembly, Rc<Model>>,
     slots: Vec<Option<SlotRobot>>,
     /// The salvage lying about (shooter#184), by item ID: its kit model's instance and skin.
@@ -143,22 +151,12 @@ impl Robots {
     ///
     /// If a loadout uses a part the kit cannot draw.
     pub fn new(world: &mut World, mut kit: KitData) -> Result<Self, String> {
-        let mut models = HashMap::new();
-        for (name, build) in LOADOUTS {
-            let model = Model::of(&build, &kit).map_err(|error| format!("{name}: {error}"))?;
-            models.insert(build, Rc::new(model));
-        }
         let textures: Vec<TextureId> = kit
             .textures
             .drain(..)
             .map(|texture| world.add_texture(&texture))
             .collect();
-        let meshes = kit
-            .entries
-            .iter_mut()
-            .map(|entry| world.add_mesh(&std::mem::take(&mut entry.mesh)))
-            .collect();
-        let materials: Vec<StandardMaterial> = kit
+        let mut materials: Vec<StandardMaterial> = kit
             .materials
             .iter()
             .map(|kit| material(kit, &textures))
@@ -169,11 +167,95 @@ impl Robots {
                 painted[entry.material] = true;
             }
         }
+        let mut panels = super::kit::shells(&kit)?;
+        let shell_material = materials.len();
+        // These are complete skinned links. Keep the kit rig and replace the
+        // geometry before upload, leaving the other panels as overlays.
+        for entry in &mut kit.entries {
+            if matches!(
+                entry.key.as_str(),
+                "robot.leg" | "robot.joint.hinge" | "robot.joint.rotor"
+            ) {
+                entry.mesh = panels
+                    .remove(&entry.key)
+                    .ok_or_else(|| format!("missing link mesh for {}", entry.key))?;
+                entry.material = shell_material;
+            }
+        }
+        // A matched pair shares a swept-back bearing. Standalone joints keep
+        // their centred geometry for steering, sideways mounts and other builds.
+        for key in ["robot.joint.hinge", "robot.joint.rotor"] {
+            let index = kit
+                .entry(key, "default")
+                .ok_or_else(|| format!("missing {key}"))?;
+            let mut folded = kit.entries[index].clone();
+            folded.variant = "fold".into();
+            folded.mesh = panels
+                .remove(&format!("{key}.fold"))
+                .ok_or_else(|| format!("missing folded {key}"))?;
+            kit.entries.push(folded);
+        }
+        // Electric and combustion builds share each size's two castings.
+        // Flat chassis already use the small model turned on its side.
+        let mut shells: HashMap<_, _> = panels
+            .into_iter()
+            .map(|(key, mesh)| (key, world.add_mesh(&mesh)))
+            .collect();
+        let mut damaged = Vec::new();
+        for entry in &mut kit.entries {
+            if entry.key.starts_with("robot.chassis.") && entry.variant == "default" {
+                entry.mesh = Default::default();
+                entry.material = shell_material + 1;
+                let mut open = entry.clone();
+                open.variant = "damaged".into();
+                damaged.push(open);
+            }
+        }
+        kit.entries.extend(damaged);
+        let mut meshes = Vec::with_capacity(kit.entries.len());
+        for entry in &mut kit.entries {
+            let mesh = if entry.key.starts_with("robot.chassis.") {
+                let mut key = entry.key.replace(".combustion.", ".");
+                if entry.variant == "damaged" {
+                    key.push_str(".damaged");
+                }
+                *shells
+                    .get(&key)
+                    .ok_or_else(|| format!("missing chassis mesh {key}"))?
+            } else {
+                world.add_mesh(&std::mem::take(&mut entry.mesh))
+            };
+            meshes.push(mesh);
+        }
+        shells.retain(|key, _| !key.starts_with("robot.chassis."));
+        let mut models = HashMap::new();
+        for (name, build) in LOADOUTS {
+            let model = Model::of(&build, &kit).map_err(|error| format!("{name}: {error}"))?;
+            models.insert(build, Rc::new(model));
+        }
+        materials.push(StandardMaterial {
+            metallic: 0.32,
+            perceptual_roughness: 0.38,
+            ..StandardMaterial::default()
+        });
+        painted.push(true);
+        materials.push(StandardMaterial {
+            base_color_texture: Some(world.add_texture(&super::kit::coating())),
+            metallic: 0.31,
+            perceptual_roughness: 0.52,
+            ..StandardMaterial::default()
+        });
+        painted.push(true);
+        let mut dock = |key: &str| shells.remove(key).ok_or_else(|| format!("missing {key}"));
+        let dock_meshes = [dock("dock.seat")?, dock("dock.shoe")?, dock("dock.lock")?];
         Ok(Self {
+            dock_meshes,
+            shells,
+            shell_material,
             meshes,
             materials,
             painted,
-            // The HUD's repair teal (0x4FD1A5), lit well above the arena's exposure.
+            ghost_material: world.add_material(&glowing(Vec4::new(0.04, 0.64, 1., 0.42), 4200.)),
             highlight_material: world
                 .add_material(&glowing(Vec4::new(0.08, 0.64, 0.38, 1.0), HIGHLIGHT_NITS)),
             kit,
@@ -196,6 +278,12 @@ impl Robots {
     }
 
     fn remove(world: &mut World, robot: SlotRobot) {
+        for instance in robot.docks.into_iter().flat_map(|d| d.instances) {
+            world.remove_instance(instance);
+        }
+        for (_, instance) in robot.shells {
+            world.remove_instance(instance);
+        }
         for (instance, skin) in robot.instances {
             world.remove_instance(instance);
             if let Some(skin) = skin {
@@ -295,40 +383,55 @@ impl Robots {
         let materials: Vec<MaterialId> = Self::lit(&self.materials, &self.painted, paint, 0.0)
             .map(|material| world.add_material(&material))
             .collect();
+        let mut shells = Vec::new();
+        let mut spawn = |world: &mut World, entry: usize, skin| {
+            let part = &self.kit.entries[entry];
+            let instance = world.add_instance(Instance {
+                mesh: self.meshes[entry],
+                material: materials[part.material],
+                world_from_local: HIDDEN,
+                skin,
+            });
+            let key = part.key.replace(".combustion.", ".");
+            if let Some(&mesh) = self.shells.get(&key) {
+                let shell = world.add_instance(Instance {
+                    mesh,
+                    material: materials[self.shell_material],
+                    world_from_local: HIDDEN,
+                    skin,
+                });
+                shells.push((instance, shell));
+            }
+            instance
+        };
         let instances = model
             .parts
             .iter()
             .map(|part| {
-                let entry = part.entry;
-                let skin = self.kit.entries[entry]
+                let skin = self.kit.entries[part.entry]
                     .rig
                     .as_ref()
                     .map(|rig| world.add_skin(&rig.palette(&rig.rest())));
-                let instance = world.add_instance(Instance {
-                    mesh: self.meshes[entry],
-                    material: materials[self.kit.entries[entry].material],
-                    world_from_local: HIDDEN,
-                    skin,
-                });
-                (instance, skin)
+                (spawn(world, part.entry, skin), skin)
             })
             .collect();
         let mods = model
             .mods
             .iter()
-            .map(|modification| {
-                world.add_instance(Instance {
-                    mesh: self.meshes[modification.entry],
-                    material: materials[self.kit.entries[modification.entry].material],
-                    world_from_local: HIDDEN,
-                    skin: None,
-                })
-            })
+            .map(|part| spawn(world, part.entry, None))
             .collect();
         SlotRobot {
+            docks: super::dock::Dock::spawn(
+                world,
+                &build,
+                &model,
+                self.dock_meshes,
+                materials[self.shell_material],
+            ),
             build,
             model,
             instances,
+            shells,
             mods,
             materials,
             glow: None,
@@ -348,6 +451,16 @@ impl Robots {
         world: &mut World,
         views: &[RobotView],
         seconds: f32,
+    ) -> Result<Vec<Drawn>, String> {
+        self.update_with_ghost(world, views, seconds, None)
+    }
+
+    pub(crate) fn update_with_ghost(
+        &mut self,
+        world: &mut World,
+        views: &[RobotView],
+        seconds: f32,
+        ghost: Option<(u8, PartId)>,
     ) -> Result<Vec<Drawn>, String> {
         self.clock += seconds;
         let mut drawn = Vec::with_capacity(views.len());
@@ -389,6 +502,15 @@ impl Robots {
                     world.set_material(*id, &lit);
                 }
             }
+            let material_for = |id, entry: usize| {
+                if ghost == Some((view.slot, id)) {
+                    self.ghost_material
+                } else if view.highlight == Some(id) {
+                    self.highlight_material
+                } else {
+                    robot.materials[self.kit.entries[entry].material]
+                }
+            };
             for ((part, posed_part), (instance, skin)) in robot
                 .model
                 .parts
@@ -400,11 +522,7 @@ impl Robots {
                     (true, Some(damaged)) => damaged,
                     _ => part.entry,
                 };
-                let material = if view.highlight == Some(part.id) {
-                    self.highlight_material
-                } else {
-                    robot.materials[self.kit.entries[entry].material]
-                };
+                let material = material_for(part.id, entry);
                 let mesh = self.meshes[entry];
                 if let (Some(skin), Some(palette)) = (skin, &posed_part.palette) {
                     world.set_skin(*skin, palette);
@@ -419,10 +537,38 @@ impl Robots {
                     },
                 );
             }
-            for (instance, world_from_local) in robot.mods.iter().zip(&posed.mods) {
+            for ((instance, world_from_local), attachment) in
+                robot.mods.iter().zip(&posed.mods).zip(&robot.model.mods)
+            {
                 let mut placed = world.instance(*instance);
+                placed.material =
+                    material_for(robot.model.parts[attachment.part].id, attachment.entry);
                 placed.world_from_local = *world_from_local;
                 world.set_instance(*instance, placed);
+            }
+            for &(host, shell) in &robot.shells {
+                let host = world.instance(host);
+                let mut placed = world.instance(shell);
+                placed.world_from_local = host.world_from_local;
+                placed.material = if host.material == self.highlight_material
+                    || host.material == self.ghost_material
+                {
+                    host.material
+                } else {
+                    robot.materials[self.shell_material]
+                };
+                world.set_instance(shell, placed);
+            }
+            for dock in &robot.docks {
+                dock.update(
+                    world,
+                    &robot.model,
+                    &posed.parts,
+                    view.parts.frames.and_then(|f| f.installing),
+                    ghost
+                        .filter(|(slot, _)| *slot == view.slot)
+                        .map(|(_, id)| id),
+                );
             }
             drawn.push(Drawn {
                 slot: view.slot,
@@ -436,7 +582,11 @@ impl Robots {
                 continue;
             };
             let instances = robot.instances.iter().map(|(instance, _)| *instance);
-            for instance in instances.chain(robot.mods.iter().copied()) {
+            for instance in instances
+                .chain(robot.docks.iter().flat_map(|d| d.instances))
+                .chain(robot.mods.iter().copied())
+                .chain(robot.shells.iter().map(|&(_, id)| id))
+            {
                 let mut hidden = world.instance(instance);
                 hidden.world_from_local = HIDDEN;
                 world.set_instance(instance, hidden);

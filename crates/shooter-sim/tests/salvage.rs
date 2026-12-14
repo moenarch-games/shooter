@@ -260,6 +260,7 @@ fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
     // A brawler: its front is full. A laser swaps with its held flamethrower, which drops.
     let mut session = match_of(2, BRAWLER);
     let mut laser = Salvage {
+        install: None,
         id: 900,
         kind: LASER.id,
         health: 30,
@@ -303,6 +304,7 @@ fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
 fn two_claims_on_one_item_resolve_once_to_the_nearer() {
     let mut session = match_of(3, STANDARD);
     let item = Salvage {
+        install: None,
         id: 7,
         kind: LASER.id,
         health: 40,
@@ -483,6 +485,7 @@ fn the_weapon_cycle_and_groups_after_a_live_salvage() {
     let layout = Bindings::preset_of(&BRAWLER);
     let held = session.fighters[0].arsenal.held.part;
     session.salvage.push(Salvage {
+        install: None,
         id: 900,
         kind: LASER.id,
         health: 30,
@@ -495,4 +498,123 @@ fn the_weapon_cycle_and_groups_after_a_live_salvage() {
     let a = &session.fighters[0];
     assert_eq!(a.build.parts()[index_of(&a.build, held)].kind, LASER.id);
     assert!(group_fires(&session, &layout, 1 << ALL_GUNS_BUTTON).contains(&held));
+}
+
+#[test]
+fn field_edits_keep_damage_and_restore_moving_bodies_through_the_wire() {
+    use shooter_sim::salvage::Rebuild;
+    let mut session = match_of(2, STANDARD);
+    let intent = |command| {
+        let input = Intent {
+            rebuild: Some(command),
+            ..Intent::IDLE
+        };
+        let decoded = decode_input(&encode_input(input, 7, None, None))
+            .unwrap()
+            .intent;
+        assert_eq!(decoded, input);
+        decoded
+    };
+    for part in [PartId(0), PartId(20)] {
+        step(&mut session, &[intent(Rebuild::Drop(part))]);
+        assert!(session.salvage.is_empty(), "root and occupied support stay");
+    }
+    for id in [5, 7, 21, 6] {
+        let part = PartId(id);
+        let before = session.fighters[0].build;
+        let old = before.part(part).unwrap();
+        let index = before.parts().iter().position(|p| p.id == part).unwrap();
+        session.fighters[0].parts.hurt(&before, index, 7);
+        let health = session.fighters[0].parts.health()[index];
+        let at = before
+            .candidate()
+            .parts
+            .iter()
+            .find(|p| p.id == id)
+            .unwrap()
+            .mount
+            .unwrap();
+        step(&mut session, &[intent(Rebuild::Drop(part))]);
+        assert!(session.fighters[0].build.part(part).is_none());
+        let item = session.salvage[0];
+        assert_eq!(
+            (item.kind, item.health, item.modification),
+            (old.kind, health, old.modification)
+        );
+        let snapshot = session.snapshot();
+        assert_eq!(
+            decode_snapshot(&encode_snapshot(&snapshot))
+                .unwrap()
+                .salvage,
+            snapshot.salvage
+        );
+        step(
+            &mut session,
+            &[intent(Rebuild::Mount {
+                item: item.id,
+                at: shooter_sim::robot::RawMount { socket: 255, ..at },
+            })],
+        );
+        assert_eq!(session.salvage.len(), 1);
+        step(
+            &mut session,
+            &[intent(Rebuild::Mount { item: item.id, at })],
+        );
+        for remaining in (1..=shooter_sim::salvage::INSTALL_TICKS).rev() {
+            let pending = session.salvage[0];
+            assert_eq!(pending.install.unwrap().remaining, remaining);
+            assert!(pending.reach(pending.at).is_none());
+            assert!(session.fighters[0].build.part(part).is_none());
+            let snapshot = session.snapshot();
+            assert_eq!(
+                decode_snapshot(&encode_snapshot(&snapshot))
+                    .unwrap()
+                    .salvage,
+                snapshot.salvage
+            );
+            step(
+                &mut session,
+                &[intent(Rebuild::Mount { item: item.id, at })],
+            );
+        }
+        assert!(session.salvage.is_empty());
+        let me = &session.fighters[0];
+        let new_index = me
+            .build
+            .parts()
+            .iter()
+            .position(|p| p.mount == old.mount)
+            .unwrap();
+        assert_eq!(me.parts.health()[new_index], health);
+        assert_eq!(me.configured, STANDARD);
+        idle(&mut session, 4);
+    }
+}
+
+#[test]
+fn losing_a_support_while_installing_releases_the_part() {
+    use shooter_sim::salvage::Rebuild;
+    let mut session = match_of(2, STANDARD);
+    let edit = |action| Intent {
+        rebuild: Some(action),
+        ..Intent::IDLE
+    };
+    let at = STANDARD
+        .candidate()
+        .parts
+        .into_iter()
+        .find(|p| p.id == 21)
+        .unwrap()
+        .mount
+        .unwrap();
+    step(&mut session, &[edit(Rebuild::Drop(PartId(21)))]);
+    let item = session.salvage[0];
+    step(&mut session, &[edit(Rebuild::Mount { item: item.id, at })]);
+    assert!(session.salvage[0].install.is_some());
+    session.damage_part(0, PartId(20), 200);
+    step(&mut session, &[]);
+    let released = session.salvage.iter().find(|s| s.id == item.id).unwrap();
+    assert!(released.install.is_none());
+    assert_eq!(released.health, item.health);
+    assert!(released.reach(released.at).is_some());
 }

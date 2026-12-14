@@ -215,7 +215,7 @@ impl World {
     }
 
     /// How far below `body` walkable static ground lies within the ground prediction, beyond
-    /// the contact offset: Rapier's support gap, for the settle and the gravity rule.
+    /// the contact offset, for the settle and the gravity rule.
     fn ground_gap(
         &self,
         body: &RigidBody,
@@ -337,7 +337,7 @@ impl World {
         Ok(())
     }
 
-    /// A character's last move result or, for one placed or added since, Rapier's support
+    /// A character's last move result or, for one placed or added since, the support
     /// cast: walkable static ground within the ground prediction beyond the contact offset.
     pub fn grounded(&self, id: BodyId) -> bool {
         let Some(entry) = self.bodies.get(&id).filter(|entry| entry.body.is_moving()) else {

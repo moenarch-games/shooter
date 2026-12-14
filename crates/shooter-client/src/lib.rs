@@ -1,5 +1,5 @@
 //! The shooter's client: one crate for the native window (wgpu on Vulkan/Metal/DX12) and the
-//! browser (`wasm32`: WebGPU, else WebGL 2 through the lite renderer, [`gfx`]), rendered by
+//! browser (`wasm32`: WebGPU or render-engine’s WebGL 2 mirror), rendered by
 //! render-engine, with input-bindings controls and
 //! game-audio footsteps and gunfire, render-engine weapon lights and particles over the shared
 //! `shooter-sim` simulation.

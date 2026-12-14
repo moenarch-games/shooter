@@ -329,6 +329,40 @@ impl Game {
         fighter.alive().then(|| (fighter, session.ticks()))
     }
 
+    pub(crate) fn installing(&self) -> Option<shooter_sim::salvage::Salvage> {
+        let session = match self {
+            Self::Practice { session, .. } => &**session,
+            Self::Online(online) => online.live()?,
+        };
+        session
+            .salvage
+            .iter()
+            .copied()
+            .find(|item| item.install.is_some_and(|i| i.slot == session.local().slot))
+    }
+
+    /// The same predicted floor items that will be used to resolve the next click.
+    pub(crate) fn nearby_parts(&self) -> Vec<shooter_sim::salvage::Salvage> {
+        let session = match self {
+            Self::Practice { session, .. } => Some(&**session),
+            Self::Online(online) => online.live(),
+        };
+        let Some(session) = session else {
+            return Vec::new();
+        };
+        #[allow(clippy::cast_possible_truncation)]
+        let [x, y, z] = session.local().feet().map(|v| v.round() as i32);
+        let feet = shooter_sim::physics::Vec3i::new(x, y, z);
+        let mut items: Vec<_> = session
+            .salvage
+            .iter()
+            .copied()
+            .filter(|s| s.reach(feet).is_some())
+            .collect();
+        items.sort_by_key(|s| (s.reach(feet), s.id));
+        items
+    }
+
     /// Where the local fighter's grapple hook holds (units), predicted online, while it is set.
     #[must_use]
     pub fn local_hook(&self) -> Option<[f32; 3]> {
@@ -625,7 +659,12 @@ pub mod online {
             predictor
                 .adopt_scenery(&scenery)
                 .map_err(|error| error.to_string())?;
-            predictor.tick(intent).map_err(|error| error.to_string())
+            let before = predictor.local().build;
+            let report = predictor.tick(intent).map_err(|error| error.to_string())?;
+            if before != predictor.local().build {
+                self.parts = predictor.local().parts;
+            }
+            Ok(report)
         }
 
         /// The predicted state: its centre, motion, hook, energy and fuel, the copy it holds and
@@ -706,7 +745,22 @@ pub mod online {
                 }
                 predictor.drops.clone_from(&snapshot.drops);
                 // And the salvage lying about, with the next item's ID (shooter#184).
-                predictor.salvage.clone_from(&snapshot.salvage);
+                // The predictor has just one fighter, at slot zero. Other installations
+                // stay unavailable and are animated from the host snapshot.
+                predictor.salvage = snapshot
+                    .salvage
+                    .iter()
+                    .copied()
+                    .filter_map(|mut item| {
+                        if let Some(i) = &mut item.install {
+                            if i.slot != me.slot {
+                                return None;
+                            }
+                            i.slot = 0;
+                        }
+                        Some(item)
+                    })
+                    .collect();
                 predictor.next_salvage = snapshot.next_salvage;
                 // And its rounds and the dropped ammunition (shooter#185).
                 predictor.ammo_drops.clone_from(&snapshot.ammo_drops);

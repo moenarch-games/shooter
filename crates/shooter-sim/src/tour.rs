@@ -1,6 +1,5 @@
 //! A scripted walk through the greybox arena: up the south ramp onto the platform, a jump there,
-//! down the west ramp, into the west wall, and a jump onto a crate. The movement tests and the
-//! Rapier A/B scenario both run it. [`crate::scenarios`] script the fast moves the same way.
+//! down the west ramp, into the west wall, and a jump onto a crate. [`crate::scenarios`] scripts the fast moves the same way.
 
 use crate::physics::PhysicsError;
 use crate::player::Intent;
@@ -73,8 +72,8 @@ pub const fn jump(name: &'static str, yaw: u16, forward: i8) -> Leg {
 /// The legs, in order, from the arena's spawn at (0, 0, 16 m) facing north.
 pub const LEGS: &[Leg] = &[
     stand("settle", 10),
-    // 16 m north at 12 units a tick: up the south ramp (z 12 m to 4 m) onto the platform.
-    walk("up the south ramp", NORTH, 208),
+    // 16 m north at 9 units a tick: up the south ramp (z 12 m to 4 m) onto the platform.
+    walk("up the south ramp", NORTH, 177),
     stand("on the platform", 10),
     jump("jump on the platform", NORTH, 0),
     stand("airborne and landing", 80),
@@ -82,7 +81,7 @@ pub const LEGS: &[Leg] = &[
     walk("down the west ramp", WEST, 176),
     walk("into the west wall", WEST, 96),
     // Back east to the crate's line (x = -12 m) and south against its north face (z = 11.6 m).
-    walk("back east", EAST, 102),
+    walk("back east", EAST, 85),
     walk("against the crate", SOUTH, 160),
     // A short step back, still facing it (a robot's legs stop against it while its body leans
     // over the top), then a jump that rises along its face and carries over the top, and a stop

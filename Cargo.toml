@@ -11,10 +11,8 @@ publish = false
 
 [workspace.dependencies]
 shooter-sim = { path = "crates/shooter-sim" }
-# Physics (`shooter_sim::physics` adapts it); Rapier is the A/B oracle under `physics-ab` only and
-# never ships in a client.
+# Physics is adapted by shooter_sim::physics.
 physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev = "302416a98cf9d06ca84520e5b217834fef66c479" }
-rapier3d = "=0.36.1"
 # The simulation's transcendental functions (`shooter_sim::physics`): pure Rust, so native and
 # `wasm32` builds compute them bit for bit alike (std's go to each platform's C library; shooter#120).
 libm = "0.2.16"
@@ -38,8 +36,8 @@ unsafe_code = "forbid"
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 
-# Physics and rendering dependencies are optimized in dev and test builds: the movement tests and
-# the A/B scenario spend their time inside the physics step.
+# Physics and rendering dependencies are optimized in dev and test builds: the movement tests
+# spend their time inside the physics step.
 [profile.dev.package."*"]
 opt-level = 2
 

@@ -171,6 +171,7 @@ pub struct App {
     page_menu: bool,
     controls: Controls,
     look: Look,
+    wanted_look: Look,
     pads: Option<gilrs::Gilrs>,
     sounds: Sounds,
     hud: Hud,
@@ -242,6 +243,8 @@ pub struct App {
     /// The pointer is locked to the game (native: grabbed; web: Pointer Lock), or the touch
     /// controls play.
     captured: bool,
+    #[cfg(target_arch = "wasm32")]
+    pointer_requested: bool,
     /// The person's control layout for the robot's actuators (shooter#74).
     driver: Driver,
     /// The browser profile run (`?frames=<n>`), timing each animation frame.
@@ -382,6 +385,7 @@ impl App {
             window: None,
             gpu: None,
             look: Look::new(radians(yaw)),
+            wanted_look: Look::new(radians(yaw)),
             game,
             menu: Menu::new(prefs.clone()),
             previews: None,
@@ -451,6 +455,8 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             touch: crate::touch::Touch::default(),
             captured: false,
+            #[cfg(target_arch = "wasm32")]
+            pointer_requested: false,
             driver: Driver::default(),
             #[cfg(target_arch = "wasm32")]
             profile: None,
@@ -572,6 +578,10 @@ impl App {
             .is_some_and(|builder| builder.stage == Stage::Workshop);
         let (build, layout) = match action {
             Action::Back => {
+                if self.in_field() {
+                    self.close_field();
+                    return;
+                }
                 if workshop {
                     self.back_to_menu(None);
                 }
@@ -629,6 +639,51 @@ impl App {
         let notice = format!("Your robot plays, but could not be kept for next time: {error}");
         crate::log(&notice);
         Some(notice)
+    }
+
+    fn in_field(&self) -> bool {
+        self.builder
+            .as_ref()
+            .is_some_and(|b| b.stage == Stage::Field)
+    }
+
+    fn field_update(&mut self, opening: bool) {
+        let Some(game) = &self.game else { return };
+        let Some((me, _)) = game.local_fighter() else {
+            if self.in_field() {
+                self.builder = None;
+            }
+            return;
+        };
+        let (build, damage) = shooter_sim::salvage::connected(&me.build, &me.parts);
+        let items = game.nearby_parts();
+        let installing = game
+            .installing()
+            .and_then(|item| item.install)
+            .map(|i| i.remaining);
+        if opening {
+            self.builder = Some(Builder::field(
+                build,
+                self.controls.key_label(crate::controls::SALVAGE),
+            ));
+            if let Some(builder) = &mut self.builder
+                && let Some(frames) = game.local_frames()
+            {
+                let front = frames.root().x_axis;
+                builder.look_from(front.z.atan2(front.x) + 0.55, 0.25);
+            }
+            self.controls.release_all();
+            self.capture(false);
+        }
+        if let Some(builder) = &mut self.builder {
+            builder.sync_field(build, damage, items, opening, installing);
+        }
+    }
+
+    fn close_field(&mut self) {
+        self.builder = None;
+        self.controls.release_all();
+        self.capture(true);
     }
 
     /// Between lives, the builder closes once the host shows the readied build configured (the
@@ -840,6 +895,7 @@ impl App {
         self.reset_match();
         let yaw = game.map().map_or(0, |map| map.arena().spawn_yaw);
         self.look = Look::new(radians(yaw));
+        self.wanted_look = self.look;
         let center = game.local_center().unwrap_or_default();
         (self.previous_center, self.center) = (center, center);
         self.game = Some(game);
@@ -1106,6 +1162,7 @@ impl App {
             window: None,
             gpu: None,
             look: Look::new(radians(yaw)),
+            wanted_look: Look::new(radians(yaw)),
             game,
             menu: Menu::new(prefs.clone()),
             previews: None,
@@ -1163,6 +1220,8 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             builder_readout: String::new(),
             captured: false,
+            #[cfg(target_arch = "wasm32")]
+            pointer_requested: false,
             driver: Driver::default(),
         };
         // The rebound controls kept in Settings (shooter#74).
@@ -1215,6 +1274,14 @@ impl App {
         }
     }
 
+    /// Move the pointer without clicking in an offscreen builder frame.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn builder_hover(&mut self, x: f32, y: f32) {
+        if let Some(builder) = &mut self.builder {
+            builder.cursor_moved(x, y);
+        }
+    }
+
     /// A click (the primary button down and up) at `x`, `y` in an offscreen app's frame
     /// pixels, as a person's on the menu, the Workshop or a match's Leave button.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1237,12 +1304,41 @@ impl App {
         }
     }
 
+    /// Wheel input for an offscreen rebuild close-up.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn orbit_zoom(&mut self, lines: f32) {
+        if let Some(builder) = self.builder.as_mut().filter(|b| b.stage == Stage::Field) {
+            builder.wheel(lines);
+        }
+    }
+
+    /// One right drag in the offscreen rebuild camera, in window pixels.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn orbit_drag(&mut self, from: [f32; 2], to: [f32; 2]) {
+        if let Some(builder) = self.builder.as_mut().filter(|b| b.stage == Stage::Field) {
+            builder.cursor_moved(from[0], from[1]);
+            builder.mouse(true, true);
+            builder.cursor_moved(to[0], to[1]);
+            builder.mouse(true, false);
+        }
+    }
+
     /// A key pressed (and typed) in an offscreen app, as a person's on the menu or the Workshop.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn press(&mut self, code: KeyCode) {
         if self.in_menu() {
             let choice = self.menu.key(code, None);
             self.menu_choice(choice);
+        } else if self.controls.keymap().stroke(crate::controls::SALVAGE)
+            == Some(crate::controls::Stroke::Key(code))
+            && (self.in_field() || self.builder.is_none())
+        {
+            if self.in_field() {
+                self.close_field();
+            } else {
+                self.controls.key_down(code, false);
+                self.controls.key_up(code);
+            }
         } else if let Some(builder) = &mut self.builder {
             let action = builder.key(code);
             self.builder_action(action);
@@ -1302,6 +1398,7 @@ impl App {
         };
         self.look.yaw = dx.atan2(dz);
         self.look.pitch = 0.0;
+        self.wanted_look = self.look;
         true
     }
 
@@ -1714,6 +1811,14 @@ impl App {
             window.set_cursor_visible(true);
         }
         self.captured = captured;
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Browser lock requests complete asynchronously. Releasing a pending
+            // request on the next frame can cancel the click that initiated it.
+            self.pointer_requested = captured && !self.touch.on() && !crate::web::pointer_locked();
+            self.captured = captured && !self.pointer_requested;
+        }
+        self.wanted_look = self.look;
     }
 
     /// The page's touch controls ([`crate::touch`]): their stick and buttons pressed and released
@@ -1763,7 +1868,8 @@ impl App {
                 .look
                 .map(|pixels| pixels * crate::touch::LOOK_COUNTS_PER_PIXEL);
             if dx != 0.0 || dy != 0.0 {
-                self.look.mouse_scaled(dx, dy, self.menu.prefs.look_share());
+                self.wanted_look
+                    .mouse_scaled(dx, dy, self.menu.prefs.look_share());
                 self.driver.mouse(dx, dy);
             }
         }
@@ -1823,8 +1929,9 @@ impl App {
         let repairs = self.controls.take_repairs();
         // Presses toggle the self-destruct (shooter#131): two in one tick cancel out.
         let destruct = self.controls.take_destructs() % 2 == 1;
-        // Salvage presses (shooter#184): any press this tick claims.
-        let salvage = self.controls.take_salvages() > 0;
+        if self.controls.take_salvages() > 0 && self.scripted.is_none() && self.builder.is_none() {
+            self.field_update(true);
+        }
         let intent = if let Some(tick) = self.scripted {
             self.scripted = Some(tick + 1);
             let intent = match self.stage {
@@ -1844,6 +1951,14 @@ impl App {
             self.look = Look::new(radians(intent.yaw));
             self.look.pitch = f32::from(intent.pitch) / 65_536.0 * std::f32::consts::TAU;
             intent
+        } else if self.in_field() {
+            self.repair_menu = RepairMenu::default();
+            Intent {
+                yaw: self.look.sim_yaw(),
+                pitch: self.look.sim_pitch(),
+                rebuild: self.builder.as_mut().and_then(Builder::take_rebuild),
+                ..Intent::IDLE
+            }
         } else if self.builder.is_some() {
             // In the builder: Edit Robot held, the robot dead and waiting (D2.i70.11).
             self.repair_menu = RepairMenu::default();
@@ -1929,9 +2044,8 @@ impl App {
                 repair,
                 // Armed or cancelled by its own key; the host decides.
                 destruct,
-                // A claim on the nearest intact weapon lying in reach (shooter#184); the host
-                // decides.
-                salvage,
+                salvage: false,
+                rebuild: None,
                 // Held within a station's reach, refills there (shooter#129); the host decides.
                 resupply: self.controls.resupply_held(),
             }
@@ -1948,6 +2062,9 @@ impl App {
             }
         };
         self.follow_builder();
+        if self.in_field() {
+            self.field_update(false);
+        }
         let local = self.game.as_ref().and_then(Game::local_slot);
         self.previous_eye = self.eye;
         // The eye stays at its height (it dipped into a slide before shooter#133).
@@ -2007,6 +2124,7 @@ impl App {
                 } if Some(slot) != local => self.swings[usize::from(slot)] = 0.0,
                 Event::Spawned { slot, yaw } if Some(slot) == local => {
                     self.look = Look::new(radians(yaw));
+                    self.wanted_look = self.look;
                 }
                 _ => {}
             }
@@ -2038,7 +2156,10 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         self.poll_arena();
         #[cfg(target_arch = "wasm32")]
-        if self.captured && !self.touch.on() && !crate::web::pointer_locked() {
+        if self.pointer_requested && crate::web::pointer_locked() {
+            self.pointer_requested = false;
+            self.captured = true;
+        } else if self.captured && !self.touch.on() && !crate::web::pointer_locked() {
             // The browser let go of the pointer (Escape): stop playing until the next click.
             self.capture(false);
         }
@@ -2049,7 +2170,16 @@ impl App {
         self.follow_private();
         let pads = self.poll_pads();
         self.controls.poll_pads(&pads);
-        self.look.stick(&pads, seconds);
+        let arm = self
+            .game
+            .as_ref()
+            .and_then(Game::local_fighter)
+            .and_then(|(fighter, _)| fighter.aim_arm())
+            .map(|arm| arm.size());
+        let rate = Look::rate(arm);
+        self.wanted_look
+            .stick(&pads, seconds * rate / crate::controls::STICK_TURN_RATE);
+        self.look.approach(self.wanted_look, rate, seconds);
 
         #[cfg(target_arch = "wasm32")]
         if self.page_menu != (self.game.is_none()) {
@@ -2093,7 +2223,10 @@ impl App {
             self.builder_shown = self.builder.is_some();
             crate::web::show_builder(self.builder_shown);
         }
-        if let Some(builder) = &mut self.builder {
+        let in_field = self.in_field();
+        if let Some(builder) = &mut self.builder
+            && !in_field
+        {
             // The bench instead of the match: its effects are not shown.
             self.pending.clear();
             let Some(gpu) = &mut self.gpu else {
@@ -2283,7 +2416,7 @@ impl App {
         let mut fighters: Vec<FighterView> = alive
             .map(|me| FighterView {
                 // Not drawn while the camera is pulled into it.
-                center: (self.follow.reach() >= camera::HIDE_WITHIN)
+                center: (in_field || self.follow.reach() >= camera::HIDE_WITHIN)
                     .then(|| center * METRES_PER_UNIT),
                 eye_above_center: eye_above_center * METRES_PER_UNIT,
                 forward,
@@ -2429,7 +2562,7 @@ impl App {
         // from the held weapon's muzzle would stop short of it, and every gun's mark where its
         // own shot would land ([`camera::Reticle::aimed`]).
         let reticle = match (alive, game.world()) {
-            (Some(me), Some(world)) => Some(camera::Reticle::aimed(&camera::Aiming {
+            (Some(me), Some(world)) if !in_field => Some(camera::Reticle::aimed(&camera::Aiming {
                 world,
                 fighter: game.local_fighter().map(|(fighter, _)| fighter),
                 eye: (eye / METRES_PER_UNIT).to_array(),
@@ -2451,14 +2584,14 @@ impl App {
                 let damaged = snapshot
                     .and_then(|snapshot| snapshot.slot(view.slot))
                     .filter(|fighter| fighter.alive && view.state.dead_for.is_none())
-                    .map(damaged_parts)
+                    .map(|fighter| damaged_parts(&fighter.build, &fighter.parts))
                     .unwrap_or_default();
                 (self.tracker.detached(view.slot), damaged)
             })
             .collect();
         // Each living robot's bodies where the simulation has them (the local one predicted, the
         // others between their snapshots), drawn around its fighter's drawn centre.
-        let frames: Vec<Option<robots::Frames>> = robot_views
+        let mut frames: Vec<Option<robots::Frames>> = robot_views
             .iter()
             .map(|view| {
                 if view.state.dead_for.is_some() {
@@ -2472,6 +2605,36 @@ impl App {
                 exact.map(|frames| frames.at(view.state.center))
             })
             .collect();
+        let orbit: Option<crate::builder::view::FieldView> = if in_field
+            && let Some(builder) = &mut self.builder
+            && let Some(gpu) = &self.gpu
+            && let Some(index) = robot_views.iter().position(|v| Some(v.slot) == local)
+            && let Some(live) = frames[index].as_mut()
+        {
+            if let Some(window) = &self.window {
+                let size = window.inner_size();
+                builder.resize(size.width, size.height);
+            }
+            let view = builder.orbit(live, game.world(), gpu.size());
+            robot_views[index].build = view.build;
+            robot_views[index].highlight = view.highlight;
+            Some(view)
+        } else {
+            None
+        };
+        for (view, live) in robot_views.iter_mut().zip(&mut frames) {
+            let item = if Some(view.slot) == local {
+                game.installing()
+            } else {
+                salvage_items
+                    .iter()
+                    .copied()
+                    .find(|s| s.install.is_some_and(|i| i.slot == view.slot))
+            };
+            if let (Some(item), Some(live)) = (item, live) {
+                live.animate_install(&mut view.build, &item);
+            }
+        }
         let robot_views: Vec<RobotView> = robot_views
             .iter()
             .zip(&part_states)
@@ -2486,13 +2649,21 @@ impl App {
             })
             .collect();
         let drawn = match (&mut self.gpu, &mut self.robots) {
-            (Some(gpu), Some(robots)) => robots.update(&mut gpu.world, &robot_views, seconds),
+            (Some(gpu), Some(robots)) => robots.update_with_ghost(
+                &mut gpu.world,
+                &robot_views,
+                seconds,
+                local.zip(orbit.as_ref().and_then(|view| view.ghost)),
+            ),
             _ => Ok(Vec::new()),
         };
         if let (Some(gpu), Some(robots)) = (&mut self.gpu, &mut self.robots) {
             #[allow(clippy::cast_precision_loss)]
             let items: Vec<(u16, &str, Vec3, bool)> = salvage_items
                 .iter()
+                .filter(|item| {
+                    item.install.is_none() && !game.installing().is_some_and(|i| i.id == item.id)
+                })
                 .filter_map(|item| {
                     let at = Vec3::new(item.at.x as f32, item.at.y as f32, item.at.z as f32);
                     Some((
@@ -2560,8 +2731,7 @@ impl App {
             .as_mut()
             .map(|effects| effects.lights(seconds, &rockets, &warnings))
             .unwrap_or_default();
-        // A station serving a robot lights up in its colour over its beacon (shooter#129): only
-        // the ones in use, so the lite renderer's few lights stay for the weapons.
+        // A station serving a robot lights up in its colour over its beacon (shooter#129).
         #[allow(clippy::cast_precision_loss)]
         point_lights.extend(
             self.stations
@@ -2585,8 +2755,13 @@ impl App {
         let lighting = self
             .drawn
             .map_or(scene::Lighting::GREYBOX, scene::Lighting::of);
-        let mut scene = scene::frame(camera, forward, point_lights, &lighting);
-        scene.camera.fov_y = self.precision.fov_y();
+        let (position, direction) = orbit
+            .as_ref()
+            .map_or((camera, forward), |view| (view.eye, view.forward));
+        let mut scene = scene::frame(position, direction, point_lights, &lighting);
+        if orbit.is_none() {
+            scene.camera.fov_y = self.precision.fov_y();
+        }
         // The drawn HUD: the held weapon (as predicted), the carried ones, chassis and energy.
         let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
         // And field repair: the quick menu, the repair under way or what there is to repair.
@@ -2662,7 +2837,7 @@ impl App {
         if let Some(item) = claimable {
             ui.extend(crate::overlay::salvage_prompt(
                 &item,
-                if touching { "Salvage" } else { &salvage_label },
+                if touching { "Rebuild" } else { &salvage_label },
                 width,
                 height,
             ));
@@ -2684,6 +2859,18 @@ impl App {
         ui.extend(crate::menu::match_items(width, height, leave, label));
         if let Some(handling) = tuning {
             ui.extend(self.panel.items(width, height, handling, pointer));
+        }
+        if let Some(view) = orbit {
+            ui = view.overlay;
+            if let Some((ticks, damage)) = destruct {
+                ui.extend(crate::overlay::destruct_warning(
+                    ticks,
+                    damage,
+                    destruct_key,
+                    width,
+                    height,
+                ));
+            }
         }
         if let Some(actors) = &mut self.actors {
             actors.update(
@@ -2721,21 +2908,35 @@ fn energy_share(fighter: &FighterState) -> f32 {
     share.clamp(0.0, 1.0)
 }
 
-/// The parts `fighter` still has that have taken damage (drawn in their damaged variant where
-/// the kit has one).
-fn damaged_parts(fighter: &FighterState) -> Vec<PartId> {
-    let whole = PartDamage::fresh(&fighter.build);
-    fighter
-        .build
+/// Chassis covers come off at half health. Other parts show their damaged
+/// appearance from the first hit. Repair reverses both changes.
+fn damaged_parts(build: &shooter_sim::Assembly, parts: &PartDamage) -> Vec<PartId> {
+    use shooter_sim::robot::{BETA, Kind};
+    build
         .parts()
         .iter()
         .enumerate()
-        .filter(|(index, _)| {
-            fighter.parts.attached(*index)
-                && fighter.parts.health()[*index] < whole.health()[*index]
+        .filter_map(|(index, part)| {
+            let spec = BETA.part_type(part.kind)?;
+            let health = parts.health()[index];
+            let damaged = match spec.kind {
+                Kind::Chassis(_) => health <= spec.health / 2,
+                _ => health < spec.health,
+            };
+            (parts.attached(index) && damaged).then_some(part.id)
         })
-        .map(|(_, part)| part.id)
         .collect()
+}
+
+fn mouse_index(button: MouseButton) -> u16 {
+    match button {
+        MouseButton::Left => PRIMARY_BUTTON,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+        MouseButton::Back => 3,
+        MouseButton::Forward => 4,
+        MouseButton::Other(other) => other,
+    }
 }
 
 /// The HUD's robot line for the local fighter: its animation state, "robot: run (walk-biped) +
@@ -2881,6 +3082,14 @@ impl ApplicationHandler<GpuReady> for App {
             }
             WindowEvent::MouseInput { state, button, .. } if self.builder.is_some() => {
                 let pressed = state == ElementState::Pressed;
+                if pressed
+                    && self.in_field()
+                    && self.controls.keymap().stroke(crate::controls::SALVAGE)
+                        == Some(crate::controls::Stroke::Mouse(mouse_index(button)))
+                {
+                    self.close_field();
+                    return;
+                }
                 let action = match (button, &mut self.builder) {
                     (MouseButton::Left | MouseButton::Right, Some(builder)) => {
                         builder.mouse(button == MouseButton::Right, pressed)
@@ -2916,6 +3125,17 @@ impl ApplicationHandler<GpuReady> for App {
                 if let (PhysicalKey::Code(code), ElementState::Pressed, Some(builder)) =
                     (event.physical_key, event.state, &mut self.builder)
                 {
+                    if builder.stage == Stage::Field {
+                        if event.repeat {
+                            return;
+                        }
+                        if self.controls.keymap().stroke(crate::controls::SALVAGE)
+                            == Some(crate::controls::Stroke::Key(code))
+                        {
+                            self.close_field();
+                            return;
+                        }
+                    }
                     let action = builder.key(code);
                     self.builder_action(action);
                 }
@@ -2936,14 +3156,7 @@ impl ApplicationHandler<GpuReady> for App {
                 ..
             } if !self.captured => self.capture(true),
             WindowEvent::MouseInput { state, button, .. } => {
-                let button = match button {
-                    MouseButton::Left => PRIMARY_BUTTON,
-                    MouseButton::Middle => 1,
-                    MouseButton::Right => 2,
-                    MouseButton::Back => 3,
-                    MouseButton::Forward => 4,
-                    MouseButton::Other(other) => other,
-                };
+                let button = mouse_index(button);
                 if state == ElementState::Pressed {
                     self.controls.mouse_down(button);
                 } else {
@@ -3017,7 +3230,7 @@ impl ApplicationHandler<GpuReady> for App {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
             && self.captured
         {
-            self.look.mouse_scaled(
+            self.wanted_look.mouse_scaled(
                 dx,
                 dy,
                 self.precision.sensitivity() * self.menu.prefs.look_share(),
@@ -3043,6 +3256,24 @@ fn warm_up(gpu: &Gpu) {
 #[cfg(test)]
 mod tests {
     use shooter_sim::robot::{ARMORY, HEAVY, STANDARD};
+
+    #[test]
+    fn chassis_cover_returns_after_repair_above_half_health() {
+        let mut parts = super::PartDamage::fresh(&STANDARD);
+        let chassis = STANDARD.parts()[0].id;
+        let half = parts.health()[0] / 2;
+        parts.hurt(&STANDARD, 0, i32::from(half) - 1);
+        assert!(super::damaged_parts(&STANDARD, &parts).is_empty());
+        parts.hurt(&STANDARD, 0, 1);
+        assert_eq!(super::damaged_parts(&STANDARD, &parts), [chassis]);
+        parts.heal(&STANDARD, 0, 1);
+        assert!(super::damaged_parts(&STANDARD, &parts).is_empty());
+        parts.hurt(&STANDARD, 1, 1);
+        assert_eq!(
+            super::damaged_parts(&STANDARD, &parts),
+            [STANDARD.parts()[1].id]
+        );
+    }
 
     #[test]
     fn the_menu_plays_a_valid_build_or_the_standard_one() {

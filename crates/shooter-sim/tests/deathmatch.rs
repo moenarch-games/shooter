@@ -990,6 +990,7 @@ fn inputs_and_snapshots_round_trip() {
         )),
         destruct: true,
         salvage: true,
+        rebuild: None,
         resupply: true,
         motors: {
             let mut motors = shooter_sim::bindings::Motors::REST;

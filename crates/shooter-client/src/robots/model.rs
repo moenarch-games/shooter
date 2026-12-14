@@ -103,6 +103,27 @@ pub struct Model {
     pub back: f32,
 }
 
+/// The Workshop's first hinge faces across the rotor. Both halves must
+/// agree on the location of the rear bearing, even before a gun is mounted.
+fn folded_pair(build: &Assembly, id: PartId) -> bool {
+    use shooter_sim::robot::{
+        Face, Orientation,
+        parts::{HINGE, ROTOR},
+    };
+    build.parts().iter().any(|hinge| {
+        let Some(mount) = hinge.mount else {
+            return false;
+        };
+        (id == hinge.id || id == mount.parent)
+            && hinge.kind == HINGE.id
+            && mount.orientation == Orientation::canonical(Orientation::QUARTER, 0, 0)
+            && Some(mount.socket) == ROTOR.socket(Face::PosZ, 0, 0)
+            && build
+                .part(mount.parent)
+                .is_some_and(|parent| parent.kind == ROTOR.id)
+    })
+}
+
 impl Model {
     /// `build` laid out for drawing with `kit`.
     ///
@@ -129,8 +150,10 @@ impl Model {
             top = top.max(centre.y + extent.y);
             back = back.min(centre.x - extent.x);
             let drawn = super::kit::drawn_key(part_type.key);
-            let entry = kit
-                .entry(drawn, "default")
+            let entry = (matches!(part_type.kind, Kind::Joint(_)) && folded_pair(build, part.id))
+                .then(|| kit.entry(drawn, "fold"))
+                .flatten()
+                .or_else(|| kit.entry(drawn, "default"))
                 .ok_or_else(|| format!("robot: part {} has no kit entry", part_type.key))?;
             let corner = centre - rotation * half;
             let robot_from_local = Mat4::from_rotation_translation(rotation, corner)

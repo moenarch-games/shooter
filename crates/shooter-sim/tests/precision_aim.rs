@@ -739,6 +739,7 @@ fn a_turret_keeps_tracking_while_its_chassis_moves() {
     let mut state = BindingState::default();
     let start = host.fighters[0].feet();
     let mut off = Vec::new();
+    let mut at_stop = None;
     let mut hinge = 0.0;
     for tick in 0..240u32 {
         let (yaw, pitch) = aiming_at(&host, REACHABLE);
@@ -763,6 +764,11 @@ fn a_turret_keeps_tracking_while_its_chassis_moves() {
             },
         );
         host.step().unwrap();
+        let yaw = joint_angle(&host, ROTOR_PART).abs();
+        assert!(yaw < std::f32::consts::FRAC_PI_4 + 0.03, "{yaw}");
+        if yaw >= std::f32::consts::FRAC_PI_4 - 0.01 {
+            at_stop.get_or_insert(off.len());
+        }
         off.push(off_target(&host, BARREL, REACHABLE));
         if tick == 59 {
             hinge = joint_angle(&host, HINGE_PART);
@@ -774,7 +780,11 @@ fn a_turret_keeps_tracking_while_its_chassis_moves() {
     assert!(moved > 500.0, "the chassis rolled: {moved} units");
     let raised = (joint_angle(&host, HINGE_PART) - hinge).abs();
     assert!(raised > 0.2, "the hinge followed: {raised} rad");
-    let worst = off[120..].iter().copied().fold(0.0, f32::max);
+    // The car passes under the target. Once the arm hits its yaw stop the
+    // driver must turn the chassis to follow the target farther to the side.
+    let stop = at_stop.expect("the target moves beyond 45 degrees");
+    assert!(stop > 150 && off[stop..].iter().any(|&error| error > 0.15));
+    let worst = off[120..stop].iter().copied().fold(0.0, f32::max);
     assert!(
         worst < 0.1,
         "the barrel stays on the target: {worst} rad, {off:?}"

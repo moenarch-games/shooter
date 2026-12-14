@@ -129,7 +129,9 @@ impl GameSimulation for DeathmatchHost {
         sequence: u32,
         payload: &[u8],
     ) -> Result<(), SimulationError> {
-        let command = decode_input(payload).map_err(failed)?;
+        let mut command = decode_input(payload).map_err(failed)?;
+        // Instant auto-salvage is reserved for offline scripted scenarios.
+        command.intent.salvage = false;
         let input = Input {
             sequence,
             intent: command.intent,

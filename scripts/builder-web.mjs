@@ -14,8 +14,8 @@
 // e.g. node scripts/builder-web.mjs docs/captures/124
 // It exits non-zero on the first step that does not do what it should.
 //
-// WebGPU runs on the machine's GPU (Vulkan), as scripts/capture-web.mjs; `?renderer=lite` (the
-// WebGL 2 renderer) by SHOOTER_BUILDER_RENDERER=lite.
+// WebGPU runs on the machine's GPU (Vulkan), as scripts/capture-web.mjs; `?renderer=webgl2` (the
+// WebGL 2 renderer) by SHOOTER_BUILDER_RENDERER=webgl2.
 import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";

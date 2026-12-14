@@ -722,3 +722,66 @@ fn the_public_host_admits_play_online_and_resumes_a_lost_connection() {
     assert_eq!(online.player_id(), Some(player));
     assert_eq!(game.local_slot(), Some(slot));
 }
+
+#[test]
+fn live_refit_moves_a_part_through_the_host_without_respawning() {
+    use shooter_sim::{robot::PartId, salvage::Rebuild};
+    let host = Host::start(7);
+    let mut game = host.connect(None);
+    let sensor = PartId(2);
+    let at = STANDARD
+        .candidate()
+        .parts
+        .into_iter()
+        .find(|p| p.id == sensor.0)
+        .unwrap()
+        .mount
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(25);
+    let mut dropped = None;
+    let mut fitting = false;
+    let mut order = None;
+    while Instant::now() < deadline {
+        game.tick(Intent {
+            rebuild: order.take(),
+            ..Intent::IDLE
+        })
+        .unwrap();
+        std::thread::sleep(Duration::from_millis(16));
+        let Some(slot) = game.local_slot() else {
+            continue;
+        };
+        let Some(snapshot) = game.snapshot() else {
+            continue;
+        };
+        let Some(me) = snapshot.slot(slot).filter(|f| f.alive) else {
+            continue;
+        };
+        if let Some(item) = snapshot.salvage.iter().find(|s| {
+            s.from == slot
+                && s.kind == STANDARD.part(sensor).unwrap().kind
+                && me.build.part(sensor).is_none()
+        }) {
+            dropped = Some(me.deaths);
+            if let Some(i) = item.install {
+                assert_eq!(i.slot, slot);
+                assert_eq!(i.at, at);
+                fitting = true;
+            } else {
+                order = Some(Rebuild::Mount { item: item.id, at });
+            }
+        } else if dropped == Some(me.deaths)
+            && me.build.parts().iter().any(|p| {
+                p.kind == STANDARD.part(sensor).unwrap().kind
+                    && p.mount == STANDARD.part(sensor).unwrap().mount
+            })
+        {
+            assert!(fitting, "host skipped the installation");
+            assert_eq!(me.configured, STANDARD);
+            return;
+        } else if me.build == STANDARD {
+            order = Some(Rebuild::Drop(sensor));
+        }
+    }
+    panic!("host did not show both edits in the same life");
+}

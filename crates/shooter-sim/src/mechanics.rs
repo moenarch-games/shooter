@@ -1367,7 +1367,7 @@ fn radians(angle: i16) -> f32 {
 /// ([`Controls::in_place`]) the hip stays at rest and only the knee lifts the foot, on the same
 /// timing and as high.
 #[allow(clippy::cast_precision_loss)]
-fn leg_targets(stride: i8, tick: u32, cycle: Cycle, in_place: bool) -> (f32, f32) {
+fn leg_targets(stride: i8, tick: u32, cycle: Cycle, in_place: bool, carried: bool) -> (f32, f32) {
     let Cycle {
         period,
         swing,
@@ -1389,20 +1389,26 @@ fn leg_targets(stride: i8, tick: u32, cycle: Cycle, in_place: bool) -> (f32, f32
         (amplitude * (2.0 * t - 1.0), 0.0)
     } else {
         let t = (phase - stance) as f32 / swing as f32;
+        if !carried {
+            return (
+                amplitude * (1.0 - 2.0 * t),
+                lift * (1.0 - (2.0 * t - 1.0).abs()),
+            );
+        }
         (
-            amplitude * (1.0 - 2.0 * t),
-            lift * (1.0 - (2.0 * t - 1.0).abs()),
+            amplitude * (1.0 - 2.0 * t * t * (3.0 - 2.0 * t)),
+            lift * 4.0 * t * (1.0 - t),
         )
     }
 }
 
 /// Each leg's phase offset in ticks (in the layout's leg order) for `gait`.
-fn offsets(layout: &Layout, gait: Option<Gait>) -> Vec<u32> {
+fn offsets(layout: &Layout, gait: Option<Gait>, period: u32) -> Vec<u32> {
     let legs: Vec<_> = layout.legs().collect();
     let Some(gait) = gait else {
         return vec![0; legs.len()];
     };
-    let period = gait.cycle().period;
+
     match gait {
         Gait::Biped => (0..legs.len())
             .map(|index| if index % 2 == 0 { 0 } else { period / 2 })
@@ -1882,17 +1888,34 @@ impl Mechanics {
     ///
     /// If the new build would give it another body than it has, or the world refuses one.
     pub fn reassemble(&mut self, slot: u8, build: Assembly) -> Result<bool, PhysicsError> {
+        let Some(robot) = self.robot(slot) else {
+            return Ok(false);
+        };
+        self.refit(slot, build, robot.lost)
+    }
+
+    /// Rebuild with the new part indices. New moving bodies inherit the
+    /// root's velocity field instead of spawning at rest in world space.
+    pub(crate) fn refit(
+        &mut self,
+        slot: u8,
+        build: Assembly,
+        lost: u32,
+    ) -> Result<bool, PhysicsError> {
         let mut state = self.state();
         let Some(robot) = state.robots.iter_mut().find(|robot| robot.slot == slot) else {
             return Ok(false);
         };
         let old = robot.layout();
-        let new = Layout::connected(&build, robot.lost);
+        let new = Layout::connected(&build, lost);
+        robot.lost = lost;
         let mut bodies = Vec::with_capacity(new.bodies.len());
         for plan in &new.bodies {
-            let Some(at) = old.bodies.iter().position(|body| body.key == plan.key) else {
-                return Err(crate::physics::error("a reassembled robot gained a body"));
-            };
+            let at = old
+                .bodies
+                .iter()
+                .position(|body| body.key == plan.key)
+                .unwrap_or(0);
             let motion = &robot.bodies[at];
             bodies.push(if old.bodies[at].children == plan.children {
                 *motion
@@ -2210,7 +2233,33 @@ impl Mechanics {
             clock,
             ..
         } = *robot;
-        let layout = robot.layout();
+        let mut layout = robot.layout();
+        // Install travel stops on the actual match joints. They also constrain
+        // manual bindings. Standalone mechanics measures the raw authored parts.
+        if self.traction.is_some() {
+            for gun in BETA.weapons(&build) {
+                let Some(arm) = crate::aim::AimArm::carrying(&build, gun.part) else {
+                    continue;
+                };
+                for actuator in &mut layout.actuators {
+                    if actuator.part == arm.rotor {
+                        let yaw = f32::from(arm.size().yaw_degrees()).to_radians();
+                        layout.hinges[actuator.hinges[0]].limits = Some([-yaw, yaw]);
+                    }
+                    if arm.size() == crate::aim::ArmSize::Large
+                        && arm.joints().any(|id| id == actuator.part)
+                    {
+                        actuator.drive.rate *= 2;
+                        // The two pitch stages share a quarter turn. Without
+                        // these stops a reversal can fold the gun over backwards.
+                        if actuator.part != arm.rotor {
+                            let pitch = std::f32::consts::FRAC_PI_4;
+                            layout.hinges[actuator.hinges[0]].limits = Some([-pitch, pitch]);
+                        }
+                    }
+                }
+            }
+        }
         let base = FIRST_ROBOT_BODY + u64::from(slot) * BODIES_PER_ROBOT;
         for (index, body) in layout.bodies.iter().enumerate() {
             add(&mut self.world, BodyId(base + index as u64), body, index)?;
@@ -2425,8 +2474,18 @@ impl Mechanics {
                 GaitChoice::Preset(gait) => Some(gait),
                 GaitChoice::Unison => None,
             };
-            let cycle = gait.unwrap_or(Gait::Biped).cycle();
-            let offsets = offsets(&robot.layout, gait);
+            // The match drive supplies balance. Give the returning foot time to clear
+            // the ground and reach forward, keeping the other foot in stance.
+            let cycle = match gait.unwrap_or(Gait::Biped) {
+                Gait::Biped if self.traction.is_some() => Cycle {
+                    period: 28,
+                    swing: 13,
+                    stride: 0.27,
+                    lift: 0.62,
+                },
+                gait => gait.cycle(),
+            };
+            let offsets = offsets(&robot.layout, gait, cycle.period);
             let handling = self.handling;
             // The joints that steer its wheels, their angle at the match's lock (shooter#238).
             let steering: Vec<PartId> = if handling.steer == 1_000 {
@@ -2526,6 +2585,7 @@ impl Mechanics {
                                 robot.clock.wrapping_add(offset),
                                 cycle,
                                 controls.in_place,
+                                self.traction.is_some(),
                             );
                             // Against the chassis' lean (shooter#244): the lean turns the
                             // robot about its right (+Z), so a hip on that axis turns back as

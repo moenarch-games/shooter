@@ -20,7 +20,7 @@ use std::str::FromStr;
 /// a new map takes new ones, and neither is ever reused.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum MapId {
-    /// The first greybox hall ([`Arena::greybox`]), kept as the test and A/B fixture.
+    /// The first greybox hall ([`Arena::greybox`]), kept as the test fixture.
     Greybox,
     /// The greybox yard ([`Arena::greybox_yard`]), a 76 m interim playtest map with a raised
     /// walkway, wall lines and grapple towers (shooter#82): the default until the beta arenas.

@@ -1,5 +1,5 @@
 //! The mechanics fixtures (shooter#73): valid beta builds and the fixed controls that drive
-//! them, shared by the tests, the Rapier A/B and the performance scene. A control layout
+//! them, shared by the tests and the performance scene. A control layout
 //! ([`crate::bindings`]) sends commands like these.
 //!
 //! Every wheeled fixture is the large chassis (40 × 60 × 80 cm, standing on end) with four

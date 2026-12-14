@@ -1,8 +1,6 @@
 //! The robots' dynamic world (Atlas D2.i70.5, D4.i70.1): compound rigid bodies joined by
 //! motorised revolute joints, under gravity, on the arena's static geometry. physics-engine
-//! simulates it (its compound bodies, #567, and revolute joints with motors, #568); the Rapier
-//! oracle mirrors it under `physics-ab` (one dynamic body with a collider a child, impulse
-//! revolute joints with motors).
+//! simulates it (its compound bodies, #567, and revolute joints with motors, #568).
 //!
 //! This is a different world from [`super::World`], whose characters are kinematic capsules the
 //! shooter moves itself: here the engine integrates every body.
@@ -35,8 +33,6 @@
 //! in metres a second squared.
 
 mod engine;
-#[cfg(feature = "physics-ab")]
-mod rapier;
 
 use physics_engine::approximate::{
     CompoundChild, PreparedCompound, Quaternion, Shape as EngineShape, Vector as EngineVector,
@@ -155,27 +151,9 @@ pub struct PartHit {
     pub normal: [f32; 3],
 }
 
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug)]
-enum Inner {
-    Engine(engine::World),
-    #[cfg(feature = "physics-ab")]
-    Rapier(Box<rapier::World>),
-}
-
 /// The robots' dynamic world.
 #[derive(Debug)]
-pub struct Articulated(Inner);
-
-macro_rules! dispatch {
-    ($self:expr, $world:ident => $body:expr) => {
-        match $self {
-            Inner::Engine($world) => $body,
-            #[cfg(feature = "physics-ab")]
-            Inner::Rapier($world) => $body,
-        }
-    };
-}
+pub struct Articulated(engine::World);
 
 fn finite(values: &[f32]) -> Result<(), PhysicsError> {
     if values.iter().all(|value| value.is_finite()) {
@@ -187,7 +165,7 @@ fn finite(values: &[f32]) -> Result<(), PhysicsError> {
 
 impl Articulated {
     /// A world of the static bodies `statics` (floor, boxes and ramps; moving bodies are
-    /// refused) under gravity, on the backend [`super::using_backend`] chose.
+    /// refused) under gravity.
     ///
     /// # Errors
     ///
@@ -206,22 +184,7 @@ impl Articulated {
             return Err(super::error("an articulated world's statics cannot move"));
         }
         finite(&gravity)?;
-        #[cfg(feature = "physics-ab")]
-        if super::BACKEND.with(std::cell::Cell::get) == super::Backend::Rapier {
-            return Ok(Self(Inner::Rapier(Box::new(rapier::World::new(
-                statics, gravity,
-            )))));
-        }
-        engine::World::new(statics, gravity).map(|world| Self(Inner::Engine(world)))
-    }
-
-    #[must_use]
-    pub const fn backend(&self) -> super::Backend {
-        match self.0 {
-            Inner::Engine(_) => super::Backend::Engine,
-            #[cfg(feature = "physics-ab")]
-            Inner::Rapier(_) => super::Backend::Rapier,
-        }
+        engine::World::new(statics, gravity).map(Self)
     }
 
     /// Adds a body at rest with its authored frame at `origin`.
@@ -232,7 +195,7 @@ impl Articulated {
     pub fn add_body(&mut self, spec: BodySpec<'_>, origin: Pose) -> Result<(), PhysicsError> {
         finite(&origin.position)?;
         finite(&origin.orientation)?;
-        dispatch!(&mut self.0, world => world.add_body(spec, origin))
+        self.0.add_body(spec, origin)
     }
 
     /// Adds a body in the exact state `motion` (as [`Self::motion`] read it back).
@@ -245,7 +208,7 @@ impl Articulated {
         finite(&motion.pose.orientation)?;
         finite(&motion.velocity)?;
         finite(&motion.angular_velocity)?;
-        dispatch!(&mut self.0, world => world.restore_body(spec, motion))
+        self.0.restore_body(spec, motion)
     }
 
     /// Joins two bodies.
@@ -254,7 +217,7 @@ impl Articulated {
     ///
     /// If a body is missing or the hinge is degenerate.
     pub fn add_hinge(&mut self, hinge: Hinge) -> Result<HingeId, PhysicsError> {
-        dispatch!(&mut self.0, world => world.add_hinge(hinge))
+        self.0.add_hinge(hinge)
     }
 
     /// Sets a hinge's drive for the next step.
@@ -263,7 +226,7 @@ impl Articulated {
     ///
     /// If the hinge is unknown or the drive is not finite or has a negative maximum.
     pub fn set_drive(&mut self, hinge: HingeId, drive: Drive) -> Result<(), PhysicsError> {
-        dispatch!(&mut self.0, world => world.set_drive(hinge, drive))
+        self.0.set_drive(hinge, drive)
     }
 
     /// One fixed tick.
@@ -272,25 +235,25 @@ impl Articulated {
     ///
     /// If the backend fails the step.
     pub fn step(&mut self) -> Result<(), PhysicsError> {
-        dispatch!(&mut self.0, world => world.step())
+        self.0.step()
     }
 
     /// Body `id`'s exact state.
     #[must_use]
     pub fn motion(&self, id: BodyId) -> Option<Motion> {
-        dispatch!(&self.0, world => world.motion(id))
+        self.0.motion(id)
     }
 
     /// The pose of body `id`'s authored frame.
     #[must_use]
     pub fn origin(&self, id: BodyId) -> Option<Pose> {
-        dispatch!(&self.0, world => world.origin(id))
+        self.0.origin(id)
     }
 
     /// The world pose of child `child` of body `id`.
     #[must_use]
     pub fn child_pose(&self, id: BodyId, child: usize) -> Option<Pose> {
-        dispatch!(&self.0, world => world.child_pose(id, child))
+        self.0.child_pose(id, child)
     }
 
     /// Sets body `id`'s velocity (units a second, of its centre of mass) and angular velocity
@@ -307,19 +270,19 @@ impl Articulated {
     ) -> Result<(), PhysicsError> {
         finite(&velocity)?;
         finite(&angular_velocity)?;
-        dispatch!(&mut self.0, world => world.set_velocity(id, velocity, angular_velocity))
+        self.0.set_velocity(id, velocity, angular_velocity)
     }
 
     /// Whether body `id` touched something below it (a contact whose normal is mostly up) in
     /// the last step.
     #[must_use]
     pub fn supported(&self, id: BodyId) -> bool {
-        dispatch!(&self.0, world => world.supported(id))
+        self.0.supported(id)
     }
 
     #[must_use]
     pub fn hinge(&self, hinge: HingeId) -> Option<HingeState> {
-        dispatch!(&self.0, world => world.hinge(hinge))
+        self.0.hinge(hinge)
     }
 
     /// The first body on the segment from `origin` along `translation` (units).
@@ -328,7 +291,7 @@ impl Articulated {
         if translation == [0.0; 3] {
             return None;
         }
-        dispatch!(&self.0, world => world.cast_ray(origin, translation))
+        self.0.cast_ray(origin, translation)
     }
 }
 

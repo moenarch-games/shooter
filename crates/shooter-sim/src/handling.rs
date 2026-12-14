@@ -129,7 +129,7 @@ impl Handling {
         steer: STEER[2],
         upright: UPRIGHT[2],
     };
-    /// Provisional: walks 5.2 m/s, turns 10 rad/s, half the load and damage slowdown; wheels
+    /// Provisional: walks 6.2 m/s, turns 10 rad/s, half the load and damage slowdown; wheels
     /// and tracks faster, and kept upright.
     pub const ASSISTED: Self = Self {
         speed: 1_150,
@@ -144,7 +144,7 @@ impl Handling {
         steer: STEER[1],
         upright: UPRIGHT[1],
     };
-    /// Provisional: walks 6 m/s, turns 20 rad/s, no load or damage slowdown; wheels and tracks
+    /// Provisional: walks 7.2 m/s, turns 20 rad/s, no load or damage slowdown; wheels and tracks
     /// fastest, and kept upright.
     pub const ARCADE: Self = Self {
         speed: 1_330,

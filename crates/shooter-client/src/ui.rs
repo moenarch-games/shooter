@@ -1,7 +1,6 @@
 //! The drawn UI's primitives (the HUD, the builder, the death prompt, the main menu): rounded
 //! rectangles, text in a real font and whole textures (the menu's map previews), as items in frame pixels, turned into overlay quads ([`Atlas::quads`]) that
-//! either renderer draws over the frame (render-engine's `Scene::overlay`, the lite renderer's
-//! overlay on WebGL 2), natively and in the browser.
+//! render-engine draws through `Scene::overlay`. The WebGL 2 page paints the items directly.
 //!
 //! Text is quads showing glyphs of an atlas texture in the frame's world: each glyph is
 //! rasterized once at the size it is drawn, in target pixels, and written into the atlas as it is

@@ -1,13 +1,16 @@
-//! Battlefield weapon salvage (Atlas D2.i184.1, shooter#184): an intact weapon that comes off a
-//! robot (its support destroyed, or the robot itself) lies on the floor as a host-owned item, and
-//! a living robot that presses salvage within reach mounts it, through the one build validation,
-//! for the rest of its life.
+//! Loose parts and live rebuilding. The person selects an item and socket
+//! or removes a connected leaf. The host resolves these one-shot orders
+//! during play, preserving damage and mods until the fighter respawns.
+//! Scripted presses retain the original nearest-weapon flow below.
 //!
 //! - **Items.** While a round is played, every weapon part (the blade and the grapple module
 //!   too) a robot loses with health left becomes a [`Salvage`] where the robot stands: its stable
 //!   [`Salvage::id`], part type, remaining health and weapon mod. A destroyed weapon (no health
 //!   left) leaves nothing. An item lies for at most [`LIFETIME_TICKS`]; past [`MAX_ITEMS`] the
-//!   oldest goes; the round's end clears them all. Nothing else makes items: no free parts.
+//!   oldest goes; the round's end clears them all. Deliberately removed parts also become items.
+//! - **Field installation** ([`Rebuild`]). A mount reserves an item for one living
+//!   robot for [`INSTALL_TICKS`]. Only at completion does it join the build.
+//!   The automatic claims below are for scripted scenarios.
 //! - **Claims** ([`crate::player::Intent::salvage`], a press sent once like a repair order).
 //!   Each tick, every living robot that pressed claims the nearest item within its reach
 //!   ([`REACH_UNITS`], [`REACH_HEIGHT_UNITS`]; nearest by squared whole-unit distance, then the
@@ -33,6 +36,102 @@ use crate::physics::Vec3i;
 use crate::robot::{Assembly, BETA, Kind, MAX_PARTS, ModId, PartId, PartTypeId, RawMount, RawPart};
 use crate::weapons::Weapon;
 
+/// One deliberate, host-validated change during a life. A successful claim
+/// reserves the loose part until it locks into the build or the fit is interrupted.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub enum Rebuild {
+    Drop(PartId),
+    Mount { item: u16, at: RawMount },
+}
+
+/// A live rebuild only uses surviving parts. Clear disconnected footprints
+/// without healing anything; keep the original build if it cannot be pruned.
+#[must_use]
+pub fn connected(build: &Assembly, parts: &PartDamage) -> (Assembly, PartDamage) {
+    if parts.lost() == 0 {
+        return (*build, *parts);
+    }
+    let mut candidate = build.candidate();
+    candidate.parts.retain(|p| {
+        build
+            .parts()
+            .iter()
+            .position(|old| old.id.0 == p.id)
+            .is_some_and(|i| parts.attached(i))
+    });
+    let health: Vec<_> = parts
+        .health()
+        .iter()
+        .enumerate()
+        .filter_map(|(i, h)| parts.attached(i).then_some(*h))
+        .collect();
+    if let Ok(next) = BETA.validate(&candidate)
+        && let Ok(damage) = PartDamage::from_health(&next, &health)
+    {
+        (next, damage)
+    } else {
+        (*build, *parts)
+    }
+}
+
+/// Remove a connected leaf. A parent has to be stripped outside-in, so no
+/// descendants, damage or items can vanish with it.
+#[must_use]
+pub fn detach(
+    build: &Assembly,
+    parts: &PartDamage,
+    id: PartId,
+) -> Option<(Assembly, PartDamage, u16)> {
+    let index = build.parts().iter().position(|p| p.id == id)?;
+    build.part(id)?.mount?;
+    if !parts.attached(index)
+        || build
+            .parts()
+            .iter()
+            .any(|p| p.mount.is_some_and(|m| m.parent == id))
+    {
+        return None;
+    }
+    let mut candidate = build.candidate();
+    candidate.parts.retain(|p| p.id != id.0);
+    let next = BETA.validate(&candidate).ok()?;
+    let mut health = parts.health().to_vec();
+    let removed = health.remove(index);
+    Some((next, PartDamage::from_health(&next, &health).ok()?, removed))
+}
+
+/// Place exactly the selected part at the requested socket. The client
+/// supplies only its ID and pose. Health and modifications come from the host.
+#[must_use]
+pub fn mount_at(
+    build: &Assembly,
+    parts: &PartDamage,
+    item: &Salvage,
+    at: RawMount,
+) -> Option<Mounted> {
+    let parent = build.parts().iter().position(|p| p.id.0 == at.parent)?;
+    if !parts.attached(parent) || item.health == 0 {
+        return None;
+    }
+    let id = (0..=u8::MAX).find(|&id| build.part(PartId(id)).is_none())?;
+    let mut candidate = build.candidate();
+    candidate.parts.push(RawPart {
+        id,
+        kind: item.kind.0,
+        mount: Some(at),
+        modification: item.modification.map(|m| m.0),
+    });
+    let next = BETA.validate(&candidate).ok()?;
+    let mut health = parts.health().to_vec();
+    health.insert(next.parts().iter().position(|p| p.id.0 == id)?, item.health);
+    Some(Mounted {
+        build: next,
+        parts: PartDamage::from_health(&next, &health).ok()?,
+        part: PartId(id),
+        replaced: None,
+    })
+}
+
 /// How long an item lies before it is gone: 30 s.
 pub const LIFETIME_TICKS: u32 = 30 * 60;
 /// The most items at once; past it the oldest goes.
@@ -45,12 +144,23 @@ pub const REACH_HEIGHT_UNITS: i32 = 150;
 /// to the robot's forward, 45°).
 pub const FORWARD_COS: f32 = 0.707;
 
-/// An intact weapon lying on the floor ([`crate::salvage`]).
+/// Time from claiming a socket until the part joins the active build.
+pub const INSTALL_TICKS: u8 = 36;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+pub struct Install {
+    pub slot: u8,
+    pub at: RawMount,
+    pub remaining: u8,
+}
+
+/// An intact part lying on the floor ([`crate::salvage`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Salvage {
+    pub install: Option<Install>,
     /// Its stable identity within the match (from [`crate::Session::next_salvage`]).
     pub id: u16,
-    /// Its weapon part type.
+    /// Its catalog part type.
     pub kind: PartTypeId,
     /// Its remaining component health (above zero).
     pub health: u16,
@@ -64,7 +174,7 @@ pub struct Salvage {
 }
 
 impl Salvage {
-    /// The weapon it is.
+    /// The weapon it is, if any.
     #[must_use]
     pub fn weapon(&self) -> Option<Weapon> {
         match BETA.part_type(self.kind)?.kind {
@@ -76,6 +186,9 @@ impl Salvage {
     /// The squared distance (whole units) from it to feet at `feet`, when they are within reach.
     #[must_use]
     pub fn reach(&self, feet: Vec3i) -> Option<i64> {
+        if self.install.is_some() {
+            return None;
+        }
         let d = [feet.x - self.at.x, feet.y - self.at.y, feet.z - self.at.z];
         (d[0].abs() <= REACH_UNITS && d[2].abs() <= REACH_UNITS && d[1].abs() <= REACH_HEIGHT_UNITS)
             .then(|| {
@@ -206,6 +319,7 @@ mod tests {
 
     fn item(kind: PartTypeId, health: u16) -> Salvage {
         Salvage {
+            install: None,
             id: 1,
             kind,
             health,

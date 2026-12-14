@@ -194,8 +194,7 @@ today and which issue migrates it. Each capability has one owning issue (D5.i70.
   without teleporting or guaranteeing stability. No structural stress or fatigue, full
   configurable joint solver or multipart leg construction in the beta. Owner: shooter#73.
   Since shooter#73's first half the mechanics ship in `shooter_sim::mechanics` on
-  physics-engine's compound bodies and revolute motors (`shooter_sim::physics::articulated`,
-  mirrored on the Rapier oracle): every valid build becomes compound bodies on hinge, rotor,
+  physics-engine's compound bodies and revolute motors (`shooter_sim::physics::articulated`): every valid build becomes compound bodies on hinge, rotor,
   wheel, track and leg joints (a leg is one module: hip and knee servos and a flat foot), driven
   by per-actuator commands with stall detection, the biped and quadruped presets, per-part poses
   and hits, and an exactly restorable state.
@@ -833,8 +832,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   retune*, provisional (Q2.i123.2): a wheel's top rate 20 rad/s (about 3.6 m/s), a track's
   25 rad/s (about 3.5 m/s) and 60 N·m; legs unchanged. *Ramps* (shooter#174): a wheel's motor
   gives 60 N·m too and its tyre grips the arena at 1.0 (Q2.i70.1), so wheels as well as tracks
-  climb the arena kit's 1:4 ramps on every kit-built map, on physics-engine and on the Rapier
-  oracle (`tests/physics_ab.rs`); no ramp or chassis force does it. *Steering motors*
+  climb the arena kit's 1:4 ramps on every kit-built map, on physics-engine; no ramp or chassis force does it. *Steering motors*
   (shooter#170): a joint turning about the robot's vertical that carries a wheel with a level
   axle steers it (`mechanics::Layout::steering_joints`, found from what the joint carries, no
   vehicle class); the preset's A and D hold such servos at 15 % of a quarter turn
@@ -846,8 +844,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   on its output and its collider its output flange (half its mass there let the wheel fold at
   the match's gravity). The `steer-car` loadout steers its rear wheels (front ones lead their
   kingpins on this chassis and fold); its bots roll ahead to turn (`bots::steered`); a client
-  predicts it and a replay continues it bit for bit, and the Rapier oracle agrees on its first
-  0.75 s of a turn. By the works' mezzanine it still does not make the turn onto the bridge,
+  predicts it and a replay continues it bit for bit. By the works' mezzanine it still does not make the turn onto the bridge,
   and on the drydock it reaches the prow step's level but not the foredeck. **Not yet**: legs. A robot with a
   connected leg stays on the interim movement drive (D2.i70.5, unchanged: walk, sprint, slide,
   its jump and air jump, step-up, facing the aim): the bounded fallback until legs balance and
@@ -948,7 +945,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   Workshop keeps saved builds and preferences; the command-line and query entry points that
   start something directly keep doing so without the menu.
   Ships since shooter#154 (`shooter_client::menu`, with the simplest options for what was open,
-  the owner's to revisit): the menu is drawn with the client's UI over either renderer, over a
+  the owner's to revisit): the menu is drawn with the client's UI over a
   live view of the assembly works with the person's robot standing on its floor (in Practice the
   chosen arena from above), a tap acting as a click; the map previews are renders of the real
   arenas with the arena kit, checked in as PNGs (`--example arena_views -- <map> <dir>
@@ -1297,9 +1294,9 @@ whether resupply locks movement or firing (Q2.i123.3).
 ## 4. Foundations and data
 
 - **D4.1** (owner, 2026-11-11): Use the owner's foundation crates from day one (physics-engine,
-  render-engine, game-audio, input-bindings, game-server), checked against a Rapier A/B oracle in
-  CI. When a crate lacks a feature, file an issue on that crate and use Rapier (or the
-  off-the-shelf equivalent) for that piece only until it lands.
+  render-engine, game-audio, input-bindings, game-server). Updated by the owner on 2026-12-15. Use physics-engine
+  alone for gameplay and validation, render-engine for native and browser rendering (WebGPU
+  first, then its shared three-lighting WebGL 2 package) and game-server for hosting. Report gaps to the owning foundation.
 - **D4.2** (owner, 2026-11-11): Data flows back as (a) deterministic replays of bot matches, with
   chosen ones promoted to fixtures in the foundation repos (physics A/B, game-server lag
   compensation, render-engine scenes); (b) runtime-profiler traces from scripted bot matches on
@@ -1308,13 +1305,11 @@ whether resupply locks movement or firing (Q2.i123.3).
 - **D4.3** (owner, 2026-11-12): The shooter does not depend on mmorpg. It uses physics-engine
   directly through its own thin adapter (`shooter_sim::physics`) and builds every character move
   itself, choosing the most performant option; the integer trig, bot RNG and melee coverage
-  live in `shooter-sim`. The Rapier A/B oracle is a shooter-owned backend under `physics-ab`
-  (shooter#42).
+  live in `shooter-sim`. The owner retired the comparison backend on 2026-12-15.
 - **D4.i70.1** (owner, 2026-11-13; shooter#70): The robot beta keeps the existing owners. Build
   validation, energy, damage, repair, controls and debris are authoritative in `shooter-sim`; the
   native and browser UI only consume validated build state through the same rules path. Compound
-  bodies, joints and motors use physics-engine through `shooter_sim::physics`, checked against the
-  Rapier oracle (D4.3); a shared capability that is genuinely missing is filed on physics-engine,
+  bodies, joints and motors use physics-engine through `shooter_sim::physics`. A shared capability that is genuinely missing is filed on physics-engine,
   never solved by a duplicate solver in the shooter (D4.1). Controls build on
   `input-bindings-core`; render-engine and asset-tooling keep their ownership (D5.i46.1).
 - **D4.i181.1** (owner direction, 2026-12-04; shooter#181; tracks shooter#45, #47, #71): Robot
@@ -1429,7 +1424,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   and each map's player capacity (D2.i46.11, D2.i46.12).
   Defaults in use until decided (shooter#48, #82): the map catalog (`shooter_sim::maps`) holds
   two interim greybox maps, the default `greybox-yard` (76 m, a raised walkway, recommending 6 to
-  12 players, 14 spawn points; owner request #82) and the 40 m `greybox`, the test and A/B
+  12 players, 14 spawn points; owner request #82) and the 40 m `greybox`, the test
   fixture (2 to 12 players, 13 spawn points); a map's recommended capacity does not change the
   slot count. Since shooter#50 a deathmatch has 12 slots unless the host sets another count per
   match (`SHOOTER_MATCH_IDS=<id>=<map>:<slots>`), bounded by one slot per spawn point of the map;
@@ -1596,8 +1591,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   each, the outer lanes 5–13%, fights on cover, crates and containers or in the air 12–29%.
   Bots seldom climb (hull
   tops and gantries 0–2% of their time before and after, as on the other maps), so the high
-  ground is judged by sightlines and the route fixtures (`tests/moves.rs`, the physics A/B
-  routes): the freighter's stern pad, the cutter's prow, bridge and pad. Tracks drive up the
+  ground is judged by sightlines and the route fixtures (`tests/moves.rs`): the freighter's stern pad, the cutter's prow, bridge and pad. Tracks drive up the
   cutter's prow onto its foredeck and up its bridge; wheels do not climb the kit's 1:4 ramps on
   any map (shooter#174; since it they climb the gantries' and the bridge's). Performance is unchanged: the simulation 0.53 → 0.55 ms a tick with 12
   bots on legs (different matches), the native client 2.45 → 2.38 ms a frame on an RTX 3060 Ti
@@ -1628,10 +1622,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   strong warm sun at 43°, a high bright blue sky and an atmospheric haze past 40 m (a quarter
   at most, about 6% at 80 m). Every sun comes from the north or the south, so the east and
   west halves (the drydock's two ships) are lit alike, and the robots stay as readable as
-  before. The simplest options, the owner's to revisit: no fixed arena lamps (they would share
-  the lite renderer's 8 point lights with the weapons' flashes; the amber is the sky and the
-  fill), and render-engine's linear fog as the haze, which the lite renderer now draws too
-  (its other falloffs and sun glow it leaves out). Frame times unchanged (native 2.3-2.4 ms
+  before. The simplest options, the owner's to revisit: no fixed arena lamps, and render-engine's linear fog as the haze.
+  Frame times unchanged (native 2.3-2.4 ms
   on an RTX 3060 Ti). Captures in `docs/captures/lighting/`.
 - **Q2.i70.1**: The numeric budgets of the beta contract: the build-point cap, the technical
   part-count ceiling, each part's points, mass and health, motor torque and speed, the core's

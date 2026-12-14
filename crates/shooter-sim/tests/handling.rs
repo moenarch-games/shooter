@@ -101,7 +101,7 @@ fn half_turn(build: Assembly, handling: Handling) -> u32 {
 
 #[test]
 fn the_presets_change_how_fast_legged_robots_walk_and_turn() {
-    let walk_speed = 4.5;
+    let walk_speed = 5.4;
     let simulation = walk(STANDARD, Handling::SIMULATION, false);
     let assisted = walk(STANDARD, Handling::ASSISTED, false);
     let arcade = walk(STANDARD, Handling::ARCADE, false);
@@ -131,6 +131,27 @@ fn the_presets_change_how_fast_legged_robots_walk_and_turn() {
     let slow = half_turn(STANDARD, Handling::SIMULATION);
     let fast = half_turn(STANDARD, Handling::ARCADE);
     assert!(slow < 60 && fast * 2 < slow, "{slow} ticks against {fast}");
+}
+
+#[test]
+fn ordinary_jump_is_a_short_hop() {
+    let mut session = settled(floor(), STANDARD, Handling::SIMULATION);
+    let start = session.local().feet()[1];
+    let mut peak = 0.0_f32;
+    for tick in 0..60 {
+        session
+            .tick(Intent {
+                jump: tick == 0,
+                ..Intent::IDLE
+            })
+            .unwrap();
+        peak = peak.max(session.local().feet()[1] - start);
+        if peak > 0.0 && session.local().grounded() {
+            break;
+        }
+    }
+    assert!((80.0..94.0).contains(&peak), "{peak} cm");
+    assert!(session.local().grounded());
 }
 
 /// A hard hit, as the tests deal it (units a second, radians a second): a blast's push

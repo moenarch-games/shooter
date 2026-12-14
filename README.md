@@ -30,7 +30,7 @@ Open the native client or the browser build on Pages: the main menu's Play Onlin
 deathmatch at once (for now against bots in your own client, labelled offline; no public host
 exists yet), Practice picks an arena, how many fight and the mode (deathmatch, or two teams
 contesting a control point, #59), and the Robot Workshop builds your
-robot. Bots fill the empty slots. Move: walk (4.5 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
+robot. Bots fill the empty slots. Move: walk (5.4 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
 rocket jumps, the grapple hook (a module your robot mounts) and air control, under the match's
 9.84 m/s² (Earth's, near enough; #58: a jump rises about 1 m). Fight with energy guns and melee
 weapons.
@@ -39,7 +39,7 @@ weapons.
 
 | Need | Crate |
 | --- | --- |
-| Collision, the robots' compound bodies and motorised joints, rays, projectiles | physics-engine, used directly through `shooter_sim::physics` (Rapier A/B oracle in CI) |
+| Collision, the robots' compound bodies and motorised joints, rays, projectiles | physics-engine, used directly through `shooter_sim::physics` |
 | Grapple rope on a robot | shooter-sim stand-in (a velocity rule, `grapple::Hook::pull`) |
 | Lighting, particles (muzzle flashes, trims, impacts) | render-engine |
 | Positional gunfire and impacts, native and Web Audio | game-audio |
@@ -62,8 +62,8 @@ until asset-tooling delivers them.
 
 **Main menu** (`shooter_client::menu`, Atlas D2.i154.1, #154). The native client without
 arguments and the browser build (Pages) without a query open on a menu drawn with the client's
-own UI over a live view of the assembly works with your robot standing in it (either renderer;
-a tap is a click on a touch screen). Nothing connects anywhere from it unless you ask:
+own UI over a live view of the assembly works with your robot standing in it. A tap acts as a
+click on a touch screen. Nothing connects anywhere from it unless you ask:
 
 - **Play Online** (#156, Atlas D2.i156.1) joins a public match on the deployed host
   (`https://moenarch.com:4433/shooter`, `docs/hosting.md`): the proving cell (6 slots), the
@@ -80,7 +80,7 @@ a tap is a click on a touch screen). Nothing connects anywhere from it unless yo
   **Handling** (#223) picks how realistic the match moves, for everyone in it (bots too), and
   Play Offline's bot match uses the same choice (a public match plays its host's): **Simulation** (the default, the full physical
   handling), **Assisted** or **Arcade**. Arcade's legged robots walk a third faster
-  (6 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
+  (7.2 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
   hops), jump a fifth higher and their moving shots barely stray; Assisted is between the two.
   Every preset covers wheels and tracks too (#238): wheels roll faster than the legs sprint
   (about 6.2, 8 and 9.6 m/s in Simulation, Assisted and Arcade), tracks at least as fast as the
@@ -170,17 +170,16 @@ in `window.shooterTouch` and the client presses the same keys and mouse buttons 
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
 new. In the builder a finger is the left mouse button (tap Ready to start).
 
-**Without WebGPU.** The browser build draws with render-engine on WebGPU where the browser has
-it, and otherwise with the client's lite renderer on WebGL 2 (`shooter_client::gfx::lite`;
-render-engine has no WebGL 2 backend). The lite renderer draws the same arenas, robots, effects
-and HUD with the sun, ambient, point lights and the maps' haze, but without shadows, normal maps or
-MSAA.
-`?renderer=lite` forces it in the browser, `SHOOTER_RENDERER=lite` natively (with
-`WGPU_BACKEND=gl` it runs on OpenGL under WebGL 2's limits, as in the browser). In the browser
-it scales the 3D scene's resolution to the frame rate (down to 0.3 of the window; the HUD is
-drawn at full size, or at half size once the scene is at half or below), so WebGL 2 drawn in
-software without a GPU stays close to 60 frames a second; with a GPU it stays at full size.
-`?scale=0.5` fixes the scene's scale (`SHOOTER_RENDER_SCALE` natively).
+**Browser rendering.** The client tries WebGPU first. If the browser lacks WebGPU or cannot
+create a device, the page loads render-engine's WebGL 2 package, `three-lighting`, and its
+Three.js dependency. This requires WebGL 2 with floating-point render targets. Both paths use
+the same Rust scene. On WebGL 2, `WorldMirror` draws its meshes, `ParticleEmitter` runs the
+effects and a transparent canvas paints the game's UI items over the scene.
+
+Use `?renderer=webgl2` to test the fallback, or set `SHOOTER_CAPTURE_RENDERER=webgl2` for
+`scripts/capture-web.mjs`. The build stages the packages locally using `scripts/fetch-webgl.sh`.
+When updating render-engine, pin the corresponding `dist/three-lighting` commit and archive
+checksum there. The build checks its `SOURCE_SHA` against the Rust dependency.
 
 **Maps.** Every match is played on a map from one catalog in the simulation
 (`shooter_sim::maps`), which both clients and the host share: a stable ID, its arena
@@ -296,8 +295,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   and crates. No spawn point is in sight of another, and none is a dead end. The rail capacitor
   lies on the walkway's middle and thrusters on each platform. Plan and a view:
   [docs/captures/82](docs/captures/82).
-- `greybox`, the first 40 m hall (2 to 12 players, 13 spawn points), kept unchanged as the test
-  and Rapier A/B fixture.
+- `greybox`, the first 40 m hall (2 to 12 players, 13 spawn points), kept unchanged as the test fixture.
 
 **Arena kit.** A kit-built map lists the arena kit's module placements (a module, where its
 origin sits on whole centimetres, a quarter-turn yaw, intact or broken; `shooter_sim::arena_kit`),
@@ -327,7 +325,7 @@ so a joining client builds and predicts on that map; practice takes `--map <id>`
 `SHOOTER_MODE=deathmatch|control-point` (default deathmatch, #59; every match the host serves)
 and `shooter-replay record --mode MODE` records one in it. Replays record their map and
 handling (and mode) and restore them; an unknown map ID is
-refused everywhere. The bot playtests, the deathmatch's bot checks and the physics A/B routes run
+refused everywhere. The bot playtests, the deathmatch's bot checks and the physics timing runs run
 under `SHOOTER_HANDLING=arcade|assisted|simulation` too (default simulation), and `tests/handling.rs`
 times one ground-floor route per kit map walked under each preset (#223): the standard build crosses
 the proving cell's 45 m in 7.4 / 8.5 / 9.7 s (Arcade / Assisted / Simulation), the assembly
@@ -356,14 +354,14 @@ the kit's intact or broken mesh from the snapshot alone (no damage rule of their
 or placeholder art; the box fallback for a kit that cannot be read stays whole).
 `cargo test -p shooter-sim --test destruction` covers hitscan and blast destruction, overlapping
 cover, a shot and a jump blocked before and open after, restoration, the wire, a predictor and
-replays; `physics_ab` checks broken collision on the Rapier oracle;
+replays; `physics` checks rays and robot support on broken cover.
 `cargo run -p shooter-client --release --example arena_views -- MAP DIR broken` draws a map with
 every placeable broken ([docs/captures/60](docs/captures/60)).
 
 ```sh
 scripts/fetch-robot-kit.sh                 # the pinned robot, weapons, locomotion and arena kits into target/*-kit
 cargo run -p shooter-client --release      # native window, practice
-scripts/build-web.sh                       # browser build (and the kit) into web/dist (WebGPU, else WebGL 2)
+scripts/build-web.sh                       # browser build (and the kit) into web/dist (WebGPU and WebGL 2)
 python3 -m http.server -d web/dist
 ```
 
@@ -403,8 +401,7 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 (no air jump or slide since #133, Atlas D2.i133.2), Shift sprints, C crouches, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
-**Self-destruct**); G salvages the nearest intact weapon lying in reach (below, **Weapon
-salvage**); X held at an arena's station refills its energy, fuel or ammunition (below,
+**Self-destruct**); G opens live rebuilding and selects the nearest loose part in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
 **Resupply stations**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
@@ -429,8 +426,8 @@ other weapons' electricity. Above them, in teal, the field repair panel (the qui
 menu while it is open, else the repair under way, else how many parts may be repaired).
 The client's UI (the HUD, the builder and the death prompt) is drawn as the renderer's screen
 overlay (`ui`): rounded rectangles, and text as quads showing glyphs of an atlas texture in the
-frame's world (render-engine's `OverlayQuad` corner radius and images, render-engine#163; the lite renderer
-draws the same on WebGL 2), the text in Barlow Semi Condensed SemiBold (SIL Open Font License,
+frame's world (render-engine's `OverlayQuad` corner radius and images, render-engine#163),
+the text in Barlow Semi Condensed SemiBold (SIL Open Font License,
 `crates/shooter-client/assets/fonts/OFL.txt`) rasterized into the atlas at the size it is
 drawn. The rest (the parts damaged and lost, frags and place, the round clock, the equipped mods,
 the carried module and its uses left, the kill and pickup feed, banners and the scoreboard) is
@@ -473,6 +470,23 @@ on a hinge). Every gun the robot still has draws its own small mark where its sh
 now: green on the target, red where cover stops it short, amber where its mount cannot point at
 the target and the shot goes elsewhere, so a weapon group's guns each show whether they reach.
 The 10° cone is provisional (Atlas Q2.i123.2).
+
+**Aim arms.** In Robot Workshop, put a Small Aim Arm or Large Aim Arm on a free
+roof socket, then mount a gun on the top hinge. The gun starts level. The arm is
+one undoable edit. Its joints are ordinary parts for damage, power and saved builds.
+
+| Selected gun mount | Camera speed per axis | Travel |
+| --- | --- | --- |
+| Chassis | 90°/s | Chassis leans up to 20° up or down |
+| Small arm (rotor and wrist) | 170°/s | 45° yaw each way |
+| Large arm (rotor, elbow and wrist) | 340°/s | 75° yaw each way |
+
+Mouse, touch and right stick share these camera speed limits. Hold Aim (right mouse
+by default) to track the reticle. The large arm has faster servos and shares pitch
+between its elbow and wrist. A stationary walker turns its chassis only as far as
+needed when the reticle passes the arm's yaw limit. Moving or releasing Aim resumes
+the usual chassis turn. Wheels and tracks still steer with A and D. Custom control
+layouts need tracking bound to every joint of the arm.
 
 **Precision aim** (#132, Atlas D2.i123.8). Hold the right mouse button (`weapon.aim`, rebindable
 like every action) with the pointer captured: the view zooms in twice over (the field of view's
@@ -726,8 +740,7 @@ to an eighth and a degree), placed, turned on its socket, undone and redone to t
 a refused placement, a cancelled drag and Ready into the match. Each step checks the page's
 builder readout (`window.shooterBuilder`: the build's bytes, the part in hand, the placement
 under the pointer and its verdict, where the sockets and buttons are) and is screenshotted
-([browser captures](docs/captures/124/), `browser-*.png`; `SHOOTER_BUILDER_RENDERER=lite` runs
-it on the WebGL 2 renderer).
+([browser captures](docs/captures/124/), `browser-*.png`).
 
 **Energy and fuel** (#128, Atlas D2.i123.1–4). Every robot has two pools (`shooter_sim::energy`,
 Atlas D2.i70.3, D2.i70.4, D2.i89.1): electricity and fuel. The root chassis stores 100
@@ -870,22 +883,34 @@ serving each fighter and for how long, so prediction and replays agree (wire 35,
 `--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
-**Weapon salvage** (`shooter_sim::salvage`, #184, Atlas D2.i184.1). An intact weapon that comes
-off a robot (its support destroyed, or the robot itself) lies on the floor where its part was, as
-a host-owned item with a stable ID, its health left and its mod; a destroyed weapon leaves
-nothing. G (the touch bar's Salvage button; rebindable as `robot.salvage`) claims the nearest item
-within 1.5 m: it is mounted on the first free socket of a connected part where it faces forward
-and the build stays valid (sockets, footprints, 32 parts, 118 points), as a new part with the next
-ID, keeping its health and mod; with no such socket it replaces the held weapon on that socket,
-which drops in its place (never discarded); otherwise the claim is refused and the item stays. A
-contested item goes to the nearest claimant, then the lowest slot, exactly once. The weapon is
-the robot's for this life (it comes back as its configured build) and joins the weapon cycle; it
-comes off again like any part. Items lie 30 s (at most 16, the oldest going first) and the round's
-end clears them. Snapshots carry the items and the next ID, so prediction and replays resolve the
-same claims (wire 33, replay format 26). The item in reach is drawn in the repair highlight's glow
-with a prompt naming the key, the weapon and its health; the others as their kit models lying on
-the floor (`--scene salvage`: [captures](docs/captures/184/), before and after the press). Only
-weapons so far: armor, batteries and other modules, and live rearrangement, are later slices.
+**Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Rebuild on touch,
+rebindable as `robot.salvage`) while alive. The camera orbits your robot in the arena.
+The match continues and you can take damage. Right-drag or drag empty space to orbit,
+scroll to zoom and press G or Escape to return. Your aim stays put.
+
+- G selects the nearest loose part within 1.5 m. Use 1–6 or click a card to select another,
+  and Tab for the next page. Hover over a recessed mount to preview the part in translucent
+  cyan. Click to mount it, or drag from a card to a socket. Installed parts glow green
+  under the pointer, even while you have a loose part selected.
+  R, T and F turn the part about yaw, pitch and roll. Shift reverses rotation and Ctrl
+  makes a fine adjustment. Right-click to clear your selection.
+- With nothing selected, click a part to remove it. Work from the outside in.
+  The root chassis stays attached. Each part lands at your feet and can be fitted elsewhere.
+  Other fighters can take it too. Items expire after 30 seconds, with at most 16 on the ground.
+- Removal is immediate. A new part slides in and locks over 0.6 seconds (36 ticks).
+  On chassis, beams, rails and adapters the collar turns 45° over the incoming
+  tabs before it pulls the part flush. Only the collar turns, preserving the chosen orientation.
+  During that time the part is reserved and inactive. You can return to play while it
+  fits. Losing the support or dying interrupts the fit and releases the part at your feet.
+  Parts retain damage and modifications.
+  Respawning restores the configured build. The host checks range, ownership of the socket,
+  available space, build points and connected parts. Contested pickups go to the nearest
+  claimant, then the lowest slot. Losing a support or dying still drops intact weapons.
+  The scripted `--scene salvage` uses the automatic claim for replay coverage.
+
+The host and client use wire version 43 and replay format 33. The offscreen
+`field_views` example exercises the live camera, placement and removal on the assembly works.
+Pass `dock` after the output directory for a zoomed side view of the installation.
 
 **Collisions and debris** (`shooter_sim::mechanics`, Atlas D2.i70.10, #75; D2.i251.1, #251).
 Nothing a robot runs into and no fall damages it: rams, walls at speed and long falls only push
@@ -979,7 +1004,7 @@ servos still show A and D. Space does nothing unless it carries the thruster mod
 jump pads still throw it; in the air it flies as it was thrown. Driving pays its locomotion's
 draw from the chassis' drive resource, so with its electricity (or, on a combustion chassis,
 its fuel) gone it stops; with its wheels and tracks all lost it lies where it is, and lost ones
-slow it as lost legs do. A car tops out at about 6.2 m/s and a tank at about 4.6 m/s under
+slow it as lost legs do. A car tops out at about 6.2 m/s and a tank at about 5.5 m/s under
 Simulation, faster under Assisted and Arcade (the handling's wheel and track knobs,
 `shooter_sim::tank`, provisional). A track's road wheels reach 4 cm past its cuboid, so a
 track level with its hull's bottom holds the hull off the ground (the kit's drawn road wheels
@@ -1022,7 +1047,19 @@ actuator reports its angle, rate, torque and whether it stalled (at its torque, 
 command). Part poses and per-part ray hits follow the bodies, and the state encodes exactly
 (`wire::encode_mechanics`, `encode_controls`): a world restored from it continues bit for bit.
 Masses, torques, rates, draws and gait timings are provisional; a 12-robot scene
-(66 joints) steps in about 0.18 ms a tick natively on physics-engine (0.21 ms on Rapier).
+(66 joints) steps in about 0.18 ms a tick natively on physics-engine.
+
+**Movement and robot art.** Under Simulation an unloaded robot walks at 5.4 m/s,
+sprints at 6 m/s and jumps about 0.9 m. The match biped alternates feet every 14 ticks
+with a 13-tick return swing. The client uses Blender meshes from
+`crates/shooter-client/assets/shells.glb` in place of the kit chassis, legs, hinges and rotors
+and as panels over the other parts. Electric and combustion chassis share shells by size.
+At half health or below, the chassis switches to its `.damaged` mesh with the frame exposed.
+Field repair above half health restores the covers. Each mesh uses its part key and, for a rigged part,
+a colon and the joint name. The Workshop's rotor and first hinge use matched
+`.fold` variants with a shared rear bearing. Coordinates are local to the kit part. A two-link solve
+bends the longer legs between the simulated hip and ankle while preserving the foot pose.
+These visual changes leave collision, mounting and aim unchanged.
 
 **Mechanical robots in the match** (#73). Every living fighter is its robot in that world, in its
 slot (its bodies' ids follow from the slot; an open slot has none): no capsule. A spawn adds it
@@ -1036,7 +1073,7 @@ of mass, and the drive keeps it upright and turns it to face the aim (at most 6 
 turn in about half a second, #133: its guns trail a fast camera turn). Its legs
 stride and its wheels and tracks roll as its control layout tells them (above, **Control layouts**; until #74 at the rate its speed gave them), and
 its motors pay first in the tick: its locomotion for the walk the drive carries it on, by speed
-and load (the standard robot's two legs: about 4.7 a second walking, 6.7 sprinting, nothing
+and load (the standard robot's two legs: about 6.1 a second walking, 6.7 sprinting, nothing
 standing; provisional, #128), its joints as commanded. The simplest mapping
 while the bindings do not carry a robot, with what it costs: the robot's bodies slide frictionless where the
 drive takes them (its feet do not drag it), its legs bend only within the gaits' range (±0.4 rad
@@ -1158,7 +1195,7 @@ the map's data (`shooter_sim::pickups`, `Arena::module_pads`). Any robot that wa
 low) onto a pad takes its module, whatever its build; the module works on top of the build and
 its mods and never changes the build. Two provisional modules: the *rail capacitor* (rail gun:
 150% damage, 75% refire time and 150% energy a shot, stacking on a rail mod; 5 boosted shots)
-and *thrusters* (every jump leaves at 6.75 m/s instead of 4.5: a 2.3 m jump onto
+and *thrusters* (every jump leaves at 6.75 m/s instead of 4.2: a 2.3 m jump onto
 the platform; 6 boosted jumps, each costing 15 energy; without the energy a jump is a plain one
 and keeps its use). On the greybox the capacitor lies on the platform's south-east corner, the perch
 that sees the whole hall, and the thrusters in the open south-west quarter under its sightline;
@@ -1196,17 +1233,8 @@ and into a barrier; its pad, its work platforms and the grapple on the crane mas
 tower), the proving cell's (up its gallery ramp, along the gallery and off its edge; up the stage
 and down its other ramp; its pad and a grapple from the stage onto the gallery) and on scripted
 moves (sprint with crouch held, no air jump, a thruster-module jump, jump pad, ramp sprints, a thin wall, a
-step, a rocket jump, a grapple onto a ledge), each replaying exactly on both backends
-(`tests/tour.rs`, `tests/moves.rs`, `tests/maps.rs`). The Rapier A/B
-(`cargo test -p shooter-sim --features physics-ab --test physics_ab`) compares the match's robots
-sprinting, sliding and stopping on flat ground, whole and on one leg, the standard robot's routes
-up a step and a ramp (within 12 cm) and over a gantry, a thin wall, a grapple onto a ledge and
-every arena's pad (within 36 cm, thrown within a tick of each other), the shooting range and the
-close range for the shotgun, laser and flamethrower, and the mechanics fixtures (rolling,
-strafing, the stall, both turrets, tipping, per-part hits, the robo-dog walking). The paths still
-part where the solvers do (a foot on a cover's base lip, a landing from a jump onto a ledge, a
-sprint up a ramp's foot, a rope dragging a robot over an edge): those routes replay exactly on each
-backend and the proving cell's and drydock's compare where the robot comes to rest. The robots'
+step, a rocket jump, a grapple onto a ledge), each replaying exactly on physics-engine
+(`tests/tour.rs`, `tests/moves.rs`, `tests/maps.rs`). The robots'
 world holds the standing target dummies as boxes, so a robot walking or rolling into one stops
 against it (`tests/match_robots.rs`). A match's twelve robots step in about 0.45 ms a session
 tick natively (`--release -- --ignored twelve`). `cargo test -p shooter-sim --test mechanics` checks those fixtures, the
@@ -1216,7 +1244,7 @@ and a replay continue bit for bit.
 builds of every form (the loadouts, a mini-tank, a robo-dog, a humanoid, stationary and
 grappling-only machines), every rejection (the retired core code, cycles, double parents, overlaps, the part
 ceiling, mods), the budgets at their limits, tampered builds on the wire, modded fire and builds
-through a replayed match; the A/B also runs the shooting and close ranges as the modded loadouts.
+through a replayed match; `tests/physics.rs` also runs the shooting and close ranges as the modded loadouts.
 `cargo test -p shooter-sim --test grapple` checks the grapple module: no module, no grapple; the
 hook leaves the module's muzzle (turned with the robot) on its own key while a gun fires; the
 pull and the rope that only shortens; a pendulum swing under a ceiling without stretching; letting
@@ -1238,5 +1266,4 @@ target or on points at the time limit (a draw on equal points) and the next from
 fire off, respawns, snapshots, bots contesting the zone on the assembly works and a bot match
 replaying exactly; `shooter-server`'s replay tests record and verify one.
 
-When a crate can't do something yet, the shooter files an issue on that crate and uses Rapier
-(or the off-the-shelf equivalent) for that piece only, until the crate catches up.
+When a foundation lacks a feature, file an issue with its owner and use a temporary substitute for that piece only until the crate catches up.
