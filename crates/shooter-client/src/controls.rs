@@ -56,6 +56,8 @@ pub const SELECT: [&str; Weapon::ROTATION.len()] = [
     "weapon.shotgun",
     "weapon.laser",
     "weapon.flamethrower",
+    "weapon.pumpGun",
+    "weapon.acidSprayer",
 ];
 
 /// W3C mouse button index of the primary (left) button...
@@ -485,7 +487,7 @@ impl Keymap {
 pub fn action_registry() -> ActionRegistry {
     use AxisDirection::{Negative, Positive};
     use standard::{LEFT_X, LEFT_Y, SOUTH};
-    let actions: [(&str, &str, Vec<InputStroke>); 23] = [
+    let actions: [(&str, &str, Vec<InputStroke>); 25] = [
         (
             MOVE_FORWARD,
             "Move forward",
@@ -530,9 +532,11 @@ pub fn action_registry() -> ActionRegistry {
         (SELECT[0], "SMG", vec![key("Digit1")]),
         (SELECT[1], "Rail gun", vec![key("Digit2")]),
         (SELECT[2], "Rocket launcher", vec![key("Digit3")]),
-        (SELECT[3], "Shotgun", vec![key("Digit4")]),
+        (SELECT[3], "Double barrel", vec![key("Digit4")]),
         (SELECT[4], "Laser", vec![key("Digit5")]),
         (SELECT[5], "Flamethrower", vec![key("Digit6")]),
+        (SELECT[6], "Pump gun", vec![key("Digit7")]),
+        (SELECT[7], "Acid sprayer", vec![key("Digit8")]),
         (GRAPPLE, "Grapple hook (mounted module)", vec![key("KeyF")]),
         (
             AIM,

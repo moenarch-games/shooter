@@ -2645,20 +2645,23 @@ impl App {
                 live.animate_install(&mut view.build, &item);
             }
         }
+        let ammo = |slot, kind: shooter_sim::robot::Ammo| {
+            if Some(slot) == local {
+                game.local_fighter().map(|(f, _)| f.ammo[kind.index()])
+            } else {
+                snapshot
+                    .and_then(|s| s.slot(slot))
+                    .map(|f| f.ammo[kind.index()])
+            }
+        };
         let robot_views: Vec<RobotView> = robot_views
             .iter()
             .zip(&part_states)
             .zip(&frames)
             .map(|((view, (detached, damaged)), frames)| RobotView {
                 parts: robots::PartStates {
-                    bullets: if Some(view.slot) == local {
-                        game.local_fighter()
-                            .map(|(f, _)| f.ammo[shooter_sim::robot::Ammo::Bullets.index()])
-                    } else {
-                        snapshot
-                            .and_then(|s| s.slot(view.slot))
-                            .map(|f| f.ammo[shooter_sim::robot::Ammo::Bullets.index()])
-                    },
+                    shells: ammo(view.slot, shooter_sim::robot::Ammo::Shells),
+                    bullets: ammo(view.slot, shooter_sim::robot::Ammo::Bullets),
                     loads: if Some(view.slot) == local {
                         game.local_fighter().map(|(f, t)| f.arsenal.loads_at(t))
                     } else {
@@ -2719,6 +2722,7 @@ impl App {
                     .find(|muzzle| muzzle.weapon == weapon)
                     .copied()
             };
+            effects.acid(&mut gpu.world, snapshot.map_or(&[], |s| s.acid.as_slice()));
             effects.decals.advance(
                 &mut gpu.world,
                 seconds,

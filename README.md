@@ -52,7 +52,7 @@ weapons.
 
 The current slice is a deathmatch in an arena (by default the greybox yard, below) with ramps,
 a raised level and jump pads onto it,
-six guns (SMG, rail gun, rocket launcher, shotgun, laser, flamethrower), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; bots fill every slot no
+eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; bots fill every slot no
 person holds. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 2 s (unless they press B, Edit Robot, below) at the spawn point
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
@@ -520,7 +520,7 @@ The mouse wheel steps through the weapons your robot carries and
 still has (down or E for the next, up or Q for the previous), in the order below, wrapping round
 and skipping the ones it does not carry or has lost; the blade stays on V, unless it is the last
 weapon left, when it is held and the trigger swings it. One wheel notch is one step, whether the
-wheel reports lines or pixels: a burst of events within 60 ms is one notch. 1 to 6 pick a weapon
+wheel reports lines or pixels: a burst of events within 60 ms is one notch. 1 to 8 pick a weapon
 directly (the copy held if it is one, else that weapon's first copy). A fighter holds and fires
 only the weapons its build mounts (#92): the host refuses a switch to any other, and the
 prediction follows the host. A build may mount one weapon several times (#125): every copy is
@@ -551,11 +551,13 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | Key | Weapon | Shot |
 | --- | --- | --- |
 | 1 | SMG | Bullets travel 12 m per tick, 12 damage, 10 shots a second |
-| 2 | Rail gun | One hitscan beam, 85 damage, every 1.2 s |
+| 2 | Rail gun | A piercing beam every 1.2 s, 85 damage per robot up to 100 m or solid cover |
 | 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
-| 4 | Shotgun | A blast of 10 pellets in a fixed 4.5° spread, every 0.9 s: 240 m/s projectiles slowed by drag, 12 damage each up close down to 8 at their 25 m range, with a short backward kick per blast |
+| 4 | Double barrel | A blast of 10 pellets in a fixed 4.5° spread, every 0.9 s: 240 m/s projectiles slowed by drag, 12 damage each up close down to 8 at their 25 m range, with a short backward kick per blast |
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
+| 7 | Pump gun | Eight shells in the drum. Hold to fire every 0.4 s. Release to refill after the pump stroke, 0.5 s per missing shell. An empty drum refills automatically. |
+| 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The spray leaves corrosive patches on the ground. |
 
 Each SMG starts with 18 bullets loaded and 54 in reserve. Its five amber indicators
 dim as the magazine empties and turn red for the last few rounds. After shot 18
@@ -575,6 +577,20 @@ SMG, rail gun, laser and pellet hits leave scorch marks on arena surfaces. The c
 keeps up to 128 marks for 18 seconds each and removes them when their cover breaks.
 The SMG has a graphite body, yellow SMG side plates and a sliding magazine.
 Each shot has a short golden tracer and a brief muzzle flash. The robot gallery includes a close-up in `rifle.ppm`.
+
+The double barrel flicks sideways and two small arms seat a fresh pair from the
+rear housing. One blast spends one unit of the shared shell reserve. The pump gun
+indexes its drum in reverse during a refill. On a long arm, the feeder rises from
+the chassis, the acid tank docks nozzle down and the bazooka extends vertically
+over a hatch one cell behind the rotor. The wrist supports the bazooka at its grip.
+
+Acid follows a falling path until it meets cover. Floor patches last ten seconds
+from the last spray. Every half second a robot standing in acid takes 8 damage
+on its nearest part. Overlapping pools do not multiply damage. The shooter and
+teammates are immune. A match retains up to 128 patches.
+
+Both arm sizes reserve the cell behind the rotor on its mounting face. Move any
+obstructing part first. A plain rotor without the folded hinge needs no extra cell.
 
 Moving costs accuracy (#133, Atlas D2.i133.1, provisional): beams, rockets and shotgun blasts
 stray up to ±2.5° with your speed against a sprint (about ±1.9° walking) and fully while airborne;
@@ -945,7 +961,7 @@ scroll to zoom and press G or Escape to return. Your aim stays put.
   claimant, then the lowest slot. Losing a support or dying still drops intact weapons.
   The scripted `--scene salvage` uses the automatic claim for replay coverage.
 
-The host and client use wire version 45 and replay format 35. The offscreen
+The host and client use wire version 46 and replay format 36. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 

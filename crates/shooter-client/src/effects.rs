@@ -35,12 +35,13 @@ const WARNING: Vec3 = Vec3::new(1.0, 0.08, 0.04);
 pub const fn tint(weapon: Weapon) -> Vec3 {
     match weapon {
         Weapon::EnergyRifle => Vec3::new(1.0, 0.46, 0.11),
-        Weapon::RailGun => Vec3::new(0.75, 0.35, 1.0),
+        Weapon::RailGun => Vec3::new(0.12, 0.65, 1.0),
         Weapon::RocketLauncher => Vec3::new(1.0, 0.55, 0.15),
         Weapon::Grapple => Vec3::new(0.45, 1.0, 0.55),
         Weapon::EnergyBlade => Vec3::new(1.0, 0.25, 0.6),
-        Weapon::Shotgun => Vec3::new(1.0, 0.85, 0.3),
+        Weapon::PumpGun | Weapon::Shotgun => Vec3::new(1.0, 0.85, 0.3),
         Weapon::Laser => Vec3::new(1.0, 0.018, 0.095),
+        Weapon::AcidSprayer => Vec3::new(0.39, 0.83, 0.095),
         Weapon::Flamethrower => Vec3::new(1.0, 0.4, 0.05),
     }
 }
@@ -240,6 +241,9 @@ struct Flash {
 const WEAPONS: usize = Weapon::ALL.len();
 
 pub struct Effects {
+    rail: laser::Beams,
+    film: Vec<crate::gfx::Instance>,
+    puddles: Vec<crate::gfx::InstanceId>,
     beams: laser::Beams,
     tracers: laser::Beams,
     flares: laser::Beams,
@@ -272,6 +276,8 @@ const TRAIL: [(f32, f32, f32); WEAPONS] = [
     (0.6, 0.03, 0.08),
     (0.1, 0.04, 0.035),
     (1.0, 0.05, 0.1),
+    (0.6, 0.03, 0.08),
+    (0.055, 0.046, 0.055),
 ];
 
 /// Flame spacing along the flame (metres) and puffs per step.
@@ -336,6 +342,9 @@ impl Effects {
             ))
         });
         Self {
+            rail: laser::Beams::rail(world),
+            film: crate::robots::cycle::spill(world),
+            puddles: Vec::new(),
             beams: laser::Beams::new(world),
             tracers: laser::Beams::tracers(world),
             flares: laser::Beams::flashes(world),
@@ -380,10 +389,39 @@ impl Effects {
 
     /// Release retained geometry when leaving the match between ticks.
     pub(crate) fn reset(&mut self, world: &mut World) {
+        self.rail.finish_tick(world);
         self.beams.finish_tick(world);
         self.tracers.finish_tick(world);
         self.flares.finish_tick(world);
+        self.acid(world, &[]);
         self.decals.clear(world);
+    }
+
+    /// Diff persistent surface layers against authoritative snapshots, including on join.
+    pub(crate) fn acid(&mut self, world: &mut World, patches: &[([f32; 3], [f32; 3])]) {
+        let mut used = 0;
+        for &(at, normal) in patches {
+            let at = units(at);
+            let rotation =
+                Quat::from_rotation_arc(Vec3::Y, Vec3::from(normal).normalize_or(Vec3::Y))
+                    * Quat::from_rotation_y(at.x * 2. + at.z);
+            let frame = Mat4::from_rotation_translation(rotation, at);
+            for &layer in &self.film {
+                let instance = crate::gfx::Instance {
+                    world_from_local: frame,
+                    ..layer
+                };
+                if let Some(&id) = self.puddles.get(used) {
+                    world.set_instance(id, instance);
+                } else {
+                    self.puddles.push(world.add_instance(instance));
+                }
+                used += 1;
+            }
+        }
+        for id in self.puddles.drain(used..) {
+            world.remove_instance(id);
+        }
     }
 
     /// Starts the effects of a tick's events, each ranged shot from the simulation's muzzle, the
@@ -442,7 +480,10 @@ impl Effects {
                             continue;
                         }
                         Weapon::RailGun => (24, 400_000.0),
-                        Weapon::Shotgun => (24, 300_000.0),
+                        Weapon::PumpGun | Weapon::Shotgun => {
+                            self.flares.trace(world, muzzle, muzzle + direction * 0.16);
+                            (36, 380_000.0)
+                        }
                         Weapon::Laser => {
                             self.flash(muzzle, tint(weapon), 7_000., 0.65, 0.04);
                             continue;
@@ -492,6 +533,26 @@ impl Effects {
                 } => {
                     let end = units(end);
                     let muzzle = self.muzzle_of(from);
+                    if weapon == Weapon::AcidSprayer {
+                        let span = end - muzzle;
+                        let rise = 0.019 * span.length_squared();
+                        for i in 0..96u16 {
+                            let t = f32::from(i) / 96.;
+                            let at = muzzle + span * t + Vec3::Y * (rise * t * (1. - t));
+                            world.burst(self.trail[index(weapon)], 1, Mat4::from_translation(at));
+                        }
+                        if struck {
+                            world.burst(
+                                self.muzzle[index(weapon)],
+                                4,
+                                facing(end, Vec3::from(normal)),
+                            );
+                        }
+                        continue;
+                    }
+                    if weapon == Weapon::RailGun {
+                        self.rail.trace(world, muzzle, end);
+                    }
                     if weapon == Weapon::Laser {
                         self.beams.trace(world, muzzle, end);
                     } else if weapon == Weapon::EnergyRifle {
@@ -592,6 +653,7 @@ impl Effects {
                 | Event::Detached { .. } => {}
             }
         }
+        self.rail.finish_tick(world);
         self.beams.finish_tick(world);
         self.tracers.finish_tick(world);
         self.flares.finish_tick(world);

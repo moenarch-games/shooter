@@ -193,6 +193,13 @@ fn named(build: &Assembly, id: PartId) -> String {
 pub fn describe(build: &Assembly, error: AssemblyError, subject: Option<PartId>) -> String {
     match error {
         // The rule names the two parts in the order it met them: the other one is in the way.
+        AssemblyError::ArmClearance(id) if build.part(id).is_some() && Some(id) != subject => {
+            format!(
+                "Move the {} to clear the space behind the arm",
+                named(build, id)
+            )
+        }
+        AssemblyError::ArmClearance(_) => "Leave the space behind the arm clear".to_owned(),
         AssemblyError::Overlap(first, second) => {
             let holder = [first, second]
                 .into_iter()
@@ -792,7 +799,7 @@ mod tests {
                     weapon: Weapon::Shotgun
                 }
             ),
-            "Shotgun 1/2"
+            "Double barrel 1/2"
         );
     }
 

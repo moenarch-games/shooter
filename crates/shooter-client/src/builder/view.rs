@@ -211,7 +211,7 @@ const BAR_HEIGHT: f32 = 92.0;
 const ROW: f32 = 18.0;
 /// A catalogue or loadout row: tighter than [`ROW`], its text's height, so every catalogue part
 /// and loadout fits above the bar at 720 lines (shooter#182: with the demolition charge).
-const CATALOGUE_ROW: f32 = 13.0;
+const CATALOGUE_ROW: f32 = 12.0;
 
 /// The paired build is a workshop choice alongside the match's role presets.
 fn workshop_loadout(index: usize) -> (&'static str, Assembly) {
@@ -1095,7 +1095,10 @@ impl Builder {
         // rest so the full pitch range is usable on both sides of the horizon.
         let draft = self.bench.draft();
         let on_arm = AimArm::at(draft, parent).is_some();
-        let turn = if on_arm
+        let turn = if on_arm && kind == shooter_sim::robot::parts::ROCKET_LAUNCHER.id {
+            let (yaw, pitch, roll) = self.bench.turn.raw();
+            Orientation::canonical(yaw.wrapping_add(2 * Orientation::QUARTER), pitch, roll)
+        } else if on_arm
             && BETA
                 .part_type(kind)
                 .and_then(weapon_of)
@@ -1129,6 +1132,7 @@ impl Builder {
             });
         }
         if let Some(size) = self.arm.filter(|_| kind == ROTOR.id) {
+            proposal.footprint = BENCH.arm_footprint(draft, parent, socket, turn);
             let mut parent = proposal.part.id;
             proposal.verdict = proposal.verdict.and_then(|mut build| {
                 for index in 0..size.hinges() {
@@ -1793,14 +1797,11 @@ impl Builder {
             if let Some(placed) = draft.part(selected)
                 && let Some(mount) = placed.mount
             {
-                let cells = BENCH.footprint(
-                    draft,
-                    mount.parent,
-                    mount.socket,
-                    placed.kind,
-                    placed.modification,
-                    mount.orientation,
-                );
+                let cells: Vec<_> = BENCH
+                    .claims(draft, mount.parent)
+                    .into_iter()
+                    .filter_map(|(socket, owner)| (owner == placed.id).then_some(socket))
+                    .collect();
                 self.footprint(painter, mount.parent, &cells, srgb(PALE, 0.8));
             }
             dotted_box(painter, project, part, srgb(PALE, 1.0));
@@ -2613,7 +2614,27 @@ mod tests {
     }
 
     fn armed_walker(size: ArmSize) -> shooter_sim::Session {
-        use shooter_sim::robot::parts::ENERGY_RIFLE;
+        walker_with_gun(size, shooter_sim::robot::parts::ENERGY_RIFLE.id)
+    }
+
+    #[test]
+    fn new_guns_and_bazooka_mount_forward_on_the_long_arm() {
+        use shooter_sim::robot::parts::{ACID_SPRAYER, PUMP_GUN, ROCKET_LAUNCHER};
+        for gun in [PUMP_GUN, ACID_SPRAYER, ROCKET_LAUNCHER] {
+            let session = walker_with_gun(ArmSize::Large, gun.id);
+            assert_eq!(
+                session
+                    .local()
+                    .build
+                    .part(session.local().arsenal.held.part)
+                    .unwrap()
+                    .kind,
+                gun.id
+            );
+        }
+    }
+
+    fn walker_with_gun(size: ArmSize, kind: PartTypeId) -> shooter_sim::Session {
         let mut builder = drawn(Stage::Setup);
         builder
             .bench
@@ -2638,7 +2659,7 @@ mod tests {
         builder.bench.undo().unwrap();
         assert_eq!(*builder.bench.draft(), base);
         builder.bench.redo().unwrap();
-        builder.act(Target::Catalogue(ENERGY_RIFLE.id));
+        builder.act(Target::Catalogue(kind));
         let gun = builder
             .held_proposal(hinge, HINGE.socket(Face::PosZ, 0, 0).unwrap())
             .unwrap();

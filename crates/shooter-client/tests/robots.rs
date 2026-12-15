@@ -827,7 +827,9 @@ fn every_weapon_has_its_states_channels_and_muzzle_in_the_kit() {
             .find(|p| p.kind == shooter_sim::robot::Kind::Weapon(weapon))
             .unwrap()
             .key;
-        let entry = &kit.entries[kit.entry(key, "default").unwrap()];
+        let entry = &kit.entries[kit
+            .entry(shooter_client::robots::kit::drawn_key(key), "default")
+            .unwrap()];
         let (rig, gear) = (entry.rig.as_ref().unwrap(), entry.gear.as_ref().unwrap());
         assert!(gear.charge.is_some(), "{key}");
         for node in gear.charge.iter().chain(&gear.fire) {
@@ -839,7 +841,11 @@ fn every_weapon_has_its_states_channels_and_muzzle_in_the_kit() {
         }
         // The clips this client plays are the kit's states.
         let clips: &[&str] = match weapon {
-            Weapon::EnergyRifle | Weapon::Shotgun | Weapon::Flamethrower => &["fire"],
+            Weapon::EnergyRifle
+            | Weapon::Shotgun
+            | Weapon::PumpGun
+            | Weapon::AcidSprayer
+            | Weapon::Flamethrower => &["fire"],
             Weapon::Laser => &["beam"],
             Weapon::RailGun => &["fire", "charge"],
             Weapon::RocketLauncher => &["fire", "reload"],
@@ -867,10 +873,12 @@ fn every_weapon_has_its_states_channels_and_muzzle_in_the_kit() {
 fn the_simulations_muzzles_are_the_kits() {
     let kit = kit();
     let gear = |key: &str| {
-        kit.entries[kit.entry(key, "default").unwrap()]
-            .gear
-            .clone()
-            .unwrap()
+        kit.entries[kit
+            .entry(shooter_client::robots::kit::drawn_key(key), "default")
+            .unwrap()]
+        .gear
+        .clone()
+        .unwrap()
     };
     let mm = |at: Vec3| (at * 1_000.0).round().to_array().map(|axis| axis as i32);
     let barrel = gear("mod.long-barrel");
@@ -1492,6 +1500,7 @@ fn a_lost_wheel_lies_at_rest_and_a_damaged_one_draws_its_damaged_look() {
         &PartStates {
             loads: Default::default(),
             bullets: None,
+            shells: None,
             detached: &detached,
             damaged: &damaged,
             frames: Some(&frames),
@@ -1649,4 +1658,54 @@ fn what_rails_and_adapters_carry_is_drawn_where_the_simulation_holds_it() {
     // The muzzles left are the short rail's: the laser and the flamethrower.
     let muzzles: Vec<PartId> = posed.muzzles.iter().map(|muzzle| muzzle.part).collect();
     assert_eq!(muzzles, [PartId(9), PartId(10)]);
+}
+
+#[test]
+fn double_barrel_folds_without_inverting_and_returns_before_refire() {
+    use shooter_sim::robot::{TWIN_SMG, parts::SHOTGUN};
+    // Supply the same skin variants as the renderer without creating a GPU world.
+    let mut skins = load::read().unwrap();
+    for variant in ["fold", "fold-wrist", "wrist"] {
+        let mut entry = skins.entries[skins.entry("robot.joint.hinge", "default").unwrap()].clone();
+        entry.variant = variant.into();
+        skins.entries.push(entry);
+    }
+    for short in [false, true] {
+        let mut draft = TWIN_SMG.candidate();
+        if short {
+            draft.parts.retain(|p| p.id != 10);
+        }
+        let gun = draft.parts.iter_mut().find(|p| p.id == 11).unwrap();
+        gun.kind = SHOTGUN.id.0;
+        if short {
+            gun.mount.as_mut().unwrap().parent = 9;
+        }
+        let build = BETA.validate(&draft).unwrap();
+        let model = Model::of(&build, &skins).unwrap();
+        let index = part_of(&model, "weapon.shotgun");
+        let sample = |phase: f32, shells| {
+            let state = RobotState {
+                fired: Instance::new(11, Weapon::Shotgun),
+                since_fired: model.parts[index].refire * phase,
+                ..standing()
+            };
+            let parts = PartStates {
+                shells: Some(shells),
+                ..Default::default()
+            };
+            let frame = pose::pose(&model, &skins, &state, &parts, &Memory::settled(&state));
+            frame.parts[index].world_from_local
+        };
+        let rest = sample(0., 1);
+        assert!(sample(0.54, 0).abs_diff_eq(rest, 1e-5));
+        assert!(sample(1., 1).abs_diff_eq(rest, 1e-5));
+        let docked = sample(0.54, 1);
+        assert!(
+            docked
+                .transform_vector3(Vec3::Y)
+                .dot(rest.transform_vector3(Vec3::Y))
+                > 0.9
+        );
+        assert!(!docked.abs_diff_eq(rest, 1e-4));
+    }
 }

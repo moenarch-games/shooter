@@ -7,6 +7,7 @@
 //! render-engine's world ([`draw`]). Every catalog part is a kit model; a legged robot moving
 //! sideways steps in place, as its simulated legs do (shooter#54).
 
+pub(crate) mod cycle;
 mod dock;
 pub mod draw;
 pub mod frames;

@@ -1305,8 +1305,20 @@ struct Blast {
     weapon: Option<Weapon>,
 }
 
+fn near_patch(a: [f32; 3], b: [f32; 3], radius: f32) -> bool {
+    let [x, y, z] = std::array::from_fn(|i| a[i] - b[i]);
+    y.abs() < 40. && x * x + z * z <= radius * radius
+}
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct AcidPatch {
+    pub at: [f32; 3],
+    pub normal: [f32; 3],
+    owner: usize,
+    expires: u32,
+}
 #[derive(Debug)]
 pub struct Session {
+    pub(crate) acid: Vec<AcidPatch>,
     /// The catalogued map `arena` is ([`Session::on_map`]); `None` for a scripted arena.
     pub map: Option<MapId>,
     /// The arena as it stands: a broken placeable's placement in its broken variant, and its
@@ -1416,6 +1428,7 @@ impl Session {
             dummies: Vec::new(),
             rockets: Vec::new(),
             pellets: Vec::new(),
+            acid: Vec::new(),
             bullets: Vec::new(),
             pickups: Vec::new(),
             drops: Vec::new(),
@@ -2857,6 +2870,7 @@ impl Session {
             }
         }
         self.fly_pellets();
+        self.corrode();
         // Every shot of the tick is in: the self-destructs whose countdown ends go off.
         self.detonate();
         // Every hit of the tick is in: the repairs take their orders and work.
@@ -3184,6 +3198,7 @@ impl Session {
         }
         self.rockets.clear();
         self.pellets.clear();
+        self.acid.clear();
         self.bullets.clear();
         self.reset_pickups();
         // The teams start the round from nothing.
@@ -3744,7 +3759,7 @@ impl Session {
                                     range_units,
                                     owner,
                                     scenery,
-                                    fighters(),
+                                    fighters().filter(|_| weapon != Weapon::RailGun),
                                 );
                                 Some(Event::Beam {
                                     weapon,
@@ -3928,9 +3943,26 @@ impl Session {
                 damage,
                 range_units,
             } => {
-                let shot =
-                    self.trace_segment(slot, &seen, weapon, (from, direction), range_units, damage);
-                self.land(slot, weapon, damage, shot);
+                let mut remaining = seen;
+                loop {
+                    let shot = self.trace_segment(
+                        slot,
+                        &remaining,
+                        weapon,
+                        (from, direction),
+                        range_units,
+                        damage,
+                    );
+                    if weapon == Weapon::RailGun
+                        && let Target::Fighter(victim, ref blows) = shot.target
+                    {
+                        self.strike(victim, slot, blows, weapon);
+                        remaining.retain(|(other, _, _)| *other != victim);
+                    } else {
+                        self.land(slot, weapon, damage, shot);
+                        break;
+                    }
+                }
             }
             Delivery::Bullet {
                 damage,
@@ -3956,11 +3988,13 @@ impl Session {
                     slot,
                     [kick(crate::trig::sin(yaw)), 0, kick(crate::trig::cos(yaw))],
                 )?;
-                self.pellets.extend(
-                    weapons::pellets(shot.yaw, shot.pitch)
-                        .map(|pellet| Pellet::launch(body, from, pellet, damage)),
-                );
+                self.pellets
+                    .extend(weapons::pellets(shot.yaw, shot.pitch).map(|pellet| Pellet {
+                        weapon,
+                        ..Pellet::launch(body, from, pellet, damage)
+                    }));
             }
+            Delivery::Acid => self.spray(slot, from, direction),
             // Still igniting: the muzzle glows, nothing burns yet.
             Delivery::Flame { .. } if !self.fighters[slot].arsenal.ignited() => {}
             Delivery::Flame { damage } => self.burn(slot, weapon, from, direction, damage)?,
@@ -4104,7 +4138,7 @@ impl Session {
                     let blows = victim
                         .and_then(|victim| boxes.get(victim)?.as_ref())
                         .map(|parts| {
-                            parts.pierce(origin, translation, damage, Weapon::Shotgun.penetration())
+                            parts.pierce(origin, translation, damage, pellet.weapon.penetration())
                         })
                         .unwrap_or_default();
                     let at = blows.first().map_or(at, |blow| blow.at);
@@ -4118,7 +4152,7 @@ impl Session {
                         continue;
                     };
                     if let Some(victim) = victim {
-                        self.strike(victim, attacker, &blows, Weapon::Shotgun);
+                        self.strike(victim, attacker, &blows, pellet.weapon);
                         boxes = self.hitboxes_now();
                     } else {
                         match self.target_of(body) {
@@ -4144,6 +4178,78 @@ impl Session {
                 self.scenery.hurt(index, damage);
             }
             Target::Nothing => {}
+        }
+    }
+
+    // Cast the spray in short segments so cover interrupts the falling stream.
+    fn spray(&mut self, slot: usize, from: [f32; 3], direction: [i32; 3]) {
+        let mut step = aim::unit(direction).map(|d| d * 50.);
+        let mut end = from;
+        for _ in 0..20 {
+            step[1] -= 4.;
+            if let Some(hit) = self.world.cast_ray(end, step, |id| slot_of(id).is_none()) {
+                end = std::array::from_fn(|i| end[i] + step[i] * hit.fraction);
+                if hit.normal[1] > 0.55 {
+                    self.acid
+                        .retain(|p| p.owner != slot || !near_patch(p.at, end, 45.));
+                    if self.acid.len() >= 128 {
+                        self.acid.remove(0);
+                    }
+                    self.acid.push(AcidPatch {
+                        at: end,
+                        normal: hit.normal,
+                        owner: slot,
+                        expires: self.tick + 600,
+                    });
+                }
+                self.events.push(Event::Beam {
+                    weapon: Weapon::AcidSprayer,
+                    from,
+                    end,
+                    normal: hit.normal,
+                    struck: true,
+                });
+                return;
+            }
+            end = std::array::from_fn(|i| end[i] + step[i]);
+        }
+        self.events.push(Event::Beam {
+            weapon: Weapon::AcidSprayer,
+            from,
+            end,
+            normal: [0.; 3],
+            struck: false,
+        });
+    }
+
+    fn corrode(&mut self) {
+        self.acid.retain(|p| p.expires > self.tick);
+        if self.acid.is_empty() || !self.tick.is_multiple_of(30) {
+            return;
+        }
+        for victim in 0..self.fighters.len() {
+            let fighter = &self.fighters[victim];
+            if !fighter.alive() {
+                continue;
+            }
+            let feet = fighter.feet();
+            if let Some(patch) = self.acid.iter().rev().find(|p| {
+                p.owner != victim
+                    && !self.spared(victim, Some(p.owner))
+                    && near_patch(p.at, feet, 95.)
+            }) && let Some((index, at)) = fighter.hitboxes().nearest(patch.at)
+            {
+                self.strike(
+                    victim,
+                    patch.owner,
+                    &[Blow {
+                        index,
+                        damage: 8,
+                        at,
+                    }],
+                    Weapon::AcidSprayer,
+                );
+            }
         }
     }
 

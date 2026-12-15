@@ -245,6 +245,8 @@ pub struct PartStates<'a> {
     pub loads: shooter_sim::weapons::Loads,
     /// Total rifle rounds. Workshop previews default to full.
     pub bullets: Option<u16>,
+    /// A spent shotgun only docks when a replacement shell is available.
+    pub shells: Option<u16>,
     /// Where the simulation has its mechanical robot's bodies, while it has one: the pose every
     /// connected part is drawn in.
     pub frames: Option<&'a Frames>,
@@ -416,7 +418,7 @@ fn rest_frame(model: &Model, state: &RobotState, animation: Animation) -> Mat4 {
     world_from_robot
 }
 
-fn ramp(t: f32, start: f32, end: f32) -> f32 {
+pub(super) fn ramp(t: f32, start: f32, end: f32) -> f32 {
     let x = ((t - start) / (end - start)).clamp(0., 1.);
     x * x * (3. - 2. * x)
 }
@@ -474,13 +476,18 @@ impl Dock {
     }
 }
 
+enum ArmMotion {
+    Cassette(f32),
+    Clip(Vec3, f32),
+}
+
 /// Convert the absolute link poses to the kit's skinning palettes. The
 /// turntable keeps tracking yaw, so the feed stays centred even while turning.
 fn dock_arm(
     model: &Model,
     kit: &KitData,
     gun: usize,
-    t: f32,
+    motion: ArmMotion,
     bases: &mut [Mat4],
     palettes: &mut [Option<Vec<Mat4>>],
 ) -> Option<()> {
@@ -500,13 +507,40 @@ fn dock_arm(
     let frame = bases[elbow] * link.robot_from_local;
     let inverse = frame.inverse();
     let pitch = |i: usize| angle_about(inverse * bases[i] * link.robot_from_local, Vec3::X);
-    let dock = Dock::at(t, short, pitch(wrist), pitch(gun));
+    let dock = match motion {
+        ArmMotion::Cassette(t) => Dock::at(t, short, pitch(wrist), pitch(gun)),
+        ArmMotion::Clip(angles, tracking) => {
+            let a = angles.x;
+            let b = angles.y + tracking * pitch(wrist);
+            let c = angles.z + tracking * pitch(gun);
+            let tilt = if model.parts[gun].kind == Kind::Weapon(Weapon::RocketLauncher) {
+                0.17f32.atan2(0.14) * (-angles.z / std::f32::consts::FRAC_PI_2).clamp(0., 1.)
+            } else {
+                0.
+            };
+            let lower = about(Vec3::new(0., -0.14, 0.), Vec3::X, tilt);
+            let link = lower * about(Vec3::new(0., 0., -0.17), Vec3::X, a - tilt);
+            let forearm = link * about(Vec3::Y * 0.2, Vec3::X, if short { c - a } else { b - a });
+            let seat = if short {
+                forearm
+            } else {
+                forearm * about(Vec3::Y * 0.4, Vec3::X, c - b)
+            };
+            Dock {
+                lower,
+                link,
+                forearm,
+                seat,
+            }
+        }
+    };
     let joint = |i: usize, name: &str| kit.entries[model.parts[i].entry].rig.as_ref()?.joint(name);
-    if short {
+    {
         let local = inverse * bases[rotor] * model.parts[rotor].robot_from_local;
         let moving = &mut palettes[rotor].as_mut()?[joint(rotor, "rotor")?];
         *moving = local.inverse() * dock.lower * local * *moving;
-    } else {
+    }
+    if !short {
         let local = link.robot_from_local.inverse() * model.parts[wrist].robot_from_local;
         bases[wrist] = frame * dock.forearm * link.robot_from_local.inverse();
         palettes[wrist].as_mut()?[joint(wrist, "hinge")?] =
@@ -633,15 +667,45 @@ pub fn pose(
 
     let mut feeds = vec![None; count];
     for (index, part) in model.parts.iter().enumerate() {
-        if part.kind == Kind::Weapon(Weapon::EnergyRifle)
-            && parts.bullets != Some(0)
-            && lost[index].is_none()
-            && let shooter_sim::weapons::Load::Reloading(left) = parts.loads.get(part.id)
-        {
-            let t = 1. - f32::from(left) / f32::from(shooter_sim::weapons::RELOAD_TICKS);
-            if dock_arm(model, kit, index, t, &mut bases, &mut palettes).is_some() {
-                feeds[index] = Some(cassette_travel(t));
+        if lost[index].is_some() {
+            continue;
+        }
+        let t = match part.kind {
+            Kind::Weapon(Weapon::EnergyRifle) if parts.bullets != Some(0) => {
+                let shooter_sim::weapons::Load::Reloading(left) = parts.loads.get(part.id) else {
+                    continue;
+                };
+                1. - f32::from(left) / f32::from(shooter_sim::weapons::RELOAD_TICKS)
             }
+            Kind::Weapon(_) => {
+                if let Some(sample) = super::cycle::sample(part, state, parts, memory)
+                    && sample.angles.length_squared() > 0.000001
+                {
+                    dock_arm(
+                        model,
+                        kit,
+                        index,
+                        ArmMotion::Clip(sample.angles, sample.tracking),
+                        &mut bases,
+                        &mut palettes,
+                    );
+                }
+                continue;
+            }
+            _ => continue,
+        };
+        if (0.0..1.0).contains(&t)
+            && dock_arm(
+                model,
+                kit,
+                index,
+                ArmMotion::Cassette(t),
+                &mut bases,
+                &mut palettes,
+            )
+            .is_some()
+        {
+            feeds[index] = Some(cassette_travel(t));
         }
     }
     let mut grapple = None;
@@ -662,13 +726,14 @@ pub fn pose(
                     let target = world_from_local.inverse().transform_point3(reach.target);
                     weapon::reach_hook(rig, gear, &mut locals, target, reach.reach);
                 }
-                if held == Weapon::EnergyRifle
+                if matches!(held, Weapon::EnergyRifle | Weapon::Shotgun)
                     && let Some(joint) = rig.joint("glow-charge")
                 {
                     locals[joint].scale = rig.joints[joint].scale;
                     if let Some(travel) = feeds[index] {
                         locals[joint].translation.x -= travel;
-                    } else if parts.bullets != Some(0)
+                    } else if held == Weapon::EnergyRifle
+                        && parts.bullets != Some(0)
                         && let shooter_sim::weapons::Load::Reloading(left) =
                             parts.loads.get(part.id)
                     {

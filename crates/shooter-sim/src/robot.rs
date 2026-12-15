@@ -888,6 +888,23 @@ impl Assembly {
             .filter(move |part| part.mount.is_some_and(|mount| mount.parent == id))
     }
 
+    /// The folded arm's first hinge runs across its rotor. Its rear bearing
+    /// needs clearance as soon as the hinge is installed, even with no gun.
+    #[must_use]
+    pub fn folded_hinge(&self, rotor: PartId) -> Option<PartId> {
+        if self.part(rotor)?.kind != parts::ROTOR.id {
+            return None;
+        }
+        let top = parts::ROTOR.socket(Face::PosZ, 0, 0)?;
+        self.children(rotor).find_map(|hinge| {
+            let mount = hinge.mount?;
+            (hinge.kind == parts::HINGE.id
+                && mount.socket == top
+                && mount.orientation == Orientation::canonical(Orientation::QUARTER, 0, 0))
+            .then_some(hinge.id)
+        })
+    }
+
     /// Its canonical raw form (what the wire carries).
     #[must_use]
     pub fn candidate(&self) -> Candidate {
@@ -1000,6 +1017,8 @@ pub enum AssemblyError {
     Cycle(PartId),
     /// The second part's footprint covers a cell the first's holds.
     Overlap(PartId, PartId),
+    /// A part obstructs a folded arm.
+    ArmClearance(PartId),
     /// The part's seat is not all on its parent's face (shooter#247: the bazooka stands on its two
     /// middle cells; its ends may overhang).
     Unseated(PartId),
@@ -1039,6 +1058,7 @@ impl fmt::Display for AssemblyError {
                 write!(formatter, "part {} sits on an interior socket", id.0)
             }
             Self::Cycle(id) => write!(formatter, "part {} is not connected to the root", id.0),
+            Self::ArmClearance(id) => write!(formatter, "part {} blocks the arm bearing", id.0),
             Self::Overlap(first, second) => {
                 write!(formatter, "parts {} and {} overlap", first.0, second.0)
             }
@@ -1115,6 +1135,17 @@ fn compose(outer: Turn, inner: Turn) -> Turn {
 fn turn_of(orientation: Orientation) -> Turn {
     let (yaw, pitch, roll) = orientation.raw();
     compose(compose(about(2, yaw), about(1, pitch)), about(0, roll))
+}
+
+fn arm_cells(site: Site, base: &PartType, orientation: Orientation) -> Vec<(u8, u8)> {
+    let turn = compose(turn_of(orientation), about(2, Orientation::QUARTER));
+    shadow(
+        [1, 2, 1],
+        0,
+        turn,
+        (site.u, site.v),
+        site.face.grid(base.cells),
+    )
 }
 
 /// The cells of a face of `grid` a part of `cells` mounted on its cell `(u, v)` and turned `turn`
@@ -1356,6 +1387,28 @@ impl Catalog {
         .collect()
     }
 
+    /// The folded bearing extends one cell along rotor-local -X. Project
+    /// both cells together so free rotation and overhang follow normal seat rules.
+    #[must_use]
+    pub fn arm_footprint(
+        &self,
+        build: &Assembly,
+        parent: PartId,
+        socket: SocketId,
+        orientation: Orientation,
+    ) -> Vec<SocketId> {
+        let Some(base) = build.part(parent).and_then(|p| self.part_type(p.kind)) else {
+            return Vec::new();
+        };
+        let Some(site) = base.site(socket) else {
+            return Vec::new();
+        };
+        arm_cells(site, base, orientation)
+            .into_iter()
+            .filter_map(|(u, v)| base.socket(site.face, u, v))
+            .collect()
+    }
+
     /// The sockets of `parent` in `build` that its children's footprints reserve, each with the
     /// child holding it (children in ID order).
     #[must_use]
@@ -1364,16 +1417,19 @@ impl Catalog {
             .children(parent)
             .filter_map(|child| Some((child, child.mount?)))
             .flat_map(|(child, mount)| {
-                self.footprint(
-                    build,
-                    parent,
-                    mount.socket,
-                    child.kind,
-                    child.modification,
-                    mount.orientation,
-                )
-                .into_iter()
-                .map(move |socket| (socket, child.id))
+                let cells = if build.folded_hinge(child.id).is_some() {
+                    self.arm_footprint(build, parent, mount.socket, mount.orientation)
+                } else {
+                    self.footprint(
+                        build,
+                        parent,
+                        mount.socket,
+                        child.kind,
+                        child.modification,
+                        mount.orientation,
+                    )
+                };
+                cells.into_iter().map(move |socket| (socket, child.id))
             })
             .collect()
     }
@@ -1469,20 +1525,38 @@ impl Catalog {
         let mut claimed: Vec<(PartId, Face, (u8, u8), PartId)> = Vec::new();
         for &(part, parent, site) in &sites {
             let mount = part.mount.expect("children have mounts");
-            if !Self::seated(type_of(part), mount.orientation, site, type_of(parent)) {
+            // The articulated wrist clamps the launcher at its grip. A flat
+            // chassis mount still needs support under both seat cells.
+            let grip = part.kind == parts::ROCKET_LAUNCHER.id
+                && crate::aim::AimArm::at(&assembly, parent.id).is_some();
+            if !grip && !Self::seated(type_of(part), mount.orientation, site, type_of(parent)) {
                 return Err(AssemblyError::Unseated(part.id));
             }
-            for cell in self.reserved(
-                type_of(part),
-                part.modification,
-                mount.orientation,
-                site,
-                type_of(parent),
-            ) {
+            let folded = part.kind == parts::ROTOR.id && assembly.folded_hinge(part.id).is_some();
+            let cells = if folded {
+                arm_cells(site, type_of(parent), mount.orientation)
+            } else {
+                self.reserved(
+                    type_of(part),
+                    part.modification,
+                    mount.orientation,
+                    site,
+                    type_of(parent),
+                )
+                .collect()
+            };
+            for cell in cells {
                 if let Some(&(.., owner)) = claimed
                     .iter()
                     .find(|&&(on, face, at, _)| on == parent.id && face == site.face && at == cell)
                 {
+                    if folded || assembly.folded_hinge(owner).is_some() {
+                        return Err(AssemblyError::ArmClearance(if folded {
+                            owner
+                        } else {
+                            part.id
+                        }));
+                    }
                     return Err(AssemblyError::Overlap(owner, part.id));
                 }
                 claimed.push((parent.id, site.face, cell, part.id));

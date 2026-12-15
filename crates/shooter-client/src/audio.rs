@@ -10,6 +10,7 @@ use shooter_sim::{Event, StepReport, Weapon};
 const MANIFEST: &str = r#"{
   "attenuation": { "min_distance": 2, "max_distance": 60 },
   "clips": [
+    { "id": "slide", "source": { "tone": { "frequency_hz": 175, "duration_ms": 78, "waveform": "noise", "amplitude": 0.26 } } },
     { "id": "dock", "source": { "tone": { "frequency_hz": 82, "duration_ms": 116, "waveform": "sine", "amplitude": 0.78 } } },
     { "id": "catch", "source": { "tone": { "frequency_hz": 240, "duration_ms": 46, "waveform": "noise", "amplitude": 0.43 } } },
     { "id": "step", "source": { "tone": { "frequency_hz": 140, "duration_ms": 55, "waveform": "noise", "amplitude": 0.35 } } },
@@ -32,6 +33,7 @@ const MANIFEST: &str = r#"{
     { "id": "refill", "source": { "tone": { "frequency_hz": 660, "duration_ms": 70, "waveform": "sine", "amplitude": 0.3 } } }
   ],
   "cues": [
+    { "kind": "shotgun.slide", "clips": ["slide"], "max_voices": 1, "cooldown_ms": 50 },
     { "kind": "arm.dock", "clips": ["dock"], "max_voices": 1, "cooldown_ms": 45 },
     { "kind": "arm.catch", "clips": ["catch"], "max_voices": 1, "cooldown_ms": 45 },
     { "kind": "player.step", "clips": ["step"], "max_voices": 2, "gain_db": -8, "pitch_jitter": 0.12 },
@@ -71,9 +73,9 @@ const fn fire_cue(weapon: Weapon) -> &'static str {
         Weapon::RocketLauncher => "weapon.rocketLauncher",
         Weapon::Grapple => "weapon.grapple",
         Weapon::EnergyBlade => "weapon.energyBlade",
-        Weapon::Shotgun => "weapon.shotgun",
+        Weapon::PumpGun | Weapon::Shotgun => "weapon.shotgun",
         Weapon::Laser => "weapon.laser",
-        Weapon::Flamethrower => "weapon.flamethrower",
+        Weapon::AcidSprayer | Weapon::Flamethrower => "weapon.flamethrower",
     }
 }
 
@@ -92,6 +94,7 @@ pub struct Sounds {
     output: Output,
     walked: f32,
     previous_loads: shooter_sim::weapons::Loads,
+    previous_tick: Option<u32>,
     cues: u64,
 }
 
@@ -113,6 +116,7 @@ impl Sounds {
             output,
             walked: 0.0,
             previous_loads: Default::default(),
+            previous_tick: None,
             cues: 0,
         }
     }
@@ -241,7 +245,53 @@ impl Sounds {
             robot::{Ammo, BETA},
             weapons::Load,
         };
+        if let Some(before) = self.previous_tick.replace(tick)
+            && fighter.alive()
+            && before < tick
+        {
+            for gun in BETA
+                .weapons(&fighter.build)
+                .filter(|gun| gun.weapon == Weapon::Shotgun)
+            {
+                let ready = fighter.arsenal.refire_at(gun.part);
+                if ready <= tick {
+                    continue;
+                }
+                let period = fighter.tuning(gun).refire_ticks(gun.weapon);
+                let crosses = |percent: u32| {
+                    let stop = ready.saturating_sub(period * percent / 100);
+                    before < stop && stop <= tick
+                };
+                // Break open on the flick. Catch the new pair on the return.
+                let slide = crosses(80);
+                if (slide || crosses(13)) && fighter.instances().contains(&gun) {
+                    self.cue(
+                        if slide { "shotgun.slide" } else { "arm.catch" },
+                        None,
+                        now_ms,
+                    );
+                }
+            }
+        }
         let loads = fighter.arsenal.loads_at(tick);
+        if fighter.alive() {
+            for gun in fighter.instances() {
+                match (self.previous_loads.get(gun.part), loads.get(gun.part)) {
+                    (Load::Refilling { left: a, .. }, Load::Refilling { left: b, .. })
+                        if a.div_ceil(30) != b.div_ceil(30) =>
+                    {
+                        self.cue("shotgun.slide", None, now_ms)
+                    }
+                    (Load::Flushing(a), Load::Flushing(b)) if a > 240 && b <= 240 => {
+                        self.cue("arm.dock", None, now_ms)
+                    }
+                    (Load::Flushing(_) | Load::Refilling { .. }, Load::Ready) => {
+                        self.cue("arm.catch", None, now_ms)
+                    }
+                    _ => {}
+                }
+            }
+        }
         if fighter.alive() && fighter.ammo[Ammo::Bullets.index()] > 0 {
             for gun in BETA.weapons(&fighter.build) {
                 let (Load::Reloading(before), Load::Reloading(left)) =

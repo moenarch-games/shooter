@@ -176,6 +176,8 @@ fn weapon_variant(name: &str) -> Option<&'static str> {
         "rocket-launcher" => "Weapon::RocketLauncher",
         "grapple" => "Weapon::Grapple",
         "energy-blade" => "Weapon::EnergyBlade",
+        "pump-gun" => "Weapon::PumpGun",
+        "acid-sprayer" => "Weapon::AcidSprayer",
         "shotgun" => "Weapon::Shotgun",
         "laser" => "Weapon::Laser",
         "flamethrower" => "Weapon::Flamethrower",
