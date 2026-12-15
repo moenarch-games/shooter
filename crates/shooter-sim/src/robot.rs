@@ -350,8 +350,7 @@ pub struct PartType {
     pub blast: u16,
     /// The ammunition it stores while connected (shooter#185, [`crate::ammo`]).
     pub magazine: Option<Magazine>,
-    /// The ammunition a shot of this weapon takes, one round a shot (shooter#185); energy weapons
-    /// take none.
+    /// The ammunition a shot of this weapon takes, one round a shot (shooter#185).
     pub feeds: Option<Ammo>,
     /// Its component health ([`crate::damage`]): it works fully until this reaches zero, then
     /// it is destroyed.
@@ -488,6 +487,13 @@ impl Tuning {
                 damage: scale(damage, self.damage_percent),
                 range_units: scale(range_units, self.range_percent),
             },
+            Delivery::Bullet {
+                damage,
+                range_units,
+            } => Delivery::Bullet {
+                damage: scale(damage, self.damage_percent),
+                range_units: scale(range_units, self.range_percent),
+            },
             Delivery::Pellets { damage } => Delivery::Pellets {
                 damage: scale(damage, self.damage_percent),
             },
@@ -524,17 +530,19 @@ pub struct Catalog {
 }
 
 /// A physical ammunition type (shooter#185): what the weapons that need ammunition fire and
-/// what magazines hold. Energy weapons need none; provisional categories (Q2.i123.2).
+/// what magazines hold. Provisional categories (Q2.i123.2).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
 pub enum Ammo {
     /// The shotgun's.
     Shells,
     /// The rocket launcher's.
     Rockets,
+    /// The rifle's.
+    Bullets,
 }
 
 impl Ammo {
-    pub const ALL: [Self; 2] = [Self::Shells, Self::Rockets];
+    pub const ALL: [Self; 3] = [Self::Shells, Self::Rockets, Self::Bullets];
 
     /// Its index in [`Ammo::ALL`] (and in a robot's rounds).
     #[must_use]
@@ -548,6 +556,7 @@ impl Ammo {
         match self {
             Self::Shells => "shells",
             Self::Rockets => "rockets",
+            Self::Bullets => "bullets",
         }
     }
 }
@@ -829,6 +838,9 @@ include!(concat!(env!("OUT_DIR"), "/catalog.rs"));
 /// presets fixtures).
 #[must_use]
 pub fn loadout(name: &str) -> Option<Assembly> {
+    if name.trim().eq_ignore_ascii_case("twin-rifle") {
+        return Some(TWIN_SMG);
+    }
     BLUEPRINTS
         .iter()
         .find(|blueprint| blueprint.name.eq_ignore_ascii_case(name.trim()))

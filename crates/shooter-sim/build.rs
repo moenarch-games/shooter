@@ -197,6 +197,7 @@ fn ammo(name: &str) -> Option<&'static str> {
     Some(match name {
         "shells" => "Ammo::Shells",
         "rockets" => "Ammo::Rockets",
+        "bullets" => "Ammo::Bullets",
         _ => return None,
     })
 }
@@ -314,7 +315,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
             && (ammo(&magazine.ammo).is_none() || magazine.capacity == 0)
         {
             errors.push(format!(
-                "{at}: a magazine holds a known ammunition (shells, rockets) and some of it"
+                "{at}: a magazine holds a known ammunition (shells, rockets, bullets) and some of it"
             ));
         }
         if part.kind == "ammo" && part.magazine.is_none() {
@@ -324,7 +325,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
             && (ammo(feeds).is_none() || !part.kind.starts_with("weapon."))
         {
             errors.push(format!(
-                "{at}: only a weapon is fed, with a known ammunition (shells, rockets)"
+                "{at}: only a weapon is fed, with a known ammunition (shells, rockets, bullets)"
             ));
         }
         if part.kind == "demolition" && part.blast == 0 {

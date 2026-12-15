@@ -40,6 +40,19 @@ use render_engine::glam::{Mat3, Mat4, Quat, Vec3};
 use shooter_sim::robot::{Joint, Kind, Locomotion, PartId};
 use shooter_sim::weapons::{Instance, Weapon};
 
+impl RobotState {
+    /// Each mounted copy plays its own shot even when several fire together.
+    pub(super) fn since_shot(&self, instance: Instance) -> f32 {
+        self.recent
+            .since(instance.part)
+            .unwrap_or(if self.fired == instance {
+                self.since_fired
+            } else {
+                f32::INFINITY
+            })
+    }
+}
+
 /// Horizontal speed (metres a second) above which a robot runs rather than idles.
 pub const RUN_SPEED: f32 = 0.5;
 /// A fall or rise faster than this (metres a second) is airborne.
@@ -228,6 +241,10 @@ impl Animation {
 /// armor.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PartStates<'a> {
+    /// Magazine and thermal states by mounted part.
+    pub loads: shooter_sim::weapons::Loads,
+    /// Total rifle rounds. Workshop previews default to full.
+    pub bullets: Option<u16>,
     /// Where the simulation has its mechanical robot's bodies, while it has one: the pose every
     /// connected part is drawn in.
     pub frames: Option<&'a Frames>,
@@ -399,6 +416,116 @@ fn rest_frame(model: &Model, state: &RobotState, animation: Animation) -> Mat4 {
     world_from_robot
 }
 
+fn ramp(t: f32, start: f32, end: f32) -> f32 {
+    let x = ((t - start) / (end - start)).clamp(0., 1.);
+    x * x * (3. - 2. * x)
+}
+
+/// Motion in the elbow frame (Y up, Z forward). The rear bearing and wrist
+/// are fixed points on rigid links. The short arm also pivots its lower link
+/// to reach the same socket without the long arm's extra 100 mm link.
+struct Dock {
+    lower: Mat4,
+    link: Mat4,
+    forearm: Mat4,
+    seat: Mat4,
+}
+
+impl Dock {
+    fn at(t: f32, short: bool, elbow_pitch: f32, wrist_pitch: f32) -> Self {
+        use std::f32::consts::{FRAC_PI_2, PI};
+        let fold = ramp(t, 0.035, 0.32) * (1. - ramp(t, 0.65, 0.92));
+        let flip = ramp(t, 0.09, 0.33) * (1. - ramp(t, 0.67, 0.90));
+        // Take up the slack, then catch the wrist on the return stroke.
+        // Both kicks are outside the exchange so the guide stays aligned.
+        let kick = -0.20 * (ramp(t, 0., 0.07) - ramp(t, 0.07, 0.14))
+            - 0.28 * (ramp(t, 0.85, 0.91) - ramp(t, 0.91, 0.97))
+            + 0.06 * (ramp(t, 0.95, 0.97) - ramp(t, 0.97, 1.));
+        // Lift before swinging the barrel past the turntable. Hold the
+        // inverted receiver stationary throughout the exchange.
+        let lift = ramp(t, 0., 0.14) * (1. - ramp(t, 0.31, 0.378))
+            + ramp(t, 0.62, 0.69) * (1. - ramp(t, 0.80, 0.92));
+        let shoulder = Vec3::new(0., -0.14, 0.);
+        let bearing = Vec3::new(0., 0., -0.265);
+        let tip = Vec3::Y * 0.2;
+        // Two-link solution for the short arm's tip at (0, 0.10, 0.10).
+        let lower_angle = if short { 0.216_45 * fold } else { 0. };
+        let link_angle = if short { 0.506_434_6 * fold } else { 0. } - 0.245 * lift;
+        let lower = about(shoulder, Vec3::X, lower_angle);
+        let link = lower * about(bearing, Vec3::X, link_angle - lower_angle);
+        let pitch = wrist_pitch * (1. - flip) + PI * flip + kick;
+        let forearm_angle = if short {
+            pitch
+        } else {
+            elbow_pitch * (1. - fold) + FRAC_PI_2 * fold
+        };
+        let forearm = link * about(tip, Vec3::X, forearm_angle - link_angle);
+        let seat = if short {
+            forearm
+        } else {
+            forearm * about(Vec3::Y * 0.3, Vec3::X, pitch - forearm_angle)
+        };
+        Self {
+            lower,
+            link,
+            forearm,
+            seat,
+        }
+    }
+}
+
+/// Convert the absolute link poses to the kit's skinning palettes. The
+/// turntable keeps tracking yaw, so the feed stays centred even while turning.
+fn dock_arm(
+    model: &Model,
+    kit: &KitData,
+    gun: usize,
+    t: f32,
+    bases: &mut [Mat4],
+    palettes: &mut [Option<Vec<Mat4>>],
+) -> Option<()> {
+    let wrist = model.parts[gun].parent?;
+    let elbow = match kit.entries[model.parts[wrist].entry].variant.as_str() {
+        "fold-wrist" => wrist,
+        "wrist" => model.parts[wrist].parent?,
+        _ => return None,
+    };
+    let link = &model.parts[elbow];
+    let entry = &kit.entries[link.entry];
+    if !entry.variant.starts_with("fold") || link.kind != Kind::Joint(Joint::Hinge) {
+        return None;
+    }
+    let short = elbow == wrist;
+    let rotor = link.parent?;
+    let frame = bases[elbow] * link.robot_from_local;
+    let inverse = frame.inverse();
+    let pitch = |i: usize| angle_about(inverse * bases[i] * link.robot_from_local, Vec3::X);
+    let dock = Dock::at(t, short, pitch(wrist), pitch(gun));
+    let joint = |i: usize, name: &str| kit.entries[model.parts[i].entry].rig.as_ref()?.joint(name);
+    if short {
+        let local = inverse * bases[rotor] * model.parts[rotor].robot_from_local;
+        let moving = &mut palettes[rotor].as_mut()?[joint(rotor, "rotor")?];
+        *moving = local.inverse() * dock.lower * local * *moving;
+    } else {
+        let local = link.robot_from_local.inverse() * model.parts[wrist].robot_from_local;
+        bases[wrist] = frame * dock.forearm * link.robot_from_local.inverse();
+        palettes[wrist].as_mut()?[joint(wrist, "hinge")?] =
+            local.inverse() * dock.forearm.inverse() * dock.seat * local;
+    }
+    let palette = palettes[elbow].as_mut()?;
+    palette[joint(elbow, "base")?] = dock.link;
+    palette[joint(elbow, "hinge")?] = dock.forearm;
+    bases[gun] = frame * dock.seat * link.robot_from_local.inverse();
+    Some(())
+}
+
+/// Rifle local -X points out of the magazine well. Once inverted it points
+/// straight down the rotor axis. The spent cassette sinks into the housing,
+/// then its replacement rises along the same guide before the wrist unlocks.
+fn cassette_travel(t: f32) -> f32 {
+    0.107 * (ramp(t, 0.40, 0.475) - ramp(t, 0.525, 0.589))
+}
+
 /// `model` posed for `state`, with `parts`' per-part state (the simulation's frames, lost and
 /// damaged parts) and its weapons' `memory`.
 #[must_use]
@@ -424,7 +551,7 @@ pub fn pose(
         .frames
         .filter(|_| animation.activity != Activity::Death);
     let world_from_robot = frames.map_or_else(|| rest_frame(model, state, animation), Frames::root);
-    let bases: Vec<Mat4> = model
+    let mut bases: Vec<Mat4> = model
         .parts
         .iter()
         .map(|part| {
@@ -504,6 +631,19 @@ pub fn pose(
         });
     }
 
+    let mut feeds = vec![None; count];
+    for (index, part) in model.parts.iter().enumerate() {
+        if part.kind == Kind::Weapon(Weapon::EnergyRifle)
+            && parts.bullets != Some(0)
+            && lost[index].is_none()
+            && let shooter_sim::weapons::Load::Reloading(left) = parts.loads.get(part.id)
+        {
+            let t = 1. - f32::from(left) / f32::from(shooter_sim::weapons::RELOAD_TICKS);
+            if dock_arm(model, kit, index, t, &mut bases, &mut palettes).is_some() {
+                feeds[index] = Some(cassette_travel(t));
+            }
+        }
+    }
     let mut grapple = None;
     let mut muzzles = Vec::new();
     let mut posed = Vec::with_capacity(count);
@@ -521,6 +661,23 @@ pub fn pose(
                 if let Some(reach) = reach {
                     let target = world_from_local.inverse().transform_point3(reach.target);
                     weapon::reach_hook(rig, gear, &mut locals, target, reach.reach);
+                }
+                if held == Weapon::EnergyRifle
+                    && let Some(joint) = rig.joint("glow-charge")
+                {
+                    locals[joint].scale = rig.joints[joint].scale;
+                    if let Some(travel) = feeds[index] {
+                        locals[joint].translation.x -= travel;
+                    } else if parts.bullets != Some(0)
+                        && let shooter_sim::weapons::Load::Reloading(left) =
+                            parts.loads.get(part.id)
+                    {
+                        // A fixed mount cycles its own catch without breaking contact.
+                        let t =
+                            1. - f32::from(left) / f32::from(shooter_sim::weapons::RELOAD_TICKS);
+                        locals[joint].translation.x -=
+                            0.008 * (ramp(t, 0., 0.22) - ramp(t, 0.78, 1.));
+                    }
                 }
                 let palette = rig.palette_of(&locals);
                 // A mod's muzzle replaces the weapon's; the rocket pod shows the tube that fired.
@@ -597,4 +754,40 @@ fn anchored(rig: &Rig, palette: &[Mat4], anchor: &super::kit::Anchor) -> Mat4 {
         .and_then(|node| rig.joint(node))
         .and_then(|joint| palette.get(joint).copied())
         .unwrap_or(Mat4::IDENTITY)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inverted_magazine_stays_on_the_rotor_axis_until_locked() {
+        for short in [false, true] {
+            let mount = Vec3::new(0., if short { 0.30 } else { 0.50 }, -0.1);
+            let cap = mount + Vec3::new(0., 0.13, 0.2);
+            for tick in 36_u8..=54 {
+                let t = f32::from(tick) / 90.;
+                let dock = Dock::at(t, short, -0.23, 0.41);
+                let end = dock
+                    .seat
+                    .transform_point3(cap + Vec3::Y * cassette_travel(t));
+                assert!(
+                    end.abs_diff_eq(Vec3::NEG_Y * (0.13 + cassette_travel(t)), 0.0001),
+                    "{end:?}"
+                );
+                assert!(
+                    dock.seat
+                        .transform_vector3(Vec3::Z)
+                        .abs_diff_eq(Vec3::NEG_Z, 0.0001)
+                );
+            }
+            for t in [0., 1.] {
+                assert!(
+                    Dock::at(t, short, 0., 0.)
+                        .seat
+                        .abs_diff_eq(Mat4::IDENTITY, 0.0001)
+                );
+            }
+        }
+    }
 }

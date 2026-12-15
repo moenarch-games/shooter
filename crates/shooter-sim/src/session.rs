@@ -51,7 +51,7 @@
 //! tick its command names, at most [`MAX_REWIND_TICKS`] back; the parts they have now), while
 //! the arena's geometry blocks the ray as it is now. Rockets and shotgun pellets are projectiles:
 //! they fly through the world as it is each tick and meet fighters' parts where they are then,
-//! like the flame.
+//! like the flame. Rifle rounds use the shooter’s view for the first tick and current poses thereafter.
 //!
 //! Module pickups lie on the map's pads and where their carriers died; the host resolves who takes
 //! them, applies, expires and clears their effects, drops a dead carrier's module, removes the
@@ -300,6 +300,8 @@ pub struct Fighter {
     /// This tick's shots' strayed aims (weapon part, tube, yaw, pitch): what a predicting client
     /// shows them along (shooter#133).
     pub strays: Vec<(PartId, u8, u16, i16)>,
+    /// All shots precede movement. Reconstruct their sight lines before recoil.
+    firing_eye: Option<[f32; 3]>,
     /// While dead: the tick it comes back.
     pub respawn_at: Option<u32>,
     pub frags: i32,
@@ -333,7 +335,7 @@ impl Fighter {
             carried: None,
             energy: 0,
             fuel: 0,
-            ammo: [0; 2],
+            ammo: ammo::Rounds::default(),
             resupply: None,
             flow: Flow::default(),
             parts: PartDamage::default(),
@@ -342,6 +344,7 @@ impl Fighter {
             respawn_at: None,
             unsteady: 0,
             strays: Vec::new(),
+            firing_eye: None,
             frags: 0,
             deaths: 0,
             intent: Intent::IDLE,
@@ -459,6 +462,7 @@ impl Fighter {
         self.energy = self.energy.min(pool.capacity);
         self.fuel = self.fuel.min(pool.fuel);
         // Its magazines come full with it (practice and scripts; shooter#185).
+        self.arsenal.retain_loads(|_| false);
         self.ammo = self.magazines();
     }
 
@@ -474,7 +478,7 @@ impl Fighter {
     }
 
     /// The weapon it takes up at spawn: the first gun its build lets it hold, else the blade
-    /// ([`weapons::spawn_weapon`]; never the grapple module), the energy rifle when it has none.
+    /// ([`weapons::spawn_weapon`]; never the grapple module), the rifle when it has none.
     fn first_weapon(&self) -> Instance {
         weapons::spawn_weapon(&self.instances()).unwrap_or_default()
     }
@@ -625,10 +629,10 @@ impl Fighter {
         aim::AimArm::carrying(&self.build, held.part)
     }
 
-    /// The powered axes can track independently when the walker is stationary.
+    /// The selected arm follows independently while all its axes track.
     fn tracking_arm(&self) -> Option<aim::ArmSize> {
         let motors = &self.intent.motors;
-        if self.intent.forward != 0 || self.intent.strafe != 0 || !motors.tracking() {
+        if !motors.tracking() {
             return None;
         }
         let arm = self.aim_arm()?;
@@ -637,15 +641,24 @@ impl Fighter {
             .then_some(arm.size())
     }
 
-    /// Let the arm take the first part of a turn. Beyond its reach the chassis
-    /// follows only the excess, so a held aim can still sweep across the arena.
-    fn chassis_yaw(&self, yaw: u16) -> u16 {
+    /// Steering target and travel heading. Ease the chassis toward the view on every
+    /// turn, closing faster as the leading arm approaches its stop.
+    fn walker_yaws(&self, yaw: u16) -> (u16, u16) {
         let Some(size) = self.tracking_arm() else {
-            return yaw;
+            return (yaw, yaw);
         };
+        let heading = self.heading();
         let limit = i32::from(size.yaw_degrees()) * 65536 / 360;
-        let delta = i32::from(yaw.wrapping_sub(self.heading()).cast_signed());
-        yaw.wrapping_sub_signed(i16::try_from(delta.clamp(-limit, limit)).unwrap_or_default())
+        let delta = i32::from(yaw.wrapping_sub(heading).cast_signed());
+        // The upright drive closes half its error per tick. Request at most
+        // twice 90 degrees/s, easing out over the last 15 degrees.
+        let step = 65536 / (2 * i32::from(crate::TICK_HZ));
+        let chase = (delta / 5).clamp(-step, step);
+        let lead = (delta - chase).clamp(-limit, limit);
+        (
+            yaw.wrapping_sub_signed(i16::try_from(lead).unwrap_or_default()),
+            heading,
+        )
     }
 
     /// An operational leg is the interim movement drive's only source of natural jump and
@@ -1150,7 +1163,7 @@ pub enum Event {
         from: [f32; 3],
         direction: [f32; 3],
     },
-    /// A hitscan beam (or the grapple's line) from `from` to `end`; `struck` when it met a body there.
+    /// A ray, one tick of rifle flight or a grapple line from `from` to `end`; `struck` when it met a body there.
     Beam {
         weapon: Weapon,
         from: [f32; 3],
@@ -1256,7 +1269,18 @@ enum Target {
     Nothing,
 }
 
-/// One resolved hitscan ray: its beam event, what it struck and where.
+/// A round between ticks. Its first stretch uses the shooter's view at launch.
+/// Later stretches intersect the current world, including newly crossed targets.
+#[derive(Clone, Copy, Debug)]
+struct Bullet {
+    slot: usize,
+    from: [f32; 3],
+    direction: [i32; 3],
+    remaining: i32,
+    damage: i32,
+}
+
+/// One resolved ray segment: its beam event, what it struck and where.
 #[derive(Clone, Debug)]
 struct Shot {
     beam: Event,
@@ -1305,6 +1329,7 @@ pub struct Session {
     pub rockets: Vec<Rocket>,
     /// Shotgun pellets in flight.
     pub pellets: Vec<Pellet>,
+    bullets: Vec<Bullet>,
     /// The module pads, in the map's order ([`Arena::module_pads`]).
     pub pickups: Vec<Pickup>,
     /// The modules dead carriers dropped, oldest first.
@@ -1391,6 +1416,7 @@ impl Session {
             dummies: Vec::new(),
             rockets: Vec::new(),
             pellets: Vec::new(),
+            bullets: Vec::new(),
             pickups: Vec::new(),
             drops: Vec::new(),
             salvage: Vec::new(),
@@ -1746,6 +1772,14 @@ impl Session {
             }
         }
         fighter.arsenal.tubes = tubes;
+        fighter.arsenal.retain_loads(|id| {
+            build.part(id).is_some_and(|new| {
+                fighter
+                    .build
+                    .part(id)
+                    .is_some_and(|old| old.kind == new.kind)
+            })
+        });
         fighter.build = build;
         fighter.parts = parts;
         fighter.repair = None;
@@ -2595,6 +2629,13 @@ impl Session {
             };
             let origin = stance.origin;
             let traction = fighter.traction();
+            // The legs walk in the chassis frame, while the independent arm
+            // and camera continue to use the original aim.
+            let (turn_to, walk_yaw) = fighter.walker_yaws(intent.yaw);
+            let intent = Intent {
+                yaw: walk_yaw,
+                ..intent
+            };
             let (velocity, moved) = fighter.motion.drive(
                 &self.arena,
                 intent,
@@ -2621,7 +2662,7 @@ impl Session {
             let velocity = per_second(velocity);
             let angular_velocity = steer(
                 origin.orientation,
-                fighter.chassis_yaw(intent.yaw),
+                turn_to,
                 leans[slot],
                 self.rules.handling,
             );
@@ -2644,6 +2685,7 @@ impl Session {
         // left it moving, airborne or crouched.
         for fighter in &mut self.fighters {
             fighter.strays.clear();
+            fighter.firing_eye = None;
             fighter.unsteady = match fighter.stance.as_ref().filter(|_| fighter.alive()) {
                 Some(stance) => crate::accuracy::unsteadiness(
                     fighter.unsteady,
@@ -2656,6 +2698,7 @@ impl Session {
                 None => 0,
             };
         }
+        self.fly_bullets();
         let mut local_volley = weapons::Volley::default();
         for slot in 0..self.fighters.len() {
             let fighter = &mut self.fighters[slot];
@@ -3141,6 +3184,7 @@ impl Session {
         }
         self.rockets.clear();
         self.pellets.clear();
+        self.bullets.clear();
         self.reset_pickups();
         // The teams start the round from nothing.
         if let Some(control) = &mut self.control {
@@ -3675,7 +3719,7 @@ impl Session {
                             });
                         let shot = aim::aimed(
                             &self.world,
-                            me.eye(),
+                            me.firing_eye.unwrap_or_else(|| me.eye()),
                             Some(muzzle),
                             yaw,
                             pitch,
@@ -3686,7 +3730,13 @@ impl Session {
                         let aimed = shot.direction();
                         direction = aim::unit(aimed);
                         again = match delivery {
-                            Delivery::Hitscan { range_units, .. } => {
+                            Delivery::Hitscan { range_units, .. }
+                            | Delivery::Bullet { range_units, .. } => {
+                                let range_units = if matches!(delivery, Delivery::Bullet { .. }) {
+                                    range_units.min(weapons::BULLET_STEP)
+                                } else {
+                                    range_units
+                                };
                                 let sight = aim::sight(
                                     &self.world,
                                     from,
@@ -3742,6 +3792,11 @@ impl Session {
                 {
                     shots.extend(again.take());
                 }
+                // Continuing rounds arrive from the host, independent of predicted launches.
+                Event::Beam {
+                    weapon: Weapon::EnergyRifle,
+                    ..
+                } => {}
                 Event::Beam { .. } => shots.push(*event),
                 _ => {}
             }
@@ -3795,24 +3850,26 @@ impl Session {
         };
         // A beam, a rocket or a blast strays as unsteady as the robot is (shooter#133).
         let (yaw, pitch) = match delivery {
-            Delivery::Hitscan { .. } | Delivery::Rocket | Delivery::Pellets { .. } => {
-                crate::accuracy::stray(
+            Delivery::Hitscan { .. }
+            | Delivery::Bullet { .. }
+            | Delivery::Rocket
+            | Delivery::Pellets { .. } => crate::accuracy::stray(
+                intent.yaw,
+                intent.pitch,
+                shooter.unsteady,
+                crate::accuracy::seed(
                     intent.yaw,
                     intent.pitch,
-                    shooter.unsteady,
-                    crate::accuracy::seed(
-                        intent.yaw,
-                        intent.pitch,
-                        instance.part,
-                        shooter.tube(instance),
-                        shooter.feet().map(|axis| axis.round() as i32),
-                    ),
-                    self.rules.handling.spread,
-                )
-            }
+                    instance.part,
+                    shooter.tube(instance),
+                    shooter.feet().map(|axis| axis.round() as i32),
+                ),
+                self.rules.handling.spread,
+            ),
             _ => (intent.yaw, intent.pitch),
         };
         let tube = shooter.tube(instance);
+        self.fighters[slot].firing_eye = Some(eye);
         self.fighters[slot]
             .strays
             .push((instance.part, tube, yaw, pitch));
@@ -3872,10 +3929,33 @@ impl Session {
                 range_units,
             } => {
                 let shot =
-                    self.hitscan(slot, &seen, weapon, (from, direction), range_units, damage);
+                    self.trace_segment(slot, &seen, weapon, (from, direction), range_units, damage);
                 self.land(slot, weapon, damage, shot);
             }
+            Delivery::Bullet {
+                damage,
+                range_units,
+            } => {
+                self.advance_bullet(
+                    Bullet {
+                        slot,
+                        from,
+                        direction,
+                        remaining: range_units,
+                        damage,
+                    },
+                    &seen,
+                );
+            }
             Delivery::Pellets { damage } => {
+                // One horizontal kick per granted blast, opposite the aim.
+                // Target convergence can differ on the client and must not steer recoil.
+                // Eight centimetres per tick is 4.8 m/s before traction slows it.
+                let kick = |axis: i32| -axis * (8 * SUBUNITS_PER_UNIT) / crate::trig::TRIG_ONE;
+                self.push(
+                    slot,
+                    [kick(crate::trig::sin(yaw)), 0, kick(crate::trig::cos(yaw))],
+                )?;
                 self.pellets.extend(
                     weapons::pellets(shot.yaw, shot.pitch)
                         .map(|pellet| Pellet::launch(body, from, pellet, damage)),
@@ -3888,11 +3968,11 @@ impl Session {
         Ok(())
     }
 
-    /// Where one hitscan ray from `from` (the muzzle) along the Q16 `direction` ends and what it
-    /// strikes: the arena (and the dummies) as they are now, fighters' parts where the shooter
-    /// saw them (`seen`, [`Session::seen_by`]), `damage` shared among the parts it meets
+    /// Where one ray segment from `from` along the Q16 `direction` ends and what it
+    /// strikes: the arena (and the dummies) as they are now, fighters' parts in the supplied
+    /// poses (rewound at launch, current in flight), `damage` shared among the parts it meets
     /// ([`Hitboxes::pierce`]).
-    fn hitscan(
+    fn trace_segment(
         &self,
         slot: usize,
         seen: &[(usize, [f32; 3], Hitboxes)],
@@ -3908,7 +3988,9 @@ impl Session {
             range_units,
             body_of(self.fighters[slot].slot),
             |hit| slot_of(hit).is_none(),
-            seen.iter().map(|(other, _, parts)| (*other, parts)),
+            seen.iter()
+                .filter(|(other, _, _)| *other != slot)
+                .map(|(other, _, parts)| (*other, parts)),
         );
         let unit = aim::unit(direction);
         if let Some((victim, _)) = sight.fighter
@@ -3945,6 +4027,52 @@ impl Session {
                 .map_or(Target::Nothing, |hit| self.target_of(hit.body)),
             at: scenery.end,
         }
+    }
+
+    /// Advance only rounds already in flight, before this tick's launches.
+    fn fly_bullets(&mut self) {
+        let count = self.bullets.len();
+        if count == 0 {
+            return;
+        }
+        let mut poses = Vec::new();
+        for index in 0..count {
+            let bullet = self.bullets[index];
+            if poses.is_empty() {
+                poses.extend(
+                    self.fighters
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, f)| f.alive())
+                        .map(|(slot, f)| (slot, f.center(), f.hitboxes())),
+                );
+            }
+            if self.advance_bullet(bullet, &poses) {
+                // A hit may have detached a part or killed a fighter.
+                poses.clear();
+            }
+        }
+        self.bullets.drain(..count);
+    }
+
+    fn advance_bullet(&mut self, mut bullet: Bullet, seen: &[(usize, [f32; 3], Hitboxes)]) -> bool {
+        let step = bullet.remaining.min(weapons::BULLET_STEP);
+        let shot = self.trace_segment(
+            bullet.slot,
+            seen,
+            Weapon::EnergyRifle,
+            (bullet.from, bullet.direction),
+            step,
+            bullet.damage,
+        );
+        bullet.remaining -= step;
+        let hit_robot = matches!(shot.target, Target::Fighter(..));
+        if bullet.remaining > 0 && matches!(shot.beam, Event::Beam { struck: false, .. }) {
+            bullet.from = shot.at;
+            self.bullets.push(bullet);
+        }
+        self.land(bullet.slot, Weapon::EnergyRifle, bullet.damage, shot);
+        hit_robot
     }
 
     /// One tick of every pellet's flight, in launch order: a pellet that meets a robot's part,

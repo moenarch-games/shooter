@@ -91,6 +91,10 @@ struct SlotRobot {
 
 /// Every fighter's robot.
 pub struct Robots {
+    indicators: super::rifle::Indicators,
+    laser_active: MaterialId,
+    laser_hot: MaterialId,
+    laser_cooling: [MaterialId; 2],
     dock_meshes: [MeshId; 3],
     kit: KitData,
     meshes: Vec<MeshId>,
@@ -110,6 +114,28 @@ pub struct Robots {
     /// The kit's materials as the salvage draws them (made on first use).
     salvage_materials: Vec<MaterialId>,
     clock: f32,
+}
+
+// Four UV columns on the laser shell: metal, collar, exposed core and lens.
+fn laser_finish(world: &mut World, lights: [[u8; 3]; 3]) -> StandardMaterial {
+    let mut pixels = vec![0, 0, 0, 255];
+    for [r, g, b] in lights {
+        pixels.extend([r, g, b, 255]);
+    }
+    let texture = world.add_texture(&render_engine::material::TextureData {
+        width: 4,
+        height: 1,
+        format: render_engine::wgpu::TextureFormat::Rgba8Unorm,
+        levels: vec![pixels],
+        sampler: Default::default(),
+    });
+    StandardMaterial {
+        emissive_texture: Some(texture),
+        emissive: Vec3::splat(22_000.),
+        metallic: 0.53,
+        perceptual_roughness: 0.31,
+        ..Default::default()
+    }
 }
 
 fn glowing(rgba: Vec4, nits: f32) -> StandardMaterial {
@@ -168,18 +194,41 @@ impl Robots {
             }
         }
         let mut panels = super::kit::shells(&kit)?;
+        let (indicators, idle_rifle) = super::rifle::Indicators::new(world);
+        let rifle_material = materials.len();
+        materials.push(idle_rifle);
+        painted.push(false);
+        let laser_material = materials.len();
+        materials.push(laser_finish(world, [[45, 2, 6], [17, 0, 3], [72, 2, 8]]));
+        painted.push(false);
+        let active = laser_finish(world, [[120, 2, 12], [255, 7, 33], [255, 90, 116]]);
+        let laser_active = world.add_material(&active);
+        let hot = laser_finish(world, [[255, 75, 1], [255, 130, 4], [255, 200, 119]]);
+        let laser_hot = world.add_material(&hot);
+        let laser_cooling = [40, 255].map(|intensity| {
+            let paint = laser_finish(world, [[intensity, 5, 0], [intensity, 12, 0], [0, 0, 0]]);
+            world.add_material(&paint)
+        });
         let shell_material = materials.len();
         // These are complete skinned links. Keep the kit rig and replace the
         // geometry before upload, leaving the other panels as overlays.
         for entry in &mut kit.entries {
             if matches!(
                 entry.key.as_str(),
-                "robot.leg" | "robot.joint.hinge" | "robot.joint.rotor"
+                "robot.leg"
+                    | "robot.joint.hinge"
+                    | "robot.joint.rotor"
+                    | "weapon.energy-rifle"
+                    | "weapon.laser"
             ) {
                 entry.mesh = panels
                     .remove(&entry.key)
                     .ok_or_else(|| format!("missing link mesh for {}", entry.key))?;
-                entry.material = shell_material;
+                entry.material = match entry.key.as_str() {
+                    "weapon.energy-rifle" => rifle_material,
+                    "weapon.laser" => laser_material,
+                    _ => shell_material,
+                };
             }
         }
         // A matched pair shares a swept-back bearing. Standalone joints keep
@@ -195,6 +244,7 @@ impl Robots {
                 .ok_or_else(|| format!("missing folded {key}"))?;
             kit.entries.push(folded);
         }
+        super::kit::arm_seats(&mut kit)?;
         // Electric and combustion builds share each size's two castings.
         // Flat chassis already use the small model turned on its side.
         let mut shells: HashMap<_, _> = panels
@@ -249,6 +299,10 @@ impl Robots {
         let mut dock = |key: &str| shells.remove(key).ok_or_else(|| format!("missing {key}"));
         let dock_meshes = [dock("dock.seat")?, dock("dock.shoe")?, dock("dock.lock")?];
         Ok(Self {
+            indicators,
+            laser_active,
+            laser_hot,
+            laser_cooling,
             dock_meshes,
             shells,
             shell_material,
@@ -507,6 +561,26 @@ impl Robots {
                     self.ghost_material
                 } else if view.highlight == Some(id) {
                     self.highlight_material
+                } else if self.kit.entries[entry].key == "weapon.energy-rifle" {
+                    self.indicators.select(
+                        view.parts.loads.get(id),
+                        view.parts.bullets.unwrap_or(u16::MAX),
+                    )
+                } else if self.kit.entries[entry].key == "weapon.laser" {
+                    let (heat, locked) = view.parts.loads.get(id).heat();
+                    if locked {
+                        self.laser_cooling[usize::from((heat / 12) % 2)]
+                    } else if heat >= shooter_sim::weapons::LASER_LIMIT / 4 * 3 {
+                        self.laser_hot
+                    } else if view.state.since_shot(shooter_sim::Instance {
+                        part: id,
+                        weapon: shooter_sim::Weapon::Laser,
+                    }) < super::weapon::CONTINUOUS_SECONDS
+                    {
+                        self.laser_active
+                    } else {
+                        robot.materials[self.kit.entries[entry].material]
+                    }
                 } else {
                     robot.materials[self.kit.entries[entry].material]
                 }

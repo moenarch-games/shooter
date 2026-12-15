@@ -319,8 +319,8 @@ fn duel_on(arena: Arena, build: Assembly) -> (Session, impl FnMut(&mut Session, 
 /// A's rifle shot at `yaw` and `pitch` as the reticle has it ([`aim::aimed`]): the intended
 /// target, and the shot's own ray from the muzzle.
 fn reticle_of(session: &Session, yaw: u16, pitch: i16) -> (aim::Shot, aim::Sight) {
-    let Delivery::Hitscan { range_units, .. } = Weapon::EnergyRifle.delivery() else {
-        panic!("the rifle is hitscan");
+    let Delivery::Bullet { range_units, .. } = Weapon::EnergyRifle.delivery() else {
+        panic!("expected a rifle round");
     };
     let a = &session.fighters[0];
     let parts = session.fighters[1].hitboxes();
@@ -338,7 +338,7 @@ fn reticle_of(session: &Session, yaw: u16, pitch: i16) -> (aim::Shot, aim::Sight
         &session.world,
         shot.from,
         shot.direction(),
-        range_units,
+        range_units.min(shooter_sim::weapons::BULLET_STEP),
         body_of(0),
         |body| slot_of(body).is_none(),
         [(1, &parts)],

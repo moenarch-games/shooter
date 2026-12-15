@@ -52,7 +52,7 @@ weapons.
 
 The current slice is a deathmatch in an arena (by default the greybox yard, below) with ramps,
 a raised level and jump pads onto it,
-six guns (energy rifle, rail gun, rocket launcher, shotgun, laser, flamethrower), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; bots fill every slot no
+six guns (SMG, rail gun, rocket launcher, shotgun, laser, flamethrower), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; bots fill every slot no
 person holds. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 2 s (unless they press B, Edit Robot, below) at the spawn point
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
@@ -443,7 +443,7 @@ and eases back out), never through it; fighters do not push it, and your own fig
 drawn while the camera is inside it. The camera picks the target, the weapon fires (#102, Atlas
 D2.i102.1): the camera's centre ray (from level with your eye on) picks what you aim at, the
 arena or another fighter as you see them, and the reticle sits on it at the screen's centre. A
-ranged shot (rifle, rail gun, rockets, shotgun, laser, flamethrower) leaves the held weapon's
+ranged shot (SMG, rail gun, rockets, shotgun, laser, flamethrower) leaves the held weapon's
 muzzle where your robot carries it (the weapons kit's muzzle anchor on the weapon part, the long
 barrel's when it has one) and flies toward that point, so cover beside your robot that the
 camera sees past stops it: a red marker then shows where the shot will really land. The host
@@ -481,12 +481,24 @@ one undoable edit. Its joints are ordinary parts for damage, power and saved bui
 | Small arm (rotor and wrist) | 170°/s | 45° yaw each way |
 | Large arm (rotor, elbow and wrist) | 340°/s | 75° yaw each way |
 
-Mouse, touch and right stick share these camera speed limits. Hold Aim (right mouse
-by default) to track the reticle. The large arm has faster servos and shares pitch
-between its elbow and wrist. A stationary walker turns its chassis only as far as
-needed when the reticle passes the arm's yaw limit. Moving or releasing Aim resumes
-the usual chassis turn. Wheels and tracks still steer with A and D. Custom control
-layouts need tracking bound to every joint of the arm.
+Mouse, touch and right stick share these camera speed limits. With a fixed gun,
+a walker turns and walks with the view. With an aim arm, the default controls
+keep the arm tracking the reticle even in hip-fire. The chassis follows at
+about 90°/s, turns faster near the arm’s travel limit and eases into alignment
+when the view settles. Walking and strafing follow the chassis through the turn.
+The large arm shares pitch between its elbow and wrist. Both shoulder arms
+track together in dual mode. Wheel and track steering stays on A and D.
+Custom layouts can put tracking on a separate switch or toggle.
+
+Choose **Twin SMG** in the Workshop (or start with `--loadout twin-smg`).
+Both long arms sit directly on the chassis roof. In Settings → Controls, select
+**Mouse / Guns 1 + 2** for independent hip fire. The LMB and RMB displays
+follow the two connected guns in firing order and show each magazine or
+heat level. SMGs share the reserve. During a reload the wrist flips the
+SMG upside down and docks its top magazine with the center of the arm base.
+The spent magazine retracts into the base and a fresh one slides up the same
+guide before the wrist turns back.
+The other arm can keep firing.
 
 **Precision aim** (#132, Atlas D2.i123.8). Hold the right mouse button (`weapon.aim`, rebindable
 like every action) with the pointer captured: the view zooms in twice over (the field of view's
@@ -498,7 +510,13 @@ track the camera's target (**Control layouts** below). Zoom factor, slowdown and
 provisional. Screenshots: [docs/captures/132](docs/captures/132) (normal and precision view, a
 turret tracking a point up a wall, fixed guns' amber marks under an unreachable reticle).
 
-The left mouse button fires. The mouse wheel steps through the weapons your robot carries and
+By default left-click fires the held gun and right-click aims. In Settings → Controls,
+switch **Mouse / Held gun** to **Mouse / Guns 1 + 2** to fire the first two connected guns
+in weapon order with left and right click. The HUD marks them L and R. Hold both to fire
+together. Dual weapon mode is hip-fire only. Switch back to **Held gun** to use your saved
+precision aim binding again.
+
+The mouse wheel steps through the weapons your robot carries and
 still has (down or E for the next, up or Q for the previous), in the order below, wrapping round
 and skipping the ones it does not carry or has lost; the blade stays on V, unless it is the last
 weapon left, when it is held and the trigger swings it. One wheel notch is one step, whether the
@@ -519,7 +537,7 @@ the copies asked to fire (wire 24; replay format 17), and the host fires each on
 by its own refire and its family's salvo limit and that the energy pool can pay, first come,
 first served by part: the grapple's hook, the swing, then the guns in part order. A refusal
 refuses only that copy, and a copy asked twice fires once. So two rail guns fire in the same
-tick, a rifle beside a rocket launcher, the shotgun with the laser, with no switch. Every gun is
+tick, an SMG beside a rocket launcher, the shotgun with the laser, with no switch. Every gun is
 always out: a switch delays nothing (the 0.2 s draw is gone). Rocket launchers share one salvo
 limit per robot: at most one rocket a tick and 0.1 s (6 ticks) between launches, so four
 launchers stagger over 0.3 s rather than launching four rockets at once (provisional numbers,
@@ -532,12 +550,31 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 
 | Key | Weapon | Shot |
 | --- | --- | --- |
-| 1 | Energy rifle | Hitscan bolts, 12 damage, 10 a second |
+| 1 | SMG | Bullets travel 12 m per tick, 12 damage, 10 shots a second |
 | 2 | Rail gun | One hitscan beam, 85 damage, every 1.2 s |
 | 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
-| 4 | Shotgun | A blast of 10 pellets in a fixed 4.5° spread, every 0.9 s: 240 m/s projectiles slowed by drag, 9 damage each up close down to 6 at their 25 m range |
+| 4 | Shotgun | A blast of 10 pellets in a fixed 4.5° spread, every 0.9 s: 240 m/s projectiles slowed by drag, 12 damage each up close down to 8 at their 25 m range, with a short backward kick per blast |
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
+
+Each SMG starts with 18 bullets loaded and 54 in reserve. Its five amber indicators
+dim as the magazine empties and turn red for the last few rounds. After shot 18
+the SMG reloads automatically over 1.5 seconds. The HUD shows loaded
+rounds and reserve. Each SMG reloads independently and draws on the robot’s
+shared bullet supply. Shots still cost electricity. The first stretch of each round’s path uses the
+shooter’s view at launch. Later ticks check the current positions of targets and cover.
+
+The laser has an open frame, a rotating copper collar and a core that brightens while
+firing. A continuous red beam runs from the simulated muzzle to the hit point. The
+rear strip shows remaining charge and the HUD gauge shows heat. The core turns
+amber near the limit. About two seconds of continuous fire from cold trigger a
+two-second shutdown, with the collar pulsing red until the beam can resume.
+Short pauses shed heat even while another weapon is selected.
+
+SMG, rail gun, laser and pellet hits leave scorch marks on arena surfaces. The client
+keeps up to 128 marks for 18 seconds each and removes them when their cover breaks.
+The SMG has a graphite body, yellow SMG side plates and a sliding magazine.
+Each shot has a short golden tracer and a brief muzzle flash. The robot gallery includes a close-up in `rifle.ppm`.
 
 Moving costs accuracy (#133, Atlas D2.i133.1, provisional): beams, rockets and shotgun blasts
 stray up to ±2.5° with your speed against a sprint (about ±1.9° walking) and fully while airborne;
@@ -642,11 +679,11 @@ marked; the part catalogue (every part and weapon with its build points, each ch
 under a power switch that makes the robot electric or combustion, its root swapped in place, #130)
 and the presets to start from (two to a row) are on the left: the `standard` build and five
 armored roles (#183, [captures](docs/captures/183/), `robot_gallery`'s `presets.ppm`):
-`interceptor` (the rover's four wheels, a rapid-cycler rifle, blade and grapple, plates front and
-back), `bulwark` (the mini-tank's tracks, rail gun, rifle and blade beside a front plate, a back
+`interceptor` (the rover's four wheels, a rapid-cycler SMG, blade and grapple, plates front and
+back), `bulwark` (the mini-tank's tracks, rail gun, SMG and blade beside a front plate, a back
 plate and a battery), `stalker` (a four-legged predator: the flat 80 × 40 × 20 cm chassis as a
 horizontal body on four legs at its corners, an overcharged shotgun and the blade, plates over
-its back and both flanks), `warden` (two legs, rail gun and grapple, a long-barrel rifle on a
+its back and both flanks), `warden` (two legs, rail gun and grapple, a long-barrel SMG on a
 rotor turret on its roof that the mouse turns and the precision aim makes track, a repair module,
 plates front and back) and `brawler` (two legs, flamethrower, overcharged shotgun, blade and
 grapple, plates front and back). Each carries its own fuel tank and generator, fits the 118
@@ -687,7 +724,7 @@ from a chassis in hand), Z undoes an edit and Y or Shift+Z redoes it (back to th
 Escape cancels a drag, drops what is in hand or deselects, right drag or the arrow keys turn the
 view, the wheel zooms. A pitched or rolled part stays seated on the face it attaches to (#124):
 it turns about its first cell and rests its lowest corner on the face, and it reserves the cells
-of the face it lies over (a rifle pitched a quarter lies across two cells and takes both; turned
+of the face it lies over (an SMG pitched a quarter lies across two cells and takes both; turned
 a degree it keeps to its own), the simulation's one rule for the preview, the hitboxes, the
 bodies and the drawing alike (wire 30, replay format 23). A drop the rules refuse keeps the part in hand. A further chassis mounts
 on a socket like any part, so frames of several cuboids build up. Every edit goes through the
@@ -752,7 +789,7 @@ regenerate), only while there is room to store it: a full robot burns nothing, a
 electricity comes from nothing. Every named loadout carries a tank on its chassis' roof beside
 the sensor with a generator on it (the fixtures too). A
 robot spawns with both pools full; nothing refills them but its generators and an arena's resupply
-stations (#129, below). Every consumer pays electricity: a rifle bolt 2, a rail shot 30, a rocket 20, a grapple
+stations (#129, below). Every consumer pays electricity: an SMG bolt 2, a rail shot 30, a rocket 20, a grapple
 hook 10, a blade swing 5, a shotgun blast 12, the laser 0.6 every tick it burns (36 a second,
 more than a generator makes), a repair 15 a second, and the motors by their work (below):
 walking costs by speed and load, standing nothing. The flamethrower burns fuel instead: 0.5 every
@@ -800,7 +837,7 @@ mechanical robot's bodies carry them (below, **Mechanical robots in the match**)
 onto them, deterministically, each part at most once a strike: a hitscan beam, a pellet or a
 rocket meets the parts along its path (a shot through a gap flies on); the first one takes the
 damage, unless it is an armor plate and the weapon penetrates, when the plate takes the rest and
-a share goes on to the part behind it (rail gun 50 %, rifle and laser 20 %, nothing else;
+a share goes on to the part behind it (rail gun 50 %, SMG and laser 20 %, nothing else;
 provisional). A blast (a rocket's splash, a battery's) hurts every part within reach by its
 falloff to that part; the blade and the flame strike the part nearest the attacker's eye.
 Lag-compensated shots and swings meet the parts where the shooter saw them. A part
@@ -846,10 +883,10 @@ nets nothing). Everyone sees a red light pulsing on the counting robot and hears
 tone; its owner's HUD shows the seconds left, the blast it would make and the bound key to cancel. Bots
 never self-destruct. Values are provisional (Atlas Q2.i123.2).
 
-**Ammunition** (`shooter_sim::ammo`, #185, Atlas D2.i185.1). The rocket launcher fires rockets
-and the shotgun shells, one round a shot beside the shot's energy; the energy weapons and the
-blade take none. The rounds live in the magazines of connected parts, from the catalog (each
-launcher carries 6 rockets, each shotgun 16 shells; a rocket rack adds 8 rockets and a shell box
+**Ammunition** (`shooter_sim::ammo`, #185, Atlas D2.i185.1). The rocket launcher fires rockets,
+the shotgun fires shells and the SMG fires bullets. Each shot costs one round plus
+electricity. Other weapons take no ammunition. The rounds live in the magazines of connected parts, from the catalog (each
+launcher carries 6 rockets, each shotgun 16 shells and each SMG 72 bullets; a rocket rack adds 8 rockets and a shell box
 24 shells, both drawn as the battery until the kit models them), every copy of a weapon drawing
 on its type's one pool. A robot spawns full; a part lost takes its magazine's share; a fed shot
 needs a round left and takes it only when its energy is granted too, so a refused shot takes
@@ -908,7 +945,7 @@ scroll to zoom and press G or Escape to return. Your aim stays put.
   claimant, then the lowest slot. Losing a support or dying still drops intact weapons.
   The scripted `--scene salvage` uses the automatic claim for replay coverage.
 
-The host and client use wire version 43 and replay format 33. The offscreen
+The host and client use wire version 45 and replay format 35. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 
@@ -978,9 +1015,8 @@ servo angle that points the first gun the joint carries at the camera's target, 
 joint's own axis can and clamped to its limits (a hinge a quarter turn either way, a rotor
 without end); the joint gets there at its servo's speed and torque, paying its draw from the
 pool, and a joint that has lost its gun holds where it is, a lost or unpowered one aims nothing.
-Every preset tracks with every rotor and hinge on the right mouse button, the precision aim's,
-so holding it zooms and turns the turret onto the reticle together; let go, the mouse offset
-steers them again. In the builder K (or Controls) opens the
+The default Aim binding tracks walker arms continuously. On other joints, holding Aim
+tracks the reticle and releasing it restores mouse offset control. In the builder K (or Controls) opens the
 controls panel in the inspector's place: pick a binding, press Key... and a key (or Mouse to cycle
 the mouse inputs), change its mode, command, inversion and strength, click a part on the robot
 and Part +/- or Flip Part, New for a new binding on the selected part (on a gun: a fire binding),
@@ -1153,22 +1189,22 @@ without moving it, #58) with damaged and lost wheels and tracks offscreen
 
 **Weapon mods.** A weapon part may carry one mod, which costs build points and mass and changes
 how that weapon fires (on the host, in the client's prediction and in lag-compensated hits
-alike); a weapon without one fires as shipped. Four provisional mods: the *rapid cycler* (rifle,
+alike); a weapon without one fires as shipped. Four provisional mods: the *rapid cycler* (SMG,
 rail gun, shotgun: 65% refire time, 75% damage, so each second of fire costs half again the
 energy), the *overcharger* (same guns: 125% damage, 130% refire time, 150% energy a shot), the
-*long barrel* (rifle, rail gun, laser: 150% range, 110% refire time, and its weapon becomes a
-two-cell module) and the *efficiency coil* (rifle, rail gun, rockets, shotgun: 60% energy a shot,
+*long barrel* (SMG, rail gun, laser: 150% range, 110% refire time, and its weapon becomes a
+two-cell module) and the *efficiency coil* (SMG, rail gun, rockets, shotgun: 60% energy a shot,
 125% refire time). The heat sink is gone with heat; a build naming it is rejected as an unknown
 mod. A mod that does not fit its weapon rejects the build. Start the builder from a named loadout
 with `--loadout <name>` natively or `&loadout=<name>` in the browser (the join overlay's loadout
-field): `standard`, `heavy` (with a battery: 160 electricity), `skirmisher` (rapid-cycler rifle,
-efficiency-coiled shotgun), `marksman` (long-barrel rifle, overcharged rail gun: three hits a
+field): `standard`, `heavy` (with a battery: 160 electricity), `skirmisher` (rapid-cycler SMG,
+efficiency-coiled shotgun), `marksman` (long-barrel SMG, overcharged rail gun: three hits a
 front kill instead of four, on the root chassis) or `pyro` (long-barrel laser reaching 45 m,
 flamethrower, blade and grapple on the small chassis: 182 kg, 87 of 118 points, the root
 chassis' 100 electricity; it spawns holding the laser) or `mechanic` (the standard build with a
 repair module on the chassis' back, **Field repair**) or `stoker` (a combustion hybrid on the
 medium combustion chassis: an engine on its roof drives its legs on fuel, the flamethrower burns
-the same tank, and a battery on its back stores the electricity its energy rifle, blade and grapple
+the same tank, and a battery on its back stores the electricity its SMG, blade and grapple
 use, **Powertrains**),
 each of these seven a two-legged component tree with a sensor, a fuel tank and a generator
 on top and its four weapons on the chassis' front, facing the aim (no arms since #91), so a front
@@ -1176,7 +1212,7 @@ shot at the upper half of the chassis meets a weapon first. Three more stand on 
 (#169), each on the large chassis with a sensor, a fuel tank and a generator on its roof and one
 gun on its front: `robo-dog` (the mechanics fixture's four legs, two of them under beams reaching
 forward, and a shotgun: 297 kg, 92 points; its legs, like every leg, still ride the interim
-movement drive), `rover` (four wheels and the energy rifle: the armed car every map's wheeled
+movement drive), `rover` (four wheels and the SMG: the armed car every map's wheeled
 playtests run, 254 kg, 77 points) and `mini-tank` (two tracks flat along its sides and the rail
 gun: 277 kg, 87 points); the rover's wheels and the tank's tracks drive it on their own actuators
 and turn it differentially. A fourth, `steer-car` (#170: 270 kg, 87 points), is the rover with
@@ -1222,9 +1258,10 @@ Bots are deliberately beatable and fully deterministic (seeded): they walk betwe
 and the map's waypoints (wall gaps, doorways, ramp ends, the decks, the platforms), taking only straight
 walks no wall or ramp side blocks (pressed against a wall, with no such walk, the nearest point),
 spot the nearest fighter in sight, react after 0.35 s, turn at most 360°/s and aim with a few
-degrees of wandering error, strafing as they fire; the flamethrower inside 5 m, the rifle (even
+degrees of wandering error, strafing as they fire; the flamethrower inside 5 m, the SMG (even
 slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off,
-and inside 3 m they rush in and swing the blade.
+and inside 3 m they rush in and swing the blade. With no loaded guns left, a bot with a
+blade closes on an opponent at its level. Otherwise it keeps navigating the map.
 
 The movement is scripted on physics-engine on a tour of the greybox, the greybox yard's walkway
 (up its ramp, along the deck, off its edge, and its jump pad onto it), the assembly works' routes

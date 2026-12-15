@@ -6,7 +6,7 @@
 //! cargo run -p shooter-client --release --example robot_gallery -- <directory>
 //! ```
 //!
-//! writes `presets.ppm` (the presets: the standard build and the five roles, shooter#183),
+//! writes `rifle.ppm` (the energy rifle at rest), `presets.ppm` (the presets: the standard build and the five roles, shooter#183),
 //! `loadouts.ppm` (the five former named loadouts and the mechanics fixtures: the biped, the
 //! robo-dog and the paired turret with its rotor and hinge turned by the simulation),
 //! `poses.ppm` (the standard build as the simulation poses it: standing, two moments of its
@@ -164,6 +164,18 @@ fn main() -> Result<(), String> {
 
     // A line across the open floor, the robots facing the camera (−Z).
     let origin = Vec3::new(6.5, 0.0, -6.5);
+    let rest = origin + Vec3::new(0.15, 0.065, 0.0);
+    robots.salvage(&mut gpu.world, &[(1, "weapon.energy-rifle", rest, false)]);
+    let focus = origin + Vec3::Y * 0.06;
+    shoot(
+        &mut gpu,
+        &mut robots,
+        &[],
+        focus + Vec3::new(-0.15, 0.21, -0.19),
+        focus,
+        &out.join("rifle.ppm"),
+    )?;
+    robots.salvage(&mut gpu.world, &[]);
     let toward = -Vec3::Z;
     let at = |index: usize, spacing: f32| {
         #[allow(clippy::cast_precision_loss)]

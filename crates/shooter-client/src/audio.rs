@@ -10,9 +10,11 @@ use shooter_sim::{Event, StepReport, Weapon};
 const MANIFEST: &str = r#"{
   "attenuation": { "min_distance": 2, "max_distance": 60 },
   "clips": [
+    { "id": "dock", "source": { "tone": { "frequency_hz": 82, "duration_ms": 116, "waveform": "sine", "amplitude": 0.78 } } },
+    { "id": "catch", "source": { "tone": { "frequency_hz": 240, "duration_ms": 46, "waveform": "noise", "amplitude": 0.43 } } },
     { "id": "step", "source": { "tone": { "frequency_hz": 140, "duration_ms": 55, "waveform": "noise", "amplitude": 0.35 } } },
     { "id": "land", "source": { "tone": { "frequency_hz": 90, "duration_ms": 110, "waveform": "noise", "amplitude": 0.6 } } },
-    { "id": "rifle", "source": { "tone": { "frequency_hz": 880, "duration_ms": 50, "waveform": "square", "amplitude": 0.25 } } },
+    { "id": "rifle", "source": { "tone": { "frequency_hz": 155, "duration_ms": 78, "waveform": "noise", "amplitude": 0.49 } } },
     { "id": "rail", "source": { "tone": { "frequency_hz": 220, "duration_ms": 280, "waveform": "saw", "amplitude": 0.45 } } },
     { "id": "rocket", "source": { "tone": { "frequency_hz": 160, "duration_ms": 140, "waveform": "noise", "amplitude": 0.45 } } },
     { "id": "grapple", "source": { "tone": { "frequency_hz": 520, "duration_ms": 90, "waveform": "saw", "amplitude": 0.3 } } },
@@ -30,6 +32,8 @@ const MANIFEST: &str = r#"{
     { "id": "refill", "source": { "tone": { "frequency_hz": 660, "duration_ms": 70, "waveform": "sine", "amplitude": 0.3 } } }
   ],
   "cues": [
+    { "kind": "arm.dock", "clips": ["dock"], "max_voices": 1, "cooldown_ms": 45 },
+    { "kind": "arm.catch", "clips": ["catch"], "max_voices": 1, "cooldown_ms": 45 },
     { "kind": "player.step", "clips": ["step"], "max_voices": 2, "gain_db": -8, "pitch_jitter": 0.12 },
     { "kind": "player.land", "clips": ["land"], "max_voices": 1, "gain_db": -4, "cooldown_ms": 150 },
     { "kind": "weapon.energyRifle", "clips": ["rifle"], "max_voices": 4, "gain_db": -6, "pitch_jitter": 0.05, "spatial": true },
@@ -77,10 +81,17 @@ fn metres(units: [f32; 3]) -> [f32; 3] {
     units.map(|axis| axis * METRES_PER_UNIT)
 }
 
+/// Remaining ticks at socket contact, magazine lock and return to aim.
+fn reload_stops(before: u8, left: u8) -> (bool, bool) {
+    let crosses = |mark| before > mark && left <= mark;
+    (crosses(56), crosses(37) || crosses(8))
+}
+
 pub struct Sounds {
     director: Director,
     output: Output,
     walked: f32,
+    previous_loads: shooter_sim::weapons::Loads,
     cues: u64,
 }
 
@@ -101,6 +112,7 @@ impl Sounds {
             director: Director::new(manifest, DirectorConfig::default()),
             output,
             walked: 0.0,
+            previous_loads: Default::default(),
             cues: 0,
         }
     }
@@ -222,6 +234,36 @@ impl Sounds {
         }
     }
 
+    /// Play each mechanical stop once, including when prediction skips a tick.
+    pub fn reloads(&mut self, fighter: &shooter_sim::Fighter, tick: u32, now_ms: f64) {
+        use shooter_sim::{
+            aim::AimArm,
+            robot::{Ammo, BETA},
+            weapons::Load,
+        };
+        let loads = fighter.arsenal.loads_at(tick);
+        if fighter.alive() && fighter.ammo[Ammo::Bullets.index()] > 0 {
+            for gun in BETA.weapons(&fighter.build) {
+                let (Load::Reloading(before), Load::Reloading(left)) =
+                    (self.previous_loads.get(gun.part), loads.get(gun.part))
+                else {
+                    continue;
+                };
+                let (dock, catch) = reload_stops(before, left);
+                if (dock || catch)
+                    && AimArm::carrying(&fighter.build, gun.part).is_some()
+                    && fighter.instances().contains(&gun)
+                {
+                    if dock {
+                        self.cue("arm.dock", None, now_ms);
+                    }
+                    self.cue("arm.catch", None, now_ms);
+                }
+            }
+        }
+        self.previous_loads = loads;
+    }
+
     /// While a resupply station serves the local robot (shooter#129): a soft tone on a beat
     /// (the cue's cooldown paces it).
     pub fn resupplying(&mut self, now_ms: f64) {
@@ -249,6 +291,15 @@ impl Default for Sounds {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reload_stops_skip_repeated_ticks() {
+        assert_eq!(super::reload_stops(57, 55), (true, false));
+        assert_eq!(super::reload_stops(56, 56), (false, false));
+        assert_eq!(super::reload_stops(38, 37), (false, true));
+        assert_eq!(super::reload_stops(9, 8), (false, true));
+        assert_eq!(super::reload_stops(7, 9), (false, false));
+    }
+
     #[test]
     fn the_manifest_parses() {
         game_audio::SoundManifest::from_json(super::MANIFEST).unwrap();

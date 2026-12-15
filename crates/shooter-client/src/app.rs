@@ -948,6 +948,9 @@ impl App {
     /// Forgets everything a match left in the frame's state (the build, layout and drawn arena
     /// stay).
     fn reset_match(&mut self) {
+        if let (Some(gpu), Some(effects)) = (&mut self.gpu, &mut self.effects) {
+            effects.reset(&mut gpu.world);
+        }
         self.hud = Hud::default();
         self.panel = crate::tuning::Panel::default();
         self.selection = Selection::default();
@@ -1608,6 +1611,9 @@ impl App {
         self.backdrop = Backdrop::of(map, &arena);
         self.drawn = Some(map);
         self.stations.clone_from(&arena.stations);
+        if let Some(effects) = &mut self.effects {
+            effects.decals.arena(&mut gpu.world, arena);
+        }
     }
 
     /// The drawn arena's placeables as the match's latest snapshot has them (the host's word
@@ -2012,7 +2018,11 @@ impl App {
                             ..pressed
                         }
                     };
-                    let actions = self.driver.actions(&me.build, me.parts.lost(), pressed);
+                    let mut actions = self.driver.actions(&me.build, me.parts.lost(), pressed);
+                    if self.captured && self.controls.keymap().paired() {
+                        self.controls
+                            .pair_triggers(&me.instances(), &mut actions.triggers);
+                    }
                     shooter_sim::bindings::Actions {
                         triggers: if self.captured {
                             actions.triggers
@@ -2086,14 +2096,11 @@ impl App {
         let elapsed_ms = (now - self.started).as_secs_f64() * 1_000.0;
         self.sounds
             .tick(tick.report, moved, &tick.events, local, elapsed_ms);
-        // A station serving the local robot sounds on a beat (shooter#129).
-        if self
-            .game
-            .as_ref()
-            .and_then(Game::local_fighter)
-            .is_some_and(|(me, _)| me.resupply.is_some())
-        {
-            self.sounds.resupplying(elapsed_ms);
+        if let Some((me, tick)) = self.game.as_ref().and_then(Game::local_fighter) {
+            self.sounds.reloads(me, tick, elapsed_ms);
+            if me.resupply.is_some() {
+                self.sounds.resupplying(elapsed_ms);
+            }
         }
         let seconds = 1.0 / f32::from(TICK_HZ);
         for glow in &mut self.glows {
@@ -2232,6 +2239,9 @@ impl App {
             let Some(gpu) = &mut self.gpu else {
                 return true;
             };
+            if let Some(effects) = &mut self.effects {
+                effects.reset(&mut gpu.world);
+            }
             // The pointer arrives in the window's pixels, the frame is the surface's.
             if let Some(window) = &self.window {
                 let size = window.inner_size();
@@ -2641,6 +2651,22 @@ impl App {
             .zip(&frames)
             .map(|((view, (detached, damaged)), frames)| RobotView {
                 parts: robots::PartStates {
+                    bullets: if Some(view.slot) == local {
+                        game.local_fighter()
+                            .map(|(f, _)| f.ammo[shooter_sim::robot::Ammo::Bullets.index()])
+                    } else {
+                        snapshot
+                            .and_then(|s| s.slot(view.slot))
+                            .map(|f| f.ammo[shooter_sim::robot::Ammo::Bullets.index()])
+                    },
+                    loads: if Some(view.slot) == local {
+                        game.local_fighter().map(|(f, t)| f.arsenal.loads_at(t))
+                    } else {
+                        snapshot
+                            .and_then(|s| s.slot(view.slot))
+                            .map(|f| f.cooldowns.loads)
+                    }
+                    .unwrap_or_default(),
                     frames: frames.as_ref(),
                     detached,
                     damaged,
@@ -2693,6 +2719,11 @@ impl App {
                     .find(|muzzle| muzzle.weapon == weapon)
                     .copied()
             };
+            effects.decals.advance(
+                &mut gpu.world,
+                seconds,
+                snapshot.map_or(&[], |s| s.scenery.as_slice()),
+            );
             for tick in self.pending.drain(..) {
                 effects.play(&mut gpu.world, &tick.events, muzzle);
                 effects.rockets(&mut gpu.world, &tick.rockets);
@@ -2793,6 +2824,7 @@ impl App {
             scene::ZoneMarker::follow(self.zone_marker.take(), &mut gpu.world, control.as_ref());
         let (width, height) = gpu.size();
         let mut ui = crate::overlay::scope(width, height, self.precision.zoom());
+        self.overlay.paired = self.controls.keymap().paired();
         ui.extend(self.overlay.draw(vitals.as_ref(), width, height, seconds));
         if let Some(control) = &control {
             ui.extend(crate::overlay::control_point(control, mine, width, height));

@@ -24,7 +24,7 @@ use shooter_sim::{Arena, ArenaModule, MapId, Piece, Weapon};
 pub const METRES_PER_UNIT: f32 = 0.01;
 
 #[allow(clippy::cast_precision_loss)]
-fn metres(value: Vec3i) -> Vec3 {
+pub(crate) fn metres(value: Vec3i) -> Vec3 {
     Vec3::new(value.x as f32, value.y as f32, value.z as f32) * METRES_PER_UNIT
 }
 

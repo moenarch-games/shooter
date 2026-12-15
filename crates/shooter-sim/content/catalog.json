@@ -66,7 +66,7 @@
       "note": "An 80 cm track: two road wheels, each with this drive (at most 25 rad/s, about 3.5 m/s; shooter#58)." },
     { "code": 50, "key": "robot.armor.plate", "name": "ARMOR_PLATE", "label": "Armor plate", "kind": "armor", "cells": [2, 2, 1], "sockets": "none", "mass": 15, "points": 4, "health": 120,
       "note": "A 40 × 40 cm plate." },
-    { "code": 60, "key": "weapon.energy-rifle", "name": "ENERGY_RIFLE", "label": "Energy rifle", "kind": "weapon.energy-rifle", "cells": [1, 1, 2], "sockets": "none", "mass": 12, "points": 10, "health": 40,
+    { "code": 60, "key": "weapon.energy-rifle", "name": "ENERGY_RIFLE", "label": "SMG", "kind": "weapon.energy-rifle", "feeds": "bullets", "magazine": { "ammo": "bullets", "capacity": 72 }, "cells": [1, 1, 2], "sockets": "none", "mass": 12, "points": 10, "health": 40,
       "note": "A light weapon: 1 × 1 × 2 cells with 40 health." },
     { "code": 61, "key": "weapon.rail-gun", "name": "RAIL_GUN", "label": "Rail gun", "kind": "weapon.rail-gun", "cells": [1, 2, 2], "sockets": "none", "mass": 25, "points": 20, "health": 60,
       "note": "A heavy weapon: 1 × 2 × 2 cells with 60 health." },

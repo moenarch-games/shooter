@@ -408,13 +408,14 @@ fn the_generator_restarts_a_starved_weapon() {
         select: None,
         ..laser
     };
+    // Start near empty so starvation precedes thermal shutdown.
+    session.fighters[0].energy = 10 * MILLI;
+    // A shot needs 0.6 before generation returns 0.4, so 48 fire uninterrupted.
     let mut beams = 0;
-    for _ in 0..500 {
+    for _ in 0..48 {
         beams += act(&mut session, &mut sequence, hold).len();
     }
-    // 100 at a net 0.2 a tick: a full pool holds the beam for 498 ticks, and one of the next two
-    // fires on what the generator made.
-    assert_eq!(beams, 499);
+    assert_eq!(beams, 48);
     let mut sputter = Vec::new();
     for _ in 0..12 {
         sputter.push(act(&mut session, &mut sequence, hold).len());

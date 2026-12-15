@@ -10,6 +10,7 @@ pub mod audio;
 pub mod builder;
 pub mod camera;
 pub mod controls;
+mod decals;
 pub mod effects;
 pub mod game;
 pub mod gfx;
@@ -793,6 +794,11 @@ mod tests {
         assert_eq!(loadout(None), Ok(None));
         assert_eq!(loadout(Some("")), Ok(None));
         assert_eq!(loadout(Some("skirmisher")), Ok(Some(SKIRMISHER)));
+        assert_eq!(
+            loadout(Some("twin-smg")),
+            Ok(Some(shooter_sim::robot::TWIN_SMG))
+        );
+        assert_eq!(loadout(Some("twin-rifle")), loadout(Some("twin-smg")));
         assert_eq!(loadout(Some("Marksman")), Ok(Some(MARKSMAN)));
         assert_eq!(loadout(Some("pyro")), Ok(Some(PYRO)));
         let refused = loadout(Some("sniper")).unwrap_err();
@@ -815,12 +821,12 @@ mod tests {
         };
         let marksman = status(MARKSMAN);
         assert!(
-            marksman.contains("mods: Energy rifle + long barrel, Rail gun + overcharger"),
+            marksman.contains("mods: SMG + long barrel, Rail gun + overcharger"),
             "{marksman}"
         );
         let standard = status(STANDARD);
         assert!(
-            !standard.contains("mods") && !standard.contains("Energy rifle"),
+            !standard.contains("mods") && !standard.contains("SMG"),
             "{standard}"
         );
     }

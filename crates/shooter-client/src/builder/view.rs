@@ -211,7 +211,16 @@ const BAR_HEIGHT: f32 = 92.0;
 const ROW: f32 = 18.0;
 /// A catalogue or loadout row: tighter than [`ROW`], its text's height, so every catalogue part
 /// and loadout fits above the bar at 720 lines (shooter#182: with the demolition charge).
-const CATALOGUE_ROW: f32 = 13.5;
+const CATALOGUE_ROW: f32 = 13.0;
+
+/// The paired build is a workshop choice alongside the match's role presets.
+fn workshop_loadout(index: usize) -> (&'static str, Assembly) {
+    if index == LOADOUTS.len() {
+        ("Twin SMG", shooter_sim::robot::TWIN_SMG)
+    } else {
+        LOADOUTS[index]
+    }
+}
 const CELL: f32 = 2.0;
 /// The font cell of the smaller text: a glyph cell snaps to whole pixels, so below 2 it reads no
 /// smaller at 720 lines; it stays one name for the lines that would shrink first.
@@ -317,7 +326,7 @@ impl Layout {
         // battery cell's row still fits above the bar at 720 lines).
         y += 22.0;
         let half = width / 2.0;
-        for index in 0..LOADOUTS.len() {
+        for index in 0..=LOADOUTS.len() {
             #[allow(clippy::cast_precision_loss)]
             let column = (index % 2) as f32;
             rows.push((
@@ -1148,7 +1157,8 @@ impl Builder {
         let done = placed.is_ok();
         self.refused(placed);
         if done && self.arm.is_some() {
-            self.notice = Some("Mount a weapon on the hinge. Hold Aim to track.".to_owned());
+            self.notice =
+                Some("Mount a weapon on the hinge. Walker arms track automatically.".to_owned());
         }
         done
     }
@@ -1246,7 +1256,7 @@ impl Builder {
                 self.notice = None;
             }
             Target::Loadout(index) => {
-                self.bench.load(LOADOUTS[index].1);
+                self.bench.load(workshop_loadout(index).1);
                 self.notice = None;
             }
             Target::NewFrame => {
@@ -1867,12 +1877,15 @@ impl Builder {
                         self.arm.is_none() && self.bench.hand == Some(id),
                     )
                 }
-                Target::Loadout(index) => (
-                    LOADOUTS[index].0.to_owned(),
-                    BETA.budget(&LOADOUTS[index].1).points.to_string(),
-                    MUTED,
-                    *self.bench.draft() == LOADOUTS[index].1,
-                ),
+                Target::Loadout(index) => {
+                    let (name, build) = workshop_loadout(index);
+                    (
+                        name.to_owned(),
+                        BETA.budget(&build).points.to_string(),
+                        MUTED,
+                        *self.bench.draft() == build,
+                    )
+                }
                 _ => continue,
             };
             if active {
@@ -2630,7 +2643,12 @@ mod tests {
             .held_proposal(hinge, HINGE.socket(Face::PosZ, 0, 0).unwrap())
             .unwrap();
         let id = builder.bench.commit_proposal(&gun).unwrap();
-        let mut session = shooter_sim::Session::new(shooter_sim::Arena::greybox()).unwrap();
+        let mut arena = shooter_sim::Arena::greybox();
+        arena.pieces.clear();
+        arena.pads.clear();
+        arena.posts.clear();
+        arena.half_size = 6000;
+        let mut session = shooter_sim::Session::new(arena).unwrap();
         assert!(session.configure(0, *builder.bench.draft()));
         let axis = session
             .local()
@@ -2644,68 +2662,80 @@ mod tests {
     }
 
     #[test]
-    fn both_arms_turn_to_their_stops_then_the_chassis_follows() {
-        for (size, stop) in [(ArmSize::Small, 45.0_f32), (ArmSize::Large, 75.0)] {
-            let mut session = armed_walker(size);
-            let arm = session.local().aim_arm().unwrap();
-            let mut motors = shooter_sim::bindings::Motors::REST;
-            for joint in arm.joints() {
-                assert!(motors.push(joint, shooter_sim::mechanics::Command::Track));
-            }
-            let start = session.local().heading();
-            for side in [1.0_f32, -1.0] {
-                let yaw = start.wrapping_add_signed(if side > 0.0 { 16384 } else { -16384 });
-                for _ in 0..110 {
-                    session
-                        .tick(shooter_sim::Intent {
-                            yaw,
-                            pitch: 2500,
-                            motors,
-                            ..shooter_sim::Intent::IDLE
-                        })
-                        .unwrap();
-                }
-                let (angle, limits) = session.mechanics.joint(0, arm.rotor).unwrap();
-                assert_eq!(limits, Some([-stop.to_radians(), stop.to_radians()]));
-                assert!(
-                    (angle.to_degrees() - side * stop).abs() < 3.0,
-                    "{size:?} {angle}"
-                );
-                let turned = f32::from(session.local().heading().wrapping_sub(start).cast_signed())
-                    * 360.0
-                    / 65536.0;
-                assert!(
-                    (turned - side * (90.0 - stop)).abs() < 3.0,
-                    "{size:?} {turned}"
-                );
-                let axis = session
-                    .local()
-                    .muzzle(shooter_sim::Select::Part(session.local().arsenal.held.part))
-                    .unwrap()
-                    .axis
-                    .unwrap();
-                assert!(
-                    axis[0] * side < -0.92 && axis[1] > 0.15,
-                    "{size:?} {axis:?}"
-                );
-            }
-            for _ in 0..50 {
-                session
-                    .tick(shooter_sim::Intent {
-                        yaw: start,
-                        ..shooter_sim::Intent::IDLE
-                    })
-                    .unwrap();
-            }
-            assert!(
-                session
-                    .local()
-                    .heading()
-                    .wrapping_sub(start)
-                    .cast_signed()
-                    .abs()
-                    < 500
+    fn fixed_mount_walkers_turn_with_the_view() {
+        let mut session = shooter_sim::Session::new(shooter_sim::Arena::greybox()).unwrap();
+        assert!(session.local().aim_arm().is_none());
+        let start = session.local().heading();
+        for tick in 1..=40 {
+            // A continuous sweep at the fixed mount's 90 degrees per second.
+            let yaw = start.wrapping_add(tick * 273);
+            let input = session.with_preset(
+                0,
+                shooter_sim::Intent {
+                    yaw,
+                    forward: 1,
+                    ..shooter_sim::Intent::IDLE
+                },
             );
+            session.tick(input).unwrap();
+            let behind = yaw.wrapping_sub(session.local().heading()).cast_signed();
+            assert!(behind.unsigned_abs() < 730, "{tick}: {behind}");
+        }
+    }
+
+    #[test]
+    fn walker_arms_lead_then_recentre_even_in_moving_hip_fire() {
+        for (size, stop) in [(ArmSize::Small, 45.0_f32), (ArmSize::Large, 75.0)] {
+            for forward in [0, 1] {
+                let mut session = armed_walker(size);
+                let arm = session.local().aim_arm().unwrap();
+                let start = session.local().heading();
+                for side in [1.0_f32, -1.0] {
+                    let yaw = start.wrapping_add_signed(if side > 0.0 { 10923 } else { -10923 });
+                    let input = session.with_preset(
+                        0,
+                        shooter_sim::Intent {
+                            yaw,
+                            forward,
+                            pitch: 2500,
+                            ..shooter_sim::Intent::IDLE
+                        },
+                    );
+                    assert!(input.motors.tracking());
+                    for tick in 1..=125 {
+                        session.tick(input).unwrap();
+                        let (angle, limits) = session.mechanics.joint(0, arm.rotor).unwrap();
+                        let behind =
+                            f32::from(yaw.wrapping_sub(session.local().heading()).cast_signed())
+                                * 360.
+                                / 65536.;
+                        assert_eq!(limits, Some([-stop.to_radians(), stop.to_radians()]));
+                        if tick == 14 {
+                            if forward == 1 && side > 0. {
+                                // The first stride stays nearer the body's heading than the camera.
+                                let [x, _, z] = session.local().velocity();
+                                assert!(z < 0. && x.abs() < z.abs(), "stride {x}, {z}");
+                            }
+                            assert!(behind * side > 10., "{size:?} {behind}");
+                            assert!(angle.to_degrees() * side > 5., "{size:?} {angle}");
+                        }
+                        if tick == 125 {
+                            assert!(behind.abs() < 3., "{size:?} {behind}");
+                            assert!(angle.to_degrees().abs() < 4., "{size:?} {angle}");
+                            let axis = session
+                                .local()
+                                .muzzle(session.local().arsenal.held)
+                                .unwrap()
+                                .axis
+                                .unwrap();
+                            assert!(
+                                axis[0] * side < -0.78 && axis[1] > 0.15,
+                                "{size:?} {axis:?}"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -2773,6 +2803,8 @@ mod tests {
         // The loadouts, two a row, end above the bar.
         let last = rows.last().unwrap().0;
         assert!(last.y + last.height <= builder.layout().bar.y - 8.0);
+        builder.act(Target::Loadout(LOADOUTS.len()));
+        assert_eq!(builder.bench.check(), Ok(shooter_sim::robot::TWIN_SMG));
         for name in ["interceptor", "bulwark", "stalker", "warden", "brawler"] {
             let index = LOADOUTS.iter().position(|(key, _)| *key == name).unwrap();
             assert!(
@@ -3342,7 +3374,7 @@ mod snapping {
         assert_eq!(*builder.bench.draft(), STANDARD);
         assert_eq!(builder.bench.hand, Some(BATTERY.id), "still in hand");
         let notice = builder.notice.clone().unwrap();
-        assert!(notice.to_lowercase().contains("energy rifle"), "{notice}");
+        assert!(notice.contains("SMG"), "{notice}");
         assert!(notice.contains("turn it"), "{notice}");
         assert_eq!(builder.bench.history(), (false, false));
         // Turned a half turn, it reaches down to the free (1, 0) instead: placed.

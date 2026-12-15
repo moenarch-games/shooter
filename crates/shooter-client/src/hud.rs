@@ -78,7 +78,7 @@ fn parts(me: &FighterState) -> String {
     line
 }
 
-/// The equipped mods, "mods: Energy rifle + rapid cycler, Shotgun + efficiency coil", or nothing.
+/// The equipped mods, "mods: SMG + rapid cycler, Shotgun + efficiency coil", or nothing.
 fn equipped(build: &Assembly) -> String {
     let mods: Vec<String> = BETA
         .mods(build)

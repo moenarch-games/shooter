@@ -1490,6 +1490,8 @@ fn a_lost_wheel_lies_at_rest_and_a_damaged_one_draws_its_damaged_look() {
         &car,
         &standing(),
         &PartStates {
+            loads: Default::default(),
+            bullets: None,
             detached: &detached,
             damaged: &damaged,
             frames: Some(&frames),

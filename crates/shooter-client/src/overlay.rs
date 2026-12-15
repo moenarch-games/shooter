@@ -72,7 +72,7 @@ use palette::{ENERGY, FUEL, GRAPHITE, MUTED, OLIVE, ORANGE, PALE, RED, SHADOW, T
 #[must_use]
 pub const fn weapon_name(weapon: Weapon) -> &'static str {
     match weapon {
-        Weapon::EnergyRifle => "Energy rifle",
+        Weapon::EnergyRifle => "SMG",
         Weapon::RailGun => "Rail gun",
         Weapon::RocketLauncher => "Bazooka",
         Weapon::Grapple => "Grapple",
@@ -121,7 +121,7 @@ fn key_label(weapon: Weapon) -> String {
 /// A weapon's short name on its HUD chip.
 const fn short_name(weapon: Weapon) -> &'static str {
     match weapon {
-        Weapon::EnergyRifle => "Rifle",
+        Weapon::EnergyRifle => "SMG",
         Weapon::RailGun => "Rail",
         Weapon::RocketLauncher => "Bazooka",
         Weapon::Grapple => "Grapple",
@@ -270,6 +270,7 @@ pub(crate) fn text_width(text: &str, cell: f32) -> f32 {
 /// (shooter#127: every copy may fire, not only the held one).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Mounted {
+    pub load: shooter_sim::weapons::Load,
     pub instance: Instance,
     /// It is still on the robot.
     pub armed: bool,
@@ -279,11 +280,11 @@ pub struct Mounted {
     /// Ticks until it may fire again: its own refire, its family's salvo spacing, a swing's
     /// lockout ([`shooter_sim::weapons::Arsenal::cooldown_of`]).
     pub cooldown: u32,
-    /// Ticks between its shots in this build (its mod's).
+    /// Length of the current firing interval, including reload or heat lockout.
     pub refire: u32,
     /// Milli-units one activation costs (a tick, for the continuous ones).
     pub cost: u32,
-    /// The rounds left of the ammunition it is fed (shooter#185); `None` for an energy weapon.
+    /// The rounds left of the ammunition it is fed (shooter#185); `None` when no ammunition is required.
     pub rounds: Option<u16>,
 }
 
@@ -329,6 +330,7 @@ pub enum Readiness {
 /// What the drawn HUD shows of the local fighter this frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Vitals {
+    pub load: shooter_sim::weapons::Load,
     /// The weapon copy held.
     pub held: Instance,
     /// Ticks until the held weapon may fire.
@@ -365,12 +367,14 @@ impl Vitals {
         let held = fighter.arsenal.held;
         let tuning = fighter.tuning(held);
         let armed = fighter.instances();
+        let loads = fighter.arsenal.loads_at(tick);
         let carried = BETA
             .weapons(build)
             .map(|instance| {
                 let tuning = fighter.tuning(instance);
                 let arsenal = &fighter.arsenal;
                 Mounted {
+                    load: loads.get(instance.part),
                     instance,
                     armed: armed.contains(&instance),
                     copy: BETA.copy(build, instance).unwrap_or((1, 1)),
@@ -379,7 +383,15 @@ impl Vitals {
                         Weapon::EnergyBlade => arsenal.blade_cooldown(tick),
                         _ => arsenal.cooldown_of(instance, tick),
                     },
-                    refire: tuning.refire_ticks(instance.weapon),
+                    refire: match loads.get(instance.part) {
+                        shooter_sim::weapons::Load::Reloading(_) => {
+                            u32::from(shooter_sim::weapons::RELOAD_TICKS)
+                        }
+                        shooter_sim::weapons::Load::Laser { locked: true, .. } => {
+                            u32::from(shooter_sim::weapons::LASER_LIMIT)
+                        }
+                        _ => tuning.refire_ticks(instance.weapon),
+                    },
                     cost: tuning.energy(instance.weapon),
                     rounds: shooter_sim::ammo::feeds(build, instance.part)
                         .map(|ammo| fighter.ammo[ammo.index()]),
@@ -388,6 +400,7 @@ impl Vitals {
             .collect();
         Self {
             held,
+            load: loads.get(held.part),
             cooldown: fighter.arsenal.cooldown(tick),
             carried,
             held_mod: BETA.mod_at(build, held.part),
@@ -455,6 +468,7 @@ const SWITCH_SECONDS: f32 = 0.4;
 /// The drawn HUD's state between frames: the switch highlight and the cooldown's length.
 #[derive(Debug, Default)]
 pub struct Overlay {
+    pub(crate) paired: bool,
     held: Option<Instance>,
     since_switch: f32,
     /// The longest cooldown since the held weapon was last ready: what the refire bar fills.
@@ -558,8 +572,19 @@ impl Overlay {
             scale,
         };
         let right = width / scale - MARGIN;
-        chips(&mut painter, vitals, right, self.highlight());
-        self.held_weapon(&mut painter, vitals, right);
+        let pair = self.paired.then(|| mouse_pair(vitals));
+        chips(
+            &mut painter,
+            vitals,
+            right,
+            self.highlight(),
+            pair.as_deref(),
+        );
+        if let Some(pair) = pair {
+            dual_readouts(&mut painter, vitals, right, &pair);
+        } else {
+            self.held_weapon(&mut painter, vitals, right);
+        }
         bars(&mut painter, vitals, self.rates, MARGIN);
         painter.quads
     }
@@ -574,15 +599,35 @@ impl Overlay {
     fn held_weapon(&self, painter: &mut Painter, vitals: &Vitals, right: f32) {
         let armed = vitals.armed();
         let short = vitals.short();
+        let rounds = vitals.held().and_then(|m| m.rounds).unwrap_or(0);
+        let (heat, locked) = vitals.load.heat();
+        let mut name = vitals.held_name();
+        if armed && vitals.held.weapon == Weapon::EnergyRifle {
+            let n = vitals.load.loaded(rounds);
+            name = format!("{name}  {n} / {}", rounds - u16::from(n));
+        }
         painter.label_right(
             right,
             NAME_TOP,
             NAME,
-            &vitals.held_name(),
+            &name,
             srgb(if armed { PALE } else { MUTED }, 1.0),
         );
         let line = NAME_TOP + 7.0 * painter.snap_cell(NAME) + 6.0;
-        if armed && !short && vitals.cooldown > 0 && self.period > 0 {
+        if armed && vitals.held.weapon == Weapon::Laser {
+            let fill = f32::from(heat) / f32::from(shooter_sim::weapons::LASER_LIMIT);
+            painter.pill(
+                right - REFIRE_WIDTH,
+                line - 6.,
+                REFIRE_WIDTH,
+                3.,
+                fill,
+                (
+                    track(),
+                    srgb(if locked || fill > 0.8 { RED } else { ORANGE }, 1.),
+                ),
+            );
+        } else if armed && !short && vitals.cooldown > 0 && self.period > 0 {
             #[allow(clippy::cast_precision_loss)]
             let over = 1.0 - vitals.cooldown as f32 / self.period as f32;
             painter.pill(
@@ -596,6 +641,12 @@ impl Overlay {
         }
         let state = if !armed {
             Some(("lost", RED))
+        } else if vitals.held.weapon == Weapon::EnergyRifle && rounds == 0 {
+            Some(("empty", RED))
+        } else if matches!(vitals.load, shooter_sim::weapons::Load::Reloading(_)) {
+            Some(("reloading", ORANGE))
+        } else if locked {
+            Some(("cooling", RED))
         } else if short {
             Some(("low energy", RED))
         } else {
@@ -625,16 +676,149 @@ fn chip_name(mounted: &Mounted) -> String {
     }
 }
 
+/// Use the same live rotation as the input bindings, including after a part is lost.
+fn mouse_pair(vitals: &Vitals) -> Vec<Instance> {
+    let armed: Vec<_> = vitals
+        .carried
+        .iter()
+        .filter(|m| m.armed)
+        .map(|m| m.instance)
+        .collect();
+    shooter_sim::weapons::holdable(&armed)
+        .into_iter()
+        .filter(|g| g.weapon.gun())
+        .take(2)
+        .collect()
+}
+
+fn dual_readouts(painter: &mut Painter, vitals: &Vitals, right: f32, pair: &[Instance]) {
+    use shooter_sim::weapons::{LASER_LIMIT, Load, RELOAD_TICKS, RIFLE_MAG};
+    let width = 174.;
+    if pair.iter().any(|g| g.weapon == Weapon::EnergyRifle) {
+        let rifles = vitals
+            .carried
+            .iter()
+            .filter(|m| m.armed && m.instance.weapon == Weapon::EnergyRifle);
+        let total = rifles.clone().find_map(|m| m.rounds).unwrap_or_default();
+        let loaded = rifles.map(|m| u16::from(m.load.loaded(total))).sum();
+        painter.label_right(
+            right,
+            NAME_TOP - 32.,
+            SMALL,
+            &format!("Reserve  {}", total.saturating_sub(loaded)),
+            srgb(PALE, 1.),
+        );
+    }
+    for ((x, key), gun) in [(right - 2. * width - 8., "LMB"), (right - width, "RMB")]
+        .into_iter()
+        .zip([pair.first(), pair.get(1)])
+    {
+        let y = NAME_TOP - 12.;
+        painter.round_rect(x, y, width, 58., 8., srgb(GRAPHITE, 0.89));
+        let Some(m) = vitals.carried.iter().find(|m| Some(&m.instance) == gun) else {
+            painter.text(
+                x + 12.,
+                y + 20.,
+                SMALL,
+                &format!("{key}   Unbound"),
+                srgb(MUTED, 1.),
+            );
+            continue;
+        };
+        let weapon = m.instance.weapon;
+        let ready = m.readiness(vitals);
+        let (value, fill, tone) = match (m.load, ready) {
+            (Load::Reloading(left), _) if m.rounds != Some(0) => (
+                "Reload".into(),
+                1. - f32::from(left) / f32::from(RELOAD_TICKS),
+                ORANGE,
+            ),
+            (
+                Load::Laser {
+                    ticks,
+                    locked: true,
+                },
+                _,
+            ) => (
+                "Cooling".into(),
+                f32::from(ticks) / f32::from(LASER_LIMIT),
+                RED,
+            ),
+            (_, Readiness::LowEnergy) => (
+                if m.rounds == Some(0) { "Empty" } else { "Low" }.into(),
+                0.,
+                RED,
+            ),
+            _ if weapon == Weapon::EnergyRifle => {
+                let n = m.load.loaded(m.rounds.unwrap_or(0));
+                (
+                    format!("{n:02}/{RIFLE_MAG}"),
+                    f32::from(n) / f32::from(RIFLE_MAG),
+                    if n <= 4 { ORANGE } else { PALE },
+                )
+            }
+            _ if weapon == Weapon::Laser => {
+                let heat = f32::from(m.load.heat().0) / f32::from(LASER_LIMIT);
+                (
+                    format!("{:.0}%", 100. * heat),
+                    heat,
+                    if heat > 0.8 { RED } else { ORANGE },
+                )
+            }
+            _ => (
+                m.rounds.map_or_else(
+                    || {
+                        if matches!(ready, Readiness::Recharging(_)) {
+                            "Cycle"
+                        } else {
+                            "Ready"
+                        }
+                        .into()
+                    },
+                    |n| n.to_string(),
+                ),
+                if let Readiness::Recharging(over) = ready {
+                    over
+                } else {
+                    1.
+                },
+                PALE,
+            ),
+        };
+        painter.text(x + 10., y + 8., KEY, key, srgb(ORANGE, 1.));
+        painter.text(x + 10., y + 25., SMALL, short_name(weapon), srgb(PALE, 1.));
+        painter.label_right(x + width - 10., y + 17., 2.55, &value, srgb(tone, 1.));
+        painter.pill(
+            x + 10.,
+            y + 46.,
+            width - 20.,
+            4.,
+            fill,
+            (track(), srgb(tone, 1.)),
+        );
+    }
+}
+
 /// The carried weapon copies as rounded chips in a row ending at `right`: each its key on a
 /// badge, its short name (numbered when the build mounts its weapon more than once, shooter#125)
 /// and its own readiness along its foot (shooter#127: every copy may fire, held or not): olive
 /// when ready, the refire filling orange, red when the pool cannot pay it. The held one is
 /// opaque with an orange badge and glows for a moment after a switch; lost ones are red and
 /// struck out.
-fn chips(painter: &mut Painter, vitals: &Vitals, right: f32, flash: f32) {
+fn chips(
+    painter: &mut Painter,
+    vitals: &Vitals,
+    right: f32,
+    flash: f32,
+    pair: Option<&[Instance]>,
+) {
     // The guns in rotation order (copies by part), then the blade and the grapple module (on
     // their own keys).
     let mut order: Vec<Mounted> = vitals.carried.clone();
+    let paired = pair.is_some();
+    if let Some(pair) = pair {
+        order.retain(|m| !pair.contains(&m.instance));
+    }
     order.sort_by_key(|mounted| {
         let weapon = mounted.instance.weapon;
         let place = Weapon::ROTATION
@@ -655,10 +839,14 @@ fn chips(painter: &mut Painter, vitals: &Vitals, right: f32, flash: f32) {
         .collect();
     #[allow(clippy::cast_precision_loss)]
     let total = widths.iter().sum::<f32>() + (widths.len().max(1) - 1) as f32 * CHIP_GAP;
-    let (mut x, y) = (right - total, CHIPS_TOP);
+    let (mut x, y) = (
+        right - total,
+        if paired { CHIPS_TOP - 24. } else { CHIPS_TOP },
+    );
+
     for (mounted, width) in order.iter().zip(widths) {
         let (weapon, armed) = (mounted.instance.weapon, mounted.armed);
-        let held = mounted.instance == vitals.held;
+        let held = !paired && mounted.instance == vitals.held;
         if held && flash > 0.0 {
             painter.round_rect(
                 x - 4.0,
@@ -1466,9 +1654,49 @@ mod tests {
                 (Instance::new(10, Weapon::Shotgun), true, None),
             ]
         );
-        assert_eq!(vitals.held_name(), "Energy rifle");
+        assert_eq!(vitals.held_name(), "SMG");
         assert_eq!(vitals.cost, 2_000);
         assert!(!vitals.continuous);
+    }
+
+    #[test]
+    fn paired_rifles_reload_independently() {
+        use shooter_sim::{Intent, robot::TWIN_SMG, weapons::Load};
+        let mut session = Session::new(shooter_sim::Arena::greybox()).unwrap();
+        session.rebuild(0, TWIN_SMG).unwrap();
+        let guns = mouse_pair(&Vitals::of(session.local(), 0));
+        assert_eq!(guns.len(), 2);
+        for _ in 0..110 {
+            let mut intent = Intent::IDLE;
+            intent.triggers.press(guns[0].part);
+            session.tick(intent).unwrap();
+        }
+        let vitals = Vitals::of(session.local(), session.ticks());
+        assert!(matches!(vitals.carried[0].load, Load::Reloading(_)));
+        assert_eq!(vitals.carried[1].load, Load::Ready);
+        let mut lost = vitals;
+        lost.carried[0].armed = false;
+        assert_eq!(mouse_pair(&lost), guns[1..]);
+    }
+
+    #[test]
+    fn rifle_chip_tracks_the_whole_reload() {
+        let mut session = Session::new(shooter_sim::Arena::greybox()).unwrap();
+        for _ in 0..148 {
+            session
+                .tick(shooter_sim::Intent {
+                    fire: true,
+                    ..shooter_sim::Intent::IDLE
+                })
+                .unwrap();
+        }
+        let vitals = Vitals::of(session.local(), session.ticks());
+        let rifle = vitals.held().unwrap();
+        assert_eq!(rifle.rounds, Some(54));
+        let Readiness::Recharging(progress) = rifle.readiness(&vitals) else {
+            panic!("expected a reloading rifle");
+        };
+        assert!((0.45..0.55).contains(&progress));
     }
 
     /// The rocket pod (shooter#125): a slot for each of its four launchers, numbered, the held

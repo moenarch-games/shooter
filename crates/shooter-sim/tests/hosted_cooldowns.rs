@@ -599,3 +599,63 @@ fn snapshots_carry_the_cooldowns_a_client_resumes() {
         }
     }
 }
+
+#[test]
+fn reload_and_laser_shutdown_resume_on_the_predictors_clock() {
+    use shooter_sim::robot::parts::{ENERGY_RIFLE, LASER};
+    let mut candidate = STANDARD.candidate();
+    candidate
+        .parts
+        .iter_mut()
+        .find(|p| p.kind == ENERGY_RIFLE.id.0)
+        .unwrap()
+        .kind = LASER.id.0;
+    for (build, weapon) in [
+        (STANDARD, Weapon::EnergyRifle),
+        (BETA.validate(&candidate).unwrap(), Weapon::Laser),
+    ] {
+        let mut session = host(build);
+        for sequence in 1..=120 {
+            session.queue(
+                PERSON,
+                Input {
+                    sequence,
+                    intent: Intent {
+                        fire: true,
+                        select: Some(weapon.into()),
+                        ..Intent::IDLE
+                    },
+                    view_tick: 0,
+                },
+            );
+            session.step().unwrap();
+        }
+        let snapshot = decode_snapshot(&encode_snapshot(&session.snapshot())).unwrap();
+        let saved = snapshot.of_player(PERSON).unwrap().cooldowns;
+        let gun = session.fighters[0].arsenal.held;
+        assert_eq!(gun.weapon, weapon);
+        use shooter_sim::weapons::Load;
+        let left = match (weapon, saved.loads.get(gun.part)) {
+            (Weapon::EnergyRifle, Load::Reloading(ticks))
+            | (
+                Weapon::Laser,
+                Load::Laser {
+                    ticks,
+                    locked: true,
+                },
+            ) => ticks,
+            state => panic!("missing lockout {state:?}"),
+        };
+        let mut resumed = shooter_sim::weapons::Arsenal::default();
+        resumed.resume(1000, &saved);
+        assert_eq!(resumed.cooldown_of(gun, 1000), u32::from(left));
+        for elapsed in 0..=120 {
+            assert_eq!(
+                resumed.cooldowns(1000 + elapsed),
+                session.fighters[0]
+                    .arsenal
+                    .cooldowns(session.ticks() + elapsed)
+            );
+        }
+    }
+}

@@ -532,8 +532,7 @@ fn rifle_on(face: Face) -> Assembly {
     .expect("a valid build")
 }
 
-/// One host tick with slot 0 aiming at `point` and firing the rifle (part 7); its `Fired` event
-/// and its beam's end.
+/// Fire once and follow the round to impact or the end of its range.
 fn fire_at(host: &mut Session, sequence: u32, point: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
     let (yaw, pitch) = aiming_at(host, point);
     input(
@@ -556,11 +555,27 @@ fn fire_at(host: &mut Session, sequence: u32, point: [f32; 3]) -> Option<([f32; 
         } => Some(direction),
         _ => None,
     })?;
-    let end = host.events.iter().find_map(|event| match *event {
-        shooter_sim::Event::Beam { end, .. } => Some(end),
-        _ => None,
-    })?;
-    Some((direction, end))
+    let mut end = None;
+    for offset in 1..=8 {
+        let Some((point, hit)) = host.events.iter().find_map(|event| match *event {
+            shooter_sim::Event::Beam {
+                weapon: Weapon::EnergyRifle,
+                end,
+                struck,
+                ..
+            } => Some((end, struck)),
+            _ => None,
+        }) else {
+            break;
+        };
+        end = Some(point);
+        if hit {
+            break;
+        }
+        input(host, sequence + offset, Intent::IDLE);
+        host.step().unwrap();
+    }
+    Some((direction, end?))
 }
 
 fn settle_facing(host: &mut Session, point: [f32; 3]) -> u32 {
