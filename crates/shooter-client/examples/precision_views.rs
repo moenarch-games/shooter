@@ -161,6 +161,8 @@ fn shoot(
         },
         glow: 0.0,
         parts: PartStates {
+            bullets: Some(me.ammo[shooter_sim::robot::Ammo::Bullets.index()]),
+            loads: me.arsenal.loads_at(session.ticks()),
             frames: frames.as_ref(),
             detached: &[],
             damaged: &[],

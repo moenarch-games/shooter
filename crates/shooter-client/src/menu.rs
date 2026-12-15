@@ -252,6 +252,7 @@ pub enum Target {
     Rebind(usize),
     /// Every action back on its default keys.
     ResetKeys,
+    MouseMode,
 }
 
 impl Target {
@@ -791,6 +792,9 @@ impl Menu {
                 let mut targets = vec![(self.back(), Target::Back)];
                 targets.extend(
                     (0..REBINDABLE.len())
+                        .filter(|&i| {
+                            !self.prefs.keys.paired() || REBINDABLE[i] != crate::controls::AIM
+                        })
                         .map(|index| (self.key_row(index).1, Target::Rebind(index))),
                 );
                 let (_, last) = self.key_row(REBINDABLE.len() - 1);
@@ -800,7 +804,15 @@ impl Menu {
                 } else {
                     self.key_row(REBINDABLE.len().div_ceil(2) - 1).1.y + 48.0
                 };
-                targets.push((Rect::new(left, y, 260.0, 40.0), Target::ResetKeys));
+                let room = width - 2. * left;
+                let stacked = room < 540.;
+                targets.push((Rect::new(left, y, 300.0, 40.0), Target::MouseMode));
+                let (x, y) = if stacked {
+                    (left, y + 46.)
+                } else {
+                    (left + 312., y)
+                };
+                targets.push((Rect::new(x, y, 224.0, 40.0), Target::ResetKeys));
                 targets
             }
         }
@@ -1109,6 +1121,15 @@ impl Menu {
                 self.capturing = Some(index.min(REBINDABLE.len() - 1));
                 self.notice = None;
             }
+            Target::MouseMode => match self.prefs.keys.toggle_pair() {
+                Ok(()) => {
+                    self.notice = None;
+                    self.save();
+                }
+                Err(reason) => {
+                    self.notice = Some(format!("Right mouse {reason}. Rebind it first."))
+                }
+            },
             Target::ResetKeys => {
                 self.prefs.keys.reset();
                 self.save();
@@ -1694,13 +1715,20 @@ impl Menu {
         } else {
             &[
                 "Click an action, then press its new key or mouse button (Escape keeps it).",
-                "Moving and firing are the robot's own controls: K in the Workshop.",
+                "Guns 1 + 2 fires with left and right click. Both guns are hip-fire only.",
             ]
         };
         for (line, note) in notes.iter().enumerate() {
             #[allow(clippy::cast_precision_loss)]
             let y = 80.0 + line as f32 * 18.0;
             painter.text(self.left(), y, 1.6, note, srgb(MUTED, 1.0));
+        }
+        if self.prefs.keys.paired()
+            && let Some(index) = REBINDABLE.iter().position(|&id| id == crate::controls::AIM)
+        {
+            let (at, rect) = self.key_row(index);
+            painter.text(at.x, at.y, 1.8, "Precision aim", srgb(MUTED, 1.0));
+            painter.text(rect.x, at.y, 1.8, "Hip fire only", srgb(MUTED, 1.0));
         }
         for (rect, target) in self.targets() {
             let lit = hovered == Some(target);
@@ -1716,6 +1744,20 @@ impl Menu {
                         self.prefs.keys.label(action)
                     };
                     button(painter, rect, &label, lit, waiting);
+                }
+                Target::MouseMode => {
+                    let paired = self.prefs.keys.paired();
+                    button(
+                        painter,
+                        rect,
+                        if paired {
+                            "Mouse  /  Guns 1 + 2"
+                        } else {
+                            "Mouse  /  Held gun"
+                        },
+                        lit,
+                        paired,
+                    );
                 }
                 Target::ResetKeys => {
                     button(painter, rect, "Reset to defaults", lit, false);
@@ -2280,6 +2322,17 @@ mod tests {
         let again = Menu::new(store.clone());
         assert_eq!(again.prefs.keys.label(SALVAGE), "H");
         assert!(again.readout().contains("\"robot.salvage\":\"H\""));
+        click(&mut menu, Target::MouseMode);
+        assert!(Prefs::load(store.as_ref()).keys.paired());
+        assert!(
+            !menu
+                .targets()
+                .iter()
+                .any(|(_, target)| *target == Target::Rebind(aim))
+        );
+        click(&mut menu, Target::MouseMode);
+        assert_eq!(menu.prefs.keys.label(AIM), "Mouse 5");
+        click(&mut menu, Target::MouseMode);
         click(&mut menu, Target::ResetKeys);
         assert!(menu.prefs.keys.is_default());
         assert!(Prefs::load(store.as_ref()).keys.is_default());

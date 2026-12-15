@@ -1,6 +1,6 @@
 //! Typed ammunition (Atlas D2.i185.1, shooter#185): the weapons the catalog says are fed
-//! ([`crate::robot::PartType::feeds`]: the rocket launcher rockets, the shotgun shells) take one
-//! round of their ammunition a shot, beside the energy every shot costs; energy weapons and the
+//! ([`crate::robot::PartType::feeds`]: the rocket launcher rockets, the shotgun shells, the rifle bullets) take one
+//! round of their ammunition a shot, beside the energy every shot costs; unfed weapons and the
 //! blade take none.
 //!
 //! - **Storage.** A robot's rounds of each type live in the magazines of its connected parts
@@ -80,7 +80,7 @@ pub fn take(rounds: &mut Rounds, ammo: Ammo) -> bool {
     true
 }
 
-/// Whether `weapon`'s shots have rounds in `rounds`: an energy weapon always, a fed one while
+/// Whether `weapon`'s shots have rounds in `rounds`: an unfed weapon always, a fed one while
 /// its ammunition is left (the bots switch away from an empty one, shooter#185).
 #[must_use]
 pub fn loaded(rounds: &Rounds, weapon: crate::weapons::Weapon) -> bool {
@@ -131,32 +131,35 @@ mod tests {
         // Four launchers of six; the standard build's shotgun sixteen shells.
         assert_eq!(
             capacity(&ROCKET_POD, &PartDamage::fresh(&ROCKET_POD)),
-            [0, 24]
+            [0, 24, 0]
         );
-        assert_eq!(capacity(&STANDARD, &PartDamage::fresh(&STANDARD)), [16, 0]);
-        assert_eq!(capacity(&HEAVY, &PartDamage::fresh(&HEAVY)), [0, 6]);
+        assert_eq!(
+            capacity(&STANDARD, &PartDamage::fresh(&STANDARD)),
+            [16, 0, 72]
+        );
+        assert_eq!(capacity(&HEAVY, &PartDamage::fresh(&HEAVY)), [0, 6, 0]);
     }
 
     #[test]
     fn a_lost_magazine_takes_its_share_and_a_take_needs_a_round() {
-        assert_eq!(shrink([16, 24], [16, 18], [16, 20]), [16, 15]);
-        assert_eq!(shrink([16, 6], [0, 6], [3, 6]), [0, 6]);
-        let mut rounds = [0, 1];
+        assert_eq!(shrink([16, 24, 0], [16, 18, 0], [16, 20, 0]), [16, 15, 0]);
+        assert_eq!(shrink([16, 6, 0], [0, 6, 0], [3, 6, 0]), [0, 6, 0]);
+        let mut rounds = [0, 1, 0];
         assert!(!take(&mut rounds, Ammo::Shells));
         assert!(take(&mut rounds, Ammo::Rockets));
-        assert_eq!(rounds, [0, 0]);
+        assert_eq!(rounds, [0, 0, 0]);
     }
 
     #[test]
     fn a_refill_takes_only_what_fits() {
         let mut drop = AmmoDrop {
             at: Vec3i::new(0, 0, 0),
-            rounds: [10, 5],
+            rounds: [10, 5, 0],
             from: 1,
             expires_in: DROP_LIFETIME_TICKS,
         };
-        let mut rounds = [12, 0];
-        assert_eq!(refill(&mut rounds, [16, 6], &mut drop), [4, 5]);
-        assert_eq!((rounds, drop.rounds), ([16, 5], [6, 0]));
+        let mut rounds = [12, 0, 0];
+        assert_eq!(refill(&mut rounds, [16, 6, 0], &mut drop), [4, 5, 0]);
+        assert_eq!((rounds, drop.rounds), ([16, 5, 0], [6, 0, 0]));
     }
 }

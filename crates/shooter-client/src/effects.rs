@@ -10,6 +10,8 @@
 //! ([`crate::robots::Muzzle`]; a fighter not drawn as a robot from the stand-in gun's barrel,
 //! [`gun_pose`]).
 
+mod laser;
+
 use crate::gfx::{EmitterId, World};
 use crate::robots::Muzzle;
 use crate::scene::{METRES_PER_UNIT, gun_pose};
@@ -32,13 +34,13 @@ const WARNING: Vec3 = Vec3::new(1.0, 0.08, 0.04);
 #[must_use]
 pub const fn tint(weapon: Weapon) -> Vec3 {
     match weapon {
-        Weapon::EnergyRifle => Vec3::new(0.25, 0.8, 1.0),
+        Weapon::EnergyRifle => Vec3::new(1.0, 0.46, 0.11),
         Weapon::RailGun => Vec3::new(0.75, 0.35, 1.0),
         Weapon::RocketLauncher => Vec3::new(1.0, 0.55, 0.15),
         Weapon::Grapple => Vec3::new(0.45, 1.0, 0.55),
         Weapon::EnergyBlade => Vec3::new(1.0, 0.25, 0.6),
         Weapon::Shotgun => Vec3::new(1.0, 0.85, 0.3),
-        Weapon::Laser => Vec3::new(1.0, 0.15, 0.1),
+        Weapon::Laser => Vec3::new(1.0, 0.018, 0.095),
         Weapon::Flamethrower => Vec3::new(1.0, 0.4, 0.05),
     }
 }
@@ -238,6 +240,10 @@ struct Flash {
 const WEAPONS: usize = Weapon::ALL.len();
 
 pub struct Effects {
+    beams: laser::Beams,
+    tracers: laser::Beams,
+    flares: laser::Beams,
+    pub(crate) decals: crate::decals::Decals,
     muzzle: [EmitterId; WEAPONS],
     trail: [EmitterId; WEAPONS],
     impact: EmitterId,
@@ -258,7 +264,7 @@ fn index(weapon: Weapon) -> usize {
 /// [`Weapon::ALL`] order (hitscan beams and shotgun pellets draw trails; the rocket's, the
 /// blade's and the flamethrower's entries are unused).
 const TRAIL: [(f32, f32, f32); WEAPONS] = [
-    (0.5, 0.05, 0.12),
+    (0.24, 0.023, 0.065),
     (0.12, 0.07, 0.7),
     (1.0, 0.05, 0.1),
     (0.3, 0.035, 0.25),
@@ -330,6 +336,10 @@ impl Effects {
             ))
         });
         Self {
+            beams: laser::Beams::new(world),
+            tracers: laser::Beams::tracers(world),
+            flares: laser::Beams::flashes(world),
+            decals: crate::decals::Decals::new(world),
             muzzle,
             trail,
             impact: world.add_emitter(&sparks(
@@ -368,6 +378,14 @@ impl Effects {
             .map_or_else(|| units(from), |(_, at)| *at)
     }
 
+    /// Release retained geometry when leaving the match between ticks.
+    pub(crate) fn reset(&mut self, world: &mut World) {
+        self.beams.finish_tick(world);
+        self.tracers.finish_tick(world);
+        self.flares.finish_tick(world);
+        self.decals.clear(world);
+    }
+
     /// Starts the effects of a tick's events, each ranged shot from the simulation's muzzle, the
     /// grapple from its launcher where `muzzle` (a slot's weapon) says the robot drew it.
     pub fn play(
@@ -378,6 +396,7 @@ impl Effects {
     ) {
         self.shots.clear();
         for (at, event) in events.iter().enumerate() {
+            self.decals.hit(world, event);
             match *event {
                 // The blade has no muzzle: its swing is drawn by the actors.
                 Event::Fired {
@@ -417,9 +436,18 @@ impl Effects {
                     self.shots.push((from, muzzle));
                     // Continuous weapons fire every tick: a light glow, not a flash.
                     let (count, lumens) = match weapon {
+                        Weapon::EnergyRifle => {
+                            self.flash(muzzle, tint(weapon), 95_000., 2.2, 0.032);
+                            self.flares.trace(world, muzzle, muzzle + direction * 0.078);
+                            continue;
+                        }
                         Weapon::RailGun => (24, 400_000.0),
                         Weapon::Shotgun => (24, 300_000.0),
-                        Weapon::Laser | Weapon::Flamethrower => (1, 40_000.0),
+                        Weapon::Laser => {
+                            self.flash(muzzle, tint(weapon), 7_000., 0.65, 0.04);
+                            continue;
+                        }
+                        Weapon::Flamethrower => (1, 40_000.0),
                         _ => (8, 150_000.0),
                     };
                     world.burst(self.muzzle[index(weapon)], count, facing(muzzle, direction));
@@ -464,20 +492,29 @@ impl Effects {
                 } => {
                     let end = units(end);
                     let muzzle = self.muzzle_of(from);
-                    let (spacing, _, _) = TRAIL[index(weapon)];
-                    let span = end - muzzle;
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let steps = (span.length() / spacing).ceil() as u32;
-                    for step in 0..steps {
-                        #[allow(clippy::cast_precision_loss)]
-                        let at = muzzle + span * (step as f32 / steps as f32);
-                        world.burst(self.trail[index(weapon)], 1, Mat4::from_translation(at));
+                    if weapon == Weapon::Laser {
+                        self.beams.trace(world, muzzle, end);
+                    } else if weapon == Weapon::EnergyRifle {
+                        // Only the leading stretch is visible, even on a long open shot.
+                        let tail = end + (muzzle - end).clamp_length_max(0.58);
+                        self.tracers.trace(world, tail, end);
+                    } else {
+                        let (spacing, _, _) = TRAIL[index(weapon)];
+                        let span = end - muzzle;
+                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+                        let steps = (span.length() / spacing).ceil() as u32;
+                        for step in 0..steps {
+                            #[allow(clippy::cast_precision_loss)]
+                            let at = muzzle + span * (step as f32 / steps as f32);
+                            world.burst(self.trail[index(weapon)], 1, Mat4::from_translation(at));
+                        }
                     }
                     if struck {
                         let normal = Vec3::from(normal);
                         let count = match weapon {
                             Weapon::RailGun => 40,
                             Weapon::Laser => 3,
+                            Weapon::EnergyRifle => 5,
                             _ => 10,
                         };
                         world.burst(self.impact, count, facing(end + normal * 0.02, normal));
@@ -486,6 +523,9 @@ impl Effects {
                         match weapon {
                             Weapon::Laser => {
                                 self.flash(end + normal * 0.1, tint(weapon), 20_000.0, 2.0, 0.04);
+                            }
+                            Weapon::EnergyRifle => {
+                                self.flash(end + normal * 0.03, tint(weapon), 22_000., 1.1, 0.035)
                             }
                             _ => self.flash(end + normal * 0.1, tint(weapon), 80_000.0, 4.0, 0.1),
                         }
@@ -552,6 +592,9 @@ impl Effects {
                 | Event::Detached { .. } => {}
             }
         }
+        self.beams.finish_tick(world);
+        self.tracers.finish_tick(world);
+        self.flares.finish_tick(world);
     }
 
     /// Trail motes along a pellet's stretch from `from` (units: the muzzle when it was launched

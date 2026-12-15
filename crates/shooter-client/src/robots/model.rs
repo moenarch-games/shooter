@@ -150,9 +150,23 @@ impl Model {
             top = top.max(centre.y + extent.y);
             back = back.min(centre.x - extent.x);
             let drawn = super::kit::drawn_key(part_type.key);
-            let entry = (matches!(part_type.kind, Kind::Joint(_)) && folded_pair(build, part.id))
-                .then(|| kit.entry(drawn, "fold"))
-                .flatten()
+            let folded = matches!(part_type.kind, Kind::Joint(_)) && folded_pair(build, part.id);
+            let wrist = part.kind == shooter_sim::robot::parts::HINGE.id
+                && BETA.weapons(build).any(|gun| {
+                    shooter_sim::aim::AimArm::carrying(build, gun.part)
+                        .is_some_and(|arm| arm.wrist == part.id)
+                        && build.part(gun.part).and_then(|p| p.mount).is_some_and(|m| {
+                            m.orientation.raw().1 == shooter_sim::robot::Orientation::QUARTER
+                        })
+                });
+            let variant = match (folded, wrist) {
+                (true, true) => "fold-wrist",
+                (true, false) => "fold",
+                (false, true) => "wrist",
+                (false, false) => "default",
+            };
+            let entry = kit
+                .entry(drawn, variant)
                 .or_else(|| kit.entry(drawn, "default"))
                 .ok_or_else(|| format!("robot: part {} has no kit entry", part_type.key))?;
             let corner = centre - rotation * half;

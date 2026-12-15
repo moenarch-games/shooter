@@ -46,6 +46,7 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 45: bullets, rifle magazines and laser heat in snapshots.
 /// 43: snapshots carry in-progress installations.
 /// 42: inputs carry an optional field rebuild action. Loose items may be non-weapon parts.
 /// 41: snapshots carry the handling's twelve u16 knobs (shooter#238: the wheel and track
@@ -89,7 +90,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 43;
+pub const WIRE_VERSION: u8 = 45;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -474,6 +475,20 @@ impl Out {
             self.u16(cooldowns.families[usize::from(weapon.index())]);
         }
         self.u8(cooldowns.flaming);
+        let loads = cooldowns.loads.entries();
+        self.u8(u8::try_from(loads.len()).unwrap_or(u8::MAX));
+        for &(part, load) in loads {
+            use crate::weapons::Load;
+            self.u8(part.0);
+            let (tag, value) = match load {
+                Load::Ready => unreachable!("only non-default loads are stored"),
+                Load::Magazine(n) => (1, n),
+                Load::Reloading(t) => (2, t),
+                Load::Laser { ticks, locked } => (if locked { 4 } else { 3 }, ticks),
+            };
+            self.u8(tag);
+            self.u8(value);
+        }
         let refiring = cooldowns.refiring();
         self.u8(u8::try_from(refiring.len()).unwrap_or(u8::MAX));
         for (part, left) in refiring {
@@ -634,6 +649,14 @@ impl In<'_> {
     }
     /// Inverse of `Out::cooldowns`: the copies refiring in ascending part order, each with
     /// ticks left, at most [`MAX_PARTS`].
+    fn rounds(&mut self) -> Result<crate::ammo::Rounds, WireError> {
+        let mut rounds = crate::ammo::Rounds::default();
+        for left in &mut rounds {
+            *left = self.u16()?;
+        }
+        Ok(rounds)
+    }
+
     fn cooldowns(&mut self) -> Result<Cooldowns, WireError> {
         let mut cooldowns = Cooldowns::default();
         cooldowns.guns = self.u16()?;
@@ -646,6 +669,24 @@ impl In<'_> {
             cooldowns.families[usize::from(weapon.index())] = self.u16()?;
         }
         cooldowns.flaming = self.u8()?;
+        for _ in 0..self.u8()? {
+            let part = PartId(self.u8()?);
+            use crate::weapons::{LASER_LIMIT, Load, RELOAD_TICKS, RIFLE_MAG};
+            let tag = self.u8()?;
+            let value = self.u8()?;
+            let load = match tag {
+                1 if (1..RIFLE_MAG).contains(&value) => Load::Magazine(value),
+                2 if (1..=RELOAD_TICKS).contains(&value) => Load::Reloading(value),
+                3 | 4 if (1..=LASER_LIMIT).contains(&value) => Load::Laser {
+                    ticks: value,
+                    locked: tag == 4,
+                },
+                _ => return Err(WireError::Malformed("invalid weapon load")),
+            };
+            if !cooldowns.loads.push(part, load) {
+                return Err(WireError::Malformed("weapon loads out of order"));
+            }
+        }
         for _ in 0..self.u8()? {
             let part = PartId(self.u8()?);
             if !cooldowns.push_refire(part, self.u16()?) {
@@ -1245,12 +1286,12 @@ fn decode_event(input: &mut In<'_>) -> Result<Event, WireError> {
         },
         19 => Event::AmmoDropped {
             slot: input.u8()?,
-            rounds: [input.u16()?, input.u16()?],
+            rounds: input.rounds()?,
         },
         20 => Event::AmmoTaken {
             slot: input.u8()?,
             from: input.u8()?,
-            rounds: [input.u16()?, input.u16()?],
+            rounds: input.rounds()?,
         },
         _ => return Err(WireError::Malformed("unknown event")),
     })
@@ -1512,7 +1553,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 carried: None,
                 energy: 0,
                 fuel: 0,
-                ammo: [0; 2],
+                ammo: crate::ammo::Rounds::default(),
                 parts: PartDamage::default(),
                 repair: None,
                 repairable: 0,
@@ -1545,7 +1586,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             if fighter.fuel > pool.fuel {
                 return Err(WireError::Malformed("fuel above the build's tanks"));
             }
-            fighter.ammo = [input.u16()?, input.u16()?];
+            fighter.ammo = input.rounds()?;
             let magazines = crate::ammo::capacity(&fighter.build, &fighter.parts);
             if fighter
                 .ammo
@@ -1706,7 +1747,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         .map(|_| {
             let drop = crate::ammo::AmmoDrop {
                 at: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
-                rounds: [input.u16()?, input.u16()?],
+                rounds: input.rounds()?,
                 from: input.u8()?,
                 expires_in: input.u32()?,
             };

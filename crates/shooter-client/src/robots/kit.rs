@@ -1517,10 +1517,50 @@ fn shell_part(key: &str) -> &str {
 /// Blender shell meshes in kit coordinates. The suffix names the kit joint each rigid
 /// panel follows. They share the original part's palette, including when severed.
 pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String> {
-    let file = gltf::Gltf::from_slice(include_bytes!("../../assets/shells.glb"))
-        .map_err(|error| error.to_string())?;
+    let mut shells = HashMap::new();
+    load_shells(kit, include_bytes!("../../assets/shells.glb"), &mut shells)?;
+    // The full rifle replaces the original cosmetic panels.
+    shells.remove("weapon.energy-rifle");
+    load_shells(
+        kit,
+        include_bytes!("../../assets/energy-rifle.glb"),
+        &mut shells,
+    )?;
+    load_shells(kit, include_bytes!("../../assets/laser.glb"), &mut shells)?;
+    Ok(shells)
+}
+
+/// Bridge the clearance under a horizontal gun with a saddle carried by
+/// the wrist's moving joint. Plain hinges and intermediate elbows stay bare.
+pub(super) fn arm_seats(kit: &mut KitData) -> Result<(), String> {
+    let key = "robot.joint.hinge";
+    let mut panels = HashMap::new();
+    load_shells(
+        kit,
+        include_bytes!("../../assets/arm-seat.glb"),
+        &mut panels,
+    )?;
+    let seat = panels.remove(key).ok_or("missing arm seat")?;
+    for (base, variant) in [("default", "wrist"), ("fold", "fold-wrist")] {
+        let index = kit.entry(key, base).ok_or("missing wrist hinge")?;
+        let mut wrist = kit.entries[index].clone();
+        wrist.variant = variant.into();
+        wrist.mesh.joints.extend_from_slice(&seat.joints);
+        wrist.mesh.weights.extend_from_slice(&seat.weights);
+        append(&mut wrist.mesh, seat.clone());
+        kit.entries.push(wrist);
+    }
+    Ok(())
+}
+
+fn load_shells(
+    kit: &KitData,
+    source: &[u8],
+    shells: &mut HashMap<String, MeshData>,
+) -> Result<(), String> {
+    let file = gltf::Gltf::from_slice(source).map_err(|error| error.to_string())?;
     let bytes = file.blob.as_deref().ok_or("missing shell geometry")?;
-    let mut shells = HashMap::<String, MeshData>::new();
+
     for mesh in file.meshes() {
         let name = mesh.name().ok_or("unnamed shell")?;
         let (key, joint) = name
@@ -1553,7 +1593,7 @@ pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String>
             append(shell, panel);
         }
     }
-    Ok(shells)
+    Ok(())
 }
 
 #[cfg(test)]

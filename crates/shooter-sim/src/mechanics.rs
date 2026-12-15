@@ -721,6 +721,8 @@ pub struct Layout {
     /// The guns among its parts (not the blade or the grapple module), in part-ID order: what
     /// a fire binding may name (shooter#127).
     pub guns: Vec<PartId>,
+    /// Connected aim-arm axes on walkers, automatically following the view in the preset.
+    pub(crate) aim_joints: Vec<PartId>,
 }
 
 /// The quaternion that turns a capsule's local Y onto a part's local Z.
@@ -799,6 +801,7 @@ impl Layout {
             actuators: Vec::new(),
             segments: Vec::new(),
             guns: Vec::new(),
+            aim_joints: Vec::new(),
         };
         let body_of = |part: &Part| {
             groups
@@ -1026,6 +1029,13 @@ impl Layout {
             .filter(|part| matches!(part_type(part).kind, Kind::Weapon(weapon) if weapon.gun()))
             .map(|part| part.id)
             .collect();
+        if layout.legs().next().is_some() {
+            for &gun in &layout.guns {
+                if let Some(arm) = crate::aim::AimArm::carrying(build, gun) {
+                    layout.aim_joints.extend(arm.joints());
+                }
+            }
+        }
         layout
     }
 

@@ -1,4 +1,4 @@
-//! The energy weapons: a hitscan energy rifle, a high-damage rail gun, a rocket launcher whose
+//! The energy weapons: a magazine-fed rifle, a high-damage rail gun, a rocket launcher whose
 //! rockets fly as projectiles and explode with splash damage and knockback (rocket jumping), a
 //! shotgun whose blast is a fixed pattern of fast pellets that slow down (and hurt less) as they
 //! fly, a continuous laser that burns the first target in its beam every tick the trigger is held,
@@ -50,6 +50,8 @@ pub enum Weapon {
 pub enum Delivery {
     /// An instant ray: `damage` to the first target within `range_units`.
     Hitscan { damage: i32, range_units: i32 },
+    /// A round swept through a limited stretch of the world each tick.
+    Bullet { damage: i32, range_units: i32 },
     /// A [`Rocket`].
     Rocket,
     /// A [`crate::grapple::Hook`].
@@ -61,6 +63,9 @@ pub enum Delivery {
     /// A flame ([`flame`]): `damage` to everything in it.
     Flame { damage: i32 },
 }
+
+/// Distance covered per simulation tick, in world units.
+pub const BULLET_STEP: i32 = 1_200;
 
 impl Weapon {
     /// Every weapon, in [`Weapon::index`] order.
@@ -175,7 +180,7 @@ impl Weapon {
     #[must_use]
     pub const fn delivery(self) -> Delivery {
         match self {
-            Self::EnergyRifle => Delivery::Hitscan {
+            Self::EnergyRifle => Delivery::Bullet {
                 damage: 12,
                 range_units: 8_000,
             },
@@ -186,7 +191,7 @@ impl Weapon {
             Self::RocketLauncher => Delivery::Rocket,
             Self::Grapple => Delivery::Grapple,
             Self::EnergyBlade => Delivery::Melee,
-            Self::Shotgun => Delivery::Pellets { damage: 9 },
+            Self::Shotgun => Delivery::Pellets { damage: 12 },
             Self::Laser => Delivery::Hitscan {
                 damage: 2,
                 range_units: 3_000,
@@ -468,6 +473,132 @@ impl Volley {
     }
 }
 
+pub const LASER_LIMIT: u8 = 120;
+pub const RIFLE_MAG: u8 = 18;
+pub const RELOAD_TICKS: u8 = 90;
+
+/// Per-mounted-copy state in addition to the robot's shared ammunition.
+/// A ready rifle has a fresh magazine, limited by the actual bullets available.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Load {
+    #[default]
+    Ready,
+    Magazine(u8),
+    Reloading(u8),
+    Laser {
+        ticks: u8,
+        locked: bool,
+    },
+}
+
+impl Load {
+    fn elapsed(self, elapsed: u32) -> Self {
+        let decay = |ticks: u8| ticks.saturating_sub(u8::try_from(elapsed).unwrap_or(u8::MAX));
+        match self {
+            Self::Reloading(t) if decay(t) > 0 => Self::Reloading(decay(t)),
+            Self::Laser { ticks, locked } if decay(ticks) > 0 => Self::Laser {
+                ticks: decay(ticks),
+                locked,
+            },
+            Self::Magazine(_) => self,
+            _ => Self::Ready,
+        }
+    }
+
+    #[must_use]
+    pub fn loaded(self, available: u16) -> u8 {
+        let capacity = match self {
+            Self::Magazine(n) => n,
+            Self::Reloading(_) => 0,
+            _ => RIFLE_MAG,
+        };
+        capacity.min(u8::try_from(available).unwrap_or(u8::MAX))
+    }
+
+    #[must_use]
+    pub fn heat(self) -> (u8, bool) {
+        match self {
+            Self::Laser { ticks, locked } => (ticks, locked),
+            _ => (0, false),
+        }
+    }
+}
+
+/// Non-default loads, sorted by part ID for canonical snapshots.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Loads {
+    entries: [(PartId, Load); MAX_PARTS],
+    len: u8,
+}
+
+impl Loads {
+    pub(crate) fn entries(&self) -> &[(PartId, Load)] {
+        &self.entries[..usize::from(self.len)]
+    }
+
+    #[must_use]
+    pub fn get(&self, part: PartId) -> Load {
+        self.entries()
+            .iter()
+            .find(|(id, _)| *id == part)
+            .map_or_else(Load::default, |(_, h)| *h)
+    }
+
+    pub(crate) fn push(&mut self, part: PartId, load: Load) -> bool {
+        if load == Load::Ready
+            || usize::from(self.len) == MAX_PARTS
+            || self.entries().last().is_some_and(|(id, _)| *id >= part)
+        {
+            return false;
+        }
+        self.entries[usize::from(self.len)] = (part, load);
+        self.len += 1;
+        true
+    }
+
+    fn elapsed(&self, elapsed: u32) -> Self {
+        let mut next = Self::default();
+        for &(part, load) in self.entries() {
+            next.push(part, load.elapsed(elapsed));
+        }
+        next
+    }
+
+    fn fire(&mut self, instance: Instance) -> u8 {
+        let part = instance.part;
+        let prior = self.get(part);
+        let (load, delay) = match instance.weapon {
+            Weapon::EnergyRifle => match prior.loaded(u16::MAX) {
+                0 | 1 => (Load::Reloading(RELOAD_TICKS), RELOAD_TICKS),
+                n => (Load::Magazine(n - 1), 0),
+            },
+            Weapon::Laser => {
+                let ticks = (prior.heat().0 + 2).min(LASER_LIMIT);
+                let locked = ticks == LASER_LIMIT;
+                (
+                    Load::Laser { ticks, locked },
+                    if locked { LASER_LIMIT } else { 0 },
+                )
+            }
+            _ => return 0,
+        };
+        let index = self.entries().partition_point(|(id, _)| *id < part);
+        if self.entries().get(index).is_none_or(|(id, _)| *id != part) {
+            if usize::from(self.len) == MAX_PARTS {
+                // Defensive fallback for an arsenal driven outside a validated build.
+                self.entries.copy_within(1.., 0);
+                self.len -= 1;
+                return self.fire(instance);
+            }
+            self.entries
+                .copy_within(index..usize::from(self.len), index + 1);
+            self.len += 1;
+        }
+        self.entries[index] = (part, load);
+        delay
+    }
+}
+
 /// What is left of an [`Arsenal`]'s intervals at one tick, in ticks (shooter#163): a swing's
 /// lockout of the guns, the blade's and the grapple module's refire, each salvo-limited
 /// family's spacing and each gun copy's own refire, and how long a flamethrower has fired in a
@@ -476,6 +607,7 @@ impl Volley {
 /// that grant and refuse alike from a tick on have equal values at it.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Cooldowns {
+    pub loads: Loads,
     /// Until a swing lets the guns fire again.
     pub guns: u16,
     /// Until the blade may swing again.
@@ -525,6 +657,8 @@ impl Cooldowns {
 /// fire next: part of the simulation state.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Arsenal {
+    loads: Loads,
+    load_tick: u32,
     pub held: Instance,
     /// A swing keeps every gun down until then.
     guns_ready_at: u32,
@@ -624,7 +758,13 @@ impl Arsenal {
                 && family_open
                 && spend(instance)
             {
-                self.set_refire(instance.part, tick + refire(instance));
+                let mut delay = refire(instance);
+                if matches!(instance.weapon, Weapon::EnergyRifle | Weapon::Laser) {
+                    self.loads = self.loads_at(tick);
+                    self.load_tick = tick;
+                    delay = delay.max(u32::from(self.loads.fire(instance)));
+                }
+                self.set_refire(instance.part, tick + delay);
                 launched[family] += 1;
                 volley.push(instance);
             }
@@ -647,6 +787,22 @@ impl Arsenal {
             0
         };
         volley
+    }
+
+    /// Reused mount IDs must not inherit the previous gun's magazine or heat.
+    pub(crate) fn retain_loads(&mut self, keep: impl Fn(PartId) -> bool) {
+        let mut retained = Loads::default();
+        for &(part, load) in self.loads.entries() {
+            if keep(part) {
+                retained.push(part, load);
+            }
+        }
+        self.loads = retained;
+    }
+
+    #[must_use]
+    pub fn loads_at(&self, tick: u32) -> Loads {
+        self.loads.elapsed(tick.saturating_sub(self.load_tick))
     }
 
     /// When the gun on `part` may fire again after its own last shot (0: it has not fired).
@@ -712,6 +868,7 @@ impl Arsenal {
     pub fn cooldowns(&self, tick: u32) -> Cooldowns {
         let left = |at: u32| u16::try_from(at.saturating_sub(tick)).unwrap_or(u16::MAX);
         let mut cooldowns = Cooldowns {
+            loads: self.loads_at(tick),
             guns: left(self.guns_ready_at),
             blade: left(self.blade_ready_at),
             grapple: left(self.grapple_ready_at),
@@ -743,6 +900,8 @@ impl Arsenal {
     /// hooks as the host does. The held copy and the tubes are not intervals and stay.
     pub fn resume(&mut self, tick: u32, cooldowns: &Cooldowns) {
         let at = |left: u16| tick.saturating_add(u32::from(left));
+        self.loads = cooldowns.loads;
+        self.load_tick = tick;
         self.guns_ready_at = at(cooldowns.guns);
         self.blade_ready_at = at(cooldowns.blade);
         self.grapple_ready_at = at(cooldowns.grapple);
@@ -1453,11 +1612,35 @@ mod tests {
     }
 
     #[test]
+    fn lasers_heat_per_copy_recover_and_resume_from_snapshots() {
+        let laser = Instance::new(7, Weapon::Laser);
+        let other = Instance::new(8, Weapon::Laser);
+        let mut arsenal = Arsenal::default();
+        for tick in 0..119 {
+            assert_eq!(fire(&mut arsenal, &[laser], tick), [laser]);
+        }
+        assert_eq!(
+            arsenal.loads_at(118).get(laser.part).heat(),
+            (LASER_LIMIT, true)
+        );
+        assert_eq!(fire(&mut arsenal, &[laser, other], 119), [other]);
+        let mut predicted = Arsenal::default();
+        predicted.resume(150, &arsenal.cooldowns(150));
+        for tick in 150..238 {
+            assert_eq!(arsenal.cooldowns(tick), predicted.cooldowns(tick));
+            assert!(fire(&mut predicted, &[laser], tick).is_empty());
+        }
+        assert_eq!(fire(&mut predicted, &[laser], 238), [laser]);
+        assert_eq!(predicted.loads_at(240).get(laser.part), Load::Ready);
+    }
+
+    #[test]
     fn rocket_launchers_share_a_salvo_limit_and_other_guns_do_not() {
         let pods = [7, 8, 9, 10].map(|part| Instance::new(part, Weapon::RocketLauncher));
         let rifle = Instance::new(11, Weapon::EnergyRifle);
         let salvo = Weapon::RocketLauncher.salvo().unwrap();
         let mut arsenal = Arsenal::default();
+        let mut solo = Arsenal::default();
         let mut all = pods.to_vec();
         all.push(rifle);
         let mut launches = Vec::new();
@@ -1474,7 +1657,11 @@ mod tests {
             );
             launches.extend(rockets.iter().map(|rocket| (tick, rocket.part.0)));
             // The rifle is no rocket: it keeps its own cadence beside them.
-            assert_eq!(fired.contains(&rifle), tick % 6 == 0, "{tick}");
+            assert_eq!(
+                fired.contains(&rifle),
+                !fire(&mut solo, &[rifle], tick).is_empty(),
+                "{tick}"
+            );
         }
         // Staggered `spacing` apart, by part, each launcher then on its own refire.
         let spacing = salvo.spacing;

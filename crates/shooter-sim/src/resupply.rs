@@ -218,7 +218,7 @@ mod tests {
                 fuel: 50 * MILLI,
                 ..Pool::default()
             },
-            magazines: [3, 0],
+            magazines: [3, 0, 3],
             ..Stores::default()
         }
     }
@@ -250,12 +250,12 @@ mod tests {
         for served in 1..AMMO_INTERVAL_TICKS {
             refill(&mut rounds, Resource::Ammo, served);
         }
-        assert_eq!(rounds.ammo, [0, 0]);
+        assert_eq!(rounds.ammo, [0, 0, 0]);
         for served in AMMO_INTERVAL_TICKS..=AMMO_INTERVAL_TICKS * 5 {
             refill(&mut rounds, Resource::Ammo, served);
         }
         // Three rounds fit the shells' magazine, none the rockets' (no launcher).
-        assert_eq!(rounds.ammo, [3, 0]);
+        assert_eq!(rounds.ammo, [3, 0, 3]);
         assert!(!room(&rounds, Resource::Ammo));
         let tankless = Stores {
             pool: Pool::default(),

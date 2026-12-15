@@ -237,13 +237,14 @@ fn rounds_come_on_the_beat_up_to_the_magazines() {
     );
     let magazines = session.fighters[0].magazines();
     assert!(magazines[SHELLS] > 3, "the standard build's shotgun is fed");
-    session.fighters[0].ammo = [0; 2];
+    session.fighters[0].ammo = Default::default();
     for _ in 0..AMMO_INTERVAL_TICKS * 3 {
         step(&mut session, &[HOLD]);
     }
     assert_eq!(session.fighters[0].ammo[SHELLS], 3);
+    assert_eq!(session.fighters[0].ammo[Ammo::Bullets.index()], 3);
     // Only the types it has a magazine for.
-    for _ in 0..AMMO_INTERVAL_TICKS * magazines[SHELLS] {
+    for _ in 0..AMMO_INTERVAL_TICKS * magazines[Ammo::Bullets.index()] {
         step(&mut session, &[HOLD]);
     }
     assert_eq!(session.fighters[0].ammo, magazines);

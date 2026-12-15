@@ -1042,7 +1042,7 @@ fn the_named_loadouts_are_trees_with_their_mods_on_their_weapons() {
         fire(&SKIRMISHER, Weapon::EnergyRifle),
         (
             4,
-            Delivery::Hitscan {
+            Delivery::Bullet {
                 damage: 9,
                 range_units: 8_000
             }
@@ -1053,7 +1053,7 @@ fn the_named_loadouts_are_trees_with_their_mods_on_their_weapons() {
         fire(&MARKSMAN, Weapon::EnergyRifle),
         (
             7,
-            Delivery::Hitscan {
+            Delivery::Bullet {
                 damage: 12,
                 range_units: 12_000
             }

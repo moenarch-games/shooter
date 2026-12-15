@@ -14,6 +14,7 @@ pub mod kit;
 pub mod load;
 pub mod model;
 pub mod pose;
+mod rifle;
 pub mod track;
 pub mod weapon;
 

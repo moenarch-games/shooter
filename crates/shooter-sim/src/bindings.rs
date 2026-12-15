@@ -34,6 +34,7 @@
 //!
 //! **Tracking the aim** (shooter#132). A tracking binding ([`Output::Track`]) names joints:
 //! while held (or toggled on) each is told [`Command::Track`] instead of what else binds it.
+//! The preset Aim binding continuously tracks arm joints on walkers, including in hip-fire.
 //! The input carries only that word; the host resolves it from its own state into a servo angle
 //! within the joint's limits that turns the gun the joint carries toward the person's camera
 //! target ([`crate::aim::track`]), so the joint turns at its servo's speed and on the pool's
@@ -644,7 +645,8 @@ impl Bindings {
     /// - **Other joints**: every rotor follows the mouse's horizontal offset and every hinge its
     ///   vertical offset (up raises), so two joint axes aim a turret; the offset stays when the
     ///   mouse stops. Held, the right mouse button (the precision aim's, shooter#132) makes every
-    ///   joint track the camera's target instead ([`Output::Track`]).
+    ///   joint track the camera's target instead ([`Output::Track`]). Walker aim arms track
+    ///   continuously with the default binding.
     ///
     /// - **Guns** (shooter#127): the middle mouse button fires every gun at once, one weapon
     ///   group; the left button's primary trigger fires the held copy as before.
@@ -905,14 +907,17 @@ impl Bindings {
                 continue;
             }
             if binding.output == Output::Track {
-                if value != 0 {
-                    for target in &binding.targets {
-                        if actuator_of(layout, target.part)
+                // On walkers the normal Aim binding keeps the arms on the reticle
+                // even in hip-fire. Rebound switches and toggles retain their own behaviour.
+                let follow =
+                    binding.source == Source::Button(AIM_BUTTON) && binding.mode == Mode::Hold;
+                for target in &binding.targets {
+                    if (value != 0 || (follow && layout.aim_joints.contains(&target.part)))
+                        && actuator_of(layout, target.part)
                             .is_some_and(|(kind, _)| matches!(kind, Actuator::Joint(_)))
-                            && !tracked.contains(&target.part)
-                        {
-                            tracked.push(target.part);
-                        }
+                        && !tracked.contains(&target.part)
+                    {
+                        tracked.push(target.part);
                     }
                 }
                 continue;
