@@ -23,6 +23,8 @@ use crate::scene::METRES_PER_UNIT;
 
 /// Vertical field of view (radians).
 pub const FOV_Y: f32 = 1.2;
+/// Tighter framing only for combat. Workshop hit testing uses the scene lens.
+pub const COMBAT_FOV_Y: f32 = 1.09;
 /// How far the camera stays from anything it is pulled in by (metres).
 pub const CLEARANCE: f32 = aim::CAMERA_CLEARANCE_UNITS * METRES_PER_UNIT;
 /// How fast the camera eases back out once the way clears (metres per second).
@@ -58,6 +60,80 @@ pub fn clear_reach(world: &World, eye: Vec3, to: Vec3) -> f32 {
     aim::clear_reach(world, units(eye), units(to)) * METRES_PER_UNIT
 }
 
+/// A view relative to the moving robot. Keeping the offset local to its centre
+/// lets the camera follow a walking robot throughout the handoff.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct View {
+    pub offset: Vec3,
+    pub forward: Vec3,
+    pub fov: f32,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sweep {
+    start: View,
+    t: f32,
+}
+
+impl Sweep {
+    pub fn toward(self, end: View, center: Vec3, world: Option<&World>) -> View {
+        let start = self.start;
+        let t = self.t;
+        // Sweep around world up, never straight through the chassis or over a pole.
+        let angles = |p: Vec3| (p.z.atan2(p.x), p.y.atan2(p.x.hypot(p.z)));
+        let (az, el) = angles(start.offset);
+        let (to_az, to_el) = angles(end.offset);
+        let turn = to_az - az;
+        let yaw = az + t * turn.sin().atan2(turn.cos());
+        let elevation = el + t * (to_el - el);
+        let dir = Vec3::new(
+            yaw.cos() * elevation.cos(),
+            elevation.sin(),
+            yaw.sin() * elevation.cos(),
+        );
+        let radius = start.offset.length() * (1. - t) + end.offset.length() * t;
+        let reach = world.map_or(radius, |w| clear_reach(w, center, center + dir * radius));
+        // Ease the focal point off the reticle and onto the build.
+        let focus = |v: View| v.offset + v.forward * v.offset.length();
+        let offset = dir * reach;
+        View {
+            offset,
+            forward: (focus(start).lerp(focus(end), t) - dir * radius).normalize_or(-dir),
+            fov: start.fov + (end.fov - start.fov) * t,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Handoff {
+    last: Option<View>,
+    field: bool,
+    progress: Option<f32>,
+}
+
+impl Handoff {
+    pub fn begin_frame(&mut self, field: bool, seconds: f32) -> Option<Sweep> {
+        if self.field != field {
+            self.field = field;
+            self.progress = self.last.map(|_| 0.);
+        }
+        let previous = self.progress?;
+        let next = previous + seconds / if field { 0.48 } else { 0.32 };
+        self.progress = (next < 1.).then_some(next);
+        // Apply just this frame's share of the remaining smoothstep arc.
+        // A drag across the antipode of the original camera then continues
+        // from the last rendered angle instead of flipping to the other side.
+        let remaining = |t: f32| (1. - t).powi(2) * (1. + 2. * t);
+        Some(Sweep {
+            start: self.last?,
+            t: 1. - remaining(self.progress?) / remaining(previous),
+        })
+    }
+    pub fn record(&mut self, view: View) {
+        self.last = Some(view);
+    }
+}
+
 /// The follow camera: how far along its boom it is, easing out after being pulled in.
 #[derive(Clone, Copy, Debug)]
 pub struct Follow {
@@ -85,6 +161,21 @@ impl Follow {
             return eye;
         }
         eye + boom * (self.reach / length)
+    }
+
+    /// Move closer along the very same sight line. Moving sideways would make
+    /// close targets disagree with the host's shot. Back off near cover.
+    pub fn shoulder(
+        &mut self,
+        world: Option<&World>,
+        eye: Vec3,
+        forward: Vec3,
+        seconds: f32,
+    ) -> Vec3 {
+        let camera = self.place(world, eye, forward, seconds);
+        let advance = ((eye - camera).dot(forward) - 1.8).clamp(0., 1.7);
+        let wanted = camera + forward * advance;
+        camera + forward * world.map_or(advance, |world| clear_reach(world, camera, wanted))
     }
 
     /// How far the camera is from the eye (metres).
@@ -266,12 +357,17 @@ pub const PRECISION_EASE: f32 = 0.12;
 /// the robot's control layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Precision {
+    optic: Option<shooter_sim::robot::ModId>,
     held: bool,
     /// How far in the zoom is, 0 (out) to 1 (in).
     zoom: f32,
 }
 
 impl Precision {
+    pub fn equip(&mut self, modification: Option<shooter_sim::robot::ModId>) {
+        self.optic = modification.filter(|id| id.optic());
+    }
+
     /// This frame, `seconds` after the last, with precision aim held or not.
     pub fn update(&mut self, held: bool, seconds: f32) {
         self.held = held;
@@ -299,16 +395,21 @@ impl Precision {
         self.zoom
     }
 
-    /// The zoom factor now: 1 out, [`PRECISION_ZOOM`] all the way in.
+    /// The zoom factor from the normal view to the equipped sight's full power.
     #[must_use]
     pub fn factor(&self) -> f32 {
-        1.0 + (PRECISION_ZOOM - 1.0) * self.zoom
+        let power = match self.optic {
+            Some(shooter_sim::robot::REFLEX) => 1.5,
+            Some(shooter_sim::robot::SURVEY) => 4.,
+            _ => PRECISION_ZOOM,
+        };
+        1.0 + (power - 1.0) * self.zoom
     }
 
-    /// The vertical field of view now (radians): [`FOV_Y`] narrowed by [`Self::factor`].
+    /// The vertical field of view now (radians): [`COMBAT_FOV_Y`] narrowed by [`Self::factor`].
     #[must_use]
     pub fn fov_y(&self) -> f32 {
-        2.0 * ((0.5 * FOV_Y).tan() / self.factor()).atan()
+        2.0 * ((0.5 * COMBAT_FOV_Y).tan() / self.factor()).atan()
     }
 
     /// The mouse's sensitivity now, as a share of the normal one.
@@ -363,6 +464,92 @@ mod tests {
         let offset = point - camera;
         let depth = offset.dot(forward);
         (offset.dot(right) / depth, offset.dot(up) / depth)
+    }
+
+    #[test]
+    fn dragging_across_the_back_of_the_orbit_keeps_the_sweep_continuous() {
+        let view = |x| {
+            let offset = Vec3::new(x, 0., 2.);
+            View {
+                offset,
+                forward: -offset.normalize(),
+                fov: FOV_Y,
+            }
+        };
+        let mut h = Handoff::default();
+        h.record(View {
+            offset: Vec3::NEG_Z * 2.,
+            forward: Vec3::Z,
+            fov: FOV_Y,
+        });
+        let mid = h
+            .begin_frame(true, 0.24)
+            .unwrap()
+            .toward(view(0.01), Vec3::ZERO, None);
+        h.record(mid);
+        let dragged = h
+            .begin_frame(true, 1. / 60.)
+            .unwrap()
+            .toward(view(-0.01), Vec3::ZERO, None);
+        assert!(mid.offset.distance(dragged.offset) < 0.4);
+    }
+
+    #[test]
+    fn reversing_a_rebuild_sweep_starts_at_the_current_orbit() {
+        let mut h = Handoff::default();
+        let start = View {
+            offset: Vec3::NEG_Z * 2.,
+            forward: Vec3::Z,
+            fov: COMBAT_FOV_Y,
+        };
+        let end = View {
+            offset: Vec3::Z * 3.,
+            forward: Vec3::NEG_Z,
+            fov: FOV_Y,
+        };
+        h.record(start);
+        let mid = h
+            .begin_frame(true, 0.24)
+            .unwrap()
+            .toward(end, Vec3::ZERO, None);
+        assert!((mid.offset.length() - 2.5).abs() < 0.001);
+        assert!(mid.offset.x.abs() > 2.45);
+        assert!(mid.forward.dot(-mid.offset.normalize()) > 0.999);
+        h.record(mid);
+        let back = h
+            .begin_frame(false, 0.)
+            .unwrap()
+            .toward(start, Vec3::ZERO, None);
+        assert!(back.offset.distance(mid.offset) < 0.001);
+        assert_eq!(back.fov, mid.fov);
+        assert!(h.begin_frame(false, 0.33).is_none());
+    }
+
+    #[test]
+    fn combat_framing_keeps_the_host_ray_and_respects_cover() {
+        let eye = Vec3::new(0., 1.65, 0.);
+        let forward = Vec3::Z;
+        let open = desired(eye, forward);
+        let shoulder = Follow::default().shoulder(None, eye, forward, 0.016);
+        assert!(shoulder.distance(eye) < open.distance(eye) * 0.6);
+        assert!((shoulder - open).cross(forward).length() < 0.0001);
+        let blocked = world(&[([0, 200, -135], [300, 200, 10])]);
+        let close = Follow::default().shoulder(Some(&blocked), eye, forward, 0.016);
+        assert!(close.z > -1.25 && close.z < 0.);
+    }
+
+    #[test]
+    fn the_held_optic_controls_both_magnification_and_sensitivity() {
+        use shooter_sim::robot::{REFLEX, SURVEY};
+        let mut p = Precision::default();
+        for (optic, power) in [(Some(REFLEX), 1.5), (Some(SURVEY), 4.), (None, 2.)] {
+            p.equip(optic);
+            p.update(true, 1.);
+            assert!((p.factor() - power).abs() < 0.001);
+            assert!((p.sensitivity() * power - 1.).abs() < 0.001);
+            p.update(false, 1.);
+            assert!((p.factor() - 1.).abs() < 0.001);
+        }
     }
 
     #[test]
@@ -515,22 +702,22 @@ mod tests {
     #[test]
     fn precision_aim_zooms_the_view_and_slows_the_mouse_but_never_moves_the_camera() {
         let mut precision = Precision::default();
-        assert!((precision.fov_y() - FOV_Y).abs() < 1e-6);
+        assert!((precision.fov_y() - COMBAT_FOV_Y).abs() < 1e-6);
         assert!((precision.sensitivity() - 1.0).abs() < 1e-6);
         precision.update(true, PRECISION_EASE / 2.0);
         assert!(precision.held());
         assert!(precision.zoom() > 0.4 && precision.zoom() < 0.6);
-        assert!(precision.fov_y() < FOV_Y);
+        assert!(precision.fov_y() < COMBAT_FOV_Y);
         precision.update(true, 1.0);
         assert!((precision.factor() - PRECISION_ZOOM).abs() < 1e-6);
         // Fully in: the half-angle's tangent is the zoom's share of the normal one.
-        let ratio = (0.5 * precision.fov_y()).tan() / (0.5 * FOV_Y).tan();
+        let ratio = (0.5 * precision.fov_y()).tan() / (0.5 * COMBAT_FOV_Y).tan();
         assert!((ratio - 1.0 / PRECISION_ZOOM).abs() < 1e-5, "{ratio}");
         assert!((precision.sensitivity() - PRECISION_SENSITIVITY).abs() < 1e-6);
         // Let go: back out.
         precision.update(false, 1.0);
         assert!(!precision.held());
-        assert!((precision.fov_y() - FOV_Y).abs() < 1e-6);
+        assert!((precision.fov_y() - COMBAT_FOV_Y).abs() < 1e-6);
 
         // The camera, a wall behind it and a target ahead: the same rig zoomed or not, the
         // target at the centre either way, and a mark beside it twice as far out zoomed.
@@ -547,11 +734,14 @@ mod tests {
             let half = (0.5 * fov).tan();
             (x / half, y / half)
         };
-        for fov in [FOV_Y, precision_in().fov_y()] {
+        for fov in [COMBAT_FOV_Y, precision_in().fov_y()] {
             let centre = ndc(fov, metres(shot.target.end));
             assert!(centre.0.abs() < 1e-4 && centre.1.abs() < 1e-4, "{centre:?}");
         }
-        let (out, zoomed) = (ndc(FOV_Y, beside), ndc(precision_in().fov_y(), beside));
+        let (out, zoomed) = (
+            ndc(COMBAT_FOV_Y, beside),
+            ndc(precision_in().fov_y(), beside),
+        );
         assert!(
             (zoomed.0 / out.0 - PRECISION_ZOOM).abs() < 1e-3,
             "{out:?} {zoomed:?}"

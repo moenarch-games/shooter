@@ -19,7 +19,7 @@ use std::rc::Rc;
 /// bright enough to bloom.
 const KIT_EMISSIVE_NITS: f32 = 10_000.0;
 /// Where an unused instance is drawn: under the floor.
-pub(super) const HIDDEN: Mat4 =
+pub(crate) const HIDDEN: Mat4 =
     Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
 /// How bright a part lit for field repair glows (nits).
 const HIGHLIGHT_NITS: f32 = 8_000.0;
@@ -92,6 +92,7 @@ struct SlotRobot {
 
 /// Every fighter's robot.
 pub struct Robots {
+    rear: crate::overlay::rear::Panel,
     cycles: super::cycle::Library,
     indicators: super::rifle::Indicators,
     laser_active: MaterialId,
@@ -304,6 +305,7 @@ impl Robots {
         let dock_meshes = [dock("dock.seat")?, dock("dock.shoe")?, dock("dock.lock")?];
         Ok(Self {
             cycles: super::cycle::Library::new(world),
+            rear: crate::overlay::rear::Panel::new(world),
             indicators,
             laser_active,
             laser_hot,
@@ -553,7 +555,7 @@ impl Robots {
         views: &[RobotView],
         seconds: f32,
     ) -> Result<Vec<Drawn>, String> {
-        self.update_with_ghost(world, views, seconds, None)
+        self.update_with_ghost(world, views, seconds, None, None)
     }
 
     pub(crate) fn update_with_ghost(
@@ -562,6 +564,7 @@ impl Robots {
         views: &[RobotView],
         seconds: f32,
         ghost: Option<(u8, PartId)>,
+        dashboard: Option<(u8, &crate::overlay::Vitals, bool)>,
     ) -> Result<Vec<Drawn>, String> {
         self.clock += seconds;
         let mut drawn = Vec::with_capacity(views.len());
@@ -676,11 +679,13 @@ impl Robots {
                             deck,
                             hook: memory.last_hook.map(|target| {
                                 let t = if view.state.hook.is_some() {
-                                    (memory.hook_for / 0.13).min(1.)
+                                    (memory.hook_for * 60.
+                                        / f32::from(shooter_sim::grapple::LAUNCH_TICKS))
+                                    .min(1.)
                                 } else {
                                     (1. - memory.hook_for / 0.4).max(0.)
                                 };
-                                frame.transform_point3(Vec3::Y * 0.335).lerp(target, t)
+                                frame.transform_point3(Vec3::Y * 0.393).lerp(target, t)
                             }),
                             highlight,
                         },
@@ -763,6 +768,12 @@ impl Robots {
                 world.set_instance(instance, hidden);
             }
         }
+        let live = dashboard.and_then(|(slot, vitals, paired)| {
+            let frames = views.iter().find(|view| view.slot == slot)?.parts.frames?;
+            let model = &self.slots.get(usize::from(slot))?.as_ref()?.model;
+            Some((frames.root(), model.chassis_half, vitals, paired))
+        });
+        self.rear.update(world, live);
         Ok(drawn)
     }
 }

@@ -435,9 +435,9 @@ still text: the page's overlay in the browser and the window title natively.
 
 Screenshots: [docs/captures/92](docs/captures/92).
 
-**Camera and aim.** Native and browser clients share one third-person follow camera
-(`shooter-client`'s `camera`, on the simulation's rig in `shooter_sim::aim`): 3.5 m behind the
-eye along the aim, 0.6 m right of it and 0.3 m above, a 1.2 rad (69°) vertical field of view.
+**Camera and aim.** The third-person camera sits over the right shoulder, 0.6 m to the
+right and 0.3 m above the eye. In open space it moves forward along the simulation’s
+sight line from 3.5 m to 1.8 m behind the eye. Combat uses a 62° vertical field of view.
 It keeps 0.2 m clear of the arena (it is pulled in at once in front of a wall, floor or ceiling
 and eases back out), never through it; fighters do not push it, and your own fighter is not
 drawn while the camera is inside it. The camera picks the target, the weapon fires (#102, Atlas
@@ -500,21 +500,25 @@ The spent magazine retracts into the base and a fresh one slides up the same
 guide before the wrist turns back.
 The other arm can keep firing.
 
-**Precision aim** (#132, Atlas D2.i123.8). Hold the right mouse button (`weapon.aim`, rebindable
-like every action) with the pointer captured: the view zooms in twice over (the field of view's
-half-angle tangent halved, eased in and out over 0.12 s), the mouse turns half as fast, and a
-scope frames the reticle (the frame shaded round a square sight with fine cross hairs). The
-camera itself stays where it is, so what you aim at and where every shot goes are the same as
-unzoomed. The same button, through every preset control layout, makes the robot's turret joints
-track the camera's target (**Control layouts** below). Zoom factor, slowdown and scope style are
-provisional. Screenshots: [docs/captures/132](docs/captures/132) (normal and precision view, a
-turret tracking a point up a wall, fixed guns' amber marks under an unreachable reticle).
+**Mouse modes.** Press **Z** in a match to switch between single and dual fire when
+two guns are connected. Settings → Controls → Mouse sets the starting mode. **Auto**
+pairs two SMGs and starts other builds in single mode. **Held gun** and **Guns 1 + 2**
+override Auto. Losing the second gun restores single fire. Z keeps its existing function
+if you bound it to another action, and remains Undo in the Workshop.
 
-By default left-click fires the held gun and right-click aims. In Settings → Controls,
-switch **Mouse / Held gun** to **Mouse / Guns 1 + 2** to fire the first two connected guns
-in weapon order with left and right click. The HUD marks them L and R. Hold both to fire
-together. Dual weapon mode is hip-fire only. Switch back to **Held gun** to use your saved
-precision aim binding again.
+- In single mode, left-click fires the selected gun. Hold right-click for precision aim.
+- In dual mode, left and right click fire the first two connected guns in weapon order.
+  Hold both to fire together. Both shoot from the hip. The HUD shows each magazine
+  separately and excludes loaded rounds from the shared reserve.
+
+**Precision aim.** The standard sight zooms to 2×. In the Robot Workshop select a gun
+and press **M** to cycle its mod slot. The **Reflex 1.5×** sight leaves the edges open.
+The **Survey 4×** scope adds graduated crosshairs. These are digital sights, saved with
+the weapon. Mouse sensitivity scales with magnification. Switch guns to use each
+one’s sight. Scopes are disabled during dual fire.
+
+Each SMG shot lifts the aim briefly and kicks the firing weapon back. Amber streaks
+show the bullet path. A short flash around the reticle confirms damage to another robot.
 
 The mouse wheel steps through the weapons your robot carries and
 still has (down or E for the next, up or Q for the previous), in the order below, wrapping round
@@ -553,7 +557,7 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | 1 | SMG | Bullets travel 12 m per tick, 12 damage, 10 shots a second |
 | 2 | Rail gun | A piercing beam every 1.2 s, 85 damage per robot up to 100 m or solid cover |
 | 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
-| 4 | Double barrel | A blast of 10 pellets in a fixed 4.5° spread, every 0.9 s: 240 m/s projectiles slowed by drag, 12 damage each up close down to 8 at their 25 m range, with a short backward kick per blast |
+| 4 | Double barrel | Both barrels fire together every 0.9 s. Each shell sends 10 pellets in a fixed 4.5° spread at 240 m/s. Pellets deal 8 damage each up close and lose speed and damage over 25 m |
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
 | 7 | Pump gun | Eight shells in the drum. Hold to fire every 0.4 s. Release to refill after the pump stroke, 0.5 s per missing shell. An empty drum refills automatically. |
@@ -579,7 +583,9 @@ The SMG has a graphite body, yellow SMG side plates and a sliding magazine.
 Each shot has a short golden tracer and a brief muzzle flash. The robot gallery includes a close-up in `rifle.ppm`.
 
 The double barrel flicks sideways and two small arms seat a fresh pair from the
-rear housing. One blast spends one unit of the shared shell reserve. The pump gun
+rear housing. One trigger pull spends two shells from the shared reserve or fires
+a single barrel if only one remains. Both shotguns kick the view upward and leave
+short amber streaks along the pellets’ paths. The pump gun
 indexes its drum in reverse during a refill. On a long arm, the feeder rises from
 the chassis, the acid tank docks nozzle down and the bazooka extends vertically
 over a hatch one cell behind the rotor. The wrist supports the bazooka at its grip.
@@ -589,8 +595,16 @@ from the last spray. Every half second a robot standing in acid takes 8 damage
 on its nearest part. Overlapping pools do not multiply damage. The shooter and
 teammates are immune. A match retains up to 128 patches.
 
-Both arm sizes reserve the cell behind the rotor on its mounting face. Move any
-obstructing part first. A plain rotor without the folded hinge needs no extra cell.
+Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns
+to put the reload port behind the rotor, with both slots on the same mounting face.
+A bare rotor still occupies one slot. During an SMG reload the arm turns around and
+seats the magazine in the rear port. The exchange happens inside the chassis.
+
+The local robot’s rear display shows chassis health and a segmented health bar.
+Below it are the selected weapon and its current ammo, or both mouse channels in
+dual mode. SMGs show magazine rounds and RLD during the exchange. The pump gun
+shows its drum, the double barrel and launcher show remaining rounds, and the
+laser shows heat. The other weapons show their corresponding resource level.
 
 Moving costs accuracy (#133, Atlas D2.i133.1, provisional): beams, rockets and shotgun blasts
 stray up to ±2.5° with your speed against a sprint (about ±1.9° walking) and fully while airborne;
@@ -601,12 +615,17 @@ a fixed launcher keeps pointing ahead): the blast throws you 5 m or more up (the
 down holds its muzzle at the floor, so the blast is right under you). Your own
 rocket hurts you at half damage (a rocket jump costs every part near your feet up to 50, the legs most).
 
-**The grapple module** (#104, Atlas D2.i104.1, D2.i104.2) is an optional robot part, not a gun: a
-build mounts the grapple hook on any free socket like any part (10 kg, 10 build points), and only
-a robot whose module is still on and connected can grapple. Hold F (the right mouse button is
-precision aim's since #132),
-whatever gun you hold, and the hook leaves the module's muzzle toward what the camera targets and
-sets on arena geometry within 30 m (not on fighters): it reels you toward the hook at up to 17.7 m/s
+**The magnetic grapple** (#104, Atlas D2.i104.1, D2.i104.2) mounts on a free socket
+for 10 kg and 10 build points. Hold F with any weapon selected to fire the magnet
+up to 30 m and reel in. Losing the module or releasing F breaks the connection.
+
+- A loose weapon travels back to the module. It locks into a free forward-facing socket
+  through the usual installation delay, keeping its health and mod. If it cannot fit, it
+  lands at your feet for G rebuild mode. Releasing F early cancels the pickup.
+- A robot pulls both of you together. Equal masses split the pull evenly. A robot
+  twice as heavy gains half as much velocity. The calculation uses the connected
+  parts and mods each robot still carries.
+- On a wall or other arena geometry, it reels you toward the hook at up to 17.7 m/s
 and the rope never lets you further away than you have come, so running or falling across it
 swings you round the hook while it reels. The rope is tied at the module: its muzzle, where the
 robot carries it on the body the simulation has it on (`Fighter::rope_tie`), measures the rope's
@@ -900,8 +919,8 @@ tone; its owner's HUD shows the seconds left, the blast it would make and the bo
 never self-destruct. Values are provisional (Atlas Q2.i123.2).
 
 **Ammunition** (`shooter_sim::ammo`, #185, Atlas D2.i185.1). The rocket launcher fires rockets,
-the shotgun fires shells and the SMG fires bullets. Each shot costs one round plus
-electricity. Other weapons take no ammunition. The rounds live in the magazines of connected parts, from the catalog (each
+the shotguns fire shells and the SMG fires bullets. Each barrel spends one round.
+A double blast draws electricity once. Other weapons take no ammunition. The rounds live in the magazines of connected parts, from the catalog (each
 launcher carries 6 rockets, each shotgun 16 shells and each SMG 72 bullets; a rocket rack adds 8 rockets and a shell box
 24 shells, both drawn as the battery until the kit models them), every copy of a weapon drawing
 on its type's one pool. A robot spawns full; a part lost takes its magazine's share; a fed shot
@@ -937,19 +956,24 @@ serving each fighter and for how long, so prediction and replays agree (wire 35,
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
 **Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Rebuild on touch,
-rebindable as `robot.salvage`) while alive. The camera orbits your robot in the arena.
-The match continues and you can take damage. Right-drag or drag empty space to orbit,
-scroll to zoom and press G or Escape to return. Your aim stays put.
+rebindable as `robot.salvage`) while alive. The camera swings around to face your robot
+in the arena. Keep driving with WASD while you build. Right-drag or drag empty space
+to orbit independently of steering, and scroll to zoom. Press G or Escape to ease back
+to your previous aim. The match continues and you can take damage.
 
-- G selects the nearest loose part within 1.5 m. Use 1–6 or click a card to select another,
-  and Tab for the next page. Hover over a recessed mount to preview the part in translucent
-  cyan. Click to mount it, or drag from a card to a socket. Installed parts glow green
-  under the pointer, even while you have a loose part selected.
-  R, T and F turn the part about yaw, pitch and roll. Shift reverses rotation and Ctrl
-  makes a fine adjustment. Right-click to clear your selection.
-- With nothing selected, click a part to remove it. Work from the outside in.
-  The root chassis stays attached. Each part lands at your feet and can be fitted elsewhere.
-  Other fighters can take it too. Items expire after 30 seconds, with at most 16 on the ground.
+- Press **B** while alive to pick up the nearest available part within 1.5 m.
+  The bag holds six parts. Carried parts keep their health and modifications,
+  never expire and contribute nothing to the robot until installed. Death or
+  leaving the slot releases them. B still opens Edit Robot while dead.
+- **G** opens the bar with carried parts first, followed by nearby floor parts
+  you can still fit directly. **Q / E** cycle across pages, **1–6** select a
+  visible card, and Tab advances a page. Click a mount or drag a card onto it.
+  R, Y and F rotate yaw, pitch and roll. Shift reverses rotation and Ctrl
+  makes a fine adjustment. Right-click clears the selection.
+- **C** switches between mounting and detaching. In detach mode click a leaf
+  part to store it, then choose its next mount. The chassis stays attached.
+  A full bag prevents detaching. **T** drops the selected carried part at
+  your feet for anyone to take. Up to 16 floor items last 30 seconds each.
 - Removal is immediate. A new part slides in and locks over 0.6 seconds (36 ticks).
   On chassis, beams, rails and adapters the collar turns 45° over the incoming
   tabs before it pulls the part flush. Only the collar turns, preserving the chosen orientation.
@@ -961,7 +985,7 @@ scroll to zoom and press G or Escape to return. Your aim stays put.
   claimant, then the lowest slot. Losing a support or dying still drops intact weapons.
   The scripted `--scene salvage` uses the automatic claim for replay coverage.
 
-The host and client use wire version 46 and replay format 36. The offscreen
+The host and client use wire version 48 and replay format 38. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 
@@ -1203,9 +1227,9 @@ as the simulation drove them (in the simulation its hull rests on the floor and 
 without moving it, #58) with damaged and lost wheels and tracks offscreen
 ([captures](docs/captures/54-locomotion/), [mechanics poses](docs/captures/54/)).
 
-**Weapon mods.** A weapon part may carry one mod, which costs build points and mass and changes
-how that weapon fires (on the host, in the client's prediction and in lag-compensated hits
-alike); a weapon without one fires as shipped. Four provisional mods: the *rapid cycler* (SMG,
+**Weapon mods.** A weapon can carry one mod. Digital optics cost 2 points and 1 kg
+for Reflex or 4 points and 2 kg for Survey. They leave the weapon’s firing stats unchanged.
+The four firing mods are the *rapid cycler* (SMG,
 rail gun, shotgun: 65% refire time, 75% damage, so each second of fire costs half again the
 energy), the *overcharger* (same guns: 125% damage, 130% refire time, 150% energy a shot), the
 *long barrel* (SMG, rail gun, laser: 150% range, 110% refire time, and its weapon becomes a

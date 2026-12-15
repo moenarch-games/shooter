@@ -161,7 +161,7 @@ fn every_copy_draws_on_one_pool_and_each_shot_takes_one_round() {
 #[test]
 fn the_rifle_reloads_and_the_shotgun_keeps_its_shells() {
     // The standard build: the rifle (part 7) takes bullets, the shotgun (part 10)
-    // takes a shell a blast.
+    // fires both barrels on each full blast.
     let mut session = duel(STANDARD, STANDARD, None);
     assert_eq!(session.fighters[0].ammo, [16, 0, 72]);
     let rifle = fire_for(&mut session, &[7], Weapon::EnergyRifle, 120);
@@ -169,7 +169,50 @@ fn the_rifle_reloads_and_the_shotgun_keeps_its_shells() {
     assert_eq!(session.fighters[0].ammo, [16, 0, 54]);
     let blasts = fire_for(&mut session, &[10], Weapon::Shotgun, 240);
     assert!(blasts > 1);
-    assert_eq!(usize::from(session.fighters[0].ammo[SHELLS]), 16 - blasts);
+    assert_eq!(
+        usize::from(session.fighters[0].ammo[SHELLS]),
+        16 - 2 * blasts
+    );
+}
+
+#[test]
+fn the_double_barrel_spends_its_last_single_shell_once() {
+    for (available, barrels) in [(0u16, 0u8), (1, 1), (2, 2), (3, 2)] {
+        let mut session = duel(STANDARD, STANDARD, None);
+        session.fighters[0].ammo[SHELLS] = available;
+        let intent = at_b(&session, &[10]);
+        step(&mut session, &[intent]);
+        let fired = session.events.iter().find_map(|e| match e {
+            Event::Fired {
+                slot: 0,
+                weapon: Weapon::Shotgun,
+                tube,
+                ..
+            } => Some(tube + 1),
+            _ => None,
+        });
+        assert_eq!(fired.unwrap_or(0), barrels);
+        let pellets = session.pellets.len()
+            + session
+                .events
+                .iter()
+                .filter(|e| matches!(e, Event::Pellet { .. }))
+                .count();
+        assert_eq!(
+            pellets,
+            usize::from(barrels) * shooter_sim::weapons::PELLETS.len()
+        );
+        assert_eq!(
+            session.fighters[0].ammo[SHELLS],
+            available - u16::from(barrels)
+        );
+        step(&mut session, &[intent]);
+        assert_eq!(shots(&session, Weapon::Shotgun), 0);
+        assert_eq!(
+            session.fighters[0].ammo[SHELLS],
+            available - u16::from(barrels)
+        );
+    }
 }
 
 #[test]

@@ -220,9 +220,8 @@ impl Weapon {
             Self::RocketLauncher => Delivery::Rocket,
             Self::Grapple => Delivery::Grapple,
             Self::EnergyBlade => Delivery::Melee,
-            Self::PumpGun => Delivery::Pellets { damage: 8 },
+            Self::PumpGun | Self::Shotgun => Delivery::Pellets { damage: 8 },
             Self::AcidSprayer => Delivery::Acid,
-            Self::Shotgun => Delivery::Pellets { damage: 12 },
             Self::Laser => Delivery::Hitscan {
                 damage: 2,
                 range_units: 3_000,

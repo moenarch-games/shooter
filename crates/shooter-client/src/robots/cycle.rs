@@ -8,7 +8,7 @@ use super::{
 };
 use crate::gfx::{Instance, InstanceId, MaterialId, StandardMaterial, World};
 use render_engine::{
-    glam::{Mat4, Vec3, Vec4},
+    glam::{Mat4, Quat, Vec3, Vec4},
     mesh::MeshData,
 };
 use shooter_sim::{Weapon, robot::Kind, weapons::Load};
@@ -299,7 +299,13 @@ impl Mounted {
             if role == Attachment::Hook
                 && let Some(target) = placement.hook
             {
-                frame.w_axis = target.extend(1.) - frame.y_axis * 0.335;
+                // Point the magnetic face down the cable, with its contact
+                // surface on the target even when the arm looks elsewhere.
+                let origin = frame.transform_point3(Vec3::Y * 0.283);
+                let forward = frame.y_axis.truncate().normalize_or(Vec3::Y);
+                let axis = (target - origin).normalize_or(forward);
+                frame = Mat4::from_quat(Quat::from_rotation_arc(forward, axis)) * frame;
+                frame.w_axis = target.extend(1.) - frame.y_axis * 0.393;
             }
             let a = sample.first.objects[i];
             let b = sample.next.objects[i];

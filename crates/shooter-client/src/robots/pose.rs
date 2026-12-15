@@ -424,8 +424,7 @@ pub(super) fn ramp(t: f32, start: f32, end: f32) -> f32 {
 }
 
 /// Motion in the elbow frame (Y up, Z forward). The rear bearing and wrist
-/// are fixed points on rigid links. The short arm also pivots its lower link
-/// to reach the same socket without the long arm's extra 100 mm link.
+/// are fixed points on rigid links. Both arm lengths reach the same port.
 struct Dock {
     lower: Mat4,
     link: Mat4,
@@ -448,11 +447,12 @@ impl Dock {
         let lift = ramp(t, 0., 0.14) * (1. - ramp(t, 0.31, 0.378))
             + ramp(t, 0.62, 0.69) * (1. - ramp(t, 0.80, 0.92));
         let shoulder = Vec3::new(0., -0.14, 0.);
-        let bearing = Vec3::new(0., 0., -0.265);
+        let bearing = Vec3::new(0., 0., -0.17);
         let tip = Vec3::Y * 0.2;
-        // Two-link solution for the short arm's tip at (0, 0.10, 0.10).
-        let lower_angle = if short { 0.216_45 * fold } else { 0. };
-        let link_angle = if short { 0.506_434_6 * fold } else { 0. } - 0.245 * lift;
+        // The rotor faces aft at contact. Solve the two rigid links to put
+        // the magazine cap 24 mm above the deck, on the rear cell centre.
+        let lower_angle = if short { 1.057_627 } else { 0.074_270_2 } * fold;
+        let link_angle = if short { 0.953_405 } else { 0.706_485_6 } * fold - 0.245 * lift;
         let lower = about(shoulder, Vec3::X, lower_angle);
         let link = lower * about(bearing, Vec3::X, link_angle - lower_angle);
         let pitch = wrist_pitch * (1. - flip) + PI * flip + kick;
@@ -465,7 +465,7 @@ impl Dock {
         let seat = if short {
             forearm
         } else {
-            forearm * about(Vec3::Y * 0.3, Vec3::X, pitch - forearm_angle)
+            forearm * about(Vec3::Y * 0.4, Vec3::X, pitch - forearm_angle)
         };
         Self {
             lower,
@@ -481,8 +481,7 @@ enum ArmMotion {
     Clip(Vec3, f32),
 }
 
-/// Convert the absolute link poses to the kit's skinning palettes. The
-/// turntable keeps tracking yaw, so the feed stays centred even while turning.
+/// Convert the absolute link poses to the kit's skinning palettes.
 fn dock_arm(
     model: &Model,
     kit: &KitData,
@@ -508,7 +507,25 @@ fn dock_arm(
     let inverse = frame.inverse();
     let pitch = |i: usize| angle_about(inverse * bases[i] * link.robot_from_local, Vec3::X);
     let dock = match motion {
-        ArmMotion::Cassette(t) => Dock::at(t, short, pitch(wrist), pitch(gun)),
+        ArmMotion::Cassette(t) => {
+            // Swing outwards on a twin mount. Cancel the live tracking yaw
+            // during contact so the port remains fixed to the chassis.
+            let neutral = bases[rotor] * link.robot_from_local;
+            let yaw = angle_about(neutral.inverse() * frame, Vec3::Y);
+            let side = if link.robot_from_local.w_axis.z > 0. {
+                -1.
+            } else {
+                1.
+            };
+            let turn = ramp(t, 0., 0.34) * (1. - ramp(t, 0.66, 1.));
+            let swivel = Mat4::from_rotation_y((side * std::f32::consts::PI - yaw) * turn);
+            let mut dock = Dock::at(t, short, pitch(wrist), pitch(gun));
+            dock.lower = swivel * dock.lower;
+            dock.link = swivel * dock.link;
+            dock.forearm = swivel * dock.forearm;
+            dock.seat = swivel * dock.seat;
+            dock
+        }
         ArmMotion::Clip(angles, tracking) => {
             let a = angles.x;
             let b = angles.y + tracking * pitch(wrist);
@@ -553,11 +570,10 @@ fn dock_arm(
     Some(())
 }
 
-/// Rifle local -X points out of the magazine well. Once inverted it points
-/// straight down the rotor axis. The spent cassette sinks into the housing,
-/// then its replacement rises along the same guide before the wrist unlocks.
+/// The cap is already inside the port lip before the internal exchange.
+/// The stroke never exposes the inner end of the magazine above the port.
 fn cassette_travel(t: f32) -> f32 {
-    0.107 * (ramp(t, 0.40, 0.475) - ramp(t, 0.525, 0.589))
+    0.095 * (ramp(t, 0.40, 0.475) - ramp(t, 0.525, 0.589))
 }
 
 /// `model` posed for `state`, with `parts`' per-part state (the simulation's frames, lost and
@@ -712,10 +728,19 @@ pub fn pose(
     let mut muzzles = Vec::new();
     let mut posed = Vec::with_capacity(count);
     for (index, part) in model.parts.iter().enumerate() {
-        let world_from_local = match lost[index] {
+        let mut world_from_local = match lost[index] {
             Some(world) => world * part.robot_from_local,
             None => bases[index] * part.robot_from_local,
         };
+        if part.kind == Kind::Weapon(Weapon::EnergyRifle) && lost[index].is_none() {
+            let age = state.since_shot(Instance {
+                part: part.id,
+                weapon: Weapon::EnergyRifle,
+            });
+            let kick = (1. - age / 0.115).clamp(0., 1.).powi(2);
+            world_from_local *= Mat4::from_translation(Vec3::NEG_Y * (0.058 * kick))
+                * Mat4::from_rotation_x(-0.066 * kick);
+        }
         if let Some((mut locals, reach)) = weapons[index].take() {
             let entry = part.entry;
             let kit_entry = &kit.entries[entry];
@@ -826,7 +851,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn inverted_magazine_stays_on_the_rotor_axis_until_locked() {
+    fn inverted_magazine_stays_in_the_rear_port_until_locked() {
         for short in [false, true] {
             let mount = Vec3::new(0., if short { 0.30 } else { 0.50 }, -0.1);
             let cap = mount + Vec3::new(0., 0.13, 0.2);
@@ -837,7 +862,7 @@ mod tests {
                     .seat
                     .transform_point3(cap + Vec3::Y * cassette_travel(t));
                 assert!(
-                    end.abs_diff_eq(Vec3::NEG_Y * (0.13 + cassette_travel(t)), 0.0001),
+                    end.abs_diff_eq(Vec3::new(0., -0.176 - cassette_travel(t), 0.2), 0.0001),
                     "{end:?}"
                 );
                 assert!(

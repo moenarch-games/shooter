@@ -706,7 +706,7 @@ fn a_weapon_may_be_mounted_again_on_other_sockets_within_the_budget() {
 #[test]
 fn every_mod_trades_something_away() {
     assert_eq!(
-        BETA.mods.len(),
+        BETA.mods.iter().filter(|m| !m.id.optic()).count(),
         4,
         "two firing mods, a mount mod and an energy mod"
     );
@@ -718,6 +718,10 @@ fn every_mod_trades_something_away() {
         assert!(!modification.fits.is_empty(), "{key} fits something");
         assert!(modification.points > 0 && modification.mass > 0, "{key}");
         let tuning = modification.tuning;
+        if modification.id.optic() {
+            assert_eq!(tuning, Tuning::BASE);
+            continue;
+        }
         assert_ne!(tuning, Tuning::BASE, "{key} changes nothing");
         assert!(
             tuning.damage_percent < 100
@@ -2171,6 +2175,21 @@ fn a_turned_root_lays_its_chassis_and_everything_on_it_along_the_robot() {
         rotate(root.orientation, [0.0, 0.0, 1.0]),
         [0.0, 1.0, 0.0]
     ));
+}
+
+#[test]
+fn a_folded_arm_cannot_leave_its_reload_port_over_the_edge() {
+    let roof = Face::PosZ;
+    let rotor = on(3, &ROTOR, 0, &CHASSIS_L, roof, 0, 1);
+    let hinge = turned(on(4, &HINGE, 3, &ROTOR, roof, 0, 0), QUARTER, 0, 0);
+    let mut candidate = build(vec![root(0, &CHASSIS_L), rotor, hinge]);
+    assert_eq!(
+        BETA.validate(&candidate),
+        Err(AssemblyError::ArmSeat(PartId(3)))
+    );
+    candidate.parts[1] = turned(rotor, QUARTER, 0, 0);
+    let arm = BETA.validate(&candidate).unwrap();
+    assert_eq!(BETA.claims(&arm, PartId(0)).len(), 2);
 }
 
 #[test]

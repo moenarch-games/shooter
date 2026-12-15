@@ -52,6 +52,10 @@ fn arena() -> Arena {
 
 /// `slots` people, slot 1 the rail rack (weapons on a rail to cut loose), the others `build`.
 fn match_of(slots: u8, build: Assembly) -> Session {
+    match_in(slots, build, arena())
+}
+
+fn match_in(slots: u8, build: Assembly, map: Arena) -> Session {
     let rules = Rules {
         slots,
         bots: false,
@@ -64,7 +68,7 @@ fn match_of(slots: u8, build: Assembly) -> Session {
         handling: shooter_sim::handling::Handling::SIMULATION,
         mode: shooter_sim::Mode::Deathmatch,
     };
-    let mut session = Session::with_rules(arena(), rules).unwrap();
+    let mut session = Session::with_rules(map, rules).unwrap();
     for (slot, id) in PEOPLE.iter().take(usize::from(slots)).enumerate() {
         session.join(*id).unwrap();
         let build = if slot == 1 { RAIL_RACK } else { build };
@@ -260,6 +264,7 @@ fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
     // A brawler: its front is full. A laser swaps with its held flamethrower, which drops.
     let mut session = match_of(2, BRAWLER);
     let mut laser = Salvage {
+        carrier: None,
         install: None,
         id: 900,
         kind: LASER.id,
@@ -304,6 +309,7 @@ fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
 fn two_claims_on_one_item_resolve_once_to_the_nearer() {
     let mut session = match_of(3, STANDARD);
     let item = Salvage {
+        carrier: None,
         install: None,
         id: 7,
         kind: LASER.id,
@@ -485,6 +491,7 @@ fn the_weapon_cycle_and_groups_after_a_live_salvage() {
     let layout = Bindings::preset_of(&BRAWLER);
     let held = session.fighters[0].arsenal.held.part;
     session.salvage.push(Salvage {
+        carrier: None,
         install: None,
         id: 900,
         kind: LASER.id,
@@ -617,4 +624,255 @@ fn losing_a_support_while_installing_releases_the_part() {
     assert!(released.install.is_none());
     assert_eq!(released.health, item.health);
     assert!(released.reach(released.at).is_some());
+}
+
+fn magnetic_aim(session: &Session, at: [f32; 3]) -> Intent {
+    let (yaw, pitch) = shooter_sim::aim::at(Some(&session.world), session.local().eye(), at);
+    Intent {
+        yaw,
+        pitch,
+        grapple: true,
+        ..Intent::IDLE
+    }
+}
+
+#[test]
+fn magnet_tows_both_robots_and_releases() {
+    let mut session = match_of(2, STANDARD);
+    let at = session.fighters[1].hitboxes().get(0).unwrap().center;
+    let intent = magnetic_aim(&session, at);
+    step(&mut session, &[intent]);
+    let hook = session.local().hook.unwrap();
+    assert!(
+        matches!(
+            hook.target,
+            shooter_sim::grapple::Target::Robot { slot: 1, .. }
+        ),
+        "{hook:?}"
+    );
+    let snapshot = session.snapshot();
+    assert_eq!(
+        decode_snapshot(&encode_snapshot(&snapshot)).unwrap(),
+        snapshot
+    );
+    let a = session.local().feet()[2];
+    let b = session.fighters[1].feet()[2];
+    for _ in 0..22 {
+        step(&mut session, &[intent]);
+    }
+    let da = session.local().feet()[2] - a;
+    let db = b - session.fighters[1].feet()[2];
+    assert!(da > 10. && db > 10., "{da} {db}");
+    assert!(session.local().hook.unwrap().anchor[2] < hook.anchor[2]);
+    step(&mut session, &[]);
+    assert!(session.local().hook.is_none());
+}
+
+fn loose_laser() -> Salvage {
+    Salvage {
+        id: 53,
+        at: Vec3i::new(0, 0, -260),
+        health: 25,
+        from: 1,
+        kind: LASER.id,
+        modification: None,
+        expires_in: LIFETIME_TICKS,
+        carrier: None,
+        install: None,
+    }
+}
+
+#[test]
+fn magnet_hits_cover_before_a_weapon_or_robot() {
+    let mut map = arena();
+    map.pieces.push(shooter_sim::Piece::Block {
+        center: Vec3i::new(0, 200, -500),
+        half: Vec3i::new(250, 200, 12),
+    });
+    let mut session = match_in(2, STANDARD, map);
+    session.salvage.push(loose_laser());
+    let intent = magnetic_aim(&session, [0., 0., -260.]);
+    step(&mut session, &[intent]);
+    assert_eq!(
+        session.local().hook.unwrap().target,
+        shooter_sim::grapple::Target::Arena
+    );
+    assert_eq!(session.salvage[0].at, loose_laser().at);
+}
+
+#[test]
+fn releasing_the_magnet_cancels_the_pickup() {
+    let mut session = match_of(2, STANDARD);
+    let item = loose_laser();
+    session.salvage.push(item);
+    let intent = magnetic_aim(&session, [0., 0., -260.]);
+    step(&mut session, &[intent]);
+    assert!(session.retrieving(item.id));
+    idle(&mut session, 20);
+    assert!(!session.retrieving(item.id));
+    assert_eq!(session.salvage[0].at, item.at);
+    assert!(session.salvage[0].install.is_none());
+}
+
+#[test]
+fn full_robot_retrieves_the_weapon_without_swapping() {
+    let mut session = match_of(2, BRAWLER);
+    session.salvage.push(loose_laser());
+    let intent = magnetic_aim(&session, [0., 0., -260.]);
+    for _ in 0..25 {
+        step(&mut session, &[intent]);
+    }
+    assert!(session.local().hook.is_none());
+    assert_eq!(session.local().build, BRAWLER);
+    assert!(session.salvage[0].install.is_none());
+    assert!((session.salvage[0].at.z + 800).abs() < 50);
+}
+
+#[test]
+fn magnet_returns_the_weapon_under_the_reticle_and_uses_the_install_lock() {
+    let mut session = match_of(2, STANDARD);
+    let item = loose_laser();
+    session.salvage.push(Salvage {
+        id: 52,
+        at: Vec3i::new(110, 0, -750),
+        ..item
+    });
+    session.salvage.push(item);
+    let intent = magnetic_aim(&session, [0., 0., -260.]);
+    step(&mut session, &[intent]);
+    assert!(
+        matches!(
+            session.local().hook.map(|h| h.target),
+            Some(shooter_sim::grapple::Target::Weapon { id: 53, .. })
+        ),
+        "{:?}",
+        session.events
+    );
+    let snapshot = session.snapshot();
+    assert_eq!(
+        decode_snapshot(&encode_snapshot(&snapshot)).unwrap(),
+        snapshot
+    );
+    let start = session.local().hook.unwrap().anchor;
+    for _ in 1..shooter_sim::grapple::LAUNCH_TICKS {
+        step(&mut session, &[intent]);
+        assert_eq!(session.local().hook.unwrap().anchor, start);
+    }
+    for _ in 0..20 {
+        step(&mut session, &[intent]);
+    }
+    assert!(session.local().hook.is_none());
+    assert!(
+        session.salvage[1].install.is_some(),
+        "{:?}",
+        session.salvage
+    );
+    idle(&mut session, 40);
+    assert_eq!(session.salvage.len(), 1);
+    assert_eq!(session.salvage[0].id, 52);
+    let at = session
+        .local()
+        .build
+        .parts()
+        .iter()
+        .position(|p| p.kind == LASER.id)
+        .unwrap();
+    assert_eq!(session.local().parts.health()[at], 25);
+}
+
+fn inventory(order: shooter_sim::salvage::Rebuild) -> Intent {
+    let intent = Intent {
+        rebuild: Some(order),
+        ..Intent::IDLE
+    };
+    assert_eq!(
+        decode_input(&encode_input(intent, 1, None, None))
+            .unwrap()
+            .intent,
+        intent
+    );
+    intent
+}
+
+#[test]
+fn carrying_six_parts_blocks_overflow_and_other_claims_until_dropped() {
+    use shooter_sim::salvage::{CAPACITY, Rebuild, carried};
+    let mut s = match_of(2, STANDARD);
+    let at = Vec3i::new(0, 0, -800);
+    for id in 0..=6 {
+        s.salvage.push(Salvage {
+            id,
+            at,
+            expires_in: 15,
+            ..loose_laser()
+        });
+    }
+    for _ in 0..7 {
+        step(&mut s, &[inventory(Rebuild::Collect)]);
+    }
+    assert_eq!(carried(&s.salvage, 0), CAPACITY);
+    assert_eq!(s.fighters[0].build, STANDARD);
+    step(
+        &mut s,
+        &[
+            inventory(Rebuild::Store(PartId(7))),
+            inventory(Rebuild::Discard(0)),
+        ],
+    );
+    assert_eq!(s.fighters[0].build, STANDARD);
+    idle(&mut s, 20);
+    assert_eq!(s.salvage.len(), CAPACITY);
+    assert!(
+        s.salvage
+            .iter()
+            .all(|i| i.carrier == Some(0) && i.reach(at).is_none())
+    );
+    let snap = s.snapshot();
+    assert_eq!(
+        decode_snapshot(&encode_snapshot(&snap)).unwrap().salvage,
+        s.salvage
+    );
+    s.stand(0, [500., 0., -800.]).unwrap();
+    step(&mut s, &[inventory(Rebuild::Discard(0))]);
+    let dropped = s.salvage[0];
+    assert!(dropped.loose() && dropped.at.x > 450);
+    assert_eq!(dropped.health, 25);
+    step(&mut s, &[inventory(Rebuild::Collect)]);
+    assert_eq!(carried(&s.salvage, 0), CAPACITY);
+    s.damage_part(0, PartId(0), 10000);
+    step(&mut s, &[]);
+    assert_eq!(carried(&s.salvage, 0), 0);
+    assert!(s.salvage.iter().filter(|i| i.id < 6).all(Salvage::loose));
+}
+
+#[test]
+fn a_stored_part_can_only_be_fitted_by_its_owner_after_moving_away() {
+    use shooter_sim::salvage::{INSTALL_TICKS, Rebuild};
+    let mut s = match_of(2, STANDARD);
+    let at = STANDARD
+        .candidate()
+        .parts
+        .into_iter()
+        .find(|p| p.id == 7)
+        .unwrap()
+        .mount
+        .unwrap();
+    step(&mut s, &[inventory(Rebuild::Store(PartId(7)))]);
+    let part = s.salvage[0];
+    assert_eq!(part.carrier, Some(0));
+    s.stand(0, [500., 0., -800.]).unwrap();
+    beside(&mut s, 1, &part);
+    step(&mut s, &[Intent::IDLE, inventory(Rebuild::Collect)]);
+    assert_eq!(s.salvage[0], part);
+    step(&mut s, &[inventory(Rebuild::Mount { item: part.id, at })]);
+    assert_eq!(s.salvage[0].install.unwrap().slot, 0);
+    idle(&mut s, u32::from(INSTALL_TICKS));
+    assert!(s.salvage.is_empty());
+    assert!(
+        s.fighters[0]
+            .build
+            .parts()
+            .iter()
+            .any(|p| p.kind == part.kind)
+    );
 }

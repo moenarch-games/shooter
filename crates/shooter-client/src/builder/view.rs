@@ -1596,6 +1596,24 @@ impl Builder {
         }
         self.eye = world.map_or(desired, |world| field::unobstructed(world, target, desired));
         self.camera = Camera::new(self.eye, target, self.size);
+        // Project the socket previews and pointer rays through the exact lens
+        // used for this frame, including while entering live build mode.
+        if let Some(frames) = frames
+            && let Some(sweep) = self.field.as_ref().and_then(|f| f.sweep)
+        {
+            let view = sweep.toward(
+                crate::camera::View {
+                    offset: self.eye - frames.center,
+                    forward: -self.camera.back,
+                    fov: FOV_Y,
+                },
+                frames.center,
+                world,
+            );
+            self.eye = frames.center + view.offset;
+            self.camera = Camera::new(self.eye, self.eye + view.forward, self.size);
+            self.camera.focal = (0.5 * view.fov).tan().recip();
+        }
 
         let camera = self.camera;
         let project = move |point: Vec3| camera.screen(point);
@@ -1950,7 +1968,7 @@ impl Builder {
                     ArmSize::Small => "MEDIUM / +/-45 DEG",
                     ArmSize::Large => "FAST / +/-75 DEG",
                 },
-                "PLACE ON THE ROOF",
+                "2 SLOTS / REAR PORT",
                 "ADD A WEAPON ON TOP",
                 "HOLD AIM TO TRACK",
             ] {

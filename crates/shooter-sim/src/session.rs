@@ -94,7 +94,8 @@ use crate::damage::{BATTERY_BLAST_DAMAGE, BATTERY_BLAST_RADIUS_UNITS, Blow, Hitb
 use crate::destruct;
 use crate::dummies::Dummy;
 use crate::energy::{self, Flow, Pool};
-use crate::grapple::Hook;
+mod magnet;
+use crate::grapple::{Hook, Target as MagneticTarget};
 use crate::handling::Handling;
 use crate::maps::MapId;
 use crate::mechanics::{self, Controls, Footing as RobotFooting, Mechanics, RobotState};
@@ -1153,8 +1154,8 @@ pub struct StepReport {
 pub enum Event {
     /// A shot (or the grapple module's hook) left `from` (units: its muzzle, the eye for the blade,
     /// [`aim`]) along `direction` (unit vector). `part` is the weapon copy that fired
-    /// (shooter#125), `tube` the tube it left (always 0 since the bazooka, shooter#243; the twin
-    /// rocket pod alternated, shooter#102).
+    /// (shooter#125), `tube` the last tube fired. For a double barrel, 1 means both
+    /// barrels discharged together and 0 means only the last shell was left.
     Fired {
         slot: u8,
         weapon: Weapon,
@@ -1653,9 +1654,28 @@ impl Session {
         at: Vec3i,
         from: u8,
     ) {
+        let id = self.add_part(kind, health, modification, at, from, None);
+        self.limit_floor();
+        self.events.push(Event::SalvageDropped { id, from });
+    }
+
+    fn add_part(
+        &mut self,
+        kind: crate::robot::PartTypeId,
+        health: u16,
+        modification: Option<crate::robot::ModId>,
+        at: Vec3i,
+        from: u8,
+        carrier: Option<u8>,
+    ) -> u16 {
+        // Carried IDs may survive a full lap of the drop sequence.
+        while self.salvage.iter().any(|i| i.id == self.next_salvage) {
+            self.next_salvage = self.next_salvage.wrapping_add(1);
+        }
         let id = self.next_salvage;
         self.next_salvage = self.next_salvage.wrapping_add(1);
         self.salvage.push(Salvage {
+            carrier,
             install: None,
             id,
             kind,
@@ -1665,15 +1685,31 @@ impl Session {
             from,
             expires_in: salvage::LIFETIME_TICKS,
         });
-        if self.salvage.len() > salvage::MAX_ITEMS {
+        id
+    }
+
+    fn limit_floor(&mut self) {
+        while self.salvage.iter().filter(|i| i.loose()).count() > salvage::MAX_ITEMS {
             let oldest = self
                 .salvage
                 .iter()
-                .position(|i| i.install.is_none())
-                .expect("just dropped");
+                .enumerate()
+                .filter(|(_, i)| i.loose())
+                .min_by_key(|(_, i)| i.expires_in)
+                .expect("excess loose parts")
+                .0;
             self.salvage.remove(oldest);
         }
-        self.events.push(Event::SalvageDropped { id, from });
+    }
+
+    fn release_inventory(&mut self, slot: usize) {
+        let f = &self.fighters[slot];
+        for item in &mut self.salvage {
+            if item.carrier == Some(f.slot) {
+                item.release(whole(f.feet()));
+            }
+        }
+        self.limit_floor();
     }
 
     /// One tick of the dropped ammunition, after the salvage ([`crate::ammo`]): each drop, oldest
@@ -1856,13 +1892,26 @@ impl Session {
             .filter_map(|fighter| {
                 let feet = whole(fighter.feet());
                 let index = match fighter.intent.rebuild {
-                    Some(Rebuild::Mount { item, .. }) => {
+                    Some(Rebuild::Mount { item, .. }) if !self.retrieving(item) => {
                         self.salvage.iter().position(|s| s.id == item)?
                     }
-                    None if fighter.intent.salvage => salvage::nearest(&self.salvage, feet)?,
+                    Some(Rebuild::Collect)
+                        if salvage::carried(&self.salvage, fighter.slot) < salvage::CAPACITY =>
+                    {
+                        salvage::nearest_available(&self.salvage, feet, |id| !self.retrieving(id))?
+                    }
+                    None if fighter.intent.salvage => {
+                        salvage::nearest_available(&self.salvage, feet, |id| !self.retrieving(id))?
+                    }
                     _ => return None,
                 };
-                Some((index, self.salvage[index].reach(feet)?, fighter.slot))
+                let item = &self.salvage[index];
+                let distance = if item.carrier == Some(fighter.slot) {
+                    0
+                } else {
+                    item.reach(feet)?
+                };
+                Some((index, distance, fighter.slot))
             })
             .collect();
         let mut taken = Vec::new();
@@ -1877,6 +1926,10 @@ impl Session {
             };
             let item = self.salvage[index];
             let fighter = &self.fighters[usize::from(slot)];
+            if fighter.intent.rebuild == Some(Rebuild::Collect) {
+                self.salvage[index].carrier = Some(slot);
+                continue;
+            }
             let held = Some(fighter.arsenal.held.part);
             let requested = match fighter.intent.rebuild {
                 Some(Rebuild::Mount { at, .. }) => {
@@ -1891,6 +1944,7 @@ impl Session {
                 continue;
             };
             if let Some(Rebuild::Mount { at, .. }) = fighter.intent.rebuild {
+                self.salvage[index].carrier = None;
                 self.salvage[index].install = Some(salvage::Install {
                     slot,
                     at,
@@ -1925,29 +1979,45 @@ impl Session {
             let fighter = &self.fighters[index];
             if fighter.alive()
                 && !busy.contains(&fighter.slot)
-                && let Some(Rebuild::Drop(id)) = fighter.intent.rebuild
+                && let Some(Rebuild::Drop(id) | Rebuild::Store(id)) = fighter.intent.rebuild
+                && (!matches!(fighter.intent.rebuild, Some(Rebuild::Store(_)))
+                    || salvage::carried(&self.salvage, fighter.slot) < salvage::CAPACITY)
                 && let (live, damage) = salvage::connected(&fighter.build, &fighter.parts)
                 && let Some((build, parts, health)) = salvage::detach(&live, &damage, id)
                 && let Some(part) = fighter.build.part(id)
             {
                 let slot = fighter.slot;
-                released.push((
-                    (part.kind, health, part.modification),
-                    whole(fighter.feet()),
-                    slot,
-                ));
+                let at = whole(fighter.feet());
+                if matches!(fighter.intent.rebuild, Some(Rebuild::Store(_))) {
+                    self.add_part(part.kind, health, part.modification, at, slot, Some(slot));
+                } else {
+                    released.push(((part.kind, health, part.modification), at, slot));
+                }
                 self.refit(slot, build, parts)?;
+            } else if fighter.alive()
+                && let Some(Rebuild::Discard(id)) = fighter.intent.rebuild
+                && let Some(item) = self
+                    .salvage
+                    .iter_mut()
+                    .find(|i| i.id == id && i.carrier == Some(fighter.slot))
+            {
+                item.release(whole(fighter.feet()));
+                self.events.push(Event::SalvageDropped {
+                    id,
+                    from: fighter.slot,
+                });
             }
         }
         for index in taken.into_iter().rev() {
             self.salvage.remove(index);
         }
         for item in &mut self.salvage {
-            if item.install.is_none() {
+            if item.loose() {
                 item.expires_in -= 1;
             }
         }
         self.salvage.retain(|item| item.expires_in > 0);
+        self.limit_floor();
         // A weapon let go of to make room lies at the robot's feet, never discarded.
         for ((kind, health, modification), at, slot) in released {
             self.drop_salvage(kind, health, modification, at, slot);
@@ -1975,7 +2045,8 @@ impl Session {
             if self.scenery.placeables()[index].broken() {
                 for fighter in &mut self.fighters {
                     if fighter.hook.is_some_and(|hook| {
-                        self.scenery.holds(&self.arena, index, hook.anchor_units())
+                        hook.target == MagneticTarget::Arena
+                            && self.scenery.holds(&self.arena, index, hook.anchor_units())
                     }) {
                         fighter.hook = None;
                     }
@@ -2172,8 +2243,15 @@ impl Session {
     }
 
     fn replace_pilot(&mut self, slot: usize, pilot: Pilot) -> Result<(), PhysicsError> {
+        for f in &mut self.fighters {
+            if matches!(f.hook,Some(Hook{target:MagneticTarget::Robot{slot:other,..},..}) if usize::from(other)==slot)
+            {
+                f.hook = None;
+            }
+        }
         self.mechanics
             .despawn(u8::try_from(slot).unwrap_or(u8::MAX))?;
+        self.release_inventory(slot);
         let fighter = &mut self.fighters[slot];
         for item in &mut self.salvage {
             if item.install.is_some_and(|i| i.slot == fighter.slot) {
@@ -2403,6 +2481,20 @@ impl Session {
                 }
             })
             .collect();
+        // Ground traction must not cancel the incoming half of a magnetic pull.
+        let mut towed = vec![false; self.fighters.len()];
+        for f in &self.fighters {
+            if let Some(Hook {
+                target: MagneticTarget::Robot { slot, .. },
+                ..
+            }) = f.hook
+                && f.intent.grapple
+                && self.fighters.len() > 1
+                && let Some(towed) = towed.get_mut(usize::from(slot))
+            {
+                *towed = true;
+            }
+        }
         // What each robot's motors are told this tick, by slot.
         let mut motors: Vec<Option<Controls>> = vec![None; self.fighters.len()];
         for (slot, fighter) in self.fighters.iter_mut().enumerate() {
@@ -2412,6 +2504,10 @@ impl Session {
             let Some(stance) = fighter.stance.as_ref() else {
                 continue;
             };
+            let hooked = towed[slot]
+                || fighter
+                    .hook
+                    .is_some_and(|h| !matches!(h.target, MagneticTarget::Weapon { .. }));
             // A robot without a connected leg moves on its own wheels and tracks under the tank
             // drive (shooter#250, Atlas D2.i250.1; on its own motors since shooter#58 before it):
             // its locomotion pays for its driving, a jump press fires the thrusters it carries and
@@ -2441,7 +2537,7 @@ impl Session {
                     &self.arena,
                     intent,
                     footing,
-                    fighter.hook.is_some(),
+                    hooked,
                     boosted.then_some(thrust),
                 );
                 if let Some(robot) = self.mechanics.robot(id) {
@@ -2481,7 +2577,7 @@ impl Session {
                 let traction = fighter.traction();
                 if traction.connected > 0
                     && footing.grounded
-                    && fighter.hook.is_none()
+                    && !hooked
                     && launch.velocity.is_none()
                 {
                     let tracked = fighter
@@ -2562,7 +2658,7 @@ impl Session {
                     ..Intent::IDLE
                 }
             };
-            let hooked = fighter.hook.is_some();
+
             let footing = Footing {
                 velocity: per_tick(stance.velocity),
                 grounded: stance.footing.feet
@@ -2782,6 +2878,9 @@ impl Session {
                         .filter(|instance| instance.weapon.gun()),
                 );
             }
+            // Reserve both shells together in trigger order. A later pump or
+            // double barrel sees only what this copy actually left in the pool.
+            let mut doubles = weapons::Triggers::NONE;
             let volley = fighter.arsenal.trigger_tuned(
                 select,
                 parts
@@ -2794,7 +2893,7 @@ impl Session {
                     // A fed weapon needs a round left (shooter#185) and takes it only when its
                     // energy is granted too: a refused shot takes nothing.
                     let fed = ammo::feeds(&build, instance.part);
-                    armed.contains(&instance)
+                    let granted = armed.contains(&instance)
                         && fed.is_none_or(|ammo| rounds[ammo.index()] > 0)
                         && energy::pay(
                             Some(instance.weapon.resource()),
@@ -2802,20 +2901,27 @@ impl Session {
                             fuel,
                             tuning_of(&build, carried, instance).energy(instance.weapon),
                         )
-                        && fed.is_none_or(|ammo| ammo::take(rounds, ammo))
+                        && fed.is_none_or(|ammo| ammo::take(rounds, ammo));
+                    if granted
+                        && instance.weapon == Weapon::Shotgun
+                        && ammo::take(rounds, crate::robot::Ammo::Shells)
+                    {
+                        doubles.press(instance.part);
+                    }
+                    granted
                 },
             );
             if let Some(grapple) = hook {
                 if slot == 0 {
                     local_volley.push(grapple);
                 }
-                self.fire(slot, grapple, intent)?;
+                self.fire(slot, grapple, intent, false)?;
             }
             for &instance in volley.shots() {
                 if slot == 0 {
                     local_volley.push(instance);
                 }
-                self.fire(slot, instance, intent)?;
+                self.fire(slot, instance, intent, doubles.contains(instance.part))?;
                 // The shot went out boosted; it spends a use of the module that boosted it.
                 let fighter = &mut self.fighters[slot];
                 if fighter
@@ -2827,24 +2933,7 @@ impl Session {
             }
         }
         for slot in 0..self.fighters.len() {
-            // The rope is tied at the grapple module (shooter#104): a hook is set only while the
-            // robot has one connected, so it has its muzzle.
-            let Some(tie) = self.fighters[slot].rope_tie() else {
-                continue;
-            };
-            let Some(hook) = &mut self.fighters[slot].hook else {
-                continue;
-            };
-            let id = u8::try_from(slot).unwrap_or(u8::MAX);
-            let (Some(root), Some(moving)) = (
-                self.mechanics.root_motion(slot),
-                self.mechanics.velocity(id),
-            ) else {
-                continue;
-            };
-            let pulled = hook.pull(per_tick(moving), tie);
-            self.mechanics
-                .drive(id, per_second(pulled), root.angular_velocity)?;
+            self.reel(slot)?;
         }
 
         let mut exploded = false;
@@ -2981,6 +3070,7 @@ impl Session {
                 fighter.hook = None;
             }
         }
+        self.refresh_magnets();
         let mut report = StepReport {
             fired: local_volley.shots().last().copied(),
             volley: local_volley,
@@ -3624,6 +3714,7 @@ impl Session {
     #[allow(clippy::cast_possible_truncation)]
     fn kill(&mut self, victim: usize, killer: Option<usize>, weapon: Option<Weapon>) {
         // Its robot leaves the world once this tick's step is done ([`Session::settle_robots`]).
+        self.release_inventory(victim);
         let fighter = &mut self.fighters[victim];
         fighter.hook = None;
         fighter.repair = None;
@@ -3844,13 +3935,14 @@ impl Session {
     /// leaves its muzzle toward it. A hitscan beam resolves now (lag-compensated), a rocket or a
     /// shotgun blast's pellets start flying, a flame burns what it touches now once it has
     /// ignited. The grapple module's hook leaves its mount's muzzle toward the target too and
-    /// sets where its line first meets arena geometry ([`Hook::fire`]). The blade leaves the eye
+    /// latches on the nearest visible weapon, robot or arena surface. The blade leaves the eye
     /// along the aim.
     fn fire(
         &mut self,
         slot: usize,
         instance: Instance,
         intent: Intent,
+        both_barrels: bool,
     ) -> Result<(), PhysicsError> {
         let weapon = instance.weapon;
         let shooter = &self.fighters[slot];
@@ -3883,7 +3975,11 @@ impl Session {
             ),
             _ => (intent.yaw, intent.pitch),
         };
-        let tube = shooter.tube(instance);
+        let tube = if both_barrels {
+            1
+        } else {
+            shooter.tube(instance)
+        };
         self.fighters[slot].firing_eye = Some(eye);
         self.fighters[slot]
             .strays
@@ -3901,7 +3997,6 @@ impl Session {
             seen.iter().map(|(other, _, parts)| (*other, parts)),
         );
         let (from, direction) = (shot.from, shot.direction());
-        let tube = shooter.tube(instance);
         #[allow(clippy::cast_possible_truncation)]
         self.events.push(Event::Fired {
             slot: slot as u8,
@@ -3928,15 +4023,7 @@ impl Session {
                 self.rockets.push(Rocket::launch(body, from, direction));
             }
             Delivery::Grapple => {
-                let (hook, trace) = Hook::fire(&self.world, from, direction, body);
-                self.fighters[slot].hook = hook;
-                self.events.push(Event::Beam {
-                    weapon,
-                    from,
-                    end: trace.end,
-                    normal: trace.hit.map_or([0.0; 3], |hit| hit.normal),
-                    struck: hook.is_some(),
-                });
+                self.cast_magnet(slot, from, direction, &seen);
             }
             Delivery::Melee => return self.swing(slot, intent.yaw, eye, direction),
             Delivery::Hitscan {
@@ -3988,11 +4075,22 @@ impl Session {
                     slot,
                     [kick(crate::trig::sin(yaw)), 0, kick(crate::trig::cos(yaw))],
                 )?;
-                self.pellets
-                    .extend(weapons::pellets(shot.yaw, shot.pitch).map(|pellet| Pellet {
+                let mut launch = |directions: [[i32; 3]; weapons::PELLETS.len()]| {
+                    self.pellets.extend(directions.map(|pellet| Pellet {
                         weapon,
                         ..Pellet::launch(body, from, pellet, damage)
                     }));
+                };
+                launch(weapons::pellets(shot.yaw, shot.pitch));
+                if both_barrels {
+                    // A quarter turn interleaves the two spreads on the same tick.
+                    launch(weapons::PELLETS.map(|(x, y)| {
+                        weapons::aim(
+                            shot.yaw.wrapping_add_signed(y),
+                            shot.pitch.saturating_sub(x),
+                        )
+                    }));
+                }
             }
             Delivery::Acid => self.spray(slot, from, direction),
             // Still igniting: the muzzle glows, nothing burns yet.

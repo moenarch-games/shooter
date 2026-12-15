@@ -23,6 +23,8 @@
 //! repair ([`repair_panel`], [`crate::repair_menu`]): the quick repair menu while it is open,
 //! else the repair under way, else how many parts may be repaired.
 
+pub(crate) mod rear;
+
 use crate::ui::{self, CAP_HEIGHT, Item};
 use render_engine::glam::{Vec2, Vec3, Vec4};
 use shooter_sim::energy::{Flow, MILLI, Resource};
@@ -75,7 +77,7 @@ pub const fn weapon_name(weapon: Weapon) -> &'static str {
         Weapon::EnergyRifle => "SMG",
         Weapon::RailGun => "Rail gun",
         Weapon::RocketLauncher => "Bazooka",
-        Weapon::Grapple => "Grapple",
+        Weapon::Grapple => "Magnet",
         Weapon::EnergyBlade => "Energy blade",
         Weapon::Shotgun => "Double barrel",
         Weapon::PumpGun => "Pump gun",
@@ -100,6 +102,8 @@ pub fn copy_name(build: &Assembly, instance: Instance) -> String {
 #[must_use]
 pub fn mod_name(id: ModId) -> &'static str {
     match BETA.modification(id).map(|modification| modification.key) {
+        Some("mod.reflex") => "Reflex 1.5x",
+        Some("mod.survey") => "Survey 4x",
         Some("mod.rapid-cycler") => "rapid cycler",
         Some("mod.overcharger") => "overcharger",
         Some("mod.long-barrel") => "long barrel",
@@ -126,7 +130,7 @@ const fn short_name(weapon: Weapon) -> &'static str {
         Weapon::EnergyRifle => "SMG",
         Weapon::RailGun => "Rail",
         Weapon::RocketLauncher => "Bazooka",
-        Weapon::Grapple => "Grapple",
+        Weapon::Grapple => "Magnet",
         Weapon::EnergyBlade => "Blade",
         Weapon::Shotgun => "Double barrel",
         Weapon::PumpGun => "Pump gun",
@@ -477,6 +481,8 @@ const SWITCH_SECONDS: f32 = 0.4;
 #[derive(Debug, Default)]
 pub struct Overlay {
     pub(crate) paired: bool,
+    pub(crate) can_toggle: bool,
+    hit_left: f32,
     held: Option<Instance>,
     since_switch: f32,
     /// The longest cooldown since the held weapon was last ready: what the refire bar fills.
@@ -541,6 +547,9 @@ fn track() -> Vec4 {
 }
 
 impl Overlay {
+    pub(crate) fn confirm_hit(&mut self) {
+        self.hit_left = 0.135;
+    }
     /// The UI items for a `width`×`height` frame `seconds` after the last; nothing while the
     /// local fighter is not alive.
     pub fn draw(
@@ -552,6 +561,7 @@ impl Overlay {
     ) -> Vec<Item> {
         let Some(vitals) = vitals else {
             self.held = None;
+            self.hit_left = 0.;
             return Vec::new();
         };
         if self.held != Some(vitals.held) {
@@ -580,6 +590,25 @@ impl Overlay {
             scale,
         };
         let right = width / scale - MARGIN;
+        if self.hit_left > 0. {
+            let fade = self.hit_left / 0.135;
+            let gap = 8. + 5. * fade;
+            for x in [-1., 1.] {
+                for y in [-1., 1.] {
+                    for i in 0..6u16 {
+                        let offset = gap + f32::from(i);
+                        painter.rect(
+                            width / scale * 0.5 + x * offset - 1.,
+                            360. + y * offset - 1.,
+                            2.,
+                            2.,
+                            srgb(0xffbe66, fade),
+                        );
+                    }
+                }
+            }
+            self.hit_left = (self.hit_left - seconds).max(0.);
+        }
         let pair = self.paired.then(|| mouse_pair(vitals));
         chips(
             &mut painter,
@@ -588,6 +617,18 @@ impl Overlay {
             self.highlight(),
             pair.as_deref(),
         );
+        if self.can_toggle {
+            let (x, y, mode, next) = if self.paired {
+                (right - 356., NAME_TOP - 32., "DUAL", "SINGLE")
+            } else {
+                (right - 159., CHIPS_TOP - 21., "SINGLE", "DUAL")
+            };
+            painter.round_rect(x, y - 3., 159., 19., 4., srgb(GRAPHITE, 0.87));
+            painter.text(x + 7., y, SMALL, mode, srgb(PALE, 1.));
+            painter.round_rect(x + 68., y - 1., 16., 15., 3., srgb(OLIVE, 1.));
+            painter.text(x + 73., y + 1., KEY, "Z", srgb(GRAPHITE, 1.));
+            painter.text(x + 92., y, SMALL, next, srgb(PALE, 0.8));
+        }
         if let Some(pair) = pair {
             dual_readouts(&mut painter, vitals, right, &pair);
         } else {
@@ -612,7 +653,10 @@ impl Overlay {
         let mut name = vitals.held_name();
         if armed && vitals.held.weapon == Weapon::EnergyRifle {
             let n = vitals.load.loaded(rounds);
-            name = format!("{name}  {n} / {}", rounds - u16::from(n));
+            name = format!("{name}  {n} / {}", smg_reserve(vitals));
+        } else if armed && vitals.held.weapon == Weapon::Shotgun {
+            let n = rounds.min(2);
+            name = format!("{name}  {n} / {}", rounds - n);
         } else if armed && vitals.held.weapon == Weapon::PumpGun {
             let n = vitals.load.drum_rounds(rounds);
             name = format!("{name}  {n} / {}", rounds - n);
@@ -689,6 +733,9 @@ fn chip_name(mounted: &Mounted) -> String {
     };
     // A fed weapon shows the rounds left of its ammunition (shooter#185).
     match mounted.rounds {
+        Some(rounds) if mounted.instance.weapon == Weapon::EnergyRifle => {
+            format!("{name} ({})", mounted.load.loaded(rounds))
+        }
         Some(rounds) => format!("{name} ({rounds})"),
         None => name,
     }
@@ -709,21 +756,25 @@ fn mouse_pair(vitals: &Vitals) -> Vec<Instance> {
         .collect()
 }
 
+fn smg_reserve(vitals: &Vitals) -> u16 {
+    let rifles = vitals
+        .carried
+        .iter()
+        .filter(|m| m.armed && m.instance.weapon == Weapon::EnergyRifle);
+    let total = rifles.clone().find_map(|m| m.rounds).unwrap_or_default();
+    let loaded = rifles.map(|m| u16::from(m.load.loaded(total))).sum();
+    total.saturating_sub(loaded)
+}
+
 fn dual_readouts(painter: &mut Painter, vitals: &Vitals, right: f32, pair: &[Instance]) {
     use shooter_sim::weapons::{LASER_LIMIT, Load, RELOAD_TICKS, RIFLE_MAG};
     let width = 174.;
     if pair.iter().any(|g| g.weapon == Weapon::EnergyRifle) {
-        let rifles = vitals
-            .carried
-            .iter()
-            .filter(|m| m.armed && m.instance.weapon == Weapon::EnergyRifle);
-        let total = rifles.clone().find_map(|m| m.rounds).unwrap_or_default();
-        let loaded = rifles.map(|m| u16::from(m.load.loaded(total))).sum();
         painter.label_right(
             right,
             NAME_TOP - 32.,
             SMALL,
-            &format!("Reserve  {}", total.saturating_sub(loaded)),
+            &format!("Reserve  {}", smg_reserve(vitals)),
             srgb(PALE, 1.),
         );
     }
@@ -781,6 +832,14 @@ fn dual_readouts(painter: &mut Painter, vitals: &Vitals, right: f32, pair: &[Ins
                 0.,
                 RED,
             ),
+            _ if weapon == Weapon::Shotgun => {
+                let n = m.rounds.unwrap_or(0).min(2);
+                (
+                    format!("{n}/2"),
+                    f32::from(n) / 2.,
+                    if n == 1 { ORANGE } else { PALE },
+                )
+            }
             _ if weapon == Weapon::EnergyRifle => {
                 let n = m.load.loaded(m.rounds.unwrap_or(0));
                 (
@@ -970,6 +1029,10 @@ const REPAIR_PAD: f32 = 12.0;
 /// leave the middle clear for the reticle and the guns' marks. Nothing while out.
 #[must_use]
 pub fn scope(width: u32, height: u32, zoom: f32) -> Vec<Item> {
+    sight(width, height, zoom, None)
+}
+
+pub(crate) fn sight(width: u32, height: u32, zoom: f32, optic: Option<ModId>) -> Vec<Item> {
     let zoom = zoom.clamp(0.0, 1.0);
     if zoom <= 0.0 {
         return Vec::new();
@@ -983,6 +1046,26 @@ pub fn scope(width: u32, height: u32, zoom: f32) -> Vec<Item> {
     #[allow(clippy::cast_precision_loss)]
     let wide = width as f32 / scale;
     let (cx, cy) = (wide / 2.0, 360.0);
+    if optic == Some(shooter_sim::robot::REFLEX) {
+        let amber = srgb(0xffaf55, zoom);
+        for x in [cx - 46., cx + 26.] {
+            painter.rect(x, cy - 1., 20., 2., amber);
+        }
+        painter.rect(cx - 1., cy + 26., 2., 14., amber);
+        return painter.quads;
+    }
+    if optic == Some(shooter_sim::robot::SURVEY) {
+        let cyan = srgb(0x75edf8, zoom);
+        for step in 1..=6u16 {
+            let d = f32::from(step) * 40.;
+            let l = if step % 2 == 0 { 9. } else { 5. };
+            for sign in [-1., 1.] {
+                painter.rect(cx + sign * d - 1., cy - l, 2., 2. * l, cyan);
+                painter.rect(cx - l, cy + sign * d - 1., 2. * l, 2., cyan);
+            }
+        }
+        painter.text(cx + 18., cy + 253., SMALL, "4x", cyan);
+    }
     // The sight: a square 600 units across, the rest of the frame shaded.
     let half = 300.0;
     let shade = Vec4::new(0.0, 0.0, 0.0, 0.55 * zoom);
@@ -1285,7 +1368,7 @@ pub fn salvage_prompt(
     let full = shooter_sim::robot::BETA
         .part_type(item.kind)
         .map_or(item.health, |kind| kind.health);
-    let line = format!("[{key}] EQUIP {weapon} {}/{full}", item.health);
+    let line = format!("{weapon} {}/{full}    {key}", item.health);
     let cell = painter.snap_cell(SMALL);
     let text = text_width(&line, cell);
     let top = 236.0;
@@ -1698,6 +1781,7 @@ mod tests {
         session.rebuild(0, TWIN_SMG).unwrap();
         let guns = mouse_pair(&Vitals::of(session.local(), 0));
         assert_eq!(guns.len(), 2);
+        assert_eq!(smg_reserve(&Vitals::of(session.local(), 0)), 108);
         for _ in 0..110 {
             let mut intent = Intent::IDLE;
             intent.triggers.press(guns[0].part);

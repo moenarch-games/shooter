@@ -40,8 +40,17 @@ use crate::weapons::Weapon;
 /// reserves the loose part until it locks into the build or the fit is interrupted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum Rebuild {
+    /// Pick up the nearest available part without mounting it.
+    Collect,
+    /// Detach a connected leaf into the inventory.
+    Store(PartId),
+    /// Return a carried item to the floor.
+    Discard(u16),
     Drop(PartId),
-    Mount { item: u16, at: RawMount },
+    Mount {
+        item: u16,
+        at: RawMount,
+    },
 }
 
 /// A live rebuild only uses surviving parts. Clear disconnected footprints
@@ -136,6 +145,12 @@ pub fn mount_at(
 pub const LIFETIME_TICKS: u32 = 30 * 60;
 /// The most items at once; past it the oldest goes.
 pub const MAX_ITEMS: usize = 16;
+/// Slots per fighter, independent of the floor item limit.
+pub const CAPACITY: usize = 6;
+
+pub fn carried(items: &[Salvage], slot: u8) -> usize {
+    items.iter().filter(|s| s.carrier == Some(slot)).count()
+}
 /// How far (units, on X and on Z) a robot's feet may be from an item and claim it.
 pub const REACH_UNITS: i32 = 150;
 /// How far above or below an item the feet may be and claim it.
@@ -157,6 +172,8 @@ pub struct Install {
 /// An intact part lying on the floor ([`crate::salvage`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub struct Salvage {
+    /// Carried parts cannot be claimed, grappled, used or expire.
+    pub carrier: Option<u8>,
     pub install: Option<Install>,
     /// Its stable identity within the match (from [`crate::Session::next_salvage`]).
     pub id: u16,
@@ -174,6 +191,17 @@ pub struct Salvage {
 }
 
 impl Salvage {
+    #[must_use]
+    pub fn loose(&self) -> bool {
+        self.carrier.is_none() && self.install.is_none()
+    }
+
+    pub(crate) fn release(&mut self, feet: Vec3i) {
+        self.carrier = None;
+        self.at = feet;
+        self.expires_in = LIFETIME_TICKS;
+    }
+
     /// The weapon it is, if any.
     #[must_use]
     pub fn weapon(&self) -> Option<Weapon> {
@@ -186,7 +214,7 @@ impl Salvage {
     /// The squared distance (whole units) from it to feet at `feet`, when they are within reach.
     #[must_use]
     pub fn reach(&self, feet: Vec3i) -> Option<i64> {
-        if self.install.is_some() {
+        if !self.loose() {
             return None;
         }
         let d = [feet.x - self.at.x, feet.y - self.at.y, feet.z - self.at.z];
@@ -202,9 +230,19 @@ impl Salvage {
 /// The nearest item of `items` within reach of feet at `feet` (then the lowest ID), by index.
 #[must_use]
 pub fn nearest(items: &[Salvage], feet: Vec3i) -> Option<usize> {
+    nearest_available(items, feet, |_| true)
+}
+
+/// Skip items already reserved by a magnetic grapple before ranking by distance.
+pub fn nearest_available(
+    items: &[Salvage],
+    feet: Vec3i,
+    available: impl Fn(u16) -> bool,
+) -> Option<usize> {
     items
         .iter()
         .enumerate()
+        .filter(|(_, item)| available(item.id))
         .filter_map(|(index, item)| Some((item.reach(feet)?, item.id, index)))
         .min()
         .map(|(_, _, index)| index)
@@ -319,6 +357,7 @@ mod tests {
 
     fn item(kind: PartTypeId, health: u16) -> Salvage {
         Salvage {
+            carrier: None,
             install: None,
             id: 1,
             kind,

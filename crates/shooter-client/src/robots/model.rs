@@ -92,6 +92,7 @@ pub struct ModelMod {
 /// A build as drawn.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Model {
+    pub(super) chassis_half: Vec3,
     pub parts: Vec<ModelPart>,
     /// The weapons' mods.
     pub mods: Vec<ModelMod>,
@@ -111,6 +112,7 @@ impl Model {
     /// If a part is not in the catalog or in no kit, or a
     /// mod is not in the kit or its weapon lacks the anchor it sits on.
     pub fn of(build: &Assembly, kit: &KitData) -> Result<Self, String> {
+        let mut chassis_half = Vec3::ZERO;
         let mut parts = Vec::with_capacity(build.parts().len());
         let mut mods = Vec::new();
         let (mut floor, mut top, mut back) = (f32::MAX, f32::MIN, f32::MAX);
@@ -126,6 +128,9 @@ impl Model {
             let extent = axes.x_axis.abs() * half.x
                 + axes.y_axis.abs() * half.y
                 + axes.z_axis.abs() * half.z;
+            if part.mount.is_none() {
+                chassis_half = extent;
+            }
             top = top.max(centre.y + extent.y);
             back = back.min(centre.x - extent.x);
             let drawn = super::kit::drawn_key(part_type.key);
@@ -183,7 +188,7 @@ impl Model {
                 Kind::Weapon(weapon) => Some(weapon),
                 _ => None,
             };
-            if let (Some(id), Some(_)) = (part.modification, weapon) {
+            if let (Some(id), Some(_)) = (part.modification.filter(|id| !id.optic()), weapon) {
                 mods.push(Self::modification(
                     kit,
                     id,
@@ -215,6 +220,7 @@ impl Model {
             });
         }
         Ok(Self {
+            chassis_half,
             parts,
             mods,
             floor,
