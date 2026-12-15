@@ -5,7 +5,8 @@
 //!
 //! | Weapon | When | Kit state |
 //! | --- | --- | --- |
-//! | rifle, shotgun | just fired | `fire` from the shot |
+//! | SMG | just fired | `fire` from the shot |
+//! | shotgun | after each shot | recoil, then a two-stroke carriage cycle over its refire |
 //! | laser, flamethrower | firing (every tick the trigger is held) | `beam` / `fire`, looping |
 //! | rail gun | just fired, then until it may fire again | `fire`, then `charge` over the rest of its refire |
 //! | rocket launcher | just fired, then until it may fire again | `fire-a` / `fire-b` (the tube the simulation fired), then `reload` over the rest of its refire |
@@ -135,7 +136,9 @@ pub fn locals(
     let since = state.since_shot(instance);
     let mut reach = None;
     match weapon {
-        Weapon::EnergyRifle | Weapon::Shotgun => play(rig, "fire", since, &mut locals),
+        Weapon::EnergyRifle => play(rig, "fire", since, &mut locals),
+        Weapon::PumpGun | Weapon::AcidSprayer => {}
+        Weapon::Shotgun => play(rig, "fire", since, &mut locals),
         Weapon::Laser | Weapon::Flamethrower if since < CONTINUOUS_SECONDS => {
             let clip = if weapon == Weapon::Laser {
                 "beam"

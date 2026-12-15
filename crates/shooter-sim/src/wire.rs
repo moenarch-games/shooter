@@ -90,7 +90,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 45;
+pub const WIRE_VERSION: u8 = 46;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -244,6 +244,7 @@ pub struct Snapshot {
     pub fighters: Vec<FighterState>,
     pub rockets: Vec<RocketState>,
     pub pellets: Vec<PelletState>,
+    pub acid: Vec<([f32; 3], [f32; 3])>,
     /// The module pads, in the map's order.
     pub pickups: Vec<PickupState>,
     /// The modules dead carriers dropped, oldest first, exact (a client predicts taking them).
@@ -372,6 +373,7 @@ impl Session {
                     age: rocket.age,
                 })
                 .collect(),
+            acid: self.acid.iter().map(|p| (p.at, p.normal)).collect(),
             pellets: self
                 .pellets
                 .iter()
@@ -483,6 +485,10 @@ impl Out {
             let (tag, value) = match load {
                 Load::Ready => unreachable!("only non-default loads are stored"),
                 Load::Magazine(n) => (1, n),
+                Load::Drum(n) => (5, n),
+                Load::Refilling { missing, left } => (10 + missing, left),
+                Load::Acid(t) => (6 + (t >> 8) as u8, t as u8),
+                Load::Flushing(t) => (8 + (t >> 8) as u8, t as u8),
                 Load::Reloading(t) => (2, t),
                 Load::Laser { ticks, locked } => (if locked { 4 } else { 3 }, ticks),
             };
@@ -674,7 +680,15 @@ impl In<'_> {
             use crate::weapons::{LASER_LIMIT, Load, RELOAD_TICKS, RIFLE_MAG};
             let tag = self.u8()?;
             let value = self.u8()?;
+            let ticks = u16::from(value) + u16::from(tag & 1) * 256;
             let load = match tag {
+                5 if (1..=8).contains(&value) => Load::Drum(value),
+                11..=18 if (1..=(tag - 10) * 30).contains(&value) => Load::Refilling {
+                    missing: tag - 10,
+                    left: value,
+                },
+                6 | 7 if (1..300).contains(&ticks) => Load::Acid(ticks),
+                8 | 9 if (1..=301).contains(&ticks) => Load::Flushing(ticks),
                 1 if (1..RIFLE_MAG).contains(&value) => Load::Magazine(value),
                 2 if (1..=RELOAD_TICKS).contains(&value) => Load::Reloading(value),
                 3 | 4 if (1..=LASER_LIMIT).contains(&value) => Load::Laser {
@@ -1425,6 +1439,11 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         out.vec3(pellet.to);
         out.u8(u8::from(pellet.launched));
     }
+    out.u8(count(snapshot.acid.len()));
+    for &(at, normal) in snapshot.acid.iter().take(255) {
+        out.vec3(at);
+        out.vec3(normal);
+    }
     out.u8(count(snapshot.pickups.len()));
     for pickup in snapshot.pickups.iter().take(usize::from(u8::MAX)) {
         for axis in [pickup.center.x, pickup.center.y, pickup.center.z] {
@@ -1676,6 +1695,9 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             })
         })
         .collect::<Result<Vec<_>, WireError>>()?;
+    let acid = (0..input.u8()?)
+        .map(|_| Ok((input.vec3()?, input.vec3()?)))
+        .collect::<Result<Vec<_>, WireError>>()?;
     let pickups = (0..input.u8()?)
         .map(|_| {
             Ok(PickupState {
@@ -1788,6 +1810,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         fighters,
         rockets,
         pellets,
+        acid,
         pickups,
         drops,
         salvage,

@@ -99,7 +99,7 @@ pub struct Sight {
     /// alone ([`crate::session::Fighter::heading`], shooter#58); `None` when the interim movement
     /// drive faces it toward its aim (a robot with a connected leg) or it is dead.
     pub heading: Option<u16>,
-    pub armed: [bool; 8],
+    pub armed: [bool; Weapon::ALL.len()],
     /// Its team in a control-point match (shooter#59): a bot fights only the other team.
     pub team: Option<u8>,
 }

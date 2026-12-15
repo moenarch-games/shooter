@@ -346,3 +346,84 @@ fn assert_bot_leaves_firing_position(build: Assembly) {
         "{at:?} -> {now:?}"
     );
 }
+
+#[test]
+fn acid_persists_on_the_floor_and_corrosion_stops_after_ten_seconds() {
+    let mut build = STANDARD.candidate();
+    build.parts.iter_mut().find(|p| p.id == 10).unwrap().kind =
+        shooter_sim::robot::parts::ACID_SPRAYER.id.0;
+    let mut session = duel(BETA.validate(&build).unwrap(), STANDARD, None);
+    assert_eq!(fire_for(&mut session, &[10], Weapon::AcidSprayer, 3), 3);
+    let snap = session.snapshot();
+    assert_eq!(snap.acid.len(), 1);
+    assert_eq!(decode_snapshot(&encode_snapshot(&snap)).unwrap(), snap);
+    let (at, normal) = snap.acid[0];
+    assert!(normal[1] > 0.99);
+    session.stand(1, at).unwrap();
+    let before = session.fighters[1].parts;
+    for _ in 0..31 {
+        step(&mut session, &[]);
+    }
+    assert_ne!(session.fighters[1].parts, before);
+    session.stand(1, [0., 0., 600.]).unwrap();
+    for _ in 31..599 {
+        step(&mut session, &[]);
+    }
+    assert_eq!(session.snapshot().acid.len(), 1);
+    step(&mut session, &[]);
+    assert!(session.snapshot().acid.is_empty());
+}
+
+#[test]
+fn one_rail_trace_pierces_two_robots() {
+    let mut session = duel(shooter_sim::robot::MARKSMAN, STANDARD, Some(STANDARD));
+    session.stand(2, [0., 0., 300.]).unwrap();
+    step(&mut session, &[]); // Record the moved target in the lag-compensation history.
+    let before = [session.fighters[1].parts, session.fighters[2].parts];
+    assert_eq!(fire_for(&mut session, &[9], Weapon::RailGun, 1), 1);
+    assert_ne!(session.fighters[1].parts, before[0]);
+    assert_ne!(session.fighters[2].parts, before[1]);
+    assert_eq!(
+        session
+            .events
+            .iter()
+            .filter(|e| matches!(
+                e,
+                Event::Beam {
+                    weapon: Weapon::RailGun,
+                    ..
+                }
+            ))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn both_new_weapons_keep_independent_loads_through_snapshots() {
+    use shooter_sim::robot::parts::{ACID_SPRAYER, PUMP_GUN};
+    let mut build = STANDARD.candidate();
+    build.parts.iter_mut().find(|p| p.id == 7).unwrap().kind = PUMP_GUN.id.0;
+    build.parts.iter_mut().find(|p| p.id == 10).unwrap().kind = ACID_SPRAYER.id.0;
+    let mut session = duel(BETA.validate(&build).unwrap(), STANDARD, None);
+    for tick in 0..305 {
+        let ids: &[u8] = if tick < 25 { &[7, 10] } else { &[10] };
+        let intent = at_b(&session, ids);
+        session.fighters[0].energy = session.fighters[0].pool().capacity;
+        step(&mut session, &[intent]);
+        if matches!(tick, 24 | 55 | 270 | 299 | 304) {
+            let snapshot = session.snapshot();
+            assert_eq!(
+                decode_snapshot(&encode_snapshot(&snapshot)).unwrap(),
+                snapshot
+            );
+        }
+    }
+    assert!(matches!(
+        session.fighters[0]
+            .arsenal
+            .loads_at(session.ticks())
+            .get(PartId(10)),
+        shooter_sim::weapons::Load::Flushing(_)
+    ));
+}

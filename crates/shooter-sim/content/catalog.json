@@ -75,7 +75,9 @@
     { "code": 63, "key": "weapon.grapple-hook", "name": "GRAPPLE", "label": "Grapple", "kind": "weapon.grapple", "cells": [1, 1, 2], "sockets": "none", "mass": 10, "points": 10, "health": 40,
       "note": "The grapple module (Atlas D2.i104.2, shooter#104): an optional component on any free socket, mounted and lost like a weapon part, but never a gun in the rotation: it hooks on its own key. Its hook's energy and interval are the grapple weapon's, its reach the grapple's range: provisional tuning." },
     { "code": 64, "key": "weapon.energy-blade", "name": "ENERGY_BLADE", "label": "Energy blade", "kind": "weapon.energy-blade", "cells": [1, 1, 2], "sockets": "none", "mass": 8, "points": 5, "health": 40 },
-    { "code": 65, "key": "weapon.shotgun", "name": "SHOTGUN", "label": "Shotgun", "kind": "weapon.shotgun", "cells": [1, 1, 2], "sockets": "none", "feeds": "shells", "magazine": { "ammo": "shells", "capacity": 16 }, "mass": 15, "points": 15, "health": 40 },
+    { "code": 65, "key": "weapon.shotgun", "name": "SHOTGUN", "label": "Double barrel", "kind": "weapon.shotgun", "cells": [1, 1, 2], "sockets": "none", "feeds": "shells", "magazine": { "ammo": "shells", "capacity": 16 }, "mass": 15, "points": 15, "health": 40 },
+    { "code": 68, "key": "weapon.pump-gun", "name": "PUMP_GUN","asset":{"key":"weapon.shotgun"}, "label": "Pump gun", "kind": "weapon.pump-gun", "cells": [1, 1, 2], "sockets": "none", "feeds": "shells", "magazine": { "ammo": "shells", "capacity": 16 }, "mass": 15, "points": 15, "health": 40 },
+    { "code": 69, "key": "weapon.acid-sprayer", "name": "ACID_SPRAYER","asset":{"key":"weapon.shotgun"}, "label": "Acid sprayer", "kind": "weapon.acid-sprayer", "cells": [1, 1, 2], "sockets": "none", "mass": 15, "points": 15, "health": 40 },
     { "code": 66, "key": "weapon.laser", "name": "LASER", "label": "Laser", "kind": "weapon.laser", "cells": [1, 1, 2], "sockets": "none", "mass": 14, "points": 15, "health": 40 },
     { "code": 67, "key": "weapon.flamethrower", "name": "FLAMETHROWER", "label": "Flamethrower", "kind": "weapon.flamethrower", "cells": [1, 1, 2], "sockets": "none", "mass": 18, "points": 15, "health": 40 }
   ],

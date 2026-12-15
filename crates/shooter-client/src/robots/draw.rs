@@ -69,6 +69,7 @@ pub struct Drawn {
 }
 
 struct SlotRobot {
+    cycles: Vec<Option<super::cycle::Mounted>>,
     docks: Vec<super::dock::Dock>,
     build: Assembly,
     model: Rc<Model>,
@@ -91,6 +92,7 @@ struct SlotRobot {
 
 /// Every fighter's robot.
 pub struct Robots {
+    cycles: super::cycle::Library,
     indicators: super::rifle::Indicators,
     laser_active: MaterialId,
     laser_hot: MaterialId,
@@ -110,14 +112,15 @@ pub struct Robots {
     models: HashMap<Assembly, Rc<Model>>,
     slots: Vec<Option<SlotRobot>>,
     /// The salvage lying about (shooter#184), by item ID: its kit model's instance and skin.
+    loose: HashMap<u16, super::cycle::Mounted>,
     salvage: Vec<(u16, InstanceId, Option<SkinId>)>,
     /// The kit's materials as the salvage draws them (made on first use).
     salvage_materials: Vec<MaterialId>,
     clock: f32,
 }
 
-// Four UV columns on the laser shell: metal, collar, exposed core and lens.
-fn laser_finish(world: &mut World, lights: [[u8; 3]; 3]) -> StandardMaterial {
+// The laser shell uses four UV columns for paint and three light channels.
+fn weapon_finish(world: &mut World, lights: [[u8; 3]; 3]) -> StandardMaterial {
     let mut pixels = vec![0, 0, 0, 255];
     for [r, g, b] in lights {
         pixels.extend([r, g, b, 255]);
@@ -199,14 +202,14 @@ impl Robots {
         materials.push(idle_rifle);
         painted.push(false);
         let laser_material = materials.len();
-        materials.push(laser_finish(world, [[45, 2, 6], [17, 0, 3], [72, 2, 8]]));
+        materials.push(weapon_finish(world, [[45, 2, 6], [17, 0, 3], [72, 2, 8]]));
         painted.push(false);
-        let active = laser_finish(world, [[120, 2, 12], [255, 7, 33], [255, 90, 116]]);
+        let active = weapon_finish(world, [[120, 2, 12], [255, 7, 33], [255, 90, 116]]);
         let laser_active = world.add_material(&active);
-        let hot = laser_finish(world, [[255, 75, 1], [255, 130, 4], [255, 200, 119]]);
+        let hot = weapon_finish(world, [[255, 75, 1], [255, 130, 4], [255, 200, 119]]);
         let laser_hot = world.add_material(&hot);
         let laser_cooling = [40, 255].map(|intensity| {
-            let paint = laser_finish(world, [[intensity, 5, 0], [intensity, 12, 0], [0, 0, 0]]);
+            let paint = weapon_finish(world, [[intensity, 5, 0], [intensity, 12, 0], [0, 0, 0]]);
             world.add_material(&paint)
         });
         let shell_material = materials.len();
@@ -227,6 +230,7 @@ impl Robots {
                 entry.material = match entry.key.as_str() {
                     "weapon.energy-rifle" => rifle_material,
                     "weapon.laser" => laser_material,
+
                     _ => shell_material,
                 };
             }
@@ -299,6 +303,7 @@ impl Robots {
         let mut dock = |key: &str| shells.remove(key).ok_or_else(|| format!("missing {key}"));
         let dock_meshes = [dock("dock.seat")?, dock("dock.shoe")?, dock("dock.lock")?];
         Ok(Self {
+            cycles: super::cycle::Library::new(world),
             indicators,
             laser_active,
             laser_hot,
@@ -315,6 +320,7 @@ impl Robots {
             kit,
             models,
             slots: Vec::new(),
+            loose: HashMap::new(),
             salvage: Vec::new(),
             salvage_materials: Vec::new(),
             clock: 0.0,
@@ -332,6 +338,11 @@ impl Robots {
     }
 
     fn remove(world: &mut World, robot: SlotRobot) {
+        for mounted in robot.cycles.into_iter().flatten() {
+            for id in mounted.ids {
+                world.remove_instance(id);
+            }
+        }
         for instance in robot.docks.into_iter().flat_map(|d| d.instances) {
             world.remove_instance(instance);
         }
@@ -367,7 +378,38 @@ impl Robots {
             }
             kept
         });
+        self.loose.retain(|id, model| {
+            let kept = items.iter().any(|item| item.0 == *id);
+            if !kept {
+                for &instance in &model.ids {
+                    world.remove_instance(instance);
+                }
+            }
+            kept
+        });
         for &(id, key, at, lit) in items {
+            if let Some(kind) = shooter_sim::robot::BETA
+                .parts
+                .iter()
+                .find(|p| p.key == key)
+                .map(|p| p.kind)
+            {
+                if let std::collections::hash_map::Entry::Vacant(slot) = self.loose.entry(id)
+                    && let Some(model) = self.cycles.spawn(world, kind)
+                {
+                    slot.insert(model);
+                }
+                if let Some(model) = self.loose.get(&id) {
+                    model.idle(
+                        world,
+                        &self.cycles,
+                        Mat4::from_translation(at)
+                            * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                        lit.then_some(self.highlight_material),
+                    );
+                    continue;
+                }
+            }
             let Some(entry) = self
                 .kit
                 .entry(super::kit::drawn_key(key), super::kit::VARIANTS[0])
@@ -475,6 +517,11 @@ impl Robots {
             .map(|part| spawn(world, part.entry, None))
             .collect();
         SlotRobot {
+            cycles: model
+                .parts
+                .iter()
+                .map(|p| self.cycles.spawn(world, p.kind))
+                .collect(),
             docks: super::dock::Dock::spawn(
                 world,
                 &build,
@@ -585,18 +632,61 @@ impl Robots {
                     robot.materials[self.kit.entries[entry].material]
                 }
             };
-            for ((part, posed_part), (instance, skin)) in robot
+            for (((part, posed_part), (instance, skin)), cycle) in robot
                 .model
                 .parts
                 .iter()
                 .zip(&posed.parts)
                 .zip(&robot.instances)
+                .zip(&robot.cycles)
             {
                 let entry = match (posed_part.damaged, part.damaged) {
                     (true, Some(damaged)) => damaged,
                     _ => part.entry,
                 };
                 let material = material_for(part.id, entry);
+                if let Some(cycle) = cycle
+                    && let Some(sample) =
+                        super::cycle::sample(part, &view.state, &view.parts, memory)
+                {
+                    let mut frame = posed_part.world_from_local;
+                    if part.kind
+                        == shooter_sim::robot::Kind::Weapon(shooter_sim::Weapon::RocketLauncher)
+                    {
+                        frame = frame
+                            * super::model::PART_FROM_GLTF.inverse()
+                            * Mat4::from_translation(Vec3::new(0., 0.1, 0.10))
+                            * Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
+                    }
+                    let highlight = (material == self.highlight_material
+                        || material == self.ghost_material)
+                        .then_some(material);
+                    // Feeders ride the turntable, independent of the wrist pitch.
+                    let deck = shooter_sim::aim::AimArm::carrying(&robot.build, part.id)
+                        .and_then(|arm| arm.elbow)
+                        .and_then(|elbow| robot.model.parts.iter().position(|p| p.id == elbow))
+                        .filter(|_| !posed_part.detached)
+                        .map(|index| posed.parts[index].world_from_local);
+                    cycle.draw(
+                        world,
+                        &self.cycles,
+                        &sample,
+                        super::cycle::Placement {
+                            frame,
+                            deck,
+                            hook: memory.last_hook.map(|target| {
+                                let t = if view.state.hook.is_some() {
+                                    (memory.hook_for / 0.13).min(1.)
+                                } else {
+                                    (1. - memory.hook_for / 0.4).max(0.)
+                                };
+                                frame.transform_point3(Vec3::Y * 0.335).lerp(target, t)
+                            }),
+                            highlight,
+                        },
+                    );
+                    continue;
+                }
                 let mesh = self.meshes[entry];
                 if let (Some(skin), Some(palette)) = (skin, &posed_part.palette) {
                     world.set_skin(*skin, palette);
@@ -658,6 +748,13 @@ impl Robots {
             let instances = robot.instances.iter().map(|(instance, _)| *instance);
             for instance in instances
                 .chain(robot.docks.iter().flat_map(|d| d.instances))
+                .chain(
+                    robot
+                        .cycles
+                        .iter()
+                        .flatten()
+                        .flat_map(|m| m.ids.iter().copied()),
+                )
                 .chain(robot.mods.iter().copied())
                 .chain(robot.shells.iter().map(|&(_, id)| id))
             {

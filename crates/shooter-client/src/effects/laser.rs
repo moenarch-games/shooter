@@ -24,6 +24,15 @@ impl Beams {
         )
     }
 
+    pub fn rail(world: &mut World) -> Self {
+        Self::with_layers(
+            world,
+            [
+                (Vec3::new(145000., 230000., 280000.), 0.98, 0.024),
+                (Vec3::new(8500., 65000., 220000.), 0.44, 0.085),
+            ],
+        )
+    }
     pub fn tracers(world: &mut World) -> Self {
         Self::with_layers(
             world,

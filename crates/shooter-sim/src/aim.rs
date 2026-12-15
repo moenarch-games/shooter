@@ -148,7 +148,7 @@ pub const CONVERGENCE_ANGLE: u16 = 1_820;
 /// (the long barrel, on the weapon's `mod-muzzle` anchor) the mod's. From the pinned
 /// `shooter-weapons` kit (`assets/weapon-kit.pin.json`); `cargo test -p shooter-client --test
 /// robots` holds it against the kit. The blade has none.
-pub const MUZZLE_ANCHORS_MM: [(Weapon, Option<ModId>, [i32; 3]); 10] = [
+pub const MUZZLE_ANCHORS_MM: [(Weapon, Option<ModId>, [i32; 3]); 12] = [
     (Weapon::EnergyRifle, None, [0, 310, 0]),
     (Weapon::EnergyRifle, Some(LONG_BARREL), [0, 400, 0]),
     (Weapon::RailGun, None, [0, 310, -100]),
@@ -156,6 +156,8 @@ pub const MUZZLE_ANCHORS_MM: [(Weapon, Option<ModId>, [i32; 3]); 10] = [
     (Weapon::RocketLauncher, None, [30, 110, -690]),
     (Weapon::Grapple, None, [0, 283, 0]),
     (Weapon::Shotgun, None, [0, 362, 0]),
+    (Weapon::PumpGun, None, [0, 362, 0]),
+    (Weapon::AcidSprayer, None, [0, 362, 0]),
     (Weapon::Laser, None, [0, 295, 0]),
     (Weapon::Laser, Some(LONG_BARREL), [0, 385, 0]),
     (Weapon::Flamethrower, None, [-12, 366, 0]),

@@ -103,27 +103,6 @@ pub struct Model {
     pub back: f32,
 }
 
-/// The Workshop's first hinge faces across the rotor. Both halves must
-/// agree on the location of the rear bearing, even before a gun is mounted.
-fn folded_pair(build: &Assembly, id: PartId) -> bool {
-    use shooter_sim::robot::{
-        Face, Orientation,
-        parts::{HINGE, ROTOR},
-    };
-    build.parts().iter().any(|hinge| {
-        let Some(mount) = hinge.mount else {
-            return false;
-        };
-        (id == hinge.id || id == mount.parent)
-            && hinge.kind == HINGE.id
-            && mount.orientation == Orientation::canonical(Orientation::QUARTER, 0, 0)
-            && Some(mount.socket) == ROTOR.socket(Face::PosZ, 0, 0)
-            && build
-                .part(mount.parent)
-                .is_some_and(|parent| parent.kind == ROTOR.id)
-    })
-}
-
 impl Model {
     /// `build` laid out for drawing with `kit`.
     ///
@@ -150,13 +129,18 @@ impl Model {
             top = top.max(centre.y + extent.y);
             back = back.min(centre.x - extent.x);
             let drawn = super::kit::drawn_key(part_type.key);
-            let folded = matches!(part_type.kind, Kind::Joint(_)) && folded_pair(build, part.id);
+            let folded = matches!(part_type.kind, Kind::Joint(_))
+                && (build.folded_hinge(part.id).is_some()
+                    || part
+                        .mount
+                        .is_some_and(|m| build.folded_hinge(m.parent) == Some(part.id)));
             let wrist = part.kind == shooter_sim::robot::parts::HINGE.id
                 && BETA.weapons(build).any(|gun| {
                     shooter_sim::aim::AimArm::carrying(build, gun.part)
                         .is_some_and(|arm| arm.wrist == part.id)
                         && build.part(gun.part).and_then(|p| p.mount).is_some_and(|m| {
-                            m.orientation.raw().1 == shooter_sim::robot::Orientation::QUARTER
+                            gun.weapon == shooter_sim::Weapon::RocketLauncher
+                                || m.orientation.raw().1 == shooter_sim::robot::Orientation::QUARTER
                         })
                 });
             let variant = match (folded, wrist) {

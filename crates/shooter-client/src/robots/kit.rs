@@ -1527,6 +1527,8 @@ pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String>
         &mut shells,
     )?;
     load_shells(kit, include_bytes!("../../assets/laser.glb"), &mut shells)?;
+    shells.remove("weapon.shotgun");
+
     Ok(shells)
 }
 

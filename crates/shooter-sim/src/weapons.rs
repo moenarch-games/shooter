@@ -23,7 +23,7 @@ use crate::trig;
 /// The guns a player carries.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum Weapon {
-    /// Fast hitscan bolts, low damage each.
+    /// Magazine-fed SMG rounds.
     #[default]
     EnergyRifle,
     /// One slow, heavy hitscan beam.
@@ -43,15 +43,26 @@ pub enum Weapon {
     /// A short flame that, after [`FLAME_IGNITION_TICKS`], burns every fighter and dummy in its
     /// volume each tick it is held ([`flame`]).
     Flamethrower,
+    /// An eight-shell drum, indexed between shots and topped up when idle.
+    PumpGun,
+    /// A five-second tank that leaves corrosive patches on the arena.
+    AcidSprayer,
 }
 
 /// How a weapon's shot reaches its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Delivery {
+    Acid,
     /// An instant ray: `damage` to the first target within `range_units`.
-    Hitscan { damage: i32, range_units: i32 },
+    Hitscan {
+        damage: i32,
+        range_units: i32,
+    },
     /// A round swept through a limited stretch of the world each tick.
-    Bullet { damage: i32, range_units: i32 },
+    Bullet {
+        damage: i32,
+        range_units: i32,
+    },
     /// A [`Rocket`].
     Rocket,
     /// A [`crate::grapple::Hook`].
@@ -59,9 +70,13 @@ pub enum Delivery {
     /// A [`crate::melee`] swing.
     Melee,
     /// [`PELLETS`] [`Pellet`]s, each `damage` at the muzzle's speed.
-    Pellets { damage: i32 },
+    Pellets {
+        damage: i32,
+    },
     /// A flame ([`flame`]): `damage` to everything in it.
-    Flame { damage: i32 },
+    Flame {
+        damage: i32,
+    },
 }
 
 /// Distance covered per simulation tick, in world units.
@@ -69,7 +84,7 @@ pub const BULLET_STEP: i32 = 1_200;
 
 impl Weapon {
     /// Every weapon, in [`Weapon::index`] order.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 10] = [
         Self::EnergyRifle,
         Self::RailGun,
         Self::RocketLauncher,
@@ -78,16 +93,20 @@ impl Weapon {
         Self::Shotgun,
         Self::Laser,
         Self::Flamethrower,
+        Self::PumpGun,
+        Self::AcidSprayer,
     ];
-    /// The weapons a player can hold (the 1 to 6 keys); the blade is swung and the grapple
+    /// The weapons a player can hold (the 1 to 8 keys); the blade is swung and the grapple
     /// module hooked on their own keys, never held.
-    pub const ROTATION: [Self; 6] = [
+    pub const ROTATION: [Self; 8] = [
         Self::EnergyRifle,
         Self::RailGun,
         Self::RocketLauncher,
         Self::Shotgun,
         Self::Laser,
         Self::Flamethrower,
+        Self::PumpGun,
+        Self::AcidSprayer,
     ];
 
     /// Its place in [`Weapon::ALL`] (the wire).
@@ -102,6 +121,8 @@ impl Weapon {
             Self::Shotgun => 5,
             Self::Laser => 6,
             Self::Flamethrower => 7,
+            Self::PumpGun => 8,
+            Self::AcidSprayer => 9,
         }
     }
 
@@ -117,6 +138,8 @@ impl Weapon {
             5 => Some(Self::Shotgun),
             6 => Some(Self::Laser),
             7 => Some(Self::Flamethrower),
+            8 => Some(Self::PumpGun),
+            9 => Some(Self::AcidSprayer),
             _ => None,
         }
     }
@@ -136,6 +159,8 @@ impl Weapon {
             Self::EnergyBlade => crate::melee::SWING_TICKS,
             // 0.9 s.
             Self::Shotgun => 54,
+            Self::PumpGun => 24,
+            Self::AcidSprayer => 1,
             // Continuous: every tick the trigger is held.
             Self::Laser | Self::Flamethrower => 1,
         }
@@ -153,6 +178,8 @@ impl Weapon {
             | Self::Grapple
             | Self::EnergyBlade
             | Self::Shotgun
+            | Self::PumpGun
+            | Self::AcidSprayer
             | Self::Laser => Resource::Electricity,
         }
     }
@@ -172,6 +199,8 @@ impl Weapon {
             Self::Grapple => 10_000,
             Self::EnergyBlade => 5_000,
             Self::Shotgun => 12_000,
+            Self::PumpGun => 6000,
+            Self::AcidSprayer => 180,
             Self::Laser => 600,
             Self::Flamethrower => 500,
         }
@@ -191,6 +220,8 @@ impl Weapon {
             Self::RocketLauncher => Delivery::Rocket,
             Self::Grapple => Delivery::Grapple,
             Self::EnergyBlade => Delivery::Melee,
+            Self::PumpGun => Delivery::Pellets { damage: 8 },
+            Self::AcidSprayer => Delivery::Acid,
             Self::Shotgun => Delivery::Pellets { damage: 12 },
             Self::Laser => Delivery::Hitscan {
                 damage: 2,
@@ -203,7 +234,7 @@ impl Weapon {
     /// Whether it fires every tick the trigger is held (a beam or a flame, not single shots).
     #[must_use]
     pub const fn continuous(self) -> bool {
-        matches!(self, Self::Laser | Self::Flamethrower)
+        matches!(self, Self::AcidSprayer | Self::Laser | Self::Flamethrower)
     }
 
     /// Its family's shared salvo limit on one robot (shooter#127, Atlas D2.i123.5), if it has
@@ -484,6 +515,16 @@ pub enum Load {
     #[default]
     Ready,
     Magazine(u8),
+    /// Empty chambers, including the last one while the pump is cycling.
+    Drum(u8),
+    Refilling {
+        missing: u8,
+        left: u8,
+    },
+    /// Spray ticks already used.
+    Acid(u16),
+    /// Remaining ticks until ready, including the final spray tick.
+    Flushing(u16),
     Reloading(u8),
     Laser {
         ticks: u8,
@@ -500,7 +541,12 @@ impl Load {
                 ticks: decay(ticks),
                 locked,
             },
-            Self::Magazine(_) => self,
+            Self::Refilling { missing, left } if decay(left) > 0 => Self::Refilling {
+                missing,
+                left: decay(left),
+            },
+            Self::Flushing(t) if elapsed < u32::from(t) => Self::Flushing(t - elapsed as u16),
+            Self::Drum(_) | Self::Acid(_) | Self::Magazine(_) => self,
             _ => Self::Ready,
         }
     }
@@ -513,6 +559,25 @@ impl Load {
             _ => RIFLE_MAG,
         };
         capacity.min(u8::try_from(available).unwrap_or(u8::MAX))
+    }
+
+    #[must_use]
+    pub fn drum_rounds(self, available: u16) -> u16 {
+        let missing = match self {
+            Self::Drum(n) => n,
+            Self::Refilling { left, .. } => left.div_ceil(30),
+            _ => 0,
+        };
+        u16::from(8u8.saturating_sub(missing)).min(available)
+    }
+
+    #[must_use]
+    pub fn acid_fill(self) -> f32 {
+        let left = match self {
+            Self::Acid(t) | Self::Flushing(t) => t.min(300),
+            _ => 0,
+        };
+        1. - f32::from(left) / 300.
     }
 
     #[must_use]
@@ -564,20 +629,32 @@ impl Loads {
         next
     }
 
-    fn fire(&mut self, instance: Instance) -> u8 {
+    fn fire(&mut self, instance: Instance) -> u16 {
         let part = instance.part;
         let prior = self.get(part);
         let (load, delay) = match instance.weapon {
             Weapon::EnergyRifle => match prior.loaded(u16::MAX) {
-                0 | 1 => (Load::Reloading(RELOAD_TICKS), RELOAD_TICKS),
+                0 | 1 => (Load::Reloading(RELOAD_TICKS), u16::from(RELOAD_TICKS)),
                 n => (Load::Magazine(n - 1), 0),
             },
+            Weapon::PumpGun => {
+                let missing = if let Load::Drum(n) = prior { n + 1 } else { 1 };
+                (Load::Drum(missing), 0)
+            }
+            Weapon::AcidSprayer => {
+                let spent = if let Load::Acid(n) = prior { n + 1 } else { 1 };
+                if spent == 300 {
+                    (Load::Flushing(301), 301)
+                } else {
+                    (Load::Acid(spent), 0)
+                }
+            }
             Weapon::Laser => {
                 let ticks = (prior.heat().0 + 2).min(LASER_LIMIT);
                 let locked = ticks == LASER_LIMIT;
                 (
                     Load::Laser { ticks, locked },
-                    if locked { LASER_LIMIT } else { 0 },
+                    if locked { u16::from(LASER_LIMIT) } else { 0 },
                 )
             }
             _ => return 0,
@@ -743,6 +820,28 @@ impl Arsenal {
                 .max(tick + crate::melee::GUN_LOCKOUT_TICKS);
             volley.push(blade);
         }
+        // An idle drum tops up after the pump stroke. Holding fire keeps indexing it.
+        if self
+            .loads
+            .entries()
+            .iter()
+            .any(|(_, l)| matches!(l, Load::Drum(_)))
+        {
+            self.loads = self.loads_at(tick);
+            self.load_tick = tick;
+            for i in 0..usize::from(self.loads.len) {
+                let (part, Load::Drum(missing)) = self.loads.entries[i] else {
+                    continue;
+                };
+                if tick >= self.refire_at(part)
+                    && (missing == 8 || !requests.iter().any(|r| r.part == part))
+                {
+                    let left = missing * 30;
+                    self.loads.entries[i].1 = Load::Refilling { missing, left };
+                    self.set_refire(part, tick + u32::from(left));
+                }
+            }
+        }
         let mut requests = requests.to_vec();
         requests.sort_by_key(|instance| instance.part);
         requests.dedup_by_key(|instance| instance.part);
@@ -759,7 +858,10 @@ impl Arsenal {
                 && spend(instance)
             {
                 let mut delay = refire(instance);
-                if matches!(instance.weapon, Weapon::EnergyRifle | Weapon::Laser) {
+                if matches!(
+                    instance.weapon,
+                    Weapon::EnergyRifle | Weapon::Laser | Weapon::PumpGun | Weapon::AcidSprayer
+                ) {
                     self.loads = self.loads_at(tick);
                     self.load_tick = tick;
                     delay = delay.max(u32::from(self.loads.fire(instance)));
@@ -1251,6 +1353,7 @@ impl Rocket {
 /// hurts less the slower it goes ([`Pellet::damage`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Pellet {
+    pub weapon: Weapon,
     pub owner: BodyId,
     pub position: [i32; 3],
     /// Q16 unit direction.
@@ -1294,6 +1397,7 @@ impl Pellet {
             owner,
             position,
             direction,
+            weapon: Weapon::Shotgun,
             speed: PELLET_SPEED_SUBUNITS_PER_TICK,
             travelled: 0,
             damage,
@@ -1609,6 +1713,53 @@ mod tests {
         // The refused rail gun spent no cooldown.
         assert_eq!(arsenal.cooldown_of(rail, 0), 0);
         assert_eq!(arsenal.cooldown_of(rifle, 0), 6);
+    }
+
+    #[test]
+    fn pump_indexes_until_idle_and_refills_half_a_second_per_shell() {
+        let pump = Instance::new(7, Weapon::PumpGun);
+        for n in 1..=8u8 {
+            let mut arsenal = Arsenal::default();
+            let start = u32::from(n) * 24;
+            for tick in 0..start {
+                assert_eq!(
+                    fire(&mut arsenal, &[pump], tick).len(),
+                    usize::from(tick % 24 == 0)
+                );
+            }
+            let requests = if n == 8 {
+                std::slice::from_ref(&pump)
+            } else {
+                &[]
+            };
+            assert!(fire(&mut arsenal, requests, start).is_empty());
+            assert_eq!(
+                arsenal.loads_at(start).get(pump.part),
+                Load::Refilling {
+                    missing: n,
+                    left: 30 * n
+                }
+            );
+            let ready = start + u32::from(n) * 30;
+            assert!(fire(&mut arsenal, &[pump], ready - 1).is_empty());
+            assert_eq!(fire(&mut arsenal, &[pump], ready), [pump]);
+        }
+    }
+
+    #[test]
+    fn acid_sprays_and_refills_for_five_seconds_each() {
+        let gun = Instance::new(8, Weapon::AcidSprayer);
+        let mut arsenal = Arsenal::default();
+        for tick in 0..300 {
+            assert_eq!(fire(&mut arsenal, &[gun], tick), [gun]);
+        }
+        let mut predicted = Arsenal::default();
+        predicted.resume(300, &arsenal.cooldowns(300));
+        for tick in 300..600 {
+            assert!(fire(&mut predicted, &[gun], tick).is_empty());
+            assert_eq!(predicted.cooldowns(tick), arsenal.cooldowns(tick));
+        }
+        assert_eq!(fire(&mut predicted, &[gun], 600), [gun]);
     }
 
     #[test]

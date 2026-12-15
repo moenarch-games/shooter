@@ -103,7 +103,7 @@
       "note": "Two long arms seated directly on the large chassis roof, one SMG per mouse button in dual mode.",
       "parts": [
         { "id": 0, "part": "robot.chassis.40x60x80" },
-        { "id": 1, "part": "robot.sensor", "parent": 0, "face": "+z", "cell": [0, 0] },
+        { "id": 1, "part": "robot.sensor", "parent": 0, "face": "+x", "cell": [1, 2] },
         { "id": 2, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [0, 0] },
         { "id": 3, "part": "robot.leg", "parent": 0, "face": "-z", "cell": [2, 0] },
         { "id": 4, "part": "robot.joint.rotor", "parent": 0, "face": "+z", "cell": [1, 2] },
@@ -114,7 +114,7 @@
         { "id": 9, "part": "robot.joint.hinge", "parent": 8, "face": "+z", "cell": [0, 0], "yaw": 16384 },
         { "id": 10, "part": "robot.joint.hinge", "parent": 9, "face": "+z", "cell": [0, 0] },
         { "id": 11, "part": "weapon.energy-rifle", "parent": 10, "face": "+z", "cell": [0, 0], "yaw": 49152, "pitch": 16384 },
-        { "id": 12, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
+        { "id": 12, "part": "robot.fuel-tank", "parent": 0, "face": "-x", "cell": [2, 1] },
         { "id": 13, "part": "robot.generator", "parent": 12, "face": "+z", "cell": [0, 0] }
       ]
     },
@@ -314,6 +314,8 @@
         { "id": 12, "part": "weapon.flamethrower", "parent": 0, "face": "+x", "cell": [2, 1] },
         { "id": 13, "part": "weapon.rail-gun", "parent": 0, "face": "+x", "cell": [0, 2] },
         { "id": 14, "part": "weapon.rocket-launcher", "parent": 0, "face": "+z", "cell": [0, 2], "yaw": 49152 },
+        { "id": 15, "part": "weapon.pump-gun", "parent": 0, "face": "+x", "cell": [1, 2] },
+        { "id": 16, "part": "weapon.acid-sprayer", "parent": 0, "face": "+x", "cell": [2, 2] },
         { "id": 20, "part": "robot.fuel-tank", "parent": 0, "face": "+z", "cell": [0, 1] },
         { "id": 21, "part": "robot.generator", "parent": 20, "face": "+z", "cell": [0, 0] }
       ] },

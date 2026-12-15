@@ -2172,3 +2172,34 @@ fn a_turned_root_lays_its_chassis_and_everything_on_it_along_the_robot() {
         [0.0, 1.0, 0.0]
     ));
 }
+
+#[test]
+fn folded_arms_reserve_the_rear_cell_in_either_build_order() {
+    let roof = Face::PosZ;
+    for (yaw, u, v) in [(0, 0, 1), (QUARTER, 1, 0), (3 * QUARTER, 1, 2)] {
+        let rotor = turned(on(3, &ROTOR, 0, &CHASSIS_L, roof, 1, 1), yaw, 0, 0);
+        let hinge = turned(on(4, &HINGE, 3, &ROTOR, roof, 0, 0), QUARTER, 0, 0);
+        let mut candidate = build(vec![root(0, &CHASSIS_L), rotor, hinge]);
+        let arm = BETA.validate(&candidate).unwrap();
+        let rear = CHASSIS_L.socket(roof, u, v).unwrap();
+        assert!(BETA.claims(&arm, PartId(0)).contains(&(rear, PartId(3))));
+        for id in [1, 6] {
+            candidate
+                .parts
+                .push(on(id, &SENSOR, 0, &CHASSIS_L, roof, u, v));
+            assert_eq!(
+                BETA.validate(&candidate),
+                Err(AssemblyError::ArmClearance(PartId(id)))
+            );
+            candidate.parts.pop();
+        }
+        candidate.parts.pop();
+        candidate
+            .parts
+            .push(on(1, &SENSOR, 0, &CHASSIS_L, roof, u, v));
+        assert!(
+            BETA.validate(&candidate).is_ok(),
+            "a bare rotor frees the cell"
+        );
+    }
+}

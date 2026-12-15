@@ -77,7 +77,9 @@ pub const fn weapon_name(weapon: Weapon) -> &'static str {
         Weapon::RocketLauncher => "Bazooka",
         Weapon::Grapple => "Grapple",
         Weapon::EnergyBlade => "Energy blade",
-        Weapon::Shotgun => "Shotgun",
+        Weapon::Shotgun => "Double barrel",
+        Weapon::PumpGun => "Pump gun",
+        Weapon::AcidSprayer => "Acid sprayer",
         Weapon::Laser => "Laser",
         Weapon::Flamethrower => "Flamethrower",
     }
@@ -126,7 +128,9 @@ const fn short_name(weapon: Weapon) -> &'static str {
         Weapon::RocketLauncher => "Bazooka",
         Weapon::Grapple => "Grapple",
         Weapon::EnergyBlade => "Blade",
-        Weapon::Shotgun => "Shotgun",
+        Weapon::Shotgun => "Double barrel",
+        Weapon::PumpGun => "Pump gun",
+        Weapon::AcidSprayer => "Acid sprayer",
         Weapon::Laser => "Laser",
         Weapon::Flamethrower => "Flamer",
     }
@@ -384,6 +388,10 @@ impl Vitals {
                         _ => arsenal.cooldown_of(instance, tick),
                     },
                     refire: match loads.get(instance.part) {
+                        shooter_sim::weapons::Load::Refilling { missing, .. } => {
+                            u32::from(missing) * 30
+                        }
+                        shooter_sim::weapons::Load::Flushing(_) => 300,
                         shooter_sim::weapons::Load::Reloading(_) => {
                             u32::from(shooter_sim::weapons::RELOAD_TICKS)
                         }
@@ -605,6 +613,11 @@ impl Overlay {
         if armed && vitals.held.weapon == Weapon::EnergyRifle {
             let n = vitals.load.loaded(rounds);
             name = format!("{name}  {n} / {}", rounds - u16::from(n));
+        } else if armed && vitals.held.weapon == Weapon::PumpGun {
+            let n = vitals.load.drum_rounds(rounds);
+            name = format!("{name}  {n} / {}", rounds - n);
+        } else if armed && vitals.held.weapon == Weapon::AcidSprayer {
+            name = format!("{name}  {:.0}%", vitals.load.acid_fill() * 100.);
         }
         painter.label_right(
             right,
@@ -643,7 +656,12 @@ impl Overlay {
             Some(("lost", RED))
         } else if vitals.held.weapon == Weapon::EnergyRifle && rounds == 0 {
             Some(("empty", RED))
-        } else if matches!(vitals.load, shooter_sim::weapons::Load::Reloading(_)) {
+        } else if matches!(
+            vitals.load,
+            shooter_sim::weapons::Load::Reloading(_)
+                | shooter_sim::weapons::Load::Refilling { .. }
+                | shooter_sim::weapons::Load::Flushing(_)
+        ) {
             Some(("reloading", ORANGE))
         } else if locked {
             Some(("cooling", RED))
@@ -728,6 +746,20 @@ fn dual_readouts(painter: &mut Painter, vitals: &Vitals, right: f32, pair: &[Ins
         let weapon = m.instance.weapon;
         let ready = m.readiness(vitals);
         let (value, fill, tone) = match (m.load, ready) {
+            (Load::Refilling { missing, left }, _) => (
+                "Reload".into(),
+                1. - f32::from(left) / f32::from(missing * 30),
+                ORANGE,
+            ),
+            (Load::Flushing(left), _) => ("Refill".into(), 1. - f32::from(left) / 300., ORANGE),
+            _ if weapon == Weapon::AcidSprayer => {
+                let fill = m.load.acid_fill();
+                (format!("{:.0}%", fill * 100.), fill, PALE)
+            }
+            _ if weapon == Weapon::PumpGun => {
+                let left = m.load.drum_rounds(m.rounds.unwrap_or(0));
+                (format!("{left}/8"), f32::from(left) / 8., PALE)
+            }
             (Load::Reloading(left), _) if m.rounds != Some(0) => (
                 "Reload".into(),
                 1. - f32::from(left) / f32::from(RELOAD_TICKS),
