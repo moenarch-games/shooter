@@ -1260,7 +1260,8 @@ walks no wall or ramp side blocks (pressed against a wall, with no such walk, th
 spot the nearest fighter in sight, react after 0.35 s, turn at most 360°/s and aim with a few
 degrees of wandering error, strafing as they fire; the flamethrower inside 5 m, the SMG (even
 slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off,
-and inside 3 m they rush in and swing the blade.
+and inside 3 m they rush in and swing the blade. With no loaded guns left, a bot with a
+blade closes on an opponent at its level. Otherwise it keeps navigating the map.
 
 The movement is scripted on physics-engine on a tour of the greybox, the greybox yard's walkway
 (up its ramp, along the deck, off its edge, and its jump pad onto it), the assembly works' routes

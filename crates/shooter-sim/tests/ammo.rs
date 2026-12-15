@@ -21,10 +21,8 @@ const PEOPLE: [u32; 3] = [1, 2, 3];
 const SHELLS: usize = Ammo::Shells.index();
 const ROCKETS: usize = Ammo::Rockets.index();
 
-/// A (slot 0, `a`) faces B (slot 1, `b`) 12 m apart on an open floor; a third (`c`) beside A
-/// when given.
-fn duel(a: Assembly, b: Assembly, c: Option<Assembly>) -> Session {
-    let arena = Arena {
+fn duel_arena() -> Arena {
+    Arena {
         half_size: 2_000,
         pieces: Vec::new(),
         pads: Vec::new(),
@@ -40,7 +38,13 @@ fn duel(a: Assembly, b: Assembly, c: Option<Assembly>) -> Session {
         placements: Vec::new(),
         repair_anchors: Vec::new(),
         stations: Vec::new(),
-    };
+    }
+}
+
+/// A (slot 0, `a`) faces B (slot 1, `b`) 12 m apart on an open floor; a third (`c`) beside A
+/// when given.
+fn duel(a: Assembly, b: Assembly, c: Option<Assembly>) -> Session {
+    let arena = duel_arena();
     let builds: Vec<Assembly> = [Some(a), Some(b), c].into_iter().flatten().collect();
     let rules = Rules {
         slots: u8::try_from(builds.len()).unwrap(),
@@ -301,4 +305,44 @@ fn four_rifle_magazines_then_empty() {
         assert_eq!(magazine[17], index * 192 + 102);
     }
     assert_eq!(session.fighters[0].ammo, [16, 0, 0]);
+}
+
+#[test]
+fn bots_move_on_when_their_last_gun_runs_dry() {
+    // The walker can close in with its blade. The tank can only resume navigating.
+    for build in [shooter_sim::mechanics::fixtures::armed_tank(), STANDARD] {
+        assert_bot_leaves_firing_position(build);
+    }
+}
+
+fn assert_bot_leaves_firing_position(build: Assembly) {
+    let mut session = Session::with_rules(
+        duel_arena(),
+        Rules {
+            slots: 2,
+            ..Rules::practice(3)
+        },
+    )
+    .unwrap();
+    session.rebuild(1, build).unwrap();
+    session.fighters[1].ammo[SHELLS] = 0;
+    session.fighters[1].ammo[Ammo::Bullets.index()] = 1;
+    for _ in 0..120 {
+        session.step().unwrap();
+        if session.fighters[1].ammo[Ammo::Bullets.index()] == 0 {
+            break;
+        }
+    }
+    assert_eq!(session.fighters[1].ammo[Ammo::Bullets.index()], 0);
+    let at = session.fighters[1].feet();
+    session.step().unwrap();
+    assert_eq!(session.fighters[1].intent.select, None);
+    for _ in 0..120 {
+        session.step().unwrap();
+    }
+    let now = session.fighters[1].feet();
+    assert!(
+        (now[0] - at[0]).hypot(now[2] - at[2]) > 100.0,
+        "{at:?} -> {now:?}"
+    );
 }

@@ -247,10 +247,17 @@ impl Bot {
         {
             self.target = None;
         }
+        // A bot with no loaded gun keeps navigating rather than holding
+        // firing distance. It can still close on a level foe with its blade.
+        let armed = |weapon: Weapon| sights[me].armed[usize::from(weapon.index())];
         let mut intent = match self
             .target
             .and_then(|target| sights[target].chassis.or(sights[target].center))
-        {
+            .filter(|target| {
+                Weapon::ROTATION.into_iter().any(armed)
+                    || (armed(Weapon::EnergyBlade)
+                        && (target.y - eye.y).abs() < crate::player::EYE_HEIGHT_UNITS)
+            }) {
             Some(target) => self.fight(me, (eye, target), world, copies, sights[me], tick),
             None => self.wander(center, sights[me].heading, arena, goal),
         };
@@ -358,7 +365,7 @@ impl Bot {
             Weapon::ROTATION
                 .into_iter()
                 .find(|gun| armed(*gun))
-                .unwrap_or(weapon)
+                .unwrap_or(Weapon::EnergyBlade)
         };
         if tick >= self.strafe_until {
             self.strafe = if self.rng.below(2) == 0 { -1 } else { 1 };
@@ -367,7 +374,10 @@ impl Bot {
         // It rushes in only on a target about level with it (shooter#58: one on a 2 m stage above
         // it walked it into the stage's face); close to one above or below it backs off.
         let level = dy.abs() < crate::player::EYE_HEIGHT_UNITS;
-        let range = if distance > CLOSE_IN_UNITS || (distance < RUSH_UNITS && level) {
+        let range = if weapon == Weapon::EnergyBlade
+            || distance > CLOSE_IN_UNITS
+            || (distance < RUSH_UNITS && level)
+        {
             1
         } else if distance < BACK_OFF_UNITS {
             -1
@@ -383,7 +393,7 @@ impl Bot {
                 let facing = turn(heading, yaw).abs() < GUN_CONE;
                 // Facing its target within rocket range it stops to fire: a moving robot's shots
                 // stray (shooter#133, [`crate::accuracy`]).
-                let forward = if facing && distance < ROCKET_RANGE_UNITS {
+                let forward = if weapon.gun() && facing && distance < ROCKET_RANGE_UNITS {
                     0
                 } else {
                     forward
@@ -406,7 +416,7 @@ impl Bot {
             // person's weapon group sends (shooter#127): the host grants each copy its own refire
             // and energy and staggers the rocket launchers ([`Weapon::salvo`]).
             fire: false,
-            triggers: if ready {
+            triggers: if ready && weapon.gun() {
                 copies
                     .iter()
                     .filter(|copy| copy.weapon == weapon)
@@ -421,7 +431,7 @@ impl Bot {
                 && dy.abs() < crate::player::EYE_HEIGHT_UNITS,
             // Bots never grapple (Atlas D2.8), module or not.
             grapple: false,
-            select: Some(Select::Weapon(weapon)),
+            select: weapon.gun().then_some(Select::Weapon(weapon)),
             edit: false,
             repair: None,
             // Bots never self-destruct (shooter#131, [`crate::destruct`]).
