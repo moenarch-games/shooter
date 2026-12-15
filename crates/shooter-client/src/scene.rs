@@ -43,7 +43,7 @@ fn triangle(mesh: &mut MeshData, corners: [Vec3; 3], normal: Vec3, color: Vec4) 
     mesh.indices.extend([base, base + 1, base + 2]);
 }
 
-fn quad(mesh: &mut MeshData, corners: [Vec3; 4], normal: Vec3, color: Vec4) {
+pub(crate) fn quad(mesh: &mut MeshData, corners: [Vec3; 4], normal: Vec3, color: Vec4) {
     let [a, b, c, d] = corners;
     triangle(mesh, [a, b, c], normal, color);
     triangle(mesh, [a, c, d], normal, color);

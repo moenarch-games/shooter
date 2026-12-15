@@ -273,9 +273,18 @@ impl Bot {
         // last got stuck: a robot jostles against a wall): hop (on legs), back out and head
         // elsewhere (shooter#133: a robot caught on a lip or wedged walks back off it).
         let heading = sights[me].heading;
+        // An empty walker can bounce back and forth on a lip without ever
+        // making progress toward its next pickup or waypoint. Measure a longer
+        // stride over a longer interval when it cannot stop to shoot.
+        let empty = heading.is_none() && !Weapon::ROTATION.into_iter().any(armed);
+        let (stride, patience) = if empty {
+            (100, 3 * STUCK_TICKS)
+        } else {
+            (STUCK_UNITS, STUCK_TICKS)
+        };
         let rolled = self
             .last
-            .is_none_or(|last| (last.x - center.x).abs() + (last.z - center.z).abs() > STUCK_UNITS);
+            .is_none_or(|last| (last.x - center.x).abs() + (last.z - center.z).abs() > stride);
         let turned = match (heading, self.last_heading) {
             (Some(now), Some(last)) => turn(last, now).abs() > STUCK_TURN,
             _ => false,
@@ -289,7 +298,7 @@ impl Bot {
         }
         if going && !moved {
             self.stuck += 1;
-            if self.stuck >= STUCK_TICKS {
+            if self.stuck >= patience {
                 self.stuck = 0;
                 self.avoid = self.waypoint.or(self.avoid);
                 self.blocked = self.entry.take().or(self.blocked);

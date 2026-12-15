@@ -26,7 +26,7 @@ impl Indicators {
     }
 
     pub fn select(&self, load: Load, bullets: u16) -> MaterialId {
-        // The cassette changes while hidden inside the turntable. The new
+        // The cassette changes inside the rear chassis port. The new
         // one comes up lit even though the wrist hasn't returned to aim yet.
         let rounds = match load {
             Load::Reloading(left) if left <= RELOAD_TICKS / 2 => Load::Ready.loaded(bullets),

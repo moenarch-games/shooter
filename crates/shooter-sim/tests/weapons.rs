@@ -250,16 +250,15 @@ fn the_flamethrower_shotgun_and_laser_hurt_what_they_reach() {
     // Let go, it ignites from the start again.
     assert_eq!(fired("ignite again"), 15);
     assert_eq!(damage_in(&samples, "ignite again"), 0);
-    // Four metres out, the aim and the inner ring hit at full damage within the pellets' first
-    // tick; the outer ring's pellets fly past.
+    // The two interleaved spreads finish the dummy already hurt by the flame.
     let blast = damage_in(&samples, "blast the south");
-    assert_eq!(blast, 6 * 12, "blast");
+    assert_eq!(blast, 14 * 8, "blast");
     assert_eq!(fired("blast the south"), 1);
     // The laser burns every tick it is held.
     assert_eq!(fired("laser the east"), 30);
     assert_eq!(damage_in(&samples, "laser the east"), 30 * 2);
     assert_eq!(session.dummies[1].health, DUMMY_HEALTH - 60);
-    assert_eq!(session.dummies[0].health, DUMMY_HEALTH - 90 - blast);
+    assert!(!session.dummies[0].alive());
 }
 
 /// What a tick showed of the shotgun's pellets: where each one flew and where each struck.
@@ -347,10 +346,10 @@ fn a_shotgun_blast_is_a_fixed_pattern_of_pellets() {
     };
     let start = session.local().feet();
     let first = flight(&mut session);
-    // Every pellet is launched (and the six that reach the dummy strike it) on the blast's tick.
+    // Both spreads launch together and strike the nearby dummy on this tick.
     let (flying, struck) = &first[0];
-    assert_eq!(flying.len() + struck.len(), PELLETS.len());
-    assert_eq!(struck.len(), 6);
+    assert_eq!(flying.len() + struck.len(), 2 * PELLETS.len());
+    assert_eq!(struck.len(), 14);
     // The rest are spent within the pellets' range, long before the next blast...
     assert!(
         first[10..]
@@ -361,6 +360,8 @@ fn a_shotgun_blast_is_a_fixed_pattern_of_pellets() {
     // centimetres of settling. Compare relative to the new firing position.
     let feet = session.local().feet();
     let delta = |axis: usize| feet[axis] - start[axis];
+    // Keep the target alive through the entire second spread.
+    session.dummies[0].health = DUMMY_HEALTH;
     let second = flight(&mut session);
     assert_eq!(second.len(), first.len());
     for ((flying, struck), (again, struck_again)) in first.iter().zip(&second) {
@@ -429,13 +430,12 @@ fn far_pellets_hurt_a_little_less() {
     // Point-blank, the pattern (from the muzzle toward the reticle's point on the dummy's face)
     // lands at full damage, but for at most an edge pellet past the dummy's side.
     let near = blast_hits(lone_dummy(1));
-    assert!(near.len() + 1 >= PELLETS.len(), "{near:?}");
-    assert!(near.iter().all(|hit| *hit == 12), "{near:?}");
-    // 15 m out, only the pellets nearest the aim hit (the muzzle sits beside the camera's line, so
-    // the aimed one and at most one neighbour), slowed by drag: still most of their damage.
+    assert!(near.len() + 2 >= 2 * PELLETS.len(), "{near:?}");
+    assert!(near.iter().all(|hit| *hit == 8), "{near:?}");
+    // At 15 m only the two centre pellets and a few neighbours land, slowed by drag.
     let far = blast_hits(lone_dummy(15));
-    assert!((1..=2).contains(&far.len()), "{far:?}");
-    assert!(far.iter().all(|hit| (8..12).contains(hit)), "{far:?}");
+    assert!((2..=5).contains(&far.len()), "{far:?}");
+    assert!(far.iter().all(|hit| (5..8).contains(hit)), "{far:?}");
     // Past the pellets' range, nothing.
     let range = weapons::PELLET_RANGE_UNITS / 100;
     assert!(blast_hits(lone_dummy(range + 2)).is_empty());
@@ -468,5 +468,5 @@ fn pellets_never_tunnel_through_a_thin_wall() {
         );
         struck += pellet_tick(&session).1.len();
     }
-    assert_eq!(struck, PELLETS.len());
+    assert_eq!(struck, 2 * PELLETS.len());
 }

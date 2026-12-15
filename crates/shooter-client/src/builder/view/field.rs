@@ -1,11 +1,11 @@
 //! Live refitting shares the Workshop camera, socket picking and ghost preview.
-//! Only the match can change the build. Items stay on the ground until mounted.
+//! Only the match can change the build. The bar lists carried and nearby parts.
 use super::*;
 use shooter_sim::damage::PartDamage;
 use shooter_sim::robot::RawMount;
 use shooter_sim::salvage::{self, Rebuild, Salvage};
 
-pub(super) const PAGE: usize = 6;
+pub(super) const PAGE: usize = salvage::CAPACITY;
 const NUMBERS: [KeyCode; PAGE] = [
     KeyCode::Digit1,
     KeyCode::Digit2,
@@ -17,6 +17,7 @@ const NUMBERS: [KeyCode; PAGE] = [
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Field {
+    pub(super) sweep: Option<crate::camera::Sweep>,
     pub(super) nearby: Vec<Salvage>,
     pub(super) selected: Option<u16>,
     page: usize,
@@ -25,7 +26,8 @@ pub(super) struct Field {
     close: String,
     pending: Option<Rebuild>,
     pub(super) just_changed: bool,
-    waiting: bool,
+    detach: bool,
+    waiting: Option<Rebuild>,
     installing: Option<u8>,
 }
 
@@ -56,6 +58,7 @@ pub(super) fn unobstructed(
 pub(crate) struct FieldView {
     pub eye: Vec3,
     pub forward: Vec3,
+    pub fov: f32,
     pub overlay: Vec<Item>,
     pub build: Assembly,
     pub highlight: Option<PartId>,
@@ -63,6 +66,12 @@ pub(crate) struct FieldView {
 }
 
 impl Builder {
+    pub(crate) fn sweep(&mut self, sweep: Option<crate::camera::Sweep>) {
+        if let Some(field) = &mut self.field {
+            field.sweep = sweep;
+        }
+    }
+
     /// Keep the arena renderer, world lighting, other fighters and simulation running.
     pub(crate) fn orbit(
         &mut self,
@@ -97,6 +106,7 @@ impl Builder {
         FieldView {
             eye: self.eye,
             forward: -self.camera.back,
+            fov: 2. * self.camera.focal.recip().atan(),
             overlay: painter.quads,
             build,
             ghost: ghost.map(|p| p.part.id),
@@ -126,7 +136,7 @@ impl Builder {
     pub(crate) fn take_rebuild(&mut self) -> Option<Rebuild> {
         let field = self.field.as_mut()?;
         let order = field.pending.take()?;
-        field.waiting = true;
+        field.waiting = Some(order);
         Some(order)
     }
 
@@ -157,8 +167,19 @@ impl Builder {
             self.bench.hand = None;
             field.selected = None;
         }
-        if std::mem::take(&mut field.waiting) && !changed && installing.is_none() {
-            self.notice = Some("Part unavailable or mount refused".into());
+        if let Some(order) = field.waiting.take()
+            && !changed
+            && installing.is_none()
+        {
+            if let Rebuild::Discard(id) = order
+                && !nearby.iter().any(|i| i.id == id && i.carrier.is_some())
+            {
+                field.selected = None;
+                self.bench.hand = None;
+                self.notice = Some("Part dropped".into());
+            } else {
+                self.notice = Some("Part unavailable or mount refused".into());
+            }
         }
         let new_item = nearby
             .iter()
@@ -175,11 +196,12 @@ impl Builder {
                 if let Some(field) = &mut self.field {
                     field.just_changed = true;
                 }
-                self.notice = Some("Part on the ground    Choose a mount to refit it".into());
+                self.notice =
+                    Some("Part stored    Choose a new mount or press C to detach another".into());
             }
         } else if changed || !field.nearby.iter().any(|i| Some(i.id) == field.selected) {
             if changed && !removed {
-                self.notice = Some("Mounted    Click a part to remove it".into());
+                self.notice = Some("Mounted    C to detach".into());
             }
             field.selected = None;
             self.bench.hand = None;
@@ -194,6 +216,7 @@ impl Builder {
             return;
         }
         let item = field.nearby.get(index);
+        field.detach = false;
         field.just_changed = false;
         field.selected = item.map(|i| i.id);
         self.bench.hand = item.map(|i| i.kind);
@@ -211,14 +234,41 @@ impl Builder {
         }
         match code {
             KeyCode::Escape | KeyCode::Enter => return Some(Action::Back),
+            KeyCode::KeyC if field.installing.is_none() => {
+                let detach = !field.detach;
+                self.field_select(usize::MAX);
+                self.field.as_mut()?.detach = detach;
+            }
+            KeyCode::KeyQ | KeyCode::KeyE if !field.nearby.is_empty() => {
+                let len = field.nearby.len();
+                let current = field
+                    .nearby
+                    .iter()
+                    .position(|i| Some(i.id) == field.selected);
+                let next = if code == KeyCode::KeyE {
+                    current.map_or(0, |i| (i + 1) % len)
+                } else {
+                    (current.unwrap_or(0) + len - 1) % len
+                };
+                field.page = next / PAGE;
+                self.field_select(next);
+            }
+            KeyCode::KeyT => {
+                let item = field.nearby.iter().find(|i| Some(i.id) == field.selected)?;
+                if item.carrier.is_some() {
+                    field.pending = Some(Rebuild::Discard(item.id));
+                } else {
+                    self.notice = Some("That part is already on the ground".into());
+                }
+            }
             KeyCode::Tab => {
                 field.page = (field.page + 1) % field.nearby.len().div_ceil(PAGE).max(1);
                 self.field_select(usize::MAX);
             }
-            KeyCode::KeyR | KeyCode::KeyT | KeyCode::KeyF if self.bench.hand.is_some() => {
+            KeyCode::KeyR | KeyCode::KeyY | KeyCode::KeyF if self.bench.hand.is_some() => {
                 let axis = match code {
                     KeyCode::KeyR => Axis::Yaw,
-                    KeyCode::KeyT => Axis::Pitch,
+                    KeyCode::KeyY => Axis::Pitch,
                     _ => Axis::Roll,
                 };
                 let angle = if self.ctrl {
@@ -231,8 +281,8 @@ impl Builder {
                     .rotate(axis, i32::from(angle) * if self.shift { -1 } else { 1 });
                 self.notice = None;
             }
-            KeyCode::ArrowLeft | KeyCode::KeyA => self.azimuth += 0.18,
-            KeyCode::ArrowRight | KeyCode::KeyD => self.azimuth -= 0.18,
+            KeyCode::ArrowLeft => self.azimuth += 0.18,
+            KeyCode::ArrowRight => self.azimuth -= 0.18,
             _ => (),
         }
         None
@@ -253,6 +303,9 @@ impl Builder {
 
     pub(super) fn field_click(&mut self) -> Option<Action> {
         let at = self.pointer();
+        if Self::mode_button().contains(at) {
+            return self.field_key(KeyCode::KeyC);
+        }
         if self.field_exit().contains(at) {
             return Some(Action::Back);
         }
@@ -288,6 +341,15 @@ impl Builder {
                 },
             }
         } else {
+            if !field.detach {
+                self.notice = Some("Press C to detach a part".into());
+                return None;
+            }
+            if field.nearby.iter().filter(|i| i.carrier.is_some()).count() >= PAGE {
+                self.notice =
+                    Some("Bag full    Select a carried part and press T to drop it".into());
+                return None;
+            }
             let id = self.hovered_part()?;
             if salvage::detach(self.bench.draft(), &field.damage, id).is_none() {
                 self.notice = Some(
@@ -300,11 +362,15 @@ impl Builder {
                 );
                 return None;
             }
-            Rebuild::Drop(id)
+            Rebuild::Store(id)
         };
         self.field.as_mut()?.pending = Some(order);
         self.notice = Some("Waiting for the match".into());
         None
+    }
+
+    fn mode_button() -> Rect {
+        Rect::new(16., 16., 303., 44.)
     }
 
     fn field_exit(&self) -> Rect {
@@ -318,12 +384,24 @@ impl Builder {
         let fg = srgb(PALE, 1.);
         let accent = srgb(ORANGE, 1.);
         let exit = self.field_exit();
-        p.round_rect(16., 16., 303., 44., 9., bg);
+        let mode = Self::mode_button();
+        p.round_rect(
+            mode.x,
+            mode.y,
+            mode.width,
+            mode.height,
+            9.,
+            if field.detach { srgb(STEEL, 1.) } else { bg },
+        );
         p.text(
             30.,
             31.,
             CELL,
-            &format!("LIVE REBUILD   /   {} HP", field.health),
+            &format!(
+                "[C]  {}    /    {} HP",
+                if field.detach { "DETACH" } else { "MOUNT" },
+                field.health
+            ),
             fg,
         );
         p.round_rect(exit.x, exit.y, exit.width, exit.height, 9., bg);
@@ -350,22 +428,22 @@ impl Builder {
                 srgb(0x65F3D0, 1.),
             );
         }
-        let hint = if field.selected.is_some() && !self.fits.iter().any(|f| *f) {
-            "No fitting sockets    Rotate with R / T / F or right click to remove parts"
+        let hint = if field.detach {
+            "Click an attached part to store it    C to mount"
+        } else if field.selected.is_some() && !self.fits.iter().any(|f| *f) {
+            "No fit    R / Y / F to rotate    C to detach"
         } else if field.selected.is_some() {
-            "Click a mount or drag a part    R / T / F rotate    Right click clears"
+            "Click a mount or drag a part    R / Y / F rotate    Right click clears"
         } else {
-            "Click an attached part to remove it    Select a loose part with 1 - 6"
+            "Select a part with Q / E or 1 - 6    C to detach"
         };
         let hover = self
             .field_hover()
             .and_then(|id| self.bench.draft().part(id))
             .and_then(|part| {
                 let label = BETA.part_type(part.kind)?.label;
-                if field.selected.is_some() {
-                    return Some(format!(
-                        "{label}    Installed    Right click to clear your selection"
-                    ));
+                if !field.detach {
+                    return Some(format!("{label}    Installed    C to detach"));
                 }
                 Some(if part.mount.is_none() {
                     format!("{label}    Root chassis stays attached")
@@ -378,7 +456,7 @@ impl Builder {
                 {
                     format!("{label}    Remove attached parts first")
                 } else {
-                    format!("Click to remove {label}    It will drop at your feet")
+                    format!("Click to store {label}")
                 })
             });
         if field.installing.is_none() {
@@ -389,15 +467,19 @@ impl Builder {
                 self.notice.as_deref().or(hover.as_deref()).unwrap_or(hint),
                 if self.notice.is_some() { accent } else { fg },
             );
-            let line = if field.nearby.len() > PAGE {
+            let stored = field.nearby.iter().filter(|i| i.carrier.is_some()).count();
+            let page = if field.nearby.len() > PAGE {
                 format!(
-                    "Nearby   {}/{}    Tab for more    Drag to orbit    Wheel zooms",
+                    "   Tab  {}/{}",
                     field.page + 1,
                     field.nearby.len().div_ceil(PAGE)
                 )
             } else {
-                "Nearby parts can be taken by anyone    Drag to orbit    Wheel zooms".into()
+                String::new()
             };
+            let line = format!(
+                "Bag  {stored}/6    Q / E cycle    T drop    C mode    WASD move    Drag to orbit{page}"
+            );
             p.text(x + 14., 586., SMALL, &line, srgb(MUTED, 1.));
         }
         for n in 0..PAGE {
@@ -419,7 +501,15 @@ impl Builder {
             if let Some(item) = item
                 && let Some(part) = BETA.part_type(item.kind)
             {
-                let info = format!("{} HP", item.health);
+                let info = format!(
+                    "{}   {} HP",
+                    if item.carrier.is_some() {
+                        "BAG"
+                    } else {
+                        "FLOOR"
+                    },
+                    item.health
+                );
                 p.text(r.x + 36., r.y + 10., SMALL, &info, fg);
                 let mut name = part_name(part);
                 while text_width(&name, SMALL) > r.width - 15. && !name.is_empty() {

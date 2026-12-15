@@ -225,6 +225,8 @@ pub struct App {
     follow: Follow,
     /// Precision aim's zoom (shooter#132): held, the view narrows and the mouse slows.
     precision: camera::Precision,
+    shot_rise: f32,
+    handoff: camera::Handoff,
     /// The last input the local fighter sent (the page's match readout reads it).
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     sent: Intent,
@@ -446,6 +448,8 @@ impl App {
             eye: EYE,
             follow: Follow::default(),
             precision: camera::Precision::default(),
+            shot_rise: 0.,
+            handoff: camera::Handoff::default(),
             sent: Intent::IDLE,
             builder: None,
             #[cfg(target_arch = "wasm32")]
@@ -672,7 +676,8 @@ impl App {
                 let front = frames.root().x_axis;
                 builder.look_from(front.z.atan2(front.x) + 0.55, 0.25);
             }
-            self.controls.release_all();
+            self.controls.keep_movement();
+            self.driver.mouse = [0.; 2];
             self.capture(false);
         }
         if let Some(builder) = &mut self.builder {
@@ -682,7 +687,7 @@ impl App {
 
     fn close_field(&mut self) {
         self.builder = None;
-        self.controls.release_all();
+        self.controls.keep_movement();
         self.capture(true);
     }
 
@@ -967,6 +972,9 @@ impl App {
         self.eye = EYE;
         self.follow = Follow::default();
         self.precision = camera::Precision::default();
+        self.shot_rise = 0.;
+        self.handoff = camera::Handoff::default();
+        self.controls.wield_override = None;
         self.controls.release_all();
         self.driver = Driver {
             layout: self.driver.layout.take(),
@@ -1216,6 +1224,8 @@ impl App {
             eye: EYE,
             follow: Follow::default(),
             precision: camera::Precision::default(),
+            shot_rise: 0.,
+            handoff: camera::Handoff::default(),
             sent: Intent::IDLE,
             builder: None,
             #[cfg(target_arch = "wasm32")]
@@ -1345,6 +1355,13 @@ impl App {
         } else if let Some(builder) = &mut self.builder {
             let action = builder.key(code);
             self.builder_action(action);
+        } else if self.controls.keymap().stroke(crate::controls::COLLECT)
+            == Some(crate::controls::Stroke::Key(code))
+        {
+            self.controls.key_down(code, false);
+            self.controls.key_up(code);
+        } else if code == KeyCode::KeyZ {
+            self.sync_wield(true);
         } else if code == KeyCode::F7 {
             self.toggle_panel();
         }
@@ -1929,8 +1946,30 @@ impl App {
         state
     }
 
+    fn sync_wield(&mut self, toggle: bool) {
+        let Some((me, _)) = self.game.as_ref().and_then(Game::local_fighter) else {
+            return;
+        };
+        let reserved = self.driver.layout.as_ref().is_some_and(|layout| {
+            let z = shooter_sim::bindings::key("KeyZ").map(shooter_sim::bindings::Source::Key);
+            layout.bindings.iter().any(|b| Some(b.source) == z)
+        });
+        let free = !reserved && !self.controls.keymap().uses_z();
+        let before = self.controls.keymap().paired();
+        let available = self.controls.wield(
+            me.parts.instances(&me.build),
+            self.menu.prefs.keys.preference(),
+            toggle && free,
+        );
+        self.overlay.can_toggle = available && free;
+        if !before && self.controls.keymap().paired() {
+            self.precision = camera::Precision::default();
+        }
+    }
+
     /// One local tick: the controls become an intent, the match ticks, and its events play.
     fn tick(&mut self, now: Instant) -> bool {
+        self.sync_wield(false);
         let (forward, strafe) = self.controls.movement();
         let repairs = self.controls.take_repairs();
         // Presses toggle the self-destruct (shooter#131): two in one tick cancel out.
@@ -1959,9 +1998,23 @@ impl App {
             intent
         } else if self.in_field() {
             self.repair_menu = RepairMenu::default();
+            let pressed = shooter_sim::bindings::Pressed::wasd(forward, strafe);
+            let motors = self
+                .game
+                .as_ref()
+                .and_then(Game::local_fighter)
+                .map(|(me, _)| {
+                    self.driver
+                        .actions(&me.build, me.parts.lost(), pressed)
+                        .motors
+                })
+                .unwrap_or_default();
             Intent {
+                forward,
+                strafe,
+                motors,
                 yaw: self.look.sim_yaw(),
-                pitch: self.look.sim_pitch(),
+                pitch: self.look.kicked(self.shot_rise).sim_pitch(),
                 rebuild: self.builder.as_mut().and_then(Builder::take_rebuild),
                 ..Intent::IDLE
             }
@@ -1970,7 +2023,7 @@ impl App {
             self.repair_menu = RepairMenu::default();
             Intent {
                 yaw: self.look.sim_yaw(),
-                pitch: self.look.sim_pitch(),
+                pitch: self.look.kicked(self.shot_rise).sim_pitch(),
                 edit: true,
                 ..Intent::IDLE
             }
@@ -2043,7 +2096,7 @@ impl App {
                 jump: self.controls.jump_held(),
                 sprint: self.controls.sprint_held(),
                 crouch: self.controls.crouch_held(),
-                pitch: self.look.sim_pitch(),
+                pitch: self.look.kicked(self.shot_rise).sim_pitch(),
                 // Only a captured mouse shoots: the click that captures it does not.
                 fire: self.captured && self.controls.fire_held(),
                 melee: self.captured && self.controls.melee_held(),
@@ -2055,7 +2108,10 @@ impl App {
                 // Armed or cancelled by its own key; the host decides.
                 destruct,
                 salvage: false,
-                rebuild: None,
+                rebuild: self
+                    .controls
+                    .take_collect()
+                    .then_some(shooter_sim::salvage::Rebuild::Collect),
                 // Held within a station's reach, refills there (shooter#129); the host decides.
                 resupply: self.controls.resupply_held(),
             }
@@ -2110,6 +2166,21 @@ impl App {
             *swing += seconds;
         }
         self.local_swing += seconds;
+        // Only locally confirmed or predicted shots kick the sight. Recovery
+        // runs on simulation ticks, independent of render rate.
+        self.shot_rise *= 0.84;
+        for shot in tick.report.volley.shots() {
+            if self.scripted.is_none() {
+                let degrees: f32 = match shot.weapon {
+                    Weapon::EnergyRifle => 0.68,
+                    Weapon::PumpGun => 1.65,
+                    Weapon::Shotgun => 2.8,
+                    _ => continue,
+                };
+                self.shot_rise = (self.shot_rise + degrees.to_radians() / self.precision.factor())
+                    .min(3.6_f32.to_radians());
+            }
+        }
         self.tracker
             .tick(&tick.events, local, tick.report.volley.shots(), seconds);
         if tick
@@ -2123,13 +2194,24 @@ impl App {
         }
         for event in &tick.events {
             match *event {
-                Event::Hit { victim, .. } => self.glows[usize::from(victim)] = 1.0,
+                Event::Hit {
+                    victim,
+                    attacker,
+                    damage,
+                    ..
+                } => {
+                    self.glows[usize::from(victim)] = 1.0;
+                    if local.is_some() && attacker == local && Some(victim) != local && damage > 0 {
+                        self.overlay.confirm_hit();
+                    }
+                }
                 Event::Fired {
                     slot,
                     weapon: Weapon::EnergyBlade,
                     ..
                 } if Some(slot) != local => self.swings[usize::from(slot)] = 0.0,
                 Event::Spawned { slot, yaw } if Some(slot) == local => {
+                    self.shot_rise = 0.;
                     self.look = Look::new(radians(yaw));
                     self.wanted_look = self.look;
                 }
@@ -2281,12 +2363,16 @@ impl App {
         let eye_above_center = self.previous_eye + (self.eye - self.previous_eye) * blend
             - PLAYER_HALF_EXTENTS.y as f32;
         let eye = (center + Vec3::Y * eye_above_center) * METRES_PER_UNIT;
-        let forward = Vec3::from(self.look.forward());
+        let forward = Vec3::from(self.look.kicked(self.shot_rise).forward());
         let (_, right, _) = camera::basis(forward);
         self.sounds.listen(eye.to_array(), right.to_array());
         self.sounds.pump();
-        let camera = self.follow.place(game.world(), eye, forward, seconds);
+        let camera = self.follow.shoulder(game.world(), eye, forward, seconds);
         // Precision aim (shooter#132): only with the pointer captured, like every other action.
+        let optic = game
+            .local_fighter()
+            .and_then(|(me, _)| shooter_sim::robot::BETA.mod_at(&me.build, me.arsenal.held.part));
+        self.precision.equip(optic);
         self.precision
             .update(self.captured && self.controls.aim_held(), seconds);
 
@@ -2373,7 +2459,10 @@ impl App {
                 (me.position[1] - shooter_sim::session::HALF[1]).round() as i32,
                 me.position[2].round() as i32,
             );
-            shooter_sim::salvage::nearest(&salvage_items, feet).map(|index| salvage_items[index])
+            shooter_sim::salvage::nearest_available(&salvage_items, feet, |id| {
+                snapshot.is_none_or(|snap| snap.retrieving(id).is_none())
+            })
+            .map(|index| salvage_items[index])
         });
         // The resupply station in the local robot's reach (shooter#129) and what it does there:
         // the host's word on whether the station serves it, and its connected storage's room.
@@ -2571,18 +2660,21 @@ impl App {
         // The reticle covers what the camera targets, a blocked marker where a shot fired now
         // from the held weapon's muzzle would stop short of it, and every gun's mark where its
         // own shot would land ([`camera::Reticle::aimed`]).
+        let sweep = self.handoff.begin_frame(in_field, seconds);
         let reticle = match (alive, game.world()) {
-            (Some(me), Some(world)) if !in_field => Some(camera::Reticle::aimed(&camera::Aiming {
-                world,
-                fighter: game.local_fighter().map(|(fighter, _)| fighter),
-                eye: (eye / METRES_PER_UNIT).to_array(),
-                held: me.held,
-                yaw: self.look.sim_yaw(),
-                pitch: self.look.sim_pitch(),
-                others: &seen,
-                camera,
-                forward,
-            })),
+            (Some(me), Some(world)) if !in_field && sweep.is_none() => {
+                Some(camera::Reticle::aimed(&camera::Aiming {
+                    world,
+                    fighter: game.local_fighter().map(|(fighter, _)| fighter),
+                    eye: (eye / METRES_PER_UNIT).to_array(),
+                    held: me.held,
+                    yaw: self.look.sim_yaw(),
+                    pitch: self.look.kicked(self.shot_rise).sim_pitch(),
+                    others: &seen,
+                    camera,
+                    forward,
+                }))
+            }
             _ => None,
         };
 
@@ -2625,6 +2717,7 @@ impl App {
                 let size = window.inner_size();
                 builder.resize(size.width, size.height);
             }
+            builder.sweep(sweep);
             let view = builder.orbit(live, game.world(), gpu.size());
             robot_views[index].build = view.build;
             robot_views[index].highlight = view.highlight;
@@ -2677,12 +2770,16 @@ impl App {
                 ..*view
             })
             .collect();
+        let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
         let drawn = match (&mut self.gpu, &mut self.robots) {
             (Some(gpu), Some(robots)) => robots.update_with_ghost(
                 &mut gpu.world,
                 &robot_views,
                 seconds,
                 local.zip(orbit.as_ref().and_then(|view| view.ghost)),
+                local
+                    .zip(vitals.as_ref())
+                    .map(|(slot, v)| (slot, v, self.controls.keymap().paired())),
             ),
             _ => Ok(Vec::new()),
         };
@@ -2690,11 +2787,23 @@ impl App {
             #[allow(clippy::cast_precision_loss)]
             let items: Vec<(u16, &str, Vec3, bool)> = salvage_items
                 .iter()
-                .filter(|item| {
-                    item.install.is_none() && !game.installing().is_some_and(|i| i.id == item.id)
-                })
+                .filter(|item| item.loose() && !game.installing().is_some_and(|i| i.id == item.id))
                 .filter_map(|item| {
-                    let at = Vec3::new(item.at.x as f32, item.at.y as f32, item.at.z as f32);
+                    let at = snapshot
+                        .and_then(|snap| snap.retrieving(item.id))
+                        .map_or_else(
+                            || Vec3::new(item.at.x as f32, item.at.y as f32, item.at.z as f32),
+                            |(slot, hook)| {
+                                fighters
+                                    .iter()
+                                    .find(|f| f.slot == slot)
+                                    .and_then(|f| f.hook)
+                                    .map_or_else(
+                                        || Vec3::from(hook.anchor_units()),
+                                        |anchor| anchor / METRES_PER_UNIT,
+                                    )
+                            },
+                        );
                     Some((
                         item.id,
                         shooter_sim::robot::BETA.part_type(item.kind)?.key,
@@ -2790,15 +2899,25 @@ impl App {
         let lighting = self
             .drawn
             .map_or(scene::Lighting::GREYBOX, scene::Lighting::of);
-        let (position, direction) = orbit
-            .as_ref()
-            .map_or((camera, forward), |view| (view.eye, view.forward));
-        let mut scene = scene::frame(position, direction, point_lights, &lighting);
-        if orbit.is_none() {
-            scene.camera.fov_y = self.precision.fov_y();
-        }
+        let pivot = center * METRES_PER_UNIT;
+        let view = if let Some(orbit) = &orbit {
+            camera::View {
+                offset: orbit.eye - pivot,
+                forward: orbit.forward,
+                fov: orbit.fov,
+            }
+        } else {
+            let end = camera::View {
+                offset: camera - pivot,
+                forward,
+                fov: self.precision.fov_y(),
+            };
+            sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
+        };
+        self.handoff.record(view);
+        let mut scene = scene::frame(pivot + view.offset, view.forward, point_lights, &lighting);
+        scene.camera.fov_y = view.fov;
         // The drawn HUD: the held weapon (as predicted), the carried ones, chassis and energy.
-        let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
         // And field repair: the quick menu, the repair under way or what there is to repair.
         let repair = game
             .local_fighter()
@@ -2827,7 +2946,7 @@ impl App {
         self.zone_marker =
             scene::ZoneMarker::follow(self.zone_marker.take(), &mut gpu.world, control.as_ref());
         let (width, height) = gpu.size();
-        let mut ui = crate::overlay::scope(width, height, self.precision.zoom());
+        let mut ui = crate::overlay::sight(width, height, self.precision.zoom(), optic);
         self.overlay.paired = self.controls.keymap().paired();
         ui.extend(self.overlay.draw(vitals.as_ref(), width, height, seconds));
         if let Some(control) = &control {
@@ -2870,12 +2989,28 @@ impl App {
         if let Some(rounds) = ammo_here {
             ui.extend(crate::overlay::ammo_hint(rounds, width, height));
         }
+        let count = local.map_or(0, |slot| {
+            shooter_sim::salvage::carried(&salvage_items, slot)
+        });
         if let Some(item) = claimable {
+            let pickup = self.controls.key_label(crate::controls::COLLECT);
+            let prompt = if count == shooter_sim::salvage::CAPACITY {
+                format!("Bag full    [{salvage_label}] Fit")
+            } else {
+                format!("[{pickup}] Pick up  {count}/6    [{salvage_label}] Fit")
+            };
             ui.extend(crate::overlay::salvage_prompt(
                 &item,
-                if touching { "Rebuild" } else { &salvage_label },
+                if touching { "Rebuild" } else { &prompt },
                 width,
                 height,
+            ));
+        } else if count > 0 && !in_field {
+            ui.extend(crate::ui::glyphs(
+                &format!("[{salvage_label}]  PARTS   {count}/6"),
+                render_engine::glam::Vec2::new(22., 44.),
+                20.,
+                crate::overlay::srgb(0x82ede0, 1.),
             ));
         }
         if let Some((resource, state)) = resupply_here {
@@ -3158,6 +3293,18 @@ impl ApplicationHandler<GpuReady> for App {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } if self.builder.is_some() => {
+                if self.in_field()
+                    && let PhysicalKey::Code(
+                        code @ (KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD),
+                    ) = event.physical_key
+                {
+                    if event.state == ElementState::Pressed {
+                        self.controls.key_down(code, event.repeat);
+                    } else {
+                        self.controls.key_up(code);
+                    }
+                    return;
+                }
                 if let (PhysicalKey::Code(code), ElementState::Pressed, Some(builder)) =
                     (event.physical_key, event.state, &mut self.builder)
                 {
@@ -3229,6 +3376,9 @@ impl ApplicationHandler<GpuReady> for App {
                         self.toggle_panel();
                     }
                     return;
+                }
+                if code == KeyCode::KeyZ && event.state == ElementState::Pressed && !event.repeat {
+                    self.sync_wield(true);
                 }
                 // Dead: Edit Robot instead of the automatic respawn.
                 if code == KeyCode::KeyB

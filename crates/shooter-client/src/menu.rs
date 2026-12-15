@@ -832,7 +832,7 @@ impl Menu {
         let (column, row) = (index / per_column, index % per_column);
         let (top, step, height, title, key) = if columns == 1 {
             let room = self.width() - 2.0 * left;
-            (112.0, 27.0, 24.0, (room - 150.0).clamp(150.0, 300.0), 150.0)
+            (112.0, 26.0, 24.0, (room - 150.0).clamp(150.0, 300.0), 150.0)
         } else {
             (128.0, 44.0, 36.0, 300.0, 180.0)
         };
@@ -1121,7 +1121,7 @@ impl Menu {
                 self.capturing = Some(index.min(REBINDABLE.len() - 1));
                 self.notice = None;
             }
-            Target::MouseMode => match self.prefs.keys.toggle_pair() {
+            Target::MouseMode => match self.prefs.keys.cycle_mouse() {
                 Ok(()) => {
                     self.notice = None;
                     self.save();
@@ -1715,7 +1715,7 @@ impl Menu {
         } else {
             &[
                 "Click an action, then press its new key or mouse button (Escape keeps it).",
-                "Guns 1 + 2 fires with left and right click. Both guns are hip-fire only.",
+                "Auto pairs twin SMGs. Press Z in a match to switch between dual hip fire and single with aim.",
             ]
         };
         for (line, note) in notes.iter().enumerate() {
@@ -1750,10 +1750,10 @@ impl Menu {
                     button(
                         painter,
                         rect,
-                        if paired {
-                            "Mouse  /  Guns 1 + 2"
-                        } else {
-                            "Mouse  /  Held gun"
+                        match self.prefs.keys.preference() {
+                            Some(true) => "Mouse  /  Guns 1 + 2",
+                            Some(false) => "Mouse  /  Held gun",
+                            None => "Mouse  /  Auto",
                         },
                         lit,
                         paired,

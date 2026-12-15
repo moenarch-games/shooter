@@ -246,6 +246,9 @@ pub struct Effects {
     puddles: Vec<crate::gfx::InstanceId>,
     beams: laser::Beams,
     tracers: laser::Beams,
+    shot: laser::Beams,
+    /// Keep a short moving streak visible for three simulation ticks per segment.
+    streaks: Vec<(Vec3, Vec3, u8)>,
     flares: laser::Beams,
     pub(crate) decals: crate::decals::Decals,
     muzzle: [EmitterId; WEAPONS],
@@ -347,6 +350,8 @@ impl Effects {
             puddles: Vec::new(),
             beams: laser::Beams::new(world),
             tracers: laser::Beams::tracers(world),
+            shot: laser::Beams::shot(world),
+            streaks: Vec::new(),
             flares: laser::Beams::flashes(world),
             decals: crate::decals::Decals::new(world),
             muzzle,
@@ -393,6 +398,8 @@ impl Effects {
         self.beams.finish_tick(world);
         self.tracers.finish_tick(world);
         self.flares.finish_tick(world);
+        self.shot.finish_tick(world);
+        self.streaks.clear();
         self.acid(world, &[]);
         self.decals.clear(world);
     }
@@ -460,6 +467,7 @@ impl Effects {
                     weapon,
                     from,
                     direction,
+                    tube,
                     ..
                 } => {
                     let direction = Vec3::from(direction);
@@ -475,13 +483,20 @@ impl Effects {
                     // Continuous weapons fire every tick: a light glow, not a flash.
                     let (count, lumens) = match weapon {
                         Weapon::EnergyRifle => {
-                            self.flash(muzzle, tint(weapon), 95_000., 2.2, 0.032);
-                            self.flares.trace(world, muzzle, muzzle + direction * 0.078);
+                            self.flash(muzzle, tint(weapon), 155_000., 2.6, 0.055);
+                            self.flares.trace(world, muzzle, muzzle + direction * 0.19);
                             continue;
                         }
                         Weapon::RailGun => (24, 400_000.0),
+                        Weapon::Shotgun if tube == 1 => {
+                            let side = crate::camera::basis(direction).1 * 0.055;
+                            for start in [muzzle - side, muzzle + side] {
+                                self.flares.trace(world, start, start + direction * 0.31);
+                            }
+                            (48, 520_000.)
+                        }
                         Weapon::PumpGun | Weapon::Shotgun => {
-                            self.flares.trace(world, muzzle, muzzle + direction * 0.16);
+                            self.flares.trace(world, muzzle, muzzle + direction * 0.24);
                             (36, 380_000.0)
                         }
                         Weapon::Laser => {
@@ -556,9 +571,7 @@ impl Effects {
                     if weapon == Weapon::Laser {
                         self.beams.trace(world, muzzle, end);
                     } else if weapon == Weapon::EnergyRifle {
-                        // Only the leading stretch is visible, even on a long open shot.
-                        let tail = end + (muzzle - end).clamp_length_max(0.58);
-                        self.tracers.trace(world, tail, end);
+                        self.streaks.push((muzzle, end, 0));
                     } else {
                         let (spacing, _, _) = TRAIL[index(weapon)];
                         let span = end - muzzle;
@@ -653,6 +666,13 @@ impl Effects {
                 | Event::Detached { .. } => {}
             }
         }
+        self.streaks.retain_mut(|(from, to, age)| {
+            *age += 1;
+            let head = from.lerp(*to, f32::from(*age) / 3.);
+            let tail = head + (*from - head).clamp_length_max(2.3);
+            self.tracers.trace(world, tail, head);
+            *age < 3
+        });
         self.rail.finish_tick(world);
         self.beams.finish_tick(world);
         self.tracers.finish_tick(world);
@@ -663,6 +683,9 @@ impl Effects {
     /// this tick) to `to` (metres).
     fn tracer(&mut self, world: &mut World, from: [f32; 3], to: Vec3) {
         let start = units(from);
+        // Preserve the pellet's simulated path and stop the streak at the hit.
+        let tail = to + (start - to).clamp_length_max(0.85);
+        self.shot.trace(world, tail, to);
         let (spacing, _, _) = TRAIL[index(Weapon::Shotgun)];
         let span = to - start;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -683,6 +706,8 @@ impl Effects {
         for pellet in pellets {
             self.tracer(world, pellet.from, units(pellet.to));
         }
+        // Include final segments queued by play() for pellets that hit this tick.
+        self.shot.finish_tick(world);
     }
 
     /// Exhaust behind each rocket, once per simulation tick, from a few ticks out (so it never

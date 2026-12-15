@@ -942,9 +942,9 @@ mod tests {
     #[test]
     fn mods_cycle_through_the_ones_that_fit_and_back_to_none() {
         let mut bench = front_pair();
-        // The rifle: rapid cycler, overcharger, long barrel, efficiency coil, none.
+        // The SMG can also equip both digital sights.
         bench.selected = Some(PartId(1));
-        let seen: Vec<_> = (0..5).map(|_| bench.cycle_mod().unwrap()).collect();
+        let seen: Vec<_> = (0..7).map(|_| bench.cycle_mod().unwrap()).collect();
         assert_eq!(
             seen,
             [
@@ -952,6 +952,8 @@ mod tests {
                 Some(OVERCHARGER),
                 Some(LONG_BARREL),
                 Some(EFFICIENCY_COIL),
+                Some(shooter_sim::robot::REFLEX),
+                Some(shooter_sim::robot::SURVEY),
                 None
             ]
         );

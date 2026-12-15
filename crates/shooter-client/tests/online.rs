@@ -768,6 +768,7 @@ fn live_refit_moves_a_part_through_the_host_without_respawning() {
                 assert_eq!(i.at, at);
                 fitting = true;
             } else {
+                assert_eq!(item.carrier, Some(slot));
                 order = Some(Rebuild::Mount { item: item.id, at });
             }
         } else if dropped == Some(me.deaths)
@@ -780,7 +781,7 @@ fn live_refit_moves_a_part_through_the_host_without_respawning() {
             assert_eq!(me.configured, STANDARD);
             return;
         } else if me.build == STANDARD {
-            order = Some(Rebuild::Drop(sensor));
+            order = Some(Rebuild::Store(sensor));
         }
     }
     panic!("host did not show both edits in the same life");

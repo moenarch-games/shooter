@@ -1164,6 +1164,7 @@ impl SalvageScene {
         ]
         .into_iter()
         .map(|(id, kind, (ahead, aside))| crate::salvage::Salvage {
+            carrier: None,
             install: None,
             id,
             kind: kind.id,

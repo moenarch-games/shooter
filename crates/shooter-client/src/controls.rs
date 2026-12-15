@@ -38,6 +38,7 @@ pub const REPAIR: &str = "robot.repair";
 /// and, pressed again during it, cancels it.
 pub const SELF_DESTRUCT: &str = "robot.selfDestruct";
 /// Salvage (shooter#184): G opens live rebuilding with nearby parts.
+pub const COLLECT: &str = "robot.collect";
 pub const SALVAGE: &str = "robot.salvage";
 /// Resupply (shooter#129): X held within a station's reach refills its resource, a tick at a time.
 pub const RESUPPLY: &str = "robot.resupply";
@@ -128,7 +129,7 @@ fn mouse_button(button: u16) -> InputStroke {
 /// movement keys, which the robot's control layout reads for its actuators (the Workshop's
 /// controls panel edits those), and the primary trigger, which stays on the primary button (a
 /// gun's own fire bindings are the layout's too).
-pub const REBINDABLE: [&str; 18] = [
+pub const REBINDABLE: [&str; 19] = [
     JUMP,
     SPRINT,
     CROUCH,
@@ -147,6 +148,7 @@ pub const REBINDABLE: [&str; 18] = [
     SELECT[3],
     SELECT[4],
     SELECT[5],
+    COLLECT,
 ];
 
 /// The keys an action can be rebound to: letters, digits and a few keys out of the browser's
@@ -302,21 +304,41 @@ fn default_primary(action: &str) -> Option<(String, Stroke)> {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Keymap {
     bindings: BTreeMap<&'static str, Stroke>,
-    paired: bool,
+    // None selects dual fire for twin SMGs and a single trigger otherwise.
+    mouse_pair: Option<bool>,
 }
 
 impl Keymap {
+    pub(crate) fn uses_z(&self) -> bool {
+        self.bindings
+            .values()
+            .any(|s| *s == Stroke::Key(KeyCode::KeyZ))
+    }
+
     pub(crate) const fn paired(&self) -> bool {
-        self.paired
+        matches!(self.mouse_pair, Some(true))
+    }
+
+    pub(crate) const fn preference(&self) -> Option<bool> {
+        self.mouse_pair
+    }
+
+    pub(crate) fn cycle_mouse(&mut self) -> Result<(), Rebind> {
+        if self.mouse_pair == Some(false) {
+            self.mouse_pair = None;
+            Ok(())
+        } else {
+            self.toggle_pair()
+        }
     }
 
     pub(crate) fn toggle_pair(&mut self) -> Result<(), Rebind> {
-        if !self.paired
+        if !self.paired()
             && let Some(other) = self.holder(AIM, Stroke::Mouse(SECONDARY_BUTTON))
         {
             return Err(Rebind::Taken(other));
         }
-        self.paired = !self.paired;
+        self.mouse_pair = Some(!self.paired());
         Ok(())
     }
 
@@ -324,7 +346,7 @@ impl Keymap {
     #[must_use]
     pub fn stroke(&self, action: &str) -> Option<Stroke> {
         // A touch Aim press must not synthesize the second gun's mouse button.
-        if self.paired && action == AIM {
+        if self.paired() && action == AIM {
             return None;
         }
         self.bindings
@@ -344,7 +366,7 @@ impl Keymap {
     /// Whether anything is rebound.
     #[must_use]
     pub fn is_default(&self) -> bool {
-        !self.paired && self.bindings.is_empty()
+        self.mouse_pair.is_none() && self.bindings.is_empty()
     }
 
     /// Binds `action`'s main key or button to `stroke` (its default again forgets the
@@ -376,7 +398,7 @@ impl Keymap {
     /// The title of the action other than `action` that `stroke` presses now, by any of its
     /// keys and buttons, if one does.
     fn holder(&self, action: &str, stroke: Stroke) -> Option<&'static str> {
-        if self.paired && stroke == Stroke::Mouse(SECONDARY_BUTTON) {
+        if self.paired() && stroke == Stroke::Mouse(SECONDARY_BUTTON) {
             return Some("Gun 2");
         }
         catalog()
@@ -440,8 +462,10 @@ impl Keymap {
                 .iter()
                 .map(|(action, stroke)| format!("{action}={}\n", stroke.text()))
                 .collect();
-            if self.paired {
+            if self.paired() {
                 text.push_str("mouse=pair\n");
+            } else if self.mouse_pair == Some(false) {
+                text.push_str("mouse=single\n");
             }
             text
         })
@@ -477,6 +501,8 @@ impl Keymap {
         });
         if text.lines().any(|line| line.trim() == "mouse=pair") {
             let _ = keymap.toggle_pair();
+        } else if text.lines().any(|line| line.trim() == "mouse=single") {
+            keymap.mouse_pair = Some(false);
         }
         keymap
     }
@@ -487,7 +513,7 @@ impl Keymap {
 pub fn action_registry() -> ActionRegistry {
     use AxisDirection::{Negative, Positive};
     use standard::{LEFT_X, LEFT_Y, SOUTH};
-    let actions: [(&str, &str, Vec<InputStroke>); 25] = [
+    let actions: [(&str, &str, Vec<InputStroke>); 26] = [
         (
             MOVE_FORWARD,
             "Move forward",
@@ -537,7 +563,11 @@ pub fn action_registry() -> ActionRegistry {
         (SELECT[5], "Flamethrower", vec![key("Digit6")]),
         (SELECT[6], "Pump gun", vec![key("Digit7")]),
         (SELECT[7], "Acid sprayer", vec![key("Digit8")]),
-        (GRAPPLE, "Grapple hook (mounted module)", vec![key("KeyF")]),
+        (
+            GRAPPLE,
+            "Magnetic grapple (mounted module)",
+            vec![key("KeyF")],
+        ),
         (
             AIM,
             "Precision aim (hold)",
@@ -553,6 +583,7 @@ pub fn action_registry() -> ActionRegistry {
             "Self-destruct (press again to cancel)",
             vec![key("Backspace"), pad_button(standard::BACK)],
         ),
+        (COLLECT, "Pick up a part", vec![key("KeyB")]),
         (SALVAGE, "Rebuild and equip nearby parts", vec![key("KeyG")]),
         (RESUPPLY, "Resupply at a station (hold)", vec![key("KeyX")]),
     ];
@@ -648,10 +679,13 @@ pub struct Controls {
     /// Self-destruct presses since the last tick took them.
     destructs: u32,
     /// Salvage presses since the last tick took them.
+    collect: bool,
     salvages: u32,
     wheel: Notches,
     /// The mouse buttons held (bit per W3C index), for the control layout.
     buttons: u8,
+    /// Z overrides the match default until the next match.
+    pub(crate) wield_override: Option<bool>,
     /// The rebound actions played ([`Keymap`]).
     keymap: Keymap,
 }
@@ -698,9 +732,11 @@ impl Controls {
             steps: 0,
             repairs: 0,
             destructs: 0,
+            collect: false,
             salvages: 0,
             wheel: Notches::default(),
             buttons: 0,
+            wield_override: None,
             keymap: Keymap::default(),
         }
     }
@@ -759,6 +795,7 @@ impl Controls {
                     PREVIOUS => self.steps -= 1,
                     REPAIR => self.repairs += 1,
                     SELF_DESTRUCT => self.destructs += 1,
+                    COLLECT => self.collect = true,
                     SALVAGE => self.salvages += 1,
                     _ => {}
                 }
@@ -792,6 +829,10 @@ impl Controls {
     /// The self-destruct presses since the last call.
     pub fn take_destructs(&mut self) -> u32 {
         std::mem::take(&mut self.destructs)
+    }
+
+    pub fn take_collect(&mut self) -> bool {
+        std::mem::take(&mut self.collect)
     }
 
     /// The salvage presses since the last call.
@@ -837,6 +878,18 @@ impl Controls {
         }
     }
 
+    /// Changing pointer modes releases actions without interrupting WASD.
+    pub(crate) fn keep_movement(&mut self) {
+        let held = [KeyCode::KeyW, KeyCode::KeyA, KeyCode::KeyS, KeyCode::KeyD]
+            .map(|key| (key, self.keys.contains_key(&key)));
+        self.release_all();
+        for (code, down) in held {
+            if down {
+                self.key_down(code, false);
+            }
+        }
+    }
+
     /// Focus left the game: every held action lets go.
     pub fn release_all(&mut self) {
         self.keys.clear();
@@ -844,6 +897,7 @@ impl Controls {
         self.repairs = 0;
         self.destructs = 0;
         self.salvages = 0;
+        self.collect = false;
         self.wheel = Notches::default();
         self.buttons = 0;
         for (_, down) in &mut self.pad_strokes {
@@ -916,7 +970,7 @@ impl Controls {
         };
         shooter_sim::bindings::Pressed {
             // In hip-fire mode neither physical trigger activates tracking.
-            buttons: if self.keymap.paired {
+            buttons: if self.keymap.paired() {
                 self.buttons & !((1 << PRIMARY_BUTTON) | (1 << SECONDARY_BUTTON))
             } else {
                 self.buttons
@@ -926,12 +980,41 @@ impl Controls {
         }
     }
 
+    /// Re-evaluate the live guns after a rebuild, loss or respawn. Keep the
+    /// menu preference intact. A held button cannot change actions mid-press.
+    pub(crate) fn wield(
+        &mut self,
+        guns: impl Iterator<Item = Instance>,
+        preference: Option<bool>,
+        toggle: bool,
+    ) -> bool {
+        let mut count = 0;
+        let mut smgs = 0;
+        for instance in guns.filter(|i| i.weapon.gun()) {
+            count += 1;
+            smgs += usize::from(instance.weapon == Weapon::EnergyRifle);
+        }
+        let available = count >= 2
+            && (self.keymap.paired()
+                || !self.keymap.bindings.iter().any(|(action, stroke)| {
+                    *action != AIM && *stroke == Stroke::Mouse(SECONDARY_BUTTON)
+                }));
+        if toggle && available {
+            self.wield_override = Some(!self.keymap.paired());
+        }
+        let paired = available && self.wield_override.or(preference).unwrap_or(smgs >= 2);
+        if paired != self.keymap.paired() && self.keymap.toggle_pair().is_ok() {
+            self.mouse_up(SECONDARY_BUTTON);
+        }
+        available
+    }
+
     pub(crate) fn pair_triggers(
         &self,
         armed: &[Instance],
         triggers: &mut shooter_sim::weapons::Triggers,
     ) {
-        if !self.keymap.paired
+        if !self.keymap.paired()
             || self.buttons & ((1 << PRIMARY_BUTTON) | (1 << SECONDARY_BUTTON)) == 0
         {
             return;
@@ -946,7 +1029,7 @@ impl Controls {
 
     #[must_use]
     pub fn fire_held(&self) -> bool {
-        !self.keymap.paired && self.state.is_held(FIRE)
+        !self.keymap.paired() && self.state.is_held(FIRE)
     }
 
     #[must_use]
@@ -968,7 +1051,7 @@ impl Controls {
     /// Precision aim is held ([`AIM`]).
     #[must_use]
     pub fn aim_held(&self) -> bool {
-        !self.keymap.paired && self.state.is_held(AIM)
+        !self.keymap.paired() && self.state.is_held(AIM)
     }
 
     /// The weapon whose select key is held, if any.
@@ -1120,6 +1203,12 @@ impl Look {
         Self { yaw, pitch: 0.0 }
     }
 
+    /// Add transient sight rise without moving the player's intended aim.
+    pub(crate) fn kicked(mut self, rise: f32) -> Self {
+        self.turn(0., -rise);
+        self
+    }
+
     /// Limit both axes over elapsed play time, independent of input event
     /// frequency. Always take the short way across the yaw seam.
     pub fn approach(&mut self, target: Self, rate: f32, seconds: f32) {
@@ -1231,6 +1320,58 @@ mod tests {
     }
 
     #[test]
+    fn twin_smg_auto_pairs_and_switches_without_crossing_held_inputs() {
+        use shooter_sim::robot::{BETA, TWIN_SMG};
+        let guns: Vec<_> = BETA.weapons(&TWIN_SMG).collect();
+        let mut controls = Controls::new();
+        assert!(controls.wield(guns.iter().copied(), None, false));
+        assert!(controls.keymap().paired());
+        controls.key_down(KeyCode::KeyW, false);
+        controls.mouse_down(PRIMARY_BUTTON);
+        controls.mouse_down(SECONDARY_BUTTON);
+        let mut shots = shooter_sim::weapons::Triggers::NONE;
+        controls.pair_triggers(&guns, &mut shots);
+        assert_eq!(shots.parts(), &[guns[0].part, guns[1].part]);
+        assert!(!controls.aim_held());
+        controls.wield(guns.iter().copied(), None, true);
+        assert!(!controls.keymap().paired());
+        assert!(!controls.aim_held());
+        assert!(controls.fire_held());
+        assert_eq!(controls.movement(), (1, 0));
+        controls.mouse_down(SECONDARY_BUTTON);
+        assert!(controls.aim_held());
+        controls.wield(guns.iter().copied(), None, true);
+        assert!(!controls.aim_held());
+        let mut shots = shooter_sim::weapons::Triggers::NONE;
+        controls.pair_triggers(&guns, &mut shots);
+        assert_eq!(shots.parts(), &[guns[0].part]);
+        assert!(!controls.wield(guns.iter().take(1).copied(), None, false));
+        assert!(!controls.keymap().paired());
+        controls.wield(guns.iter().copied(), None, false);
+        assert!(controls.keymap().paired());
+    }
+
+    #[test]
+    fn explicit_single_and_rebound_right_button_override_auto_pairing() {
+        use shooter_sim::robot::{BETA, TWIN_SMG};
+        let mut keys = Keymap::default();
+        keys.cycle_mouse().unwrap();
+        keys.cycle_mouse().unwrap();
+        let saved = Keymap::parse(&keys.text().unwrap());
+        assert_eq!(saved.preference(), Some(false));
+        let mut controls = Controls::with_keymap(saved.clone());
+        controls.wield(BETA.weapons(&TWIN_SMG), saved.preference(), false);
+        assert!(!controls.keymap().paired());
+        keys.cycle_mouse().unwrap();
+        assert!(keys.is_default());
+        keys.bind(AIM, Stroke::Key(KeyCode::KeyH)).unwrap();
+        keys.bind(SALVAGE, Stroke::Mouse(SECONDARY_BUTTON)).unwrap();
+        let mut controls = Controls::with_keymap(keys);
+        assert!(!controls.wield(BETA.weapons(&TWIN_SMG), None, true));
+        assert!(!controls.keymap().paired());
+    }
+
+    #[test]
     fn paired_buttons_fire_connected_guns_in_rotation_order_from_the_hip() {
         let mut keys = Keymap::default();
         keys.toggle_pair().unwrap();
@@ -1287,6 +1428,19 @@ mod tests {
         single.key_down(KeyCode::KeyH, false);
         assert!(single.aim_held());
         assert_eq!(keys.label(AIM), "H");
+    }
+
+    #[test]
+    fn entering_rebuild_keeps_walking_but_releases_fire() {
+        let mut c = Controls::new();
+        c.key_down(KeyCode::KeyW, false);
+        c.key_down(KeyCode::KeyD, false);
+        c.mouse_down(0);
+        c.keep_movement();
+        assert_eq!(c.movement(), (1, 1));
+        assert!(!c.fire_held());
+        c.key_up(KeyCode::KeyD);
+        assert_eq!(c.movement(), (1, 0));
     }
 
     #[test]

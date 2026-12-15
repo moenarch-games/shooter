@@ -437,6 +437,14 @@ impl PartType {
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord)]
 pub struct ModId(pub u8);
 
+impl ModId {
+    /// Digital sights use the weapon's mod slot but have no external kit mesh.
+    #[must_use]
+    pub const fn optic(self) -> bool {
+        matches!(self, REFLEX | SURVEY)
+    }
+}
+
 /// How a mod changes its weapon's fire, in percent of the shipped weapon's values (100 changes
 /// nothing). Damage and range round down (to at least 1), refire and energy round up; a
 /// continuous weapon keeps firing every tick.
@@ -1017,6 +1025,8 @@ pub enum AssemblyError {
     Cycle(PartId),
     /// The second part's footprint covers a cell the first's holds.
     Overlap(PartId, PartId),
+    /// A folded arm needs a supported socket behind its turntable.
+    ArmSeat(PartId),
     /// A part obstructs a folded arm.
     ArmClearance(PartId),
     /// The part's seat is not all on its parent's face (shooter#247: the bazooka stands on its two
@@ -1058,6 +1068,8 @@ impl fmt::Display for AssemblyError {
                 write!(formatter, "part {} sits on an interior socket", id.0)
             }
             Self::Cycle(id) => write!(formatter, "part {} is not connected to the root", id.0),
+            Self::ArmSeat(_) => formatter
+                .write_str("Turn the arm flat along two slots, with the reload port behind it"),
             Self::ArmClearance(id) => write!(formatter, "part {} blocks the arm bearing", id.0),
             Self::Overlap(first, second) => {
                 write!(formatter, "parts {} and {} overlap", first.0, second.0)
@@ -1387,8 +1399,8 @@ impl Catalog {
         .collect()
     }
 
-    /// The folded bearing extends one cell along rotor-local -X. Project
-    /// both cells together so free rotation and overhang follow normal seat rules.
+    /// Preview both the turntable and the reload port one cell along rotor-local -X.
+    /// Validation requires both cells to sit flush on the face.
     #[must_use]
     pub fn arm_footprint(
         &self,
@@ -1534,7 +1546,16 @@ impl Catalog {
             }
             let folded = part.kind == parts::ROTOR.id && assembly.folded_hinge(part.id).is_some();
             let cells = if folded {
-                arm_cells(site, type_of(parent), mount.orientation)
+                let cells = arm_cells(site, type_of(parent), mount.orientation);
+                let (yaw, pitch, roll) = mount.orientation.raw();
+                if cells.len() != 2
+                    || !yaw.is_multiple_of(Orientation::QUARTER)
+                    || pitch != 0
+                    || roll != 0
+                {
+                    return Err(AssemblyError::ArmSeat(part.id));
+                }
+                cells
             } else {
                 self.reserved(
                     type_of(part),

@@ -24,7 +24,7 @@ use crate::bindings::{
 use crate::control::{self, ControlPoint, Holder, Zone};
 use crate::damage::PartDamage;
 use crate::energy::Pool;
-use crate::grapple::Hook;
+use crate::grapple::{Hook, Target as MagneticTarget};
 use crate::handling::Handling;
 use crate::maps::MapId;
 use crate::mechanics::{
@@ -46,6 +46,9 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 48: carried salvage and collect, store and discard commands.
+/// 47: magnetic grapple targets.
+/// 46: pump drum, acid reservoir and surface patches.
 /// 45: bullets, rifle magazines and laser heat in snapshots.
 /// 43: snapshots carry in-progress installations.
 /// 42: inputs carry an optional field rebuild action. Loose items may be non-weapon parts.
@@ -90,7 +93,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 46;
+pub const WIRE_VERSION: u8 = 48;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -267,6 +270,16 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// The carrier of a loose weapon being reeled in, before installation.
+    #[must_use]
+    pub fn retrieving(&self, id: u16) -> Option<(u8, Hook)> {
+        self.fighters.iter().find_map(|f| {
+            let hook = f.hook?;
+            matches!(hook.target,MagneticTarget::Weapon{id:item,..} if item==id)
+                .then_some((f.slot, hook))
+        })
+    }
+
     /// The name `slot`'s person picked.
     #[must_use]
     pub fn name(&self, slot: u8) -> Option<&str> {
@@ -908,13 +921,18 @@ pub fn encode_input(
     use crate::salvage::Rebuild;
     let edit = match intent.rebuild {
         None => 0,
+        Some(Rebuild::Collect) => 12,
+        Some(Rebuild::Store(_)) => 16,
+        Some(Rebuild::Discard(_)) => 20,
         Some(Rebuild::Drop(_)) => 4,
         Some(Rebuild::Mount { .. }) => 8,
     };
     out.u8(u8::from(intent.salvage) | u8::from(intent.resupply) << 1 | edit);
     match intent.rebuild {
         None => (),
-        Some(Rebuild::Drop(part)) => out.u8(part.0),
+        Some(Rebuild::Collect) => (),
+        Some(Rebuild::Discard(id)) => out.u16(id),
+        Some(Rebuild::Drop(part) | Rebuild::Store(part)) => out.u8(part.0),
         Some(Rebuild::Mount { item, at }) => {
             out.u16(item);
             out.mount(at);
@@ -963,6 +981,9 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     use crate::salvage::Rebuild;
     let rebuild = match presses & !3 {
         0 => None,
+        12 => Some(Rebuild::Collect),
+        16 => Some(Rebuild::Store(PartId(input.u8()?))),
+        20 => Some(Rebuild::Discard(input.u16()?)),
         4 => Some(Rebuild::Drop(PartId(input.u8()?))),
         8 => Some(Rebuild::Mount {
             item: input.u16()?,
@@ -1363,7 +1384,22 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         out.u8(fighter.motion.to_bits());
         match fighter.hook {
             Some(hook) => {
-                out.u8(1);
+                match hook.target {
+                    MagneticTarget::Arena => out.u8(1),
+                    MagneticTarget::Weapon { id, launch_left } => {
+                        out.u8(2);
+                        out.u16(id);
+                        out.u8(launch_left);
+                    }
+                    MagneticTarget::Robot { slot, offset, mass } => {
+                        out.u8(3);
+                        out.u8(slot);
+                        for axis in offset {
+                            out.i32(axis);
+                        }
+                        out.u32(mass);
+                    }
+                }
                 hook.anchor.into_iter().for_each(|axis| out.i32(axis));
                 out.i32(hook.length);
             }
@@ -1472,6 +1508,7 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         }
         out.u8(item.from);
         out.u32(item.expires_in);
+        out.u8(item.carrier.unwrap_or(NONE));
         out.u8(item.install.map_or(NONE, |i| i.slot));
         if let Some(i) = item.install {
             out.mount(i.at);
@@ -1558,7 +1595,19 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 motion: Motion::from_bits(input.u8()?),
                 hook: match input.u8()? {
                     0 => None,
-                    1 => Some(Hook {
+                    tag @ 1..=3 => Some(Hook {
+                        target: match tag {
+                            1 => MagneticTarget::Arena,
+                            2 => MagneticTarget::Weapon {
+                                id: input.u16()?,
+                                launch_left: input.u8()?,
+                            },
+                            _ => MagneticTarget::Robot {
+                                slot: input.u8()?,
+                                offset: [input.i32()?, input.i32()?, input.i32()?],
+                                mass: input.u32()?,
+                            },
+                        },
                         anchor: [input.i32()?, input.i32()?, input.i32()?],
                         length: input.i32()?,
                     }),
@@ -1721,6 +1770,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             Ok(drop)
         })
         .collect::<Result<Vec<_>, WireError>>()?;
+    let mut carried = [0usize; 256];
     let salvage = (0..input.u8()?)
         .map(|_| {
             let item = Salvage {
@@ -1734,6 +1784,18 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 at: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
                 from: input.u8()?,
                 expires_in: input.u32()?,
+                carrier: match input.u8()? {
+                    NONE => None,
+                    slot => {
+                        carried[usize::from(slot)] += 1;
+                        if carried[usize::from(slot)] > crate::salvage::CAPACITY
+                            || !fighters.iter().any(|f| f.slot == slot && f.alive)
+                        {
+                            return Err(WireError::Malformed("invalid part carrier"));
+                        }
+                        Some(slot)
+                    }
+                },
                 install: match input.u8()? {
                     NONE => None,
                     slot => {
@@ -1753,7 +1815,8 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 },
             };
             let catalog = BETA.part_type(item.kind).map(|kind| kind.health);
-            if catalog.is_none_or(|health| item.health == 0 || item.health > health)
+            if (item.carrier.is_some() && item.install.is_some())
+                || catalog.is_none_or(|health| item.health == 0 || item.health > health)
                 || item
                     .modification
                     .is_some_and(|id| BETA.modification(id).is_none())

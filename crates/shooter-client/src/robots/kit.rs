@@ -428,7 +428,7 @@ pub fn complete(plans: &[Plan]) -> Result<(), String> {
         }
     }
     for modification in BETA.mods {
-        if !keys.contains(modification.key) {
+        if !modification.id.optic() && !keys.contains(modification.key) {
             return Err(format!(
                 "robot kit: catalog mod {} is in no kit",
                 modification.key
@@ -1519,6 +1519,15 @@ fn shell_part(key: &str) -> &str {
 pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String> {
     let mut shells = HashMap::new();
     load_shells(kit, include_bytes!("../../assets/shells.glb"), &mut shells)?;
+    if let Some(rotor) = shells.get_mut("robot.joint.rotor.fold") {
+        let index = kit
+            .entry("robot.joint.rotor", "default")
+            .and_then(|i| kit.entries[i].rig.as_ref())
+            .and_then(|rig| rig.joint("base"))
+            .and_then(|index| u16::try_from(index).ok())
+            .ok_or("missing rotor base")?;
+        reload_port(rotor, index);
+    }
     // The full rifle replaces the original cosmetic panels.
     shells.remove("weapon.energy-rifle");
     load_shells(
@@ -1553,6 +1562,56 @@ pub(super) fn arm_seats(kit: &mut KitData) -> Result<(), String> {
         kit.entries.push(wrist);
     }
     Ok(())
+}
+
+/// Recessed receiver in the second cell of the folded rotor's stationary base.
+/// The inner lip conceals the cassette throughout the transfer.
+fn reload_port(mesh: &mut MeshData, base: u16) {
+    let rim = Vec4::new(0.13, 0.16, 0.19, 1.);
+    let dark = Vec4::new(0.021, 0.029, 0.04, 1.);
+    let well = Vec4::new(0.003, 0.005, 0.008, 1.);
+    let ring = |x: f32, z: f32, y: f32| {
+        let c = 0.012;
+        [
+            (-x + c, -z),
+            (x - c, -z),
+            (x, -z + c),
+            (x, z - c),
+            (x - c, z),
+            (-x + c, z),
+            (-x, z - c),
+            (-x, -z + c),
+        ]
+        .map(|(x, z)| Vec3::new(x - 0.2, y, z))
+    };
+    let mut edge = ring(0.085, 0.072, -0.012);
+    for (x, z, y, color) in [
+        (0.085, 0.072, 0.012, dark),
+        (0.074, 0.061, 0.024, rim),
+        (0.071, 0.058, 0.035, dark),
+        (0.065, 0.052, 0.042, rim),
+        (0.053, 0.040, 0.042, dark),
+        (0.049, 0.036, 0.038, Vec4::new(1., 0.43, 0.02, 1.)),
+        (0.049, 0.036, 0.008, well),
+    ] {
+        let next = ring(x, z, y);
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            let normal = (next[i] - edge[i]).cross(edge[j] - edge[i]).normalize();
+            crate::scene::quad(mesh, [edge[i], next[i], next[j], edge[j]], normal, color);
+        }
+        edge = next;
+    }
+    let at = Vec3::new(-0.2, 0.007, 0.);
+    crate::scene::quad(
+        mesh,
+        [(-0.05, -0.04), (-0.05, 0.04), (0.05, 0.04), (0.05, -0.04)]
+            .map(|(x, z)| at + Vec3::new(x, 0., z)),
+        Vec3::Y,
+        well,
+    );
+    mesh.joints.resize(mesh.positions.len(), [base, 0, 0, 0]);
+    mesh.weights.resize(mesh.positions.len(), Vec4::X);
 }
 
 fn load_shells(

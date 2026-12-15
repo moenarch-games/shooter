@@ -7,7 +7,7 @@
 //! activation energy from the shared pool ([`crate::energy`]) and waits its refire
 //! ([`crate::weapons::Weapon::refire_ticks`]); a robot whose module is lost or cut off cannot
 //! hook, and a set hook lets go the tick it loses the module, its key is released or it dies.
-//! Fighters are never hooked. Reach and interval are provisional tuning, not approved values.
+//! The magnet also retrieves loose weapons and shares a pull with another robot.
 //!
 //! The rope is tied at the module: its muzzle where the robot carries it, on the body the
 //! simulation has the module on ([`crate::Fighter::rope_tie`]), measures the rope's length and
@@ -39,9 +39,29 @@ pub const MAX_PULL_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(1_770);
 /// The reel stops 1 m from the anchor; the player hangs there until they let go.
 pub const MIN_LENGTH_UNITS: i32 = 100;
 
+/// Moving targets keep their identity across snapshots. A predicting client
+/// simulates just itself, so it also needs the remote mass for its share.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Target {
+    Arena,
+    Robot {
+        slot: u8,
+        offset: [i32; 3],
+        mass: u32,
+    },
+    Weapon {
+        id: u16,
+        launch_left: u8,
+    },
+}
+
+/// The reel waits for the magnet to travel out before lifting a loose weapon.
+pub const LAUNCH_TICKS: u8 = 8;
+
 /// A hook set in the arena: part of the simulation state a server owns and a client predicts.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Hook {
+    pub target: Target,
     /// Where it holds, in subunits.
     pub anchor: [i32; 3],
     /// The rope's length, in subunits: it only ever shortens.
@@ -79,16 +99,55 @@ impl Hook {
         owner: BodyId,
     ) -> (Option<Self>, weapons::Trace) {
         let trace = weapons::trace(world, from, direction, RANGE_UNITS, owner, |_| true);
-        let hook = trace.hit.filter(|hit| holds_on(hit.body)).map(|_| {
-            let anchor = subunits(trace.end);
-            let from = subunits(from);
-            let offset = [0, 1, 2].map(|axis| i64::from(anchor[axis] - from[axis]));
-            Self {
-                anchor,
-                length: narrow(distance(offset)),
-            }
-        });
+        let hook = trace
+            .hit
+            .filter(|hit| holds_on(hit.body))
+            .map(|_| Self::new(from, trace.end, Target::Arena));
         (hook, trace)
+    }
+
+    pub(crate) fn new(from: [f32; 3], at: [f32; 3], target: Target) -> Self {
+        let anchor = subunits(at);
+        let from = subunits(from);
+        let offset = [0, 1, 2].map(|i| i64::from(anchor[i] - from[i]));
+        Self {
+            anchor,
+            length: narrow(distance(offset)),
+            target,
+        }
+    }
+
+    /// The magnet carries a loose part back at 24 m/s. It never tows the wearer.
+    pub(crate) fn retrieve(&mut self, tie: [f32; 3]) -> bool {
+        let tie = subunits(tie);
+        let delta = [0, 1, 2].map(|i| i64::from(tie[i] - self.anchor[i]));
+        let span = distance(delta);
+        let step = i64::from(subunits_per_tick(2400));
+        if span <= step {
+            return true;
+        }
+        self.anchor = std::array::from_fn(|i| self.anchor[i] + narrow(delta[i] * step / span));
+        self.length = narrow(span - step);
+        false
+    }
+
+    /// Apply the reel to relative velocity. Splitting the correction by
+    /// inverse mass preserves the pair's momentum up to subunit rounding.
+    pub(crate) fn pair(
+        &mut self,
+        tie: [f32; 3],
+        a: Vec3i,
+        b: Vec3i,
+        own: u32,
+        other: u32,
+    ) -> ([i32; 3], [i32; 3]) {
+        let relative = Vec3i::new(a.x - b.x, a.y - b.y, a.z - b.z);
+        let v = self.pull(relative, tie);
+        let delta = [v.x - relative.x, v.y - relative.y, v.z - relative.z];
+        let first = delta.map(|d| {
+            narrow(i64::from(d) * i64::from(other) / (i64::from(own) + i64::from(other)).max(1))
+        });
+        (first, std::array::from_fn(|i| first[i] - delta[i]))
     }
 
     /// The anchor in units.
@@ -136,5 +195,20 @@ impl Hook {
         // Reel in: the rope shortens to the distance reached, down to its minimum.
         self.length = narrow(span.max(min_length).min(length));
         Vec3i::new(narrow(v[0]), narrow(v[1]), narrow(v[2]))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ten_times_the_mass_takes_a_tenth_of_the_velocity_change() {
+        let mut hook = Hook::new([0.; 3], [1000., 0., 0.], Target::Arena);
+        let still = Vec3i::new(0, 0, 0);
+        let (light, heavy) = hook.pair([0.; 3], still, still, 100, 1000);
+        assert!(light[0] > 0 && heavy[0] < 0);
+        assert!((light[0] + 10 * heavy[0]).abs() <= 10);
+        let (a, b) = hook.pair([0.; 3], still, still, 100, 100);
+        assert!((a[0] + b[0]).abs() <= 1);
     }
 }

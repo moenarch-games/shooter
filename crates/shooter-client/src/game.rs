@@ -341,7 +341,7 @@ impl Game {
             .find(|item| item.install.is_some_and(|i| i.slot == session.local().slot))
     }
 
-    /// The same predicted floor items that will be used to resolve the next click.
+    /// Carried parts first, then available floor items in reach.
     pub(crate) fn nearby_parts(&self) -> Vec<shooter_sim::salvage::Salvage> {
         let session = match self {
             Self::Practice { session, .. } => Some(&**session),
@@ -357,7 +357,10 @@ impl Game {
             .salvage
             .iter()
             .copied()
-            .filter(|s| s.reach(feet).is_some())
+            .filter(|s| {
+                s.carrier == Some(session.local().slot)
+                    || (!session.retrieving(s.id) && s.reach(feet).is_some())
+            })
             .collect();
         items.sort_by_key(|s| (s.reach(feet), s.id));
         items
@@ -752,6 +755,18 @@ pub mod online {
                     .iter()
                     .copied()
                     .filter_map(|mut item| {
+                        if snapshot
+                            .retrieving(item.id)
+                            .is_some_and(|(slot, _)| slot != me.slot)
+                        {
+                            return None;
+                        }
+                        if let Some(slot) = &mut item.carrier {
+                            if *slot != me.slot {
+                                return None;
+                            }
+                            *slot = 0;
+                        }
                         if let Some(i) = &mut item.install {
                             if i.slot != me.slot {
                                 return None;

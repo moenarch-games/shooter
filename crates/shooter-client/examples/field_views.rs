@@ -1,5 +1,5 @@
 //! Live rebuild through the offscreen app. Stage two choices, pick a specific
-//! socket, recover the part from the ground and leave the match running.
+//! socket, detach into storage, drop again and leave the match running.
 use shooter_client::{
     app::App, builder::saved::MemoryBuilds, game::Game, gpu::Gpu, prefs::MemoryPrefs,
 };
@@ -46,11 +46,19 @@ fn main() -> Result<(), String> {
         shooter_client::write_ppm(&out.join(format!("{name}.ppm")), w, h, &p)
     };
     frame(&mut app)?;
-    app.press(KeyCode::KeyG);
+    app.press(KeyCode::KeyB);
     frame(&mut app)?;
+    app.press(KeyCode::KeyG);
+    for _ in 0..8 {
+        frame(&mut app)?;
+    }
     let initial = read(&app);
     assert_eq!(initial["hand"], "weapon.laser");
     save(&app, "nearby")?;
+    app.press(KeyCode::KeyQ);
+    assert_eq!(read(&app)["hand"], "weapon.rail-gun");
+    app.press(KeyCode::KeyE);
+    assert_eq!(read(&app)["hand"], "weapon.laser");
     app.press(KeyCode::Digit2);
     frame(&mut app)?;
     let selected = read(&app);
@@ -89,12 +97,16 @@ fn main() -> Result<(), String> {
     if detail {
         return Ok(());
     }
+    app.press(KeyCode::KeyC);
     app.click(coord(0), coord(1));
     frame(&mut app)?;
     let dropped = read(&app);
     assert_eq!(dropped["build"], initial["build"]);
     assert_eq!(dropped["hand"], "weapon.rail-gun");
     save(&app, "removed")?;
+    app.press(KeyCode::KeyT);
+    frame(&mut app)?;
+    assert!(read(&app)["hand"].is_null());
     for index in 0..120 {
         let a = f32::from(u16::try_from(index).unwrap()) * std::f32::consts::TAU / 120.;
         let dx = std::f32::consts::TAU / (120. * 0.008);
