@@ -2723,6 +2723,46 @@ mod tests {
     }
 
     #[test]
+    fn chassis_turn_in_place_keeps_the_shoulder_camera_stationary() {
+        let mut session = armed_walker(ArmSize::Large);
+        let start = session.local().heading();
+        let yaw = start.wrapping_add(10923);
+        let mut follow = crate::camera::Follow::default();
+        let forward = Vec3::from(
+            crate::controls::Look::new(f32::from(yaw) * std::f32::consts::TAU / 65536.).forward(),
+        );
+        let mut camera = |eye: [f32; 3]| {
+            follow.shoulder(None, Vec3::from(eye) * METRES_PER_UNIT, forward, 1. / 60.)
+        };
+        for target in [start, yaw] {
+            let input = session.with_preset(
+                0,
+                shooter_sim::Intent {
+                    yaw: target,
+                    ..shooter_sim::Intent::IDLE
+                },
+            );
+            let before = camera(session.local().eye());
+            for _ in 0..100 {
+                session.tick(input).unwrap();
+                if target == yaw {
+                    let movement = before.distance(camera(session.local().eye()));
+                    assert!(movement < 0.02, "camera moved {movement} m");
+                }
+            }
+        }
+        assert!(
+            session
+                .local()
+                .heading()
+                .wrapping_sub(yaw)
+                .cast_signed()
+                .abs_diff(0)
+                < 550
+        );
+    }
+
+    #[test]
     fn walker_arms_lead_then_recentre_even_in_moving_hip_fire() {
         for (size, stop) in [(ArmSize::Small, 45.0_f32), (ArmSize::Large, 75.0)] {
             for forward in [0, 1] {

@@ -481,8 +481,9 @@ one undoable edit. Its joints are ordinary parts for damage, power and saved bui
 | Small arm (rotor and wrist) | 170°/s | 45° yaw each way |
 | Large arm (rotor, elbow and wrist) | 340°/s | 75° yaw each way |
 
-Mouse, touch and right stick share these camera speed limits. With a fixed gun,
-a walker turns and walks with the view. With an aim arm, the default controls
+Mouse, touch and right stick share these camera speed limits. Excess motion
+is discarded each frame, so stopping or reversing takes effect immediately.
+With a fixed gun, a walker turns and walks with the view. With an aim arm, the default controls
 keep the arm tracking the reticle even in hip-fire. The chassis follows at
 about 90°/s, turns faster near the arm’s travel limit and eases into alignment
 when the view settles. Walking and strafing follow the chassis through the turn.
