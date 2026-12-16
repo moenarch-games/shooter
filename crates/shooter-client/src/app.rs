@@ -6,7 +6,9 @@ use crate::audio::Sounds;
 use crate::builder::saved::{self, SavedBuild, SavedBuilds};
 use crate::builder::view::{Action, Builder, Stage, death_prompt};
 use crate::camera::{self, Follow};
-use crate::controls::{Controls, Look, PRIMARY_BUTTON, PadState, Selection, WheelDelta, standard};
+use crate::controls::{
+    Controls, Look, LookInput, PRIMARY_BUTTON, PadState, Selection, WheelDelta, standard,
+};
 use crate::effects::Effects;
 use crate::game::Game;
 use crate::gpu::Gpu;
@@ -171,7 +173,7 @@ pub struct App {
     page_menu: bool,
     controls: Controls,
     look: Look,
-    wanted_look: Look,
+    look_input: LookInput,
     pads: Option<gilrs::Gilrs>,
     sounds: Sounds,
     hud: Hud,
@@ -387,7 +389,7 @@ impl App {
             window: None,
             gpu: None,
             look: Look::new(radians(yaw)),
-            wanted_look: Look::new(radians(yaw)),
+            look_input: LookInput::default(),
             game,
             menu: Menu::new(prefs.clone()),
             previews: None,
@@ -900,7 +902,7 @@ impl App {
         self.reset_match();
         let yaw = game.map().map_or(0, |map| map.arena().spawn_yaw);
         self.look = Look::new(radians(yaw));
-        self.wanted_look = self.look;
+        self.look_input = LookInput::default();
         let center = game.local_center().unwrap_or_default();
         (self.previous_center, self.center) = (center, center);
         self.game = Some(game);
@@ -1173,7 +1175,7 @@ impl App {
             window: None,
             gpu: None,
             look: Look::new(radians(yaw)),
-            wanted_look: Look::new(radians(yaw)),
+            look_input: LookInput::default(),
             game,
             menu: Menu::new(prefs.clone()),
             previews: None,
@@ -1418,7 +1420,7 @@ impl App {
         };
         self.look.yaw = dx.atan2(dz);
         self.look.pitch = 0.0;
-        self.wanted_look = self.look;
+        self.look_input = LookInput::default();
         true
     }
 
@@ -1841,7 +1843,7 @@ impl App {
             self.pointer_requested = captured && !self.touch.on() && !crate::web::pointer_locked();
             self.captured = captured && !self.pointer_requested;
         }
-        self.wanted_look = self.look;
+        self.look_input = LookInput::default();
     }
 
     /// The page's touch controls ([`crate::touch`]): their stick and buttons pressed and released
@@ -1891,7 +1893,7 @@ impl App {
                 .look
                 .map(|pixels| pixels * crate::touch::LOOK_COUNTS_PER_PIXEL);
             if dx != 0.0 || dy != 0.0 {
-                self.wanted_look
+                self.look_input
                     .mouse_scaled(dx, dy, self.menu.prefs.look_share());
                 self.driver.mouse(dx, dy);
             }
@@ -2213,7 +2215,7 @@ impl App {
                 Event::Spawned { slot, yaw } if Some(slot) == local => {
                     self.shot_rise = 0.;
                     self.look = Look::new(radians(yaw));
-                    self.wanted_look = self.look;
+                    self.look_input = LookInput::default();
                 }
                 _ => {}
             }
@@ -2266,9 +2268,8 @@ impl App {
             .and_then(|(fighter, _)| fighter.aim_arm())
             .map(|arm| arm.size());
         let rate = Look::rate(arm);
-        self.wanted_look
-            .stick(&pads, seconds * rate / crate::controls::STICK_TURN_RATE);
-        self.look.approach(self.wanted_look, rate, seconds);
+        self.look
+            .advance(&mut self.look_input, &pads, rate, seconds);
 
         #[cfg(target_arch = "wasm32")]
         if self.page_menu != (self.game.is_none()) {
@@ -3416,7 +3417,7 @@ impl ApplicationHandler<GpuReady> for App {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
             && self.captured
         {
-            self.wanted_look.mouse_scaled(
+            self.look_input.mouse_scaled(
                 dx,
                 dy,
                 self.precision.sensitivity() * self.menu.prefs.look_share(),

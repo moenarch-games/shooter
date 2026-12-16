@@ -1192,10 +1192,24 @@ pub struct Look {
 
 /// Radians per mouse count.
 pub const MOUSE_SENSITIVITY: f32 = 0.0022;
-/// Radians per second at full right-stick deflection.
-pub const STICK_TURN_RATE: f32 = 3.2;
 const STICK_DEADZONE: f32 = 0.15;
 const PITCH_LIMIT: f32 = 89.0 * std::f32::consts::PI / 180.0;
+
+/// Signed mouse and touch motion in radians since the last frame.
+#[derive(Default)]
+pub(crate) struct LookInput {
+    right: f32,
+    down: f32,
+}
+
+impl LookInput {
+    #[allow(clippy::cast_possible_truncation)]
+    pub(crate) fn mouse_scaled(&mut self, dx: f64, dy: f64, share: f32) {
+        let per_count = MOUSE_SENSITIVITY * share;
+        self.right += dx as f32 * per_count;
+        self.down += dy as f32 * per_count;
+    }
+}
 
 impl Look {
     #[must_use]
@@ -1209,14 +1223,29 @@ impl Look {
         self
     }
 
-    /// Limit both axes over elapsed play time, independent of input event
-    /// frequency. Always take the short way across the yaw seam.
-    pub fn approach(&mut self, target: Self, rate: f32, seconds: f32) {
-        use std::f32::consts::{PI, TAU};
+    /// Consume this frame's motion once. Limit signed deltas before wrapping yaw
+    /// so a fast swipe cannot reverse direction or spill into the next frame.
+    pub(crate) fn advance(
+        &mut self,
+        input: &mut LookInput,
+        pads: &PadState,
+        rate: f32,
+        seconds: f32,
+    ) {
+        let shape = |value: f32| {
+            if value.abs() < STICK_DEADZONE {
+                0.0
+            } else {
+                value.signum() * ((value.abs() - STICK_DEADZONE) / (1.0 - STICK_DEADZONE)).powi(2)
+            }
+        };
         let step = rate * seconds;
-        let yaw = (target.yaw - self.yaw + PI).rem_euclid(TAU) - PI;
-        let pitch = target.pitch - self.pitch;
-        self.turn(-yaw.clamp(-step, step), -pitch.clamp(-step, step));
+        let LookInput { right, down } = std::mem::take(input);
+        let right = right + shape(pads.axes[standard::RIGHT_X]) * step;
+        let down = down + shape(pads.axes[standard::RIGHT_Y]) * step;
+        if right != 0. || down != 0. {
+            self.turn(right.clamp(-step, step), down.clamp(-step, step));
+        }
     }
 
     /// Maximum camera speed in radians per second for the held weapon.
@@ -1229,35 +1258,6 @@ impl Look {
             Some(ArmSize::Large) => 340.0,
         }
         .to_radians()
-    }
-
-    /// Mouse motion in counts: right turns right (yaw falls), up looks up.
-    pub fn mouse(&mut self, dx: f64, dy: f64) {
-        self.mouse_scaled(dx, dy, 1.0);
-    }
-
-    /// [`Self::mouse`] at `share` of the normal sensitivity (precision aim's slower look,
-    /// [`crate::camera::Precision::sensitivity`]).
-    pub fn mouse_scaled(&mut self, dx: f64, dy: f64, share: f32) {
-        let per_count = MOUSE_SENSITIVITY * share;
-        #[allow(clippy::cast_possible_truncation)]
-        self.turn(dx as f32 * per_count, dy as f32 * per_count);
-    }
-
-    /// The right stick held for `seconds`.
-    pub fn stick(&mut self, pads: &PadState, seconds: f32) {
-        let shape = |value: f32| {
-            if value.abs() < STICK_DEADZONE {
-                0.0
-            } else {
-                value.signum() * ((value.abs() - STICK_DEADZONE) / (1.0 - STICK_DEADZONE)).powi(2)
-            }
-        };
-        let rate = STICK_TURN_RATE * seconds;
-        self.turn(
-            shape(pads.axes[standard::RIGHT_X]) * rate,
-            shape(pads.axes[standard::RIGHT_Y]) * rate,
-        );
     }
 
     fn turn(&mut self, right: f32, down: f32) {
@@ -1647,6 +1647,64 @@ mod tests {
     }
 
     #[test]
+    fn returning_the_stick_to_the_deadzone_stops_the_turn() {
+        let mut view = Look::new(1.);
+        let mut input = LookInput::default();
+        let mut pads = PadState::default();
+        pads.axes[standard::RIGHT_X] = 1.;
+        view.advance(&mut input, &pads, Look::rate(None), 1. / 60.);
+        let stopped = view;
+        assert!((1. - stopped.yaw - Look::rate(None) / 60.).abs() < 1e-6);
+        pads.axes[standard::RIGHT_X] = 0.1;
+        view.advance(&mut input, &pads, Look::rate(None), 1. / 60.);
+        assert_eq!(view, stopped);
+    }
+
+    #[test]
+    fn small_mouse_events_add_across_the_yaw_seam() {
+        let mut view = Look::new(MOUSE_SENSITIVITY);
+        let mut input = LookInput::default();
+        input.mouse_scaled(2., -2., 0.5);
+        input.mouse_scaled(1., 1., 1.);
+        view.advance(&mut input, &PadState::default(), Look::rate(None), 1. / 60.);
+        assert!((view.yaw - (std::f32::consts::TAU - MOUSE_SENSITIVITY)).abs() < 1e-6);
+        assert!(view.pitch.abs() < 1e-6);
+    }
+
+    #[test]
+    fn large_turn_keeps_the_swipe_direction() {
+        let mut view = Look::new(1.0);
+        let mut input = LookInput::default();
+        input.mouse_scaled(1800., 0., 1.);
+        view.advance(&mut input, &PadState::default(), Look::rate(None), 1. / 60.);
+        assert!(view.yaw < 1.);
+    }
+
+    #[test]
+    fn reversing_a_fast_turn_responds_immediately() {
+        let mut view = Look::new(1.0);
+        let mut input = LookInput::default();
+        input.mouse_scaled(500., -250., 1.);
+        view.advance(&mut input, &PadState::default(), Look::rate(None), 1. / 60.);
+        let first = view;
+        input.mouse_scaled(-5., 5., 1.);
+        view.advance(&mut input, &PadState::default(), Look::rate(None), 1. / 60.);
+        assert!(view.yaw > first.yaw && view.pitch < first.pitch);
+    }
+
+    #[test]
+    fn releasing_a_fast_turn_stops_the_camera_on_the_next_frame() {
+        let mut view = Look::new(1.0);
+        let mut input = LookInput::default();
+        input.mouse_scaled(500., -250., 1.);
+        view.advance(&mut input, &PadState::default(), Look::rate(None), 1. / 60.);
+        let stopped = view;
+        assert!(stopped.yaw < 1. && stopped.pitch > 0.);
+        view.advance(&mut input, &PadState::default(), Look::rate(None), 1. / 60.);
+        assert_eq!(view, stopped);
+    }
+
+    #[test]
     fn camera_speed_follows_the_held_mount_on_both_axes() {
         use shooter_sim::aim::ArmSize;
         for (arm, degrees) in [
@@ -1656,12 +1714,15 @@ mod tests {
         ] {
             for hz in [30_u16, 60, 120] {
                 let mut look = Look::new(0.0);
-                let target = Look {
-                    yaw: -1.5,
-                    pitch: 1.5,
-                };
+                let mut input = LookInput::default();
                 for _ in 0..hz / 5 {
-                    look.approach(target, Look::rate(arm), 1.0 / f32::from(hz));
+                    input.mouse_scaled(500., -500., 1.);
+                    look.advance(
+                        &mut input,
+                        &PadState::default(),
+                        Look::rate(arm),
+                        1.0 / f32::from(hz),
+                    );
                 }
                 let turned = (std::f32::consts::TAU - look.yaw).to_degrees();
                 assert!((turned - degrees / 5.0).abs() < 0.01);
