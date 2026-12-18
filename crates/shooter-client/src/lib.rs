@@ -29,6 +29,7 @@ pub mod scene;
 pub mod touch;
 pub mod tuning;
 pub mod ui;
+mod yard;
 
 use shooter_sim::MapId;
 

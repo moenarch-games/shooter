@@ -447,7 +447,7 @@ try {
   // 2. Practice: each arena chosen, the live view following.
   await click(state, "Practice");
   state = await until((s) => s.screen === "Practice", "Practice opens");
-  for (const map of ["proving-cell", "assembly-works", "drydock"]) {
+  for (const map of ["proving-cell", "assembly-works", "split", "cargo", "drydock"]) {
     await click(state, `Map:${map}`);
     state = await until((s) => s.map === map, `Practice has ${map} chosen`);
     await page.waitForTimeout(1_000);

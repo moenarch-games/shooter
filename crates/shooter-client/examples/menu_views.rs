@@ -163,9 +163,38 @@ fn main() -> Result<(), String> {
     run.check(run.menu()?["screen"] == "Main", "the main page shows")?;
     run.shoot("menu")?;
 
+    // Optional map IDs after the output directory run just those practice matches.
+    if std::env::args().nth(2).is_some() {
+        for key in std::env::args().skip(2) {
+            let map = key.parse::<MapId>().map_err(|e| e.to_string())?;
+            run.click("Practice")?;
+            run.click(&format!("Map:{map}"))?;
+            run.frames(20)?;
+            run.shoot(&format!("select-{map}"))?;
+            run.click("Start")?;
+            run.frames(150)?;
+            run.check(
+                run.app.playing() == Some((Some(map), Some(usize::from(map.capacity().max)))),
+                "selected map starts at capacity",
+            )?;
+            run.shoot(&format!("playing-{map}"))?;
+            let leave = run.app.leave_at().ok_or("no Leave button")?;
+            run.app.click(leave.x, leave.y);
+            run.frames(20)?;
+            run.check(run.app.playing().is_none(), "Leave exits match")?;
+        }
+        return Ok(());
+    }
+
     // Practice: each arena previewed, the live view following the choice.
     run.click("Practice")?;
-    for map in ["proving-cell", "assembly-works", "drydock"] {
+    for map in [
+        "proving-cell",
+        "assembly-works",
+        "split",
+        "cargo",
+        "drydock",
+    ] {
         run.click(&format!("Map:{map}"))?;
         run.frames(60)?;
         let menu = run.menu()?;

@@ -1744,7 +1744,7 @@ impl App {
             scene.clear_color = Vec3::new(0.05, 0.07, 0.1);
             scene.sky = None;
         }
-        gpu.set_grade(lighting.grade);
+        gpu.set_lighting(lighting);
         if let Err(error) = gpu.render(&mut scene, &ui, 0) {
             crate::log(&error);
         }
@@ -3054,7 +3054,7 @@ impl App {
                 reticle,
             );
         }
-        gpu.set_grade(lighting.grade);
+        gpu.set_lighting(lighting);
         if let Err(error) = gpu.render(&mut scene, &ui, ticks) {
             crate::log(&error);
         }

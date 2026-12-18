@@ -38,6 +38,8 @@ pub enum MapId {
     /// walkable hulls (the freighter's 4 m foredeck and 6 m stern deck, the cutter's 2 m prow,
     /// 4 m foredeck and 6 m bridge) flanking a central industrial corridor with 4 m dock gantries.
     Drydock,
+    Split,
+    Cargo,
 }
 
 /// The players a map is laid out for, inclusive. A recommendation for whoever sets up a
@@ -82,12 +84,14 @@ impl std::error::Error for UnknownMap {}
 
 impl MapId {
     /// Every catalogued map.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::Greybox,
         Self::GreyboxYard,
         Self::AssemblyWorks,
         Self::ProvingCell,
         Self::Drydock,
+        Self::Split,
+        Self::Cargo,
     ];
     /// The map a match is played on when none is chosen.
     pub const DEFAULT: Self = Self::GreyboxYard;
@@ -101,6 +105,8 @@ impl MapId {
             Self::AssemblyWorks => "assembly-works",
             Self::ProvingCell => "proving-cell",
             Self::Drydock => "drydock",
+            Self::Split => "split",
+            Self::Cargo => "cargo",
         }
     }
 
@@ -113,6 +119,8 @@ impl MapId {
             Self::AssemblyWorks => 3,
             Self::ProvingCell => 4,
             Self::Drydock => 5,
+            Self::Split => 6,
+            Self::Cargo => 7,
         }
     }
 
@@ -137,6 +145,7 @@ impl MapId {
             // 12 slots (practice, a host that sets none), only crowded.
             Self::ProvingCell => Capacity { min: 2, max: 6 },
             // Large: from an 8-player match to the default 12, two spawn points to spare.
+            Self::Split | Self::Cargo => Capacity { min: 4, max: 8 },
             Self::Drydock => Capacity { min: 8, max: 12 },
         }
     }
@@ -148,6 +157,16 @@ impl MapId {
         u8::try_from(self.arena().spawn_points().len()).unwrap_or(u8::MAX)
     }
 
+    /// Interior width and depth in metres.
+    #[must_use]
+    pub fn dimensions(self) -> (i32, i32) {
+        let depth = self.arena().half_size / 50;
+        let width = match self {
+            Self::Split | Self::Cargo => crate::combat::width(self == Self::Split),
+            _ => depth,
+        };
+        (width, depth)
+    }
     /// Its arena: geometry, jump pads, spawn points.
     #[must_use]
     pub fn arena(self) -> Arena {
@@ -157,6 +176,8 @@ impl MapId {
             Self::AssemblyWorks => Arena::assembly_works(),
             Self::ProvingCell => Arena::proving_cell(),
             Self::Drydock => Arena::drydock(),
+            Self::Split => crate::combat::split(),
+            Self::Cargo => crate::combat::cargo(),
         }
     }
 }

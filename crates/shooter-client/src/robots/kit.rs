@@ -1097,7 +1097,7 @@ fn only_primitive<'a>(node: &gltf::Node<'a>) -> Option<gltf::Primitive<'a>> {
 
 /// One primitive's vertices placed by `placed`: positions, normals, UVs, tangents, colours and
 /// indices (no skin). None without positions.
-fn static_mesh<'a, 's, F>(
+pub(crate) fn static_mesh<'a, 's, F>(
     primitive: &'a gltf::Primitive<'a>,
     placed: Mat4,
     get: F,

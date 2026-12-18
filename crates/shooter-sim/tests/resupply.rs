@@ -329,7 +329,13 @@ fn the_wire_a_reconnect_and_a_replay_carry_it() {
 
 #[test]
 fn every_kit_built_map_places_one_of_each_resource_in_each_half() {
-    for map in [MapId::AssemblyWorks, MapId::ProvingCell, MapId::Drydock] {
+    for map in [
+        MapId::AssemblyWorks,
+        MapId::ProvingCell,
+        MapId::Drydock,
+        MapId::Split,
+        MapId::Cargo,
+    ] {
         let arena = map.arena();
         assert_eq!(arena.stations.len(), 6, "{map:?}");
         for resource in Resource::ALL {

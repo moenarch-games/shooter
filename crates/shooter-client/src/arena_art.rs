@@ -25,6 +25,7 @@ const FLOOR_TILE: f32 = 2.0;
 /// The arena kit in the GPU's world.
 pub struct ArenaArt {
     /// Each module's mesh and material, by module and look.
+    yard: crate::yard::Yard,
     meshes: HashMap<(Module, Variant), (MeshId, MaterialId)>,
 }
 
@@ -72,7 +73,10 @@ impl ArenaArt {
                 meshes.insert((module, variant), (mesh, materials[entry.material]));
             }
         }
-        Ok(Self { meshes })
+        Ok(Self {
+            meshes,
+            yard: crate::yard::Yard::new(world),
+        })
     }
 
     /// The mesh and material `placement` is drawn with.
@@ -91,7 +95,12 @@ impl ArenaArt {
         #[allow(clippy::cast_precision_loss)]
         let half = arena.half_size as f32 * METRES_PER_UNIT;
         #[allow(clippy::cast_possible_truncation)]
-        let tiles = (2.0 * half / FLOOR_TILE).round() as i32;
+        let authored_floor = arena.placements.iter().any(|p| p.module == Module::Floor);
+        let tiles = if authored_floor {
+            0
+        } else {
+            (2.0 * half / FLOOR_TILE).round() as i32
+        };
         let mut plates = Vec::new();
         for row in 0..tiles {
             for column in 0..tiles {
@@ -123,18 +132,33 @@ impl ArenaArt {
                 (id, *placement)
             })
             .collect();
-        let dressing = dressing(arena.half_size)
-            .iter()
-            .map(|placement| {
-                let (mesh, material) = self.look(placement);
-                world.add_instance(Instance {
-                    mesh,
-                    material,
-                    world_from_local: transform(placement),
-                    skin: None,
-                })
+        // Generated halls already place signs on their own rectangular walls.
+        let mut dressing: Vec<_> = if authored_floor {
+            Vec::new()
+        } else {
+            dressing(arena.half_size)
+        }
+        .iter()
+        .map(|placement| {
+            let (mesh, material) = self.look(placement);
+            world.add_instance(Instance {
+                mesh,
+                material,
+                world_from_local: transform(placement),
+                skin: None,
             })
-            .collect();
+        })
+        .collect();
+        if authored_floor {
+            let half = arena
+                .placements
+                .iter()
+                .filter(|p| p.module == Module::Floor)
+                .fold(Vec3::ZERO, |m, p| {
+                    m.max(crate::scene::metres(p.at).abs() + Vec3::ONE)
+                });
+            dressing.extend(self.yard.draw(world, half));
+        }
         Placed {
             plates,
             dressing,

@@ -46,7 +46,7 @@ fn write_thumbnail(
     let lighting = shooter_client::scene::Lighting::of(map);
     let mut scene =
         shooter_client::scene::frame(eye, (target - eye).normalize(), Vec::new(), &lighting);
-    gpu.set_grade(lighting.grade);
+    gpu.set_lighting(lighting);
     gpu.render(&mut scene, &[], 0)?;
     let (width, height, pixels) = gpu.read_frame()?;
     let (out_width, out_height) = (width / 2, height / 2);
@@ -82,6 +82,23 @@ fn write_thumbnail(
 /// Where each view looks from and at (metres), for `map`.
 fn views(map: MapId) -> Vec<(Vec3, Vec3)> {
     match map {
+        MapId::Split | MapId::Cargo => {
+            let side = if map == MapId::Split { 17.0 } else { 19.0 };
+            vec![
+                (Vec3::new(0.0, 4.35, 2.4), Vec3::new(0.0, 3.55, 0.0)),
+                (
+                    Vec3::new(side + 2.0, 1.35, 2.35),
+                    Vec3::new(side + 2.0, 0.55, 0.0),
+                ),
+                (
+                    Vec3::new(-side + 1.6, 1.7, 12.0),
+                    Vec3::new(-side, 1.3, 16.0),
+                ),
+                (Vec3::new(2.0, 1.7, 12.0), Vec3::new(0.0, 1.3, 16.0)),
+                (Vec3::new(side - 1.6, 1.7, 12.0), Vec3::new(side, 1.3, 16.0)),
+                (Vec3::new(-5.0, 2.0, 26.0), Vec3::new(0.0, 2.0, 0.0)),
+            ]
+        }
         MapId::AssemblyWorks => vec![
             // The assembly floor from the west, under the mezzanine ramp: the bridge, the
             // cradle under it and the south mezzanine beyond.
@@ -187,6 +204,26 @@ fn main() -> Result<(), String> {
     let placed = shooter_client::scene::build(&mut gpu.world, &arena, Some(&art))
         .placed
         .ok_or("the map is not kit-built")?;
+    let modules: Vec<_> = arena
+        .module_pads
+        .iter()
+        .map(|pad| {
+            let p = pad.center;
+            #[allow(clippy::cast_precision_loss)]
+            (
+                Vec3::new(p.x as f32, p.y as f32, p.z as f32) * 0.01,
+                pad.module,
+            )
+        })
+        .collect();
+    shooter_client::scene::Actors::new(&mut gpu.world).update(
+        &mut gpu.world,
+        &[],
+        &[],
+        &modules,
+        &[],
+        None,
+    );
     // `broken`: every damageable placeable drawn as the host draws it once it breaks.
     let scenery = Scenery::of(&arena);
     if broken {
@@ -282,7 +319,7 @@ fn main() -> Result<(), String> {
         let lighting = shooter_client::scene::Lighting::of(map);
         let mut scene =
             shooter_client::scene::frame(eye, (target - eye).normalize(), Vec::new(), &lighting);
-        gpu.set_grade(lighting.grade);
+        gpu.set_lighting(lighting);
         gpu.render(&mut scene, &[], 0)?;
         let (width, height, pixels) = gpu.read_frame()?;
         let path = out.join(format!("{name}.ppm"));

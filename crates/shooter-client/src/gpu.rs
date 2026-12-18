@@ -302,6 +302,27 @@ impl Gpu {
         }
     }
 
+    /// Update and clear viewport effects together when switching from one hall to another.
+    pub fn set_lighting(&mut self, lighting: crate::scene::Lighting) {
+        self.set_grade(lighting.grade);
+        match &mut self.output {
+            Output::Device(gpu) => {
+                gpu.viewport
+                    .set_height_fog(lighting.mist.map(|(color, density)| {
+                        render_engine::height_fog::HeightFog {
+                            color,
+                            density,
+                            base_height: 3.,
+                            falloff: 0.038,
+                            ..Default::default()
+                        }
+                    }))
+            }
+            #[cfg(target_arch = "wasm32")]
+            Output::WebGl => {}
+        }
+    }
+
     pub fn set_grade(&mut self, grade: crate::scene::Grade) {
         match &mut self.output {
             Output::Device(gpu) => gpu.viewport.set_color_grading(grade.grading()),
