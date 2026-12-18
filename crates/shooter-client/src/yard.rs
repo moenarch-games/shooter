@@ -211,8 +211,8 @@ impl Yard {
             ];
             if side % 2 == 0 {
                 fixtures.push((self.crane, -9. * sign, 10., 0.80));
-                for x in [-5., 5.] {
-                    fixtures.push((self.lane, x, 14. - edge, 1.));
+                for x in [-3., 3.] {
+                    fixtures.push((self.lane, x, 12. - edge, 1.));
                 }
             } else {
                 fixtures.push((self.tower, 7. * sign, 55., 1.17));

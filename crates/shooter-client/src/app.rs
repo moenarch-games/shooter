@@ -2950,6 +2950,13 @@ impl App {
         let mut ui = crate::overlay::sight(width, height, self.precision.zoom(), optic);
         self.overlay.paired = self.controls.keymap().paired();
         ui.extend(self.overlay.draw(vitals.as_ref(), width, height, seconds));
+        if let (Some(arena), Some(state)) = (&self.arena, game.snapshot()) {
+            #[allow(clippy::cast_precision_loss)]
+            let screen = render_engine::glam::vec2(width as f32, height as f32);
+            arena
+                .minimap
+                .draw(&mut ui, screen, pivot, view.forward, state);
+        }
         if let Some(control) = &control {
             ui.extend(crate::overlay::control_point(control, mine, width, height));
         }

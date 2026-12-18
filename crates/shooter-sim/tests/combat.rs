@@ -94,3 +94,26 @@ fn both_approaches_reach_the_bridge() {
         }
     }
 }
+
+#[test]
+fn end_courts_have_drivable_returns_to_the_upper_crossing() {
+    use shooter_sim::physics::Vec3i;
+    for map in [MapId::Split, MapId::Cargo] {
+        for end in [-1, 1] {
+            for side in [-1, 1] {
+                let at = |x, y, z| Vec3i::new(x * side, y, z * end);
+                let arena = map.arena();
+                let from = at(600, 0, 950);
+                let route = [at(600, 300, 2310), at(900, 300, 2400), at(900, 300, 800)];
+                let (feet, _) =
+                    playtest::drive_route(arena, Drive::Tracks.build(0).unwrap(), from, &route, 40);
+                assert!(
+                    feet[1] > 270.
+                        && (feet[2].abs() - 800.).abs() < 150.
+                        && (feet[0].abs() - 900.).abs() < 150.,
+                    "{map} {side}/{end}: {feet:?}"
+                );
+            }
+        }
+    }
+}

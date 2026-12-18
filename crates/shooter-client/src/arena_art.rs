@@ -50,6 +50,7 @@ impl ArenaArt {
     ///
     /// If a module of the simulation's table (or its broken look) is not in the kit.
     pub fn new(world: &mut World, mut kit: KitData) -> Result<Self, String> {
+        crate::finish::weather(&mut kit)?;
         let textures: Vec<TextureId> = kit
             .textures
             .drain(..)
