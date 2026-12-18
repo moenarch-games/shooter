@@ -681,6 +681,13 @@ fn gallery_routes_and_spawns() {
         let arena = map.arena();
         assert_eq!(arena.stations.len(), 6);
         assert_eq!(arena.module_pads.len(), 3);
+        for part in &arena.placements {
+            assert_eq!(
+                part.destructible,
+                shooter_sim::scenery::max_health(part.module).is_some(),
+                "{map}: {part:?}"
+            );
+        }
         assert_walks_link_up(&arena);
         assert_eq!(spawns_in_sight(&arena), Vec::new(), "{map}");
     }

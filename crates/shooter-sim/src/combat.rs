@@ -38,7 +38,7 @@ impl Plan {
             .parts
             .iter()
             .map(|&(key, at, yaw)| {
-                Placement::new(
+                let placement = Placement::new(
                     Module::ALL
                         .into_iter()
                         .find(|m| m.key() == key)
@@ -48,7 +48,13 @@ impl Plan {
                         .into_iter()
                         .find(|t| t.degrees() == yaw)
                         .expect("invalid kit yaw"),
-                )
+                );
+                // Keep placement IDs stable. Scenery checks which candidates support other parts.
+                if crate::scenery::max_health(placement.module).is_some() {
+                    placement.destructible()
+                } else {
+                    placement
+                }
             })
             .collect();
         let mut spawns = Vec::new();
