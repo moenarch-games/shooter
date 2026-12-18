@@ -97,6 +97,9 @@ fn views(map: MapId) -> Vec<(Vec3, Vec3)> {
                 (Vec3::new(2.0, 1.7, 12.0), Vec3::new(0.0, 1.3, 16.0)),
                 (Vec3::new(side - 1.6, 1.7, 12.0), Vec3::new(side, 1.3, 16.0)),
                 (Vec3::new(-5.0, 2.0, 26.0), Vec3::new(0.0, 2.0, 0.0)),
+                (Vec3::new(9., 4.65, 24.), Vec3::new(6., 3.2, 8.)),
+                (Vec3::new(10.9, 1.65, 27.), Vec3::new(6., 1.4, 17.)),
+                (Vec3::new(-6., 1.7, -9.), Vec3::new(-6., 3.8, -23.)),
             ]
         }
         MapId::AssemblyWorks => vec![

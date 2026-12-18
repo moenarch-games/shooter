@@ -64,14 +64,21 @@ impl Plan {
         let half = (self.width - 12) * 50;
         let end = self.starts[1][0][2];
         for (x, z) in [
-            (150, end),
-            (half + 300, end - 400),
             (-700, 600),
+            (0, 2430),
+            (150, end),
             (-150, end),
             (-half - 300, end - 400),
-            (700, 600),
+            (half + 300, end - 400),
         ] {
             for s in [-1, 1] {
+                if x == 0 {
+                    spawns.push(Spawn {
+                        feet: Vec3i::new(0, 300, z * s),
+                        yaw: yaw_from_vector(300 * s, -100 * s).unwrap(),
+                    });
+                    continue;
+                }
                 spawns.push(Spawn {
                     feet: Vec3i::new(x * s, 0, z * s),
                     // Aim through the nearest opening instead of into the shield.
@@ -115,6 +122,7 @@ impl Plan {
                 }
             }
         }
+        connect_end_courts(&mut placements, &mut waypoints, self.depth);
         let spawn = spawns.remove(0);
         Arena {
             half_size: self.depth * 50,
@@ -149,6 +157,86 @@ impl Plan {
                         .expect("unknown resource"),
                 })
                 .collect(),
+        }
+    }
+}
+/// Join each end court to the gallery. The two outer walks sit above clear floor,
+/// leaving an underpass between the spawn court and the refill stations.
+fn connect_end_courts(placements: &mut Vec<Placement>, points: &mut Vec<Vec3i>, depth: i32) {
+    // Shift the approach inside the ramp kerb so bots keep a clear lane to ammo.
+    for p in points.iter_mut() {
+        if p.x.abs() == 500 && p.z.abs() == 1200 {
+            p.x = p.x.signum() * 400;
+        }
+    }
+    // Open the existing guard rail only where a new walk continues it.
+    placements
+        .retain(|p| !(p.module == Module::Railing && p.at.z.abs() == 995 && p.at.x.abs() == 900));
+    for end in [-1, 1] {
+        let rise = if end > 0 { Turn::Half } else { Turn::None };
+        for x in (-900..=900).step_by(200) {
+            placements.push(Placement::new(
+                Module::Walkway,
+                [x, 260, end * 2400],
+                Turn::None,
+            ));
+            placements.push(Placement::new(
+                Module::Railing,
+                [x, 300, end * 2595],
+                Turn::None,
+            ));
+        }
+        for side in [-1, 1] {
+            let mut add = |module, x, y, z, turn| {
+                placements.push(Placement::new(module, [side * x, y, end * z], turn))
+            };
+            add(Module::RampTall, 600, 0, 1600, rise);
+            for z in [1200, 1600, 2000] {
+                add(Module::Walkway, 900, 260, z, Turn::None);
+            }
+            for z in (1100..2600).step_by(200) {
+                add(Module::Railing, 995, 300, z, Turn::Quarter);
+            }
+            for z in [1100, 1300, 1500, 1700, 1900, 2100] {
+                add(Module::Railing, 805, 300, z, Turn::Quarter);
+            }
+            add(Module::Wall, 100, 300, 2230, Turn::None);
+            add(Module::WallHalf, 185, 300, 2510, Turn::Quarter);
+            points.push(Vec3i::new(side * 345, 300, end * 2380));
+            add(Module::Railing, 300, 300, 2205, Turn::None);
+            // Number the gallery and repeat the sector colour along the oncoming wall.
+            let sector = if end < 0 {
+                Module::SignSectorA
+            } else {
+                Module::SignSectorD
+            };
+            if side == 1 {
+                add(
+                    sector,
+                    0,
+                    415,
+                    2197,
+                    if end > 0 { Turn::Half } else { Turn::None },
+                );
+            }
+            add(
+                Module::Banner,
+                900,
+                90,
+                depth * 50 - 4,
+                if end > 0 { Turn::Half } else { Turn::None },
+            );
+            add(Module::Support, 900, 0, 2300, Turn::None);
+            add(Module::Support, 900, 0, 1500, Turn::None);
+            add(Module::Support, 300, 0, 2300, Turn::None);
+            for (x, y, z) in [
+                (600, 0, 950),
+                (600, 300, 2400),
+                (900, 300, 2400),
+                (900, 300, 800),
+            ] {
+                points.push(Vec3i::new(side * x, y, end * z));
+            }
         }
     }
 }

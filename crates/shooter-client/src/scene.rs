@@ -150,7 +150,11 @@ pub fn build(world: &mut World, arena: &Arena, art: Option<&ArenaArt>) -> DrawnA
     };
     module_pads(world, arena, &mut instances);
     stations(world, arena, &mut instances);
-    DrawnArena { placed, instances }
+    DrawnArena {
+        placed,
+        instances,
+        minimap: crate::minimap::Map::new(arena),
+    }
 }
 
 /// A resupply station's colour (shooter#129): energy cyan, fuel amber, ammunition red.
@@ -235,7 +239,7 @@ const ZONE_POST_HEIGHT: f32 = 1.0;
 const ZONE_NITS: f32 = 1_500.0;
 
 /// The ring's colour while `holder` has the zone.
-fn zone_tint(holder: shooter_sim::control::Holder) -> Vec3 {
+pub(crate) fn zone_tint(holder: shooter_sim::control::Holder) -> Vec3 {
     use shooter_sim::control::Holder;
     match holder {
         Holder::Empty => Vec3::new(0.85, 0.88, 0.9),
@@ -341,6 +345,7 @@ impl ZoneMarker {
 /// other instance it added, so that it can be taken out again (the main menu's live view
 /// changes arenas, and a match after it is on another, shooter#154).
 pub struct DrawnArena {
+    pub(crate) minimap: crate::minimap::Map,
     pub placed: Option<Placed>,
     instances: Vec<InstanceId>,
 }
@@ -462,7 +467,7 @@ fn module_pads(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>
 }
 
 /// A module pickup's colour: the weapon it boosts, or the grapple's green for movement.
-const fn module_tint(module: ArenaModule) -> Vec3 {
+pub(crate) const fn module_tint(module: ArenaModule) -> Vec3 {
     match module {
         ArenaModule::RailCapacitor => tint(Weapon::RailGun),
         ArenaModule::Thrusters => tint(Weapon::Grapple),
