@@ -13,6 +13,7 @@ pub mod arena_kit;
 pub mod assembly_works;
 pub mod bindings;
 pub mod bots;
+mod combat;
 pub mod control;
 pub mod damage;
 pub mod destruct;

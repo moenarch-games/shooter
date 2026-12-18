@@ -674,3 +674,14 @@ fn drydock_hulls_are_reached_and_answered() {
             .any(|&a| east_bridge.iter().any(|&b| sees(a, b)))
     );
 }
+
+#[test]
+fn gallery_routes_and_spawns() {
+    for map in [MapId::Split, MapId::Cargo] {
+        let arena = map.arena();
+        assert_eq!(arena.stations.len(), 6);
+        assert_eq!(arena.module_pads.len(), 3);
+        assert_walks_link_up(&arena);
+        assert_eq!(spawns_in_sight(&arena), Vec::new(), "{map}");
+    }
+}

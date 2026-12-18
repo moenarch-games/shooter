@@ -1,0 +1,9307 @@
+{
+  "schema": 3,
+  "kit": "shooter-arena-v2",
+  "units": "cm",
+  "up": "Y",
+  "placements": [
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -1500,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1500,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -1500,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1500,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -1300,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1300,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -1300,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1300,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -1100,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1100,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -1100,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1100,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -900,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -900,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -900,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -900,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -700,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -700,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -700,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -700,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -500,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -500,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -500,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -500,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -300,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -300,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -300,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -300,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -100,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -100,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        -100,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -100,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        100,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        100,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        100,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        100,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        300,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        300,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        300,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        300,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        500,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        500,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        500,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        500,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        700,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        700,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        700,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        700,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        900,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        900,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        900,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        900,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        1100,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1100,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        1100,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1100,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        1300,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1300,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        1300,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1300,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        1500,
+        260,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1500,
+        300,
+        -995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        1500,
+        260,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1500,
+        300,
+        995
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.ramp-tall",
+      "at": [
+        -1500,
+        0,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.support",
+      "at": [
+        200,
+        0,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.support",
+      "at": [
+        -1500,
+        0,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        200,
+        0,
+        200
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.crate",
+      "at": [
+        200,
+        0,
+        360
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.generator",
+      "at": [
+        1290,
+        0,
+        -300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        1300,
+        300,
+        640
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1595,
+        300,
+        -900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1595,
+        300,
+        -700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1595,
+        300,
+        700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        1595,
+        300,
+        900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.ramp-tall",
+      "at": [
+        1500,
+        0,
+        0
+      ],
+      "yaw": 180
+    },
+    {
+      "module": "arena.support",
+      "at": [
+        -200,
+        0,
+        -800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.support",
+      "at": [
+        1500,
+        0,
+        800
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        -200,
+        0,
+        -200
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.crate",
+      "at": [
+        -200,
+        0,
+        -360
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.generator",
+      "at": [
+        -1290,
+        0,
+        300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        -1300,
+        300,
+        -640
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1595,
+        300,
+        -900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1595,
+        300,
+        -700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1595,
+        300,
+        700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -1595,
+        300,
+        900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        0,
+        260,
+        -400
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -95,
+        300,
+        -500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -95,
+        300,
+        -300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        95,
+        300,
+        -500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        95,
+        300,
+        -300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        0,
+        260,
+        0
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -95,
+        300,
+        -100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -95,
+        300,
+        100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        95,
+        300,
+        -100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        95,
+        300,
+        100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.walkway",
+      "at": [
+        0,
+        260,
+        400
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -95,
+        300,
+        300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        -95,
+        300,
+        500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        95,
+        300,
+        300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.railing",
+      "at": [
+        95,
+        300,
+        500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -2100,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1900,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1700,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1500,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1300,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -1100,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -900,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -700,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -500,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -300,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        -100,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        100,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        300,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        500,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        700,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        900,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1100,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1300,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1500,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1700,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        1900,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        -100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        1100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        1300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        1500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        1700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        1900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        2100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        2300
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        2500
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        2900
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.floor",
+      "at": [
+        2100,
+        0,
+        3100
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2100,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1900,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1700,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1500,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1300,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1100,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -900,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -700,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -500,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -300,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -100,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        100,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        300,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        500,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        700,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        900,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1100,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1300,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1500,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1700,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1900,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2100,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -3100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -2900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -2700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -2500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -2300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -2100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -1900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -1700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -1500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -1300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -1100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        -100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        1100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        1300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        1500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        1700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        1900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        2100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        2300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        2500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        2700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        2900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2230,
+        0,
+        3100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-corner-tall",
+      "at": [
+        -2230,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-corner-tall",
+      "at": [
+        -2230,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -300,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -100,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        100,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        300,
+        0,
+        -2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.sign-sector-a",
+      "at": [
+        0,
+        200,
+        -2732
+      ],
+      "yaw": 180
+    },
+    {
+      "module": "arena.sign-sector-a",
+      "at": [
+        0,
+        200,
+        -2668
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.generator",
+      "at": [
+        -1700,
+        0,
+        -2400
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.barrier",
+      "at": [
+        -1700,
+        0,
+        -2250
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        -300,
+        0,
+        -2000
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        -2100,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.barrier",
+      "at": [
+        -1700,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.generator",
+      "at": [
+        1700,
+        0,
+        -2400
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.barrier",
+      "at": [
+        1700,
+        0,
+        -2250
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        300,
+        0,
+        -2000
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        2100,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.barrier",
+      "at": [
+        1700,
+        0,
+        -700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.station-energy",
+      "at": [
+        1900,
+        0,
+        -1600
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.station-ammo",
+      "at": [
+        0,
+        0,
+        -1600
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.station-fuel",
+      "at": [
+        -1900,
+        0,
+        -1600
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.container",
+      "at": [
+        -1800,
+        0,
+        0
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -2100,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1900,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1700,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1500,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1300,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -1100,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -900,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -700,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -500,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -300,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -100,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        100,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        300,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        500,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        700,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        900,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1100,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1300,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1500,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1700,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        1900,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2100,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -3100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -2900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -2700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -2500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -2300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -2100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -1900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -1700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -1500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -1300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -1100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        -100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        1100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        1300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        1500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        1700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        1900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        2100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        2300
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        2500
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        2700
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        2900
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        2230,
+        0,
+        3100
+      ],
+      "yaw": 90
+    },
+    {
+      "module": "arena.wall-corner-tall",
+      "at": [
+        2230,
+        0,
+        -3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-corner-tall",
+      "at": [
+        2230,
+        0,
+        3230
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -300,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        -100,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        100,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.wall-tall",
+      "at": [
+        300,
+        0,
+        2700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.sign-sector-d",
+      "at": [
+        0,
+        200,
+        2668
+      ],
+      "yaw": 180
+    },
+    {
+      "module": "arena.sign-sector-d",
+      "at": [
+        0,
+        200,
+        2732
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.generator",
+      "at": [
+        -1700,
+        0,
+        2400
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.barrier",
+      "at": [
+        -1700,
+        0,
+        2250
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        -300,
+        0,
+        2000
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        -2100,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.barrier",
+      "at": [
+        -1700,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.generator",
+      "at": [
+        1700,
+        0,
+        2400
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.barrier",
+      "at": [
+        1700,
+        0,
+        2250
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        300,
+        0,
+        2000
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.cover-low",
+      "at": [
+        2100,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.barrier",
+      "at": [
+        1700,
+        0,
+        700
+      ],
+      "yaw": 0
+    },
+    {
+      "module": "arena.station-energy",
+      "at": [
+        -1900,
+        0,
+        1600
+      ],
+      "yaw": 180
+    },
+    {
+      "module": "arena.station-ammo",
+      "at": [
+        0,
+        0,
+        1600
+      ],
+      "yaw": 180
+    },
+    {
+      "module": "arena.station-fuel",
+      "at": [
+        1900,
+        0,
+        1600
+      ],
+      "yaw": 180
+    },
+    {
+      "module": "arena.container",
+      "at": [
+        1800,
+        0,
+        0
+      ],
+      "yaw": 90
+    }
+  ],
+  "routes": [
+    [
+      [
+        -1500,
+        0,
+        800
+      ],
+      [
+        -1500,
+        0,
+        600
+      ],
+      [
+        -1500,
+        300,
+        -600
+      ],
+      [
+        -1500,
+        300,
+        -800
+      ],
+      [
+        0,
+        300,
+        -800
+      ]
+    ],
+    [
+      [
+        1500,
+        0,
+        -800
+      ],
+      [
+        1500,
+        0,
+        -600
+      ],
+      [
+        1500,
+        300,
+        600
+      ],
+      [
+        1500,
+        300,
+        800
+      ],
+      [
+        0,
+        300,
+        800
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        -800
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        800
+      ]
+    ],
+    [
+      [
+        0,
+        300,
+        -800
+      ],
+      [
+        0,
+        300,
+        0
+      ],
+      [
+        0,
+        300,
+        800
+      ]
+    ],
+    [
+      [
+        -100,
+        0,
+        -3000
+      ],
+      [
+        100,
+        0,
+        -3000
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        -800
+      ],
+      [
+        0,
+        0,
+        -1200
+      ]
+    ],
+    [
+      [
+        -100,
+        0,
+        -3000
+      ],
+      [
+        -500,
+        0,
+        -3000
+      ],
+      [
+        -500,
+        0,
+        -1200
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        -1200
+      ],
+      [
+        -500,
+        0,
+        -1200
+      ],
+      [
+        -1900,
+        0,
+        -1200
+      ]
+    ],
+    [
+      [
+        -1900,
+        0,
+        -1200
+      ],
+      [
+        -1900,
+        0,
+        -800
+      ]
+    ],
+    [
+      [
+        100,
+        0,
+        -3000
+      ],
+      [
+        500,
+        0,
+        -3000
+      ],
+      [
+        500,
+        0,
+        -1200
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        -1200
+      ],
+      [
+        500,
+        0,
+        -1200
+      ],
+      [
+        1900,
+        0,
+        -1200
+      ]
+    ],
+    [
+      [
+        1900,
+        0,
+        -1200
+      ],
+      [
+        1900,
+        0,
+        -800
+      ]
+    ],
+    [
+      [
+        1900,
+        0,
+        -1200
+      ],
+      [
+        1900,
+        0,
+        -1425
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        -1200
+      ],
+      [
+        0,
+        0,
+        -1425
+      ]
+    ],
+    [
+      [
+        -1900,
+        0,
+        -1200
+      ],
+      [
+        -1900,
+        0,
+        -1425
+      ]
+    ],
+    [
+      [
+        1500,
+        0,
+        -800
+      ],
+      [
+        500,
+        0,
+        -1200
+      ]
+    ],
+    [
+      [
+        -1900,
+        0,
+        -800
+      ],
+      [
+        -1900,
+        0,
+        -550
+      ],
+      [
+        -2100,
+        0,
+        -550
+      ],
+      [
+        -2100,
+        0,
+        0
+      ],
+      [
+        -2100,
+        0,
+        550
+      ],
+      [
+        -1900,
+        0,
+        550
+      ],
+      [
+        -1900,
+        0,
+        800
+      ]
+    ],
+    [
+      [
+        -100,
+        0,
+        3000
+      ],
+      [
+        100,
+        0,
+        3000
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        800
+      ],
+      [
+        0,
+        0,
+        1200
+      ]
+    ],
+    [
+      [
+        -100,
+        0,
+        3000
+      ],
+      [
+        -500,
+        0,
+        3000
+      ],
+      [
+        -500,
+        0,
+        1200
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        1200
+      ],
+      [
+        -500,
+        0,
+        1200
+      ],
+      [
+        -1900,
+        0,
+        1200
+      ]
+    ],
+    [
+      [
+        -1900,
+        0,
+        1200
+      ],
+      [
+        -1900,
+        0,
+        800
+      ]
+    ],
+    [
+      [
+        100,
+        0,
+        3000
+      ],
+      [
+        500,
+        0,
+        3000
+      ],
+      [
+        500,
+        0,
+        1200
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        1200
+      ],
+      [
+        500,
+        0,
+        1200
+      ],
+      [
+        1900,
+        0,
+        1200
+      ]
+    ],
+    [
+      [
+        1900,
+        0,
+        1200
+      ],
+      [
+        1900,
+        0,
+        800
+      ]
+    ],
+    [
+      [
+        -1900,
+        0,
+        1200
+      ],
+      [
+        -1900,
+        0,
+        1425
+      ]
+    ],
+    [
+      [
+        0,
+        0,
+        1200
+      ],
+      [
+        0,
+        0,
+        1425
+      ]
+    ],
+    [
+      [
+        1900,
+        0,
+        1200
+      ],
+      [
+        1900,
+        0,
+        1425
+      ]
+    ],
+    [
+      [
+        -1500,
+        0,
+        800
+      ],
+      [
+        -500,
+        0,
+        1200
+      ]
+    ],
+    [
+      [
+        1900,
+        0,
+        -800
+      ],
+      [
+        1900,
+        0,
+        -550
+      ],
+      [
+        2100,
+        0,
+        -550
+      ],
+      [
+        2100,
+        0,
+        0
+      ],
+      [
+        2100,
+        0,
+        550
+      ],
+      [
+        1900,
+        0,
+        550
+      ],
+      [
+        1900,
+        0,
+        800
+      ]
+    ]
+  ],
+  "depth": 64,
+  "stations": [
+    {
+      "key": "station.energy",
+      "at": [
+        1900,
+        0,
+        -1600
+      ],
+      "service": [
+        1900,
+        0,
+        -1425
+      ]
+    },
+    {
+      "key": "station.ammo",
+      "at": [
+        0,
+        0,
+        -1600
+      ],
+      "service": [
+        0,
+        0,
+        -1425
+      ]
+    },
+    {
+      "key": "station.fuel",
+      "at": [
+        -1900,
+        0,
+        -1600
+      ],
+      "service": [
+        -1900,
+        0,
+        -1425
+      ]
+    },
+    {
+      "key": "station.energy",
+      "at": [
+        -1900,
+        0,
+        1600
+      ],
+      "service": [
+        -1900,
+        0,
+        1425
+      ]
+    },
+    {
+      "key": "station.ammo",
+      "at": [
+        0,
+        0,
+        1600
+      ],
+      "service": [
+        0,
+        0,
+        1425
+      ]
+    },
+    {
+      "key": "station.fuel",
+      "at": [
+        1900,
+        0,
+        1600
+      ],
+      "service": [
+        1900,
+        0,
+        1425
+      ]
+    }
+  ],
+  "modulePads": [
+    {
+      "key": "pickup.rail-capacitor",
+      "at": [
+        0,
+        300,
+        0
+      ]
+    },
+    {
+      "key": "pickup.thrusters",
+      "at": [
+        -2100,
+        0,
+        0
+      ]
+    },
+    {
+      "key": "pickup.thrusters",
+      "at": [
+        2100,
+        0,
+        0
+      ]
+    }
+  ],
+  "width": 32,
+  "layout": "cargo",
+  "spawns": [
+    [
+      [
+        -100,
+        0,
+        -3000
+      ],
+      [
+        100,
+        0,
+        -3000
+      ]
+    ],
+    [
+      [
+        -100,
+        0,
+        3000
+      ],
+      [
+        100,
+        0,
+        3000
+      ]
+    ]
+  ],
+  "objective": [
+    0,
+    0,
+    0
+  ],
+  "sightlines": [
+    [
+      [
+        0,
+        0,
+        -800
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      true
+    ],
+    [
+      [
+        -1900,
+        0,
+        -800
+      ],
+      [
+        -1900,
+        0,
+        800
+      ],
+      false
+    ],
+    [
+      [
+        0,
+        0,
+        800
+      ],
+      [
+        0,
+        0,
+        0
+      ],
+      true
+    ],
+    [
+      [
+        1900,
+        0,
+        -800
+      ],
+      [
+        1900,
+        0,
+        800
+      ],
+      false
+    ]
+  ]
+}

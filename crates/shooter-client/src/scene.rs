@@ -170,8 +170,7 @@ const BEACON_WIDTH: f32 = 0.22;
 const BEACON_NITS: f32 = 3_000.0;
 
 /// The resupply stations (shooter#129): a plate as wide as the station's reach in its resource's
-/// colour, and a glowing beacon post at its corner, seen from across the map. No kit module is a
-/// station yet: the kit has no resupply props.
+/// colour, and a glowing beacon post at its corner, seen from across the map. Maps with a kit station already have the housing and indicator.
 fn stations(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
     #[allow(clippy::cast_precision_loss)]
     let reach = shooter_sim::resupply::REACH_UNITS as f32 * METRES_PER_UNIT;
@@ -186,6 +185,14 @@ fn stations(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
         BEACON_WIDTH,
     ))));
     for station in &arena.stations {
+        let c = station.center;
+        if arena
+            .placements
+            .iter()
+            .any(|p| p.at == c && p.module.key().starts_with("arena.station-"))
+        {
+            continue;
+        }
         let rgb = station_tint(station.resource);
         let floor = material(world, (rgb * 0.35).to_array(), 0.5);
         let glow = world.add_material(&glowing(rgb, BEACON_NITS));
@@ -462,9 +469,55 @@ const fn module_tint(module: ArenaModule) -> Vec3 {
     }
 }
 
-/// How high over its pad a module floats (metres, its centre) and its cube's edge.
+fn pickup_meshes(module: ArenaModule) -> Vec<(MeshData, StandardMaterial)> {
+    let file = gltf::Gltf::from_slice(include_bytes!("../assets/pickups.glb"))
+        .expect("embedded arena pickups");
+    let mesh = file
+        .meshes()
+        .find(|mesh| mesh.name() == Some(module.key()))
+        .expect("missing pickup");
+    mesh.primitives()
+        .map(|p| {
+            let mesh =
+                crate::robots::kit::static_mesh(&p, Mat4::IDENTITY, |_| file.blob.as_deref())
+                    .expect("pickup positions");
+            let mat = p.material();
+            let paint = if mat.emissive_factor() != [0.0; 3] {
+                glowing(module_tint(module), 3000.0)
+            } else {
+                let pbr = mat.pbr_metallic_roughness();
+                StandardMaterial {
+                    base_color: Vec4::from(pbr.base_color_factor()),
+                    perceptual_roughness: pbr.roughness_factor(),
+                    metallic: pbr.metallic_factor(),
+                    ..StandardMaterial::default()
+                }
+            };
+            (mesh, paint)
+        })
+        .collect()
+}
+
+#[test]
+fn pickup_geometry_matches_the_pad_and_has_an_active_light() {
+    for module in ArenaModule::ALL {
+        let parts = pickup_meshes(module);
+        assert!(parts.iter().any(|(_, paint)| paint.emissive.length() > 0.0));
+        assert!(parts.iter().any(|(_, paint)| paint.emissive == Vec3::ZERO));
+        for (mesh, _) in parts {
+            assert!(!mesh.indices.is_empty());
+            assert!(
+                mesh.positions
+                    .iter()
+                    .all(|p| p.abs().max_element() < MODULE_HEIGHT)
+            );
+        }
+    }
+}
+
+/// Height above the pad in metres.
 const MODULE_HEIGHT: f32 = 0.6;
-const MODULE_SIZE: f32 = 0.35;
+const AMMO_SIZE: f32 = 0.35;
 
 /// Where something moving is drawn hidden: under the floor.
 const HIDDEN: Mat4 = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
@@ -594,9 +647,8 @@ pub struct Actors {
     cable_material: MaterialId,
     /// Grapple cables, reused frame to frame (hidden when unused).
     cables: Vec<InstanceId>,
-    module_mesh: MeshId,
-    /// By module wire tag.
-    module_materials: [MaterialId; ArenaModule::ALL.len()],
+    ammo_mesh: MeshId,
+    pickup_parts: [Vec<(MeshId, MaterialId)>; ArenaModule::ALL.len()],
     /// Modules on their pads, reused frame to frame (hidden when unused).
     modules: Vec<InstanceId>,
     /// Dropped ammunition (shooter#185): small amber boxes, reused frame to frame (hidden when
@@ -699,9 +751,13 @@ impl Actors {
             )))),
             cable_material: world.add_material(&glowing(tint(Weapon::Grapple), 6_000.0)),
             cables: Vec::new(),
-            module_mesh: world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::splat(MODULE_SIZE)))),
-            module_materials: ArenaModule::ALL
-                .map(|module| world.add_material(&glowing(module_tint(module), 4_000.0))),
+            ammo_mesh: world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::splat(AMMO_SIZE)))),
+            pickup_parts: ArenaModule::ALL.map(|module| {
+                pickup_meshes(module)
+                    .into_iter()
+                    .map(|(mesh, paint)| (world.add_mesh(&mesh), world.add_material(&paint)))
+                    .collect()
+            }),
             modules: Vec::new(),
             ammo: Vec::new(),
             ammo_material: world.add_material(&glowing(Vec3::new(1.0, 0.62, 0.12), 3_000.0)),
@@ -862,30 +918,30 @@ impl Actors {
                 .map_or(HIDDEN, |at| Mat4::from_translation(*at));
             Self::place(world, *instance, self.rocket_mesh, self.rocket_material, at);
         }
-        while self.modules.len() < modules.len() {
-            let instance = world.add_instance(Instance {
-                mesh: self.module_mesh,
-                material: self.module_materials[0],
-                world_from_local: HIDDEN,
-                skin: None,
-            });
-            self.modules.push(instance);
+        let mut used = 0;
+        for &(pad, module) in modules {
+            let at = Mat4::from_translation(pad + Vec3::Y * MODULE_HEIGHT);
+            for &(mesh, material) in &self.pickup_parts[usize::from(module.tag())] {
+                if let Some(&instance) = self.modules.get(used) {
+                    Self::place(world, instance, mesh, material, at);
+                } else {
+                    self.modules.push(world.add_instance(Instance {
+                        mesh,
+                        material,
+                        world_from_local: at,
+                        skin: None,
+                    }));
+                }
+                used += 1;
+            }
         }
-        for (index, instance) in self.modules.iter().enumerate() {
-            let (at, material) =
-                modules
-                    .get(index)
-                    .map_or((HIDDEN, self.module_materials[0]), |(pad, module)| {
-                        (
-                            Mat4::from_translation(*pad + Vec3::Y * MODULE_HEIGHT),
-                            self.module_materials[usize::from(module.tag())],
-                        )
-                    });
-            Self::place(world, *instance, self.module_mesh, material, at);
+        let (mesh, material) = self.pickup_parts[0][0];
+        for &instance in &self.modules[used..] {
+            Self::place(world, instance, mesh, material, HIDDEN);
         }
         while self.ammo.len() < ammo.len() {
             let instance = world.add_instance(Instance {
-                mesh: self.module_mesh,
+                mesh: self.ammo_mesh,
                 material: self.ammo_material,
                 world_from_local: HIDDEN,
                 skin: None,
@@ -896,7 +952,7 @@ impl Actors {
             let at = ammo.get(index).map_or(HIDDEN, |at| {
                 Mat4::from_translation(*at + Vec3::Y * 0.12) * Mat4::from_scale(Vec3::splat(0.5))
             });
-            Self::place(world, *instance, self.module_mesh, self.ammo_material, at);
+            Self::place(world, *instance, self.ammo_mesh, self.ammo_material, at);
         }
         for (instance, at) in [
             (self.reticle, reticle.as_ref().map(|reticle| reticle.at)),
@@ -962,6 +1018,8 @@ pub struct Lighting {
     /// cd/m².
     pub ambient_brightness: f32,
     pub haze: Option<Haze>,
+    /// Exposed mist colour and ground extinction per metre.
+    pub mist: Option<(Vec3, f32)>,
     /// A physical sky over the open roof (render-engine draws it on supported devices).
     /// Its light fills the shade and shines on metal, and its
     /// aerial perspective hazes the far side. The sun is then its light above the atmosphere.
@@ -980,6 +1038,7 @@ impl Lighting {
         ambient_color: Vec3::new(0.85, 0.9, 1.0),
         ambient_brightness: 2_500.0,
         haze: None,
+        mist: None,
         sky: false,
         grade: Grade {
             temperature: 0.0,
@@ -998,6 +1057,7 @@ impl Lighting {
         ambient_color: Vec3::new(1.0, 0.92, 0.8),
         ambient_brightness: 3_000.0,
         haze: None,
+        mist: None,
         sky: true,
         grade: Grade {
             temperature: 0.0,
@@ -1020,6 +1080,7 @@ impl Lighting {
             end: 110.0,
             density: 0.22,
         }),
+        mist: None,
         sky: true,
         grade: Grade {
             temperature: 0.0,
@@ -1043,6 +1104,7 @@ impl Lighting {
             end: 200.0,
             density: 0.25,
         }),
+        mist: None,
         sky: true,
         grade: Grade {
             temperature: 0.0,
@@ -1057,6 +1119,36 @@ impl Lighting {
             MapId::Greybox | MapId::GreyboxYard => Self::GREYBOX,
             MapId::ProvingCell => Self::PROVING_CELL,
             MapId::AssemblyWorks => Self::ASSEMBLY_WORKS,
+            MapId::Split => Self {
+                mist: Some((Vec3::new(0.097, 0.195, 0.27), 0.009)),
+                sun_direction: Vec3::new(0., -1., 1.04),
+                sun_color: Vec3::new(0.90, 0.96, 1.0),
+                sun_illuminance: 22000.,
+                ambient_color: Vec3::new(0.44, 0.72, 1.0),
+                ambient_brightness: 1450.,
+                haze: Some(Haze {
+                    color: Vec3::new(0.26, 0.50, 0.68),
+                    start: 8.,
+                    end: 104.,
+                    density: 0.83,
+                }),
+                ..Self::ASSEMBLY_WORKS
+            },
+            MapId::Cargo => Self {
+                mist: Some((Vec3::new(0.29, 0.165, 0.095), 0.009)),
+                sun_direction: Vec3::new(0., -1., -1.06),
+                sun_color: Vec3::new(1.0, 0.54, 0.23),
+                sun_illuminance: 42000.,
+                ambient_color: Vec3::new(0.55, 0.64, 1.0),
+                ambient_brightness: 1550.,
+                haze: Some(Haze {
+                    color: Vec3::new(0.84, 0.51, 0.32),
+                    start: 11.,
+                    end: 115.,
+                    density: 0.83,
+                }),
+                ..Self::DRYDOCK
+            },
             MapId::Drydock => Self::DRYDOCK,
         }
     }
@@ -1166,7 +1258,14 @@ mod tests {
     fn each_kit_map_has_its_own_light_and_the_greyboxes_keep_theirs() {
         assert_eq!(Lighting::of(MapId::Greybox), Lighting::GREYBOX);
         assert_eq!(Lighting::of(MapId::GreyboxYard), Lighting::GREYBOX);
-        let kit = [MapId::ProvingCell, MapId::AssemblyWorks, MapId::Drydock].map(Lighting::of);
+        let kit = [
+            MapId::ProvingCell,
+            MapId::AssemblyWorks,
+            MapId::Drydock,
+            MapId::Split,
+            MapId::Cargo,
+        ]
+        .map(Lighting::of);
         for (index, lighting) in kit.iter().enumerate() {
             assert_ne!(*lighting, Lighting::GREYBOX);
             assert!(kit[index + 1..].iter().all(|other| other != lighting));

@@ -45,7 +45,13 @@ pub const PLAY_ONLINE_MAP: MapId = MapId::AssemblyWorks;
 /// Play Offline's fighters: the person and eleven bots, the default deathmatch's slots.
 pub const PLAY_ONLINE_FIGHTERS: u8 = DEATHMATCH_SLOTS;
 /// The maps Practice offers: small, medium and large.
-pub const PRACTICE_MAPS: [MapId; 3] = [MapId::ProvingCell, MapId::AssemblyWorks, MapId::Drydock];
+pub const PRACTICE_MAPS: [MapId; 5] = [
+    MapId::ProvingCell,
+    MapId::AssemblyWorks,
+    MapId::Drydock,
+    MapId::Split,
+    MapId::Cargo,
+];
 
 /// A map's name for people.
 #[must_use]
@@ -56,6 +62,8 @@ pub const fn map_name(map: MapId) -> &'static str {
         MapId::AssemblyWorks => "Assembly Works",
         MapId::ProvingCell => "Proving Cell",
         MapId::Drydock => "Drydock",
+        MapId::Split => "Split",
+        MapId::Cargo => "Cargo",
     }
 }
 
@@ -82,8 +90,8 @@ pub const fn mode_name(mode: Mode) -> &'static str {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MapInfo {
     pub map: MapId,
-    /// The floor's side in metres.
-    pub metres: i32,
+    /// Interior width and depth in metres.
+    pub dimensions: (i32, i32),
     /// The fewest and most fighters Practice offers: the map's capacity, bounded by its spawn
     /// points.
     pub fewest: u8,
@@ -97,7 +105,7 @@ impl MapInfo {
         let most = capacity.max.min(map.max_slots());
         Self {
             map,
-            metres: map.arena().half_size * 2 / 100,
+            dimensions: map.dimensions(),
             fewest: capacity.min.min(most),
             most,
         }
@@ -113,7 +121,7 @@ impl MapInfo {
     const fn class(&self) -> &'static str {
         match self.map {
             MapId::ProvingCell => "Small",
-            MapId::AssemblyWorks => "Medium",
+            MapId::AssemblyWorks | MapId::Split | MapId::Cargo => "Medium",
             MapId::Drydock => "Large",
             MapId::Greybox | MapId::GreyboxYard => "Test",
         }
@@ -121,22 +129,24 @@ impl MapInfo {
 }
 
 /// [`PRACTICE_MAPS`]' [`MapInfo`], worked out once.
-fn practice_maps() -> &'static [MapInfo; 3] {
-    static INFOS: OnceLock<[MapInfo; 3]> = OnceLock::new();
+fn practice_maps() -> &'static [MapInfo; PRACTICE_MAPS.len()] {
+    static INFOS: OnceLock<[MapInfo; PRACTICE_MAPS.len()]> = OnceLock::new();
     INFOS.get_or_init(|| PRACTICE_MAPS.map(MapInfo::of))
 }
 
 /// The maps' previews (`assets/maps/<map>.png`, rendered from the real arenas with the arena kit
 /// by `--example arena_views -- <map> <dir> thumbnail`), in [`PRACTICE_MAPS`]' order.
-const PREVIEWS: [&[u8]; 3] = [
+const PREVIEWS: [&[u8]; PRACTICE_MAPS.len()] = [
     include_bytes!("../assets/maps/proving-cell.png"),
     include_bytes!("../assets/maps/assembly-works.png"),
     include_bytes!("../assets/maps/drydock.png"),
+    include_bytes!("../assets/maps/split.png"),
+    include_bytes!("../assets/maps/cargo.png"),
 ];
 
 /// The previews as textures of the frame's world.
 pub struct Previews {
-    textures: [TextureId; 3],
+    textures: [TextureId; PRACTICE_MAPS.len()],
 }
 
 impl Previews {
@@ -146,12 +156,14 @@ impl Previews {
     ///
     /// If a preview does not decode.
     pub fn new(world: &mut World) -> Result<Self, String> {
-        let [a, b, c] = PREVIEWS;
+        let [a, b, c, d, e] = PREVIEWS;
         Ok(Self {
             textures: [
                 world.add_texture(&decode(a)?),
                 world.add_texture(&decode(b)?),
                 world.add_texture(&decode(c)?),
+                world.add_texture(&decode(d)?),
+                world.add_texture(&decode(e)?),
             ],
         })
     }
@@ -447,7 +459,7 @@ const ENTRY_HEIGHT: f32 = 62.0;
 const ENTRY_GAP: f32 = 12.0;
 const MAIN_TOP: f32 = 196.0;
 const CARD_GAP: f32 = 20.0;
-const ROW_HEIGHT: f32 = 86.0;
+const ROW_HEIGHT: f32 = 50.0;
 const FIELD_HEIGHT: f32 = 44.0;
 
 /// The main page's entries, top to bottom.
@@ -475,7 +487,7 @@ pub struct Menu {
     pub screen: Screen,
     /// The practice map, by its index in [`PRACTICE_MAPS`], and the fighters chosen for each.
     pub selected: usize,
-    fighters: [u8; 3],
+    fighters: [u8; PRACTICE_MAPS.len()],
     pub prefs: Prefs,
     store: Rc<dyn PrefStore>,
     /// The advanced developer connection is shown, and what it holds.
@@ -854,9 +866,9 @@ impl Menu {
         let left = self.left();
         let width = self.width();
         if width >= CARDS {
-            let card = ((width - 2.0 * left - 2.0 * CARD_GAP) / 3.0).min(340.0);
+            let card = ((width - 2.0 * left - 4.0 * CARD_GAP) / 5.0).min(340.0);
             let height = (card - 16.0) * 9.0 / 16.0 + 112.0;
-            (0..3)
+            (0..PRACTICE_MAPS.len())
                 .map(|index| {
                     #[allow(clippy::cast_precision_loss)]
                     let x = left + index as f32 * (card + CARD_GAP);
@@ -865,10 +877,10 @@ impl Menu {
                 .collect()
         } else {
             let row = (width - 2.0 * left).min(560.0);
-            (0..3)
+            (0..PRACTICE_MAPS.len())
                 .map(|index| {
                     #[allow(clippy::cast_precision_loss)]
-                    let y = 92.0 + index as f32 * (ROW_HEIGHT + 12.0);
+                    let y = 92.0 + index as f32 * (ROW_HEIGHT + 6.0);
                     Rect::new(left, y, row, ROW_HEIGHT)
                 })
                 .collect()
@@ -1355,11 +1367,7 @@ impl Menu {
             let (title, detail, look) = match target {
                 Target::PlayOnline => ("Play Online", online, Look::Strong),
                 Target::PlayOffline => ("Play Offline", offline.as_str(), Look::Normal),
-                Target::Practice => (
-                    "Practice",
-                    "Proving Cell, Assembly Works or Drydock vs bots",
-                    Look::Normal,
-                ),
+                Target::Practice => ("Practice", "Choose an arena and face bots", Look::Normal),
                 Target::Workshop => ("Robot Workshop", "Build and tune your robot", Look::Normal),
                 Target::PrivateMatch => (
                     "Private Match",
@@ -1450,7 +1458,7 @@ impl Menu {
                     (rect.width - 16.0) * 9.0 / 16.0,
                 )
             } else {
-                Rect::new(rect.x + 8.0, rect.y + 8.0, 124.0, 70.0)
+                Rect::new(rect.x + 7.0, rect.y + 4.0, 74.0, 42.0)
             };
             if let Some(previews) = previews {
                 image(painter, picture, previews.textures[index]);
@@ -1458,23 +1466,46 @@ impl Menu {
             let (text_x, text_y) = if side_by_side {
                 (rect.x + 16.0, picture.y + picture.height + 12.0)
             } else {
-                (picture.x + picture.width + 16.0, rect.y + 10.0)
+                (picture.x + picture.width + 10.0, rect.y + 6.0)
             };
-            painter.text(text_x, text_y, 3.0, map_name(info.map), srgb(PALE, 1.0));
+            let (w, h) = info.dimensions;
+            let size = if w == h {
+                format!("{w} m")
+            } else {
+                format!("{w} × {h} m")
+            };
             painter.text(
                 text_x,
-                text_y + 32.0,
-                1.8,
-                &format!("{} · {} m arena", info.class(), info.metres),
-                srgb(MUTED, 1.0),
+                text_y,
+                if side_by_side { 2.15 } else { 2.0 },
+                map_name(info.map),
+                srgb(PALE, 1.0),
             );
-            painter.text(
-                text_x,
-                text_y + 52.0,
-                1.8,
-                &format!("{} to {} fighters", info.fewest, info.most),
-                srgb(if chosen { ORANGE } else { MUTED }, 1.0),
-            );
+            let count = format!("{}–{} fighters", info.fewest, info.most);
+            if side_by_side {
+                painter.text(
+                    text_x,
+                    text_y + 28.0,
+                    1.6,
+                    &format!("{} · {size}", info.class()),
+                    srgb(MUTED, 1.0),
+                );
+                painter.text(
+                    text_x,
+                    text_y + 49.0,
+                    1.8,
+                    &count,
+                    srgb(if chosen { ORANGE } else { MUTED }, 1.0),
+                );
+            } else {
+                painter.text(
+                    text_x,
+                    text_y + 22.0,
+                    1.6,
+                    &format!("{size} · {count}"),
+                    srgb(MUTED, 1.0),
+                );
+            }
         }
         // How many fight, the person included, and Start.
         let info = practice_maps()[self.selected];
@@ -2036,7 +2067,7 @@ mod tests {
     }
 
     #[test]
-    fn practice_offers_the_three_arenas_within_their_capacity() {
+    fn practice_offers_all_arenas_within_their_capacity() {
         let infos = practice_maps();
         assert_eq!(
             infos.map(|info| (info.map, info.fewest, info.most, info.default_fighters())),
@@ -2044,6 +2075,8 @@ mod tests {
                 (MapId::ProvingCell, 2, 6, 6),
                 (MapId::AssemblyWorks, 4, 12, 12),
                 (MapId::Drydock, 8, 12, 12),
+                (MapId::Split, 4, 8, 8),
+                (MapId::Cargo, 4, 8, 8),
             ]
         );
         let mut menu = menu();

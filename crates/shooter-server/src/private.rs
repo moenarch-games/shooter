@@ -37,7 +37,13 @@ pub const SWEEP_EVERY: Duration = Duration::from_secs(10);
 /// Closed codes remembered, to answer "closed" rather than "no such room".
 pub const REMEMBERED: usize = 64;
 /// The arenas a private match is played on (the beta's small, medium and large).
-pub const MAPS: [MapId; 3] = [MapId::ProvingCell, MapId::AssemblyWorks, MapId::Drydock];
+pub const MAPS: [MapId; 5] = [
+    MapId::ProvingCell,
+    MapId::AssemblyWorks,
+    MapId::Drydock,
+    MapId::Split,
+    MapId::Cargo,
+];
 
 /// The slot counts a private match on `map` may have: the map's capacity bounded by its spawn
 /// points (as Practice offers them), or none for a map private matches are not played on.
@@ -219,7 +225,7 @@ impl Rooms {
     pub async fn create(&self, map: &str, slots: &str, now: Instant) -> Result<Room, RoomError> {
         let map: MapId = map.parse().map_err(|_| {
             RoomError::Invalid(format!(
-                "{map:?} is not an arena for private matches (proving-cell, assembly-works, drydock)"
+                "{map:?} is not an arena for private matches (proving-cell, assembly-works, drydock, split, cargo)"
             ))
         })?;
         let range = self::slots(map).ok_or_else(|| {

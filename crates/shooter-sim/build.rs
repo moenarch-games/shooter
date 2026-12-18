@@ -252,6 +252,7 @@ fn read<T: for<'de> Deserialize<'de>>(path: &Path) -> T {
 }
 
 fn main() {
+    compile_arenas();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("content");
     let catalog: CatalogFile = read(&root.join("catalog.json"));
     let blueprints: BlueprintFile = read(&root.join("blueprints.json"));
@@ -634,4 +635,61 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
     }
     out.push_str("];\n");
     out
+}
+
+// Consume the producer's centimetre manifests at build time on native and wasm.
+#[derive(Deserialize)]
+struct Plan {
+    schema: u8,
+    kit: String,
+    units: String,
+    up: String,
+    layout: String,
+    width: i32,
+    depth: i32,
+    objective: [i32; 3],
+    placements: Vec<PartPlacement>,
+    spawns: [[[i32; 3]; 2]; 2],
+    routes: Vec<Vec<[i32; 3]>>,
+    stations: Vec<Anchor>,
+    #[serde(rename = "modulePads")]
+    pads: Vec<Anchor>,
+}
+#[derive(Deserialize)]
+struct PartPlacement {
+    module: String,
+    at: [i32; 3],
+    yaw: u16,
+}
+#[derive(Deserialize)]
+struct Anchor {
+    key: String,
+    at: [i32; 3],
+}
+
+fn compile_arenas() {
+    let mut out = String::new();
+    for (name, file) in [("SPLIT", "Split28"), ("CARGO", "Cargo32")] {
+        let p: Plan = read(&Path::new("content/arenas").join(format!("{file}.json")));
+        assert_eq!(p.schema, 3);
+        assert_eq!(p.kit, "shooter-arena-v2");
+        assert_eq!((p.units.as_str(), p.up.as_str()), ("cm", "Y"));
+        assert_eq!(p.layout, name.to_lowercase());
+        assert_eq!(p.objective, [0; 3]);
+        assert!(p.width >= 28 && p.depth >= 64 && p.width + 12 <= p.depth);
+        let points: BTreeSet<_> = p.routes.into_iter().flatten().collect();
+        let parts: Vec<_> = p
+            .placements
+            .into_iter()
+            .map(|m| (m.module, m.at, m.yaw))
+            .collect();
+        let anchors =
+            |items: Vec<Anchor>| items.into_iter().map(|a| (a.key, a.at)).collect::<Vec<_>>();
+        writeln!(out,"const {name}:Plan=Plan{{width:{},depth:{},starts:{:?},parts:&{parts:?},points:&{:?},stations:&{:?},pads:&{:?}}};",p.width+12,p.depth,p.spawns,points.into_iter().collect::<Vec<_>>(),anchors(p.stations),anchors(p.pads)).unwrap();
+    }
+    std::fs::write(
+        Path::new(&std::env::var("OUT_DIR").unwrap()).join("arenas.rs"),
+        out,
+    )
+    .unwrap();
 }
