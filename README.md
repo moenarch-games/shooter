@@ -296,6 +296,49 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   [docs/captures/82](docs/captures/82).
 - `greybox`, the first 40 m hall (2 to 12 players, 13 spawn points), kept unchanged as the test fixture.
 
+**Industrial halls.**
+
+- `helix` (32 × 48 m, 2–6 recommended) is a vaulted laboratory. Cut across the specimen
+  banks to break sightlines, or follow the illuminated aisle to the airlock.
+- `terminal` (40 × 56 m, 4–8 recommended) is an open freight yard. The north stacks leave
+  long crane lanes and a transverse cut. Staggered loading islands split the south approach.
+
+Both appear in Practice and private rooms. Each has 12 starts including two upstairs, a
+rail capacitor on the crossing, thrusters on the floor and five resupply stations with
+the game's usual salvage. The recommendations are provisional. The freight lift is
+parked at ground level and the architecture is static. Two ramps provide permanent access.
+
+**Rebuild the hall maps.** Use Blender 5.3 with
+[Asset Tooling at d2589dca](https://github.com/moritzbrantner/asset-tooling/tree/d2589dca)
+and KTX-Software 4.4.2 (`toktx`). In this checkout run
+
+```sh
+"$ASSET_TOOLING_BLENDER" -b --factory-startup --python-exit-code 1 \
+  -P scripts/hall-layouts.py -- ../asset-tooling target/hall-source
+python3 scripts/pack-halls.py target/hall-source
+scripts/fetch-robot-kit.sh
+cargo test --locked --release -p shooter-sim --test maps --test combat -- hall_ --include-ignored
+cargo test --locked -p shooter-client --lib baked_walkways
+cargo build --locked -p shooter-client --example arena_views
+for map in helix terminal; do
+  heavy --gpu target/debug/examples/arena_views "$map" "target/$map"
+  heavy --gpu target/debug/examples/arena_views "$map" crates/shooter-client/assets/maps thumbnail
+done
+cargo build --locked -p shooter-client --example menu_views
+heavy --gpu target/debug/examples/menu_views target/hall-matches helix terminal
+```
+
+Edit the route cuts and cover in `scripts/hall-layouts.py`. Inspect the two scenes in
+`target/hall-source/Hall.blend`. The packer checks the scene transforms against Hall.json,
+keeps the near meshes and instances, and replaces embedded textures with the existing arena
+atlas and per-surface KTX2 tiles. Commit the packed scenes and tiles together with the generated
+`hall_data.rs` and previews. The game uses centimetres, a continuous ground plane and two
+northbound slopes. A different slope direction or moving platform requires extending the
+importer and traversal checks. Put gameplay anchors in `shooter-sim/src/halls.rs`. When
+adding a hall, register a fresh map tag, lighting, menu preview, private match entry and
+client scene cache. Check the real starts with `menu_views` and inspect the ground and deck
+separately. Upper occupancy includes spawns. The scripted drives check climbing.
+
 **Arena kit.** A kit-built map lists the arena kit's module placements (a module, where its
 origin sits on whole centimetres, a quarter-turn yaw, intact or broken; `shooter_sim::arena_kit`),
 and the simulation derives the map's collision pieces from the modules' collision proxies:

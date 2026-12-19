@@ -692,3 +692,27 @@ fn gallery_routes_and_spawns() {
         assert_eq!(spawns_in_sight(&arena), Vec::new(), "{map}");
     }
 }
+
+#[test]
+fn hall_routes_and_supplies() {
+    for map in [MapId::Helix, MapId::Terminal] {
+        let arena = map.arena();
+        let routes = arena.bot_points();
+        for p in routes
+            .iter()
+            .copied()
+            .chain(arena.stations.iter().map(|s| s.center))
+        {
+            assert!(arena.clear_walk(p, p), "{map} blocked point {p:?}");
+        }
+        assert_walks_link_up(&arena);
+        for station in &arena.stations {
+            assert!(
+                routes
+                    .iter()
+                    .any(|&p| p.y == 0 && arena.clear_walk(p, station.center)),
+                "{map} isolated {station:?}"
+            );
+        }
+    }
+}

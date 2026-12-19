@@ -45,12 +45,14 @@ pub const PLAY_ONLINE_MAP: MapId = MapId::AssemblyWorks;
 /// Play Offline's fighters: the person and eleven bots, the default deathmatch's slots.
 pub const PLAY_ONLINE_FIGHTERS: u8 = DEATHMATCH_SLOTS;
 /// The maps Practice offers: small, medium and large.
-pub const PRACTICE_MAPS: [MapId; 5] = [
+pub const PRACTICE_MAPS: [MapId; 7] = [
     MapId::ProvingCell,
     MapId::AssemblyWorks,
     MapId::Drydock,
     MapId::Split,
     MapId::Cargo,
+    MapId::Helix,
+    MapId::Terminal,
 ];
 
 /// A map's name for people.
@@ -64,6 +66,8 @@ pub const fn map_name(map: MapId) -> &'static str {
         MapId::Drydock => "Drydock",
         MapId::Split => "Split",
         MapId::Cargo => "Cargo",
+        MapId::Helix => "Helix",
+        MapId::Terminal => "Terminal",
     }
 }
 
@@ -120,8 +124,8 @@ impl MapInfo {
 
     const fn class(&self) -> &'static str {
         match self.map {
-            MapId::ProvingCell => "Small",
-            MapId::AssemblyWorks | MapId::Split | MapId::Cargo => "Medium",
+            MapId::ProvingCell | MapId::Helix => "Small",
+            MapId::AssemblyWorks | MapId::Split | MapId::Cargo | MapId::Terminal => "Medium",
             MapId::Drydock => "Large",
             MapId::Greybox | MapId::GreyboxYard => "Test",
         }
@@ -142,6 +146,8 @@ const PREVIEWS: [&[u8]; PRACTICE_MAPS.len()] = [
     include_bytes!("../assets/maps/drydock.png"),
     include_bytes!("../assets/maps/split.png"),
     include_bytes!("../assets/maps/cargo.png"),
+    include_bytes!("../assets/maps/helix.png"),
+    include_bytes!("../assets/maps/terminal.png"),
 ];
 
 /// The previews as textures of the frame's world.
@@ -156,15 +162,12 @@ impl Previews {
     ///
     /// If a preview does not decode.
     pub fn new(world: &mut World) -> Result<Self, String> {
-        let [a, b, c, d, e] = PREVIEWS;
+        let textures = PREVIEWS
+            .iter()
+            .map(|bytes| decode(bytes).map(|t| world.add_texture(&t)))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            textures: [
-                world.add_texture(&decode(a)?),
-                world.add_texture(&decode(b)?),
-                world.add_texture(&decode(c)?),
-                world.add_texture(&decode(d)?),
-                world.add_texture(&decode(e)?),
-            ],
+            textures: textures.try_into().expect("one texture per preview"),
         })
     }
 }
@@ -425,7 +428,7 @@ pub fn match_items(
 /// Below this many layout units across, the menu stacks for a narrow (portrait) screen.
 const NARROW: f32 = 760.0;
 /// Below this many, Practice lists its maps as rows instead of cards side by side.
-const CARDS: f32 = 1_040.0;
+const CARDS: f32 = 1_220.0;
 /// From this many, the Controls page lists its actions in two columns.
 const KEY_COLUMNS: f32 = 1_100.0;
 
@@ -459,7 +462,7 @@ const ENTRY_HEIGHT: f32 = 62.0;
 const ENTRY_GAP: f32 = 12.0;
 const MAIN_TOP: f32 = 196.0;
 const CARD_GAP: f32 = 20.0;
-const ROW_HEIGHT: f32 = 50.0;
+const ROW_HEIGHT: f32 = 36.0;
 const FIELD_HEIGHT: f32 = 44.0;
 
 /// The main page's entries, top to bottom.
@@ -866,7 +869,8 @@ impl Menu {
         let left = self.left();
         let width = self.width();
         if width >= CARDS {
-            let card = ((width - 2.0 * left - 4.0 * CARD_GAP) / 5.0).min(340.0);
+            let count = f32::from(u16::try_from(PRACTICE_MAPS.len()).unwrap());
+            let card = ((width - 2.0 * left - (count - 1.) * CARD_GAP) / count).min(340.0);
             let height = (card - 16.0) * 9.0 / 16.0 + 112.0;
             (0..PRACTICE_MAPS.len())
                 .map(|index| {
@@ -876,12 +880,22 @@ impl Menu {
                 })
                 .collect()
         } else {
-            let row = (width - 2.0 * left).min(560.0);
+            let columns = if width >= NARROW { 2 } else { 1 };
+            let row = if columns == 2 {
+                (width - 2. * left - CARD_GAP) * 0.5
+            } else {
+                width - 2. * left
+            };
             (0..PRACTICE_MAPS.len())
                 .map(|index| {
                     #[allow(clippy::cast_precision_loss)]
-                    let y = 92.0 + index as f32 * (ROW_HEIGHT + 6.0);
-                    Rect::new(left, y, row, ROW_HEIGHT)
+                    let y = 92.0 + (index / columns) as f32 * (ROW_HEIGHT + 3.0);
+                    let x = if index % columns == 0 {
+                        left
+                    } else {
+                        left + row + CARD_GAP
+                    };
+                    Rect::new(x, y, row, ROW_HEIGHT)
                 })
                 .collect()
         }
@@ -1458,7 +1472,7 @@ impl Menu {
                     (rect.width - 16.0) * 9.0 / 16.0,
                 )
             } else {
-                Rect::new(rect.x + 7.0, rect.y + 4.0, 74.0, 42.0)
+                Rect::new(rect.x + 7.0, rect.y + 2.0, 57.0, 32.0)
             };
             if let Some(previews) = previews {
                 image(painter, picture, previews.textures[index]);
@@ -1466,7 +1480,7 @@ impl Menu {
             let (text_x, text_y) = if side_by_side {
                 (rect.x + 16.0, picture.y + picture.height + 12.0)
             } else {
-                (picture.x + picture.width + 10.0, rect.y + 6.0)
+                (picture.x + picture.width + 10.0, rect.y + 2.0)
             };
             let (w, h) = info.dimensions;
             let size = if w == h {
@@ -1477,7 +1491,11 @@ impl Menu {
             painter.text(
                 text_x,
                 text_y,
-                if side_by_side { 2.15 } else { 2.0 },
+                if side_by_side {
+                    (rect.width / 85.).min(2.15)
+                } else {
+                    1.8
+                },
                 map_name(info.map),
                 srgb(PALE, 1.0),
             );
@@ -1500,8 +1518,8 @@ impl Menu {
             } else {
                 painter.text(
                     text_x,
-                    text_y + 22.0,
-                    1.6,
+                    text_y + 17.0,
+                    1.5,
                     &format!("{size} · {count}"),
                     srgb(MUTED, 1.0),
                 );
@@ -2067,6 +2085,25 @@ mod tests {
     }
 
     #[test]
+    fn catalog_and_match_controls_fit_the_screen() {
+        for width in [405, 760, 960, 1220, 1280, 1920] {
+            let mut menu = menu();
+            menu.frame(width, 720, None, None);
+            for screen in [Screen::Practice, Screen::Private] {
+                menu.screen = screen;
+                for (rect, target) in menu.targets() {
+                    assert!(
+                        rect.x >= 0.
+                            && rect.x + rect.width <= menu.width() + 0.01
+                            && rect.y + rect.height <= 720.,
+                        "{width} {target:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn practice_offers_all_arenas_within_their_capacity() {
         let infos = practice_maps();
         assert_eq!(
@@ -2077,6 +2114,8 @@ mod tests {
                 (MapId::Drydock, 8, 12, 12),
                 (MapId::Split, 4, 8, 8),
                 (MapId::Cargo, 4, 8, 8),
+                (MapId::Helix, 2, 6, 6),
+                (MapId::Terminal, 4, 8, 8),
             ]
         );
         let mut menu = menu();

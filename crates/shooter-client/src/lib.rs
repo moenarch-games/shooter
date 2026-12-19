@@ -16,6 +16,7 @@ mod finish;
 pub mod game;
 pub mod gfx;
 pub mod gpu;
+mod halls;
 pub mod hud;
 pub mod interpolation;
 pub mod menu;

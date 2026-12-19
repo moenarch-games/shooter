@@ -193,6 +193,8 @@ fn main() -> Result<(), String> {
         "assembly-works",
         "split",
         "cargo",
+        "helix",
+        "terminal",
         "drydock",
     ] {
         run.click(&format!("Map:{map}"))?;

@@ -24,6 +24,7 @@ const FLOOR_TILE: f32 = 2.0;
 
 /// The arena kit in the GPU's world.
 pub struct ArenaArt {
+    halls: crate::halls::Halls,
     /// Each module's mesh and material, by module and look.
     yard: crate::yard::Yard,
     meshes: HashMap<(Module, Variant), (MeshId, MaterialId)>,
@@ -44,6 +45,20 @@ pub fn transform(placement: &Placement) -> Mat4 {
 }
 
 impl ArenaArt {
+    pub(crate) fn hall(&self, world: &mut World, map: shooter_sim::MapId) -> Placed {
+        let metal = self.meshes[&(Module::Wall, Variant::Intact)].1;
+        let plates = self
+            .halls
+            .instances(map, world, metal)
+            .iter()
+            .map(|&part| world.add_instance(part))
+            .collect();
+        Placed {
+            plates,
+            dressing: Vec::new(),
+            authored: Vec::new(),
+        }
+    }
     /// Uploads the decoded arena kit into `world`.
     ///
     /// # Errors
@@ -75,6 +90,7 @@ impl ArenaArt {
             }
         }
         Ok(Self {
+            halls: crate::halls::Halls::default(),
             meshes,
             yard: crate::yard::Yard::new(world),
         })

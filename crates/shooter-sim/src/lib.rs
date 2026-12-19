@@ -22,6 +22,7 @@ pub mod dummies;
 pub mod energy;
 pub mod fixed;
 pub mod grapple;
+mod halls;
 pub mod handling;
 pub mod maps;
 pub mod mechanics;

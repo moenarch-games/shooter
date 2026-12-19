@@ -40,7 +40,7 @@ fn rect(at: Vec2, size: Vec2, radius: f32, color: Vec4) -> Item {
     }
 }
 impl Map {
-    pub(crate) fn new(arena: &Arena) -> Self {
+    pub(crate) fn new(arena: &Arena, hall: Option<shooter_sim::MapId>) -> Self {
         let floor = arena
             .placements
             .iter()
@@ -48,7 +48,12 @@ impl Map {
             .map(|p| metres(p.at).xz().abs() + Vec2::ONE)
             .fold(Vec2::ZERO, Vec2::max);
         #[allow(clippy::cast_precision_loss)]
-        let half = if floor == Vec2::ZERO {
+        let half = if let Some(id) = hall {
+            Vec2::new(
+                id.dimensions().0 as f32 * 0.5,
+                arena.half_size as f32 * 0.01,
+            )
+        } else if floor == Vec2::ZERO {
             Vec2::splat(arena.half_size as f32 * 0.01)
         } else {
             floor
@@ -81,6 +86,9 @@ impl Map {
         {
             let at = metres(p.center());
             let h = metres(p.half());
+            if hall.is_some() && at.y - h.y > 3.1 {
+                continue;
+            }
             let kind = match p {
                 Piece::Ramp { rises, .. } => Kind::Ramp(match rises {
                     RampRise::PosX => Vec2::X,
@@ -268,11 +276,13 @@ fn map_tracks_height_heading_and_pickups_without_revealing_fighters() {
     for id in [
         MapId::Split,
         MapId::Cargo,
+        MapId::Helix,
+        MapId::Terminal,
         MapId::AssemblyWorks,
         MapId::GreyboxYard,
     ] {
         let arena = id.arena();
-        let map = Map::new(&arena);
+        let map = Map::new(&arena, id.is_hall().then_some(id));
         let mut state = Session::on_map(id, Rules::deathmatch(42))
             .unwrap()
             .snapshot();
@@ -304,6 +314,15 @@ fn map_tracks_height_heading_and_pickups_without_revealing_fighters() {
         }
         state.fighters.clear();
         assert_eq!(ground, draw(0.8, Vec3::X, &state));
+        if id.is_hall() {
+            assert_eq!(
+                map.shapes
+                    .iter()
+                    .filter(|f| matches!(f.kind, Kind::Ramp(_)))
+                    .count(),
+                2
+            );
+        }
         if matches!(id, MapId::Split | MapId::Cargo) {
             assert_eq!(
                 map.shapes
