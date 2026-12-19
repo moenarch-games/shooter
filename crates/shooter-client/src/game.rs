@@ -222,7 +222,9 @@ impl Game {
                 }
             }
             // The salvage scene's items (shooter#184).
-            session.salvage.extend_from_slice(salvage);
+            if !salvage.is_empty() {
+                session.salvage = salvage.to_vec();
+            }
             session.next_salvage = session
                 .next_salvage
                 .max(salvage.iter().map(|item| item.id + 1).max().unwrap_or(0));
@@ -362,7 +364,7 @@ impl Game {
                     || (!session.retrieving(s.id) && s.reach(feet).is_some())
             })
             .collect();
-        items.sort_by_key(|s| (s.reach(feet), s.id));
+        items.sort_by_key(|s| (s.reach(feet), s.bag_slot, s.id));
         items
     }
 

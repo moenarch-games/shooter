@@ -25,6 +25,7 @@
 
 pub(crate) mod rear;
 
+pub(crate) mod combat;
 use crate::ui::{self, CAP_HEIGHT, Item};
 use render_engine::glam::{Vec2, Vec3, Vec4};
 use shooter_sim::energy::{Flow, MILLI, Resource};
@@ -483,6 +484,8 @@ pub struct Overlay {
     pub(crate) paired: bool,
     pub(crate) can_toggle: bool,
     hit_left: f32,
+    pub(crate) aim: Option<Vec2>,
+    pub(crate) loss: Option<(&'static str, usize, f32)>,
     held: Option<Instance>,
     since_switch: f32,
     /// The longest cooldown since the held weapon was last ready: what the refire bar fills.
@@ -547,6 +550,13 @@ fn track() -> Vec4 {
 }
 
 impl Overlay {
+    pub(crate) fn record_loss(&mut self, label: &'static str) {
+        self.loss = Some(match self.loss {
+            Some((first, count, time)) if time > 1.6 => (first, count + 1, time),
+            _ => (label, 1, 1.8),
+        });
+    }
+
     pub(crate) fn confirm_hit(&mut self) {
         self.hit_left = 0.135;
     }
@@ -562,6 +572,7 @@ impl Overlay {
         let Some(vitals) = vitals else {
             self.held = None;
             self.hit_left = 0.;
+            self.loss = None;
             return Vec::new();
         };
         if self.held != Some(vitals.held) {
@@ -590,7 +601,18 @@ impl Overlay {
             scale,
         };
         let right = width / scale - MARGIN;
+        if let Some((name, count, time)) = self.loss {
+            let line = if count == 1 {
+                format!("Lost {name}")
+            } else {
+                format!("Lost {name} +{}", count - 1)
+            };
+            let x = (width / scale - text_width(&line, painter.snap_cell(SMALL))) * 0.5;
+            painter.text(x, 476., SMALL, &line, srgb(0xff985b, (time * 4.).min(1.)));
+            self.loss = (time > seconds).then_some((name, count, time - seconds));
+        }
         if self.hit_left > 0. {
+            let at = self.aim.unwrap_or(Vec2::new(width, height) * 0.5) / scale;
             let fade = self.hit_left / 0.135;
             let gap = 8. + 5. * fade;
             for x in [-1., 1.] {
@@ -598,8 +620,8 @@ impl Overlay {
                     for i in 0..6u16 {
                         let offset = gap + f32::from(i);
                         painter.rect(
-                            width / scale * 0.5 + x * offset - 1.,
-                            360. + y * offset - 1.,
+                            at.x + x * offset - 1.,
+                            at.y + y * offset - 1.,
                             2.,
                             2.,
                             srgb(0xffbe66, fade),
@@ -1344,13 +1366,28 @@ pub fn resupply_prompt(
     painter.quads
 }
 
+/// Current pickup and fitting keys, or the touch buttons when no keyboard is in use.
+#[must_use]
+pub fn pickup_action(count: usize, keys: Option<(&str, &str)>) -> String {
+    let capacity = shooter_sim::salvage::CAPACITY;
+    match (count >= capacity, keys) {
+        (true, None) => "Bag full    Rebuild".to_owned(),
+        (true, Some((_, fit))) => format!("Bag full    [{fit}] Fit"),
+        (false, None) => format!("Tap Pick up   {count}/{capacity}"),
+        (false, Some((pickup, fit))) => {
+            format!("[{pickup}] Pick up  {count}/{capacity}    [{fit}] Fit")
+        }
+    }
+}
+
 /// The salvage prompt (shooter#184) for a frame `width` × `height` pixels while an intact weapon
-/// lies within the local robot's reach: a line below where the self-destruct banner appears
-/// naming `key` (the bound key or the touch button), the weapon and its health left.
+/// lies within reach. Anchor the weapon, remaining health and pickup instructions
+/// above the projected item, keeping them visible at the edges of the screen.
 #[must_use]
 pub fn salvage_prompt(
     item: &shooter_sim::salvage::Salvage,
     key: &str,
+    anchor: Option<Vec2>,
     width: u32,
     height: u32,
 ) -> Vec<Item> {
@@ -1361,32 +1398,54 @@ pub fn salvage_prompt(
         quads: Vec::with_capacity(48),
         scale,
     };
-    let centre = width / scale / 2.0;
+
     let weapon = shooter_sim::robot::BETA
         .part_type(item.kind)
         .map_or("part", |p| p.label);
     let full = shooter_sim::robot::BETA
         .part_type(item.kind)
         .map_or(item.health, |kind| kind.health);
-    let line = format!("{weapon} {}/{full}    {key}", item.health);
+    let title = format!("{weapon}   {}/{full} HP", item.health);
     let cell = painter.snap_cell(SMALL);
-    let text = text_width(&line, cell);
-    let top = 236.0;
-    painter.round_rect(
-        centre - text / 2.0 - 14.0,
-        top,
-        text + 28.0,
-        30.0,
-        8.0,
-        srgb(SHADOW, 0.55),
-    );
-    painter.text(
-        centre - text / 2.0,
-        top + 8.0,
-        SMALL,
-        &line,
-        srgb(PALE, 0.95),
-    );
+    let span = text_width(&title, cell).max(text_width(key, cell)) + 28.;
+    let screen = width / scale;
+    let at = anchor.map_or(Vec2::new(screen * 0.5, 721.), |pixel| pixel / scale);
+    let margin = (span * 0.5 + 18.).min(screen * 0.5);
+    let centre = at.x.clamp(margin, screen - margin);
+    let top = (at.y - 86.).clamp(100., 510.);
+    painter.round_rect(centre - span * 0.5, top, span, 54., 8., srgb(SHADOW, 0.88));
+    // Keep combat aim steady when walking over an item below the frame.
+    // The chevron points out of the card toward the missing weapon.
+    let direction = if at.y >= 720. {
+        Vec2::Y
+    } else if at.y < 0. {
+        -Vec2::Y
+    } else if at.x < 0. {
+        -Vec2::X
+    } else if at.x >= screen {
+        Vec2::X
+    } else {
+        Vec2::ZERO
+    };
+    if direction != Vec2::ZERO {
+        let middle = Vec2::new(centre, top + 27.);
+        let tip = middle + direction * Vec2::new(span * 0.5 + 13., 40.);
+        for side in [-1., 1.] {
+            for step in 0..8u16 {
+                let p = tip + (direction.perp() * side - direction) * f32::from(step);
+                painter.round_rect(p.x - 2., p.y - 2., 4., 4., 2., srgb(0x82ede0, 1.));
+            }
+        }
+    }
+    for (line, y, tint) in [(title.as_str(), 8., PALE), (key, 30., 0x82ede0)] {
+        painter.text(
+            centre - text_width(line, cell) * 0.5,
+            top + y,
+            SMALL,
+            line,
+            srgb(tint, 1.),
+        );
+    }
     painter.quads
 }
 
@@ -1749,6 +1808,66 @@ mod tests {
         let fighter = session.local();
         assert_eq!(fighter.build, STANDARD);
         Vitals::of(fighter, session.ticks())
+    }
+
+    #[test]
+    fn pickup_names_the_current_controls_and_only_offers_available_actions() {
+        let keys = Some(("F", "J"));
+        assert!(pickup_action(2, keys).contains("[F] Pick up"));
+        assert!(pickup_action(2, None).contains("Tap Pick up"));
+        let full = shooter_sim::salvage::CAPACITY;
+        assert_eq!(pickup_action(full, keys), "Bag full    [J] Fit");
+        assert_eq!(pickup_action(full, None), "Bag full    Rebuild");
+    }
+
+    #[test]
+    fn pickup_hint_stays_on_screen_with_a_cue_beyond_each_edge() {
+        let item =
+            shooter_sim::scenarios::SalvageScene::of(shooter_sim::maps::MapId::DEFAULT).items()[0];
+        let prompt = pickup_action(1, Some(("B", "G")));
+        let visible = salvage_prompt(&item, &prompt, Some(Vec2::new(500., 500.)), 1280, 720);
+        for at in [
+            Vec2::new(-100., 300.),
+            Vec2::new(1500., 300.),
+            Vec2::new(600., -50.),
+            Vec2::new(600., 900.),
+        ] {
+            let items = salvage_prompt(&item, &prompt, Some(at), 1280, 720);
+            assert!(items.len() > visible.len());
+            for item in items {
+                let (min, max) = item.bounds();
+                assert!(min.x >= 0. && min.y >= 0. && max.x <= 1280. && max.y <= 720.);
+            }
+        }
+    }
+
+    #[test]
+    fn losses_group_a_break_and_clear_between_lives() {
+        let mut overlay = Overlay::default();
+        overlay.record_loss("Arm");
+        overlay.record_loss("SMG");
+        assert_eq!(overlay.loss, Some(("Arm", 2, 1.8)));
+        overlay.draw(None, 1280, 720, 0.);
+        assert!(overlay.loss.is_none());
+    }
+
+    #[test]
+    fn hit_confirmation_follows_an_off_centre_reticle() {
+        let mut overlay = Overlay {
+            aim: Some(Vec2::new(270., 200.)),
+            ..Default::default()
+        };
+        overlay.confirm_hit();
+        let quads = overlay.draw(Some(&standard()), 1280, 720, 0.016);
+        let marks: Vec<_> = quads
+            .iter()
+            .map(Item::bounds)
+            .filter(|(min, _)| min.y < 300.)
+            .collect();
+        assert!(!marks.is_empty());
+        for (min, max) in marks {
+            assert!(min.x >= 250. && min.y >= 180. && max.x <= 290. && max.y <= 220.);
+        }
     }
 
     #[test]

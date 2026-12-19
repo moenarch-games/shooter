@@ -709,6 +709,59 @@ pub struct Builder {
     fits_for: Option<(Assembly, Option<PartTypeId>, Orientation, Option<ArmSize>)>,
 }
 
+/// Keep the straight-ahead mounting pose identical on the bench and in the bag.
+fn mount_turn(
+    draft: &Assembly,
+    parent: PartId,
+    kind: PartTypeId,
+    turn: Orientation,
+) -> Orientation {
+    let on_arm = AimArm::at(draft, parent).is_some();
+    if on_arm && kind == shooter_sim::robot::parts::ROCKET_LAUNCHER.id {
+        let (yaw, pitch, roll) = turn.raw();
+        Orientation::canonical(yaw.wrapping_add(2 * Orientation::QUARTER), pitch, roll)
+    } else if on_arm
+        && BETA
+            .part_type(kind)
+            .and_then(weapon_of)
+            .is_some_and(|w| w.gun())
+    {
+        let (yaw, pitch, roll) = turn.raw();
+        Orientation::canonical(
+            yaw.wrapping_sub(Orientation::QUARTER),
+            pitch.wrapping_add(Orientation::QUARTER),
+            roll,
+        )
+    } else {
+        turn
+    }
+}
+
+pub(crate) fn fits_now(
+    build: &Assembly,
+    damage: &shooter_sim::damage::PartDamage,
+    item: &shooter_sim::salvage::Salvage,
+) -> bool {
+    let (build, damage) = shooter_sim::salvage::connected(build, damage);
+    sockets(&build).into_iter().any(|spot| {
+        let (yaw, pitch, roll) =
+            mount_turn(&build, spot.part, item.kind, Orientation::IDENTITY).raw();
+        shooter_sim::salvage::mount_at(
+            &build,
+            &damage,
+            item,
+            shooter_sim::robot::RawMount {
+                parent: spot.part.0,
+                socket: spot.socket.0,
+                yaw,
+                pitch,
+                roll,
+            },
+        )
+        .is_some()
+    })
+}
+
 impl Builder {
     #[must_use]
     pub fn new(build: Assembly, stage: Stage) -> Self {
@@ -1094,25 +1147,7 @@ impl Builder {
         // The hinge's cap faces up. Lay the gun across it, pointing forward at
         // rest so the full pitch range is usable on both sides of the horizon.
         let draft = self.bench.draft();
-        let on_arm = AimArm::at(draft, parent).is_some();
-        let turn = if on_arm && kind == shooter_sim::robot::parts::ROCKET_LAUNCHER.id {
-            let (yaw, pitch, roll) = self.bench.turn.raw();
-            Orientation::canonical(yaw.wrapping_add(2 * Orientation::QUARTER), pitch, roll)
-        } else if on_arm
-            && BETA
-                .part_type(kind)
-                .and_then(weapon_of)
-                .is_some_and(|w| w.gun())
-        {
-            let (yaw, pitch, roll) = self.bench.turn.raw();
-            Orientation::canonical(
-                yaw.wrapping_sub(Orientation::QUARTER),
-                pitch.wrapping_add(Orientation::QUARTER),
-                roll,
-            )
-        } else {
-            self.bench.turn
-        };
+        let turn = mount_turn(draft, parent, kind, self.bench.turn);
         let mut proposal = self.bench.propose(kind, parent, socket, turn);
         if let Some(field) = &self.field {
             let item = field.nearby.iter().find(|i| Some(i.id) == field.selected)?;

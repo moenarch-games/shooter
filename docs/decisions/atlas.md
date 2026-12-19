@@ -1290,13 +1290,47 @@ whether resupply locks movement or firing (Q2.i123.3).
   `Layout::movement_radius` adds half the spread above 18 cm to a 30 cm radius, capped at
   40 cm. New builds use the same rule. Check narrow doors, sliding past corners and turn times
   in `tests/handling.rs`. Walkers turn toward aim at up to 12, 20 and 40 rad/s in Simulation,
-  Assisted and Arcade. Wheels and tracks turn at 6 rad/s in either direction.
+  Assisted and Arcade. Wheels and tracks pivot at 6 rad/s in either direction.
+  In Simulation, connected mass scales acceleration time from 25 ticks at 120 kg to 35
+  at 480 kg. Braking takes half as long. Steering at top speed eases by 6–18 percent
+  over that range. The handling load knob scales the difference from a 300 kg robot.
+  Wheel travel and foot placement follow short scenery probes on the client.
 - **Combat camera** (2026-12-19, extends D2.i102.1). Only the rendered view moves around
   obstructions. Keep the simulation's targeting ray and muzzle checks independent of frame
   history. Score alternative offsets in the aim frame by clear depth, distance from the robot,
   preferred shoulder and previous offset. Check each eased position against the same scenery
   as the simulation. Extend the candidate list in `Follow::shoulder` and exercise new obstacles
   with the projection and clearance checks in the client camera tests.
+  Look ahead up to 100 ms or 55 cm to start shifting before reaching a post.
+  The client course test drives every playable blueprint both ways through staggered
+  walls and over a step, checking camera clearance and the projected chassis and target.
+- **Damage and salvage** (2026-12-19, provisional). Light weapon parts have 60 HP and
+  heavy ones 90. Only intact weapons drop, keeping their actual health. The nearest
+  available item in pickup range gets a depth-tested outline and a prompt at its projection.
+  The catalog supplies the maximum health. Use the SMG and rail gun views in
+  `precision_views` to check both skinned and animated models.
+- **Rebuild shortcuts and combat HUD** (2026-12-19, provisional). The host assigns
+  the first free bag slot on collection or detachment. Carry its zero-based index
+  in snapshots so other items keep their shortcuts across removals and reconnects.
+  Reject duplicate slots per carrier and indices outside the six slots. Use the same
+  slot for the pickup notice, numbered card and key. Test fit with the live mount
+  validator in the initial orientation, keeping manual rotation available.
+  Use the hit event's weapon for delayed impacts. Wire 49 and replay format 39
+  carry these changes. Exercise pickups and quick selection with `field_views`.
+- **Supply routes** (2026-12-19, provisional). Widen the three square kit maps by
+  6 m on each side. Keep the centre routes and add paired stations and staggered
+  screens with `resupply::circuit` and `screens`. Retain the gallery layouts.
+  Give each station one weapon via `Station::weapon`. Station stock uses the
+  reserved origin `salvage::STATION_STOCK` until collected, mounted or reeled in.
+  Restock empty positions on the shared 30-second tick and reset on round start.
+  Maps with fuel stations issue half a tank and full batteries. At one quarter
+  remaining, the minimap highlights the nearest relevant station and bots may
+  detour along short open routes. Check new layouts with the station collection,
+  spawn clearance and round restart tests in `tests/resupply.rs`.
+- **Bot response** (2026-12-19, provisional). Walkers check both lateral routes at each
+  strafe decision using their own movement radius. At 85 chassis HP or less they prefer
+  cover. Between engagements bots may order a mounted module to repair eligible damage,
+  prioritising the chassis. Ordinary energy, range and interruption rules apply.
 
 ## 3. Platforms
 

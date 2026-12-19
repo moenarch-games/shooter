@@ -385,7 +385,10 @@ fn losing_a_support_loses_everything_it_carries() {
     }
     assert!(damage.armed(&RAIL_RACK, Weapon::Laser));
     assert!(damage.armed(&RAIL_RACK, Weapon::Flamethrower));
-    assert_eq!(damage.health()[index_of(&RAIL_RACK, PartId(4))], 40);
+    assert_eq!(
+        damage.health()[index_of(&RAIL_RACK, PartId(4))],
+        ENERGY_RIFLE.health
+    );
     // The turned rail: both rail guns go, the grapple and the blade on the chassis stay.
     let mut damage = PartDamage::fresh(&CROSS_RAIL);
     let change = damage

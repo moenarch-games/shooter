@@ -391,7 +391,7 @@ fn the_proving_cell_is_the_kit_built_small_map() {
     let cell = Arena::proving_cell();
     assert_eq!(MapId::ProvingCell.arena(), cell);
     let (greybox, works) = (Arena::greybox(), Arena::assembly_works());
-    assert!(cell.half_size < greybox.half_size && cell.half_size < works.half_size);
+    assert!(greybox.half_size < cell.half_size && cell.half_size < works.half_size);
     assert!(MapId::ProvingCell.capacity().fits(2));
     assert!(MapId::ProvingCell.capacity().max <= 6);
     assert_eq!(

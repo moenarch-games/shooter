@@ -18,8 +18,8 @@ Not in the beta: a public host or accounts (Play Online is an in-process bot
 match for now), more than 12 slots, a testing chamber, emergent self-balancing or
 physics-driven dismemberment beyond the authored part loss below, and team or objective modes
 beyond the one control point (#59). Everything below describes what works today: a third-person,
-12-slot deathmatch on the kit-built 56 m assembly works (the medium arena, the menu's Play
-Online), 32 m proving cell (the small arena) and 80 m drydock (the large arena) from the main
+12-slot deathmatch on the kit-built 68 m assembly works (the medium arena, the menu's Play
+Online), 44 m proving cell (the small arena) and 92 m drydock (the large arena) from the main
 menu, the 76 m greybox yard (still the default of a host and of the profile runs) and the 40 m
 greybox hall as test fixtures, every fighter a mechanical robot (its compound bodies on motorised joints)
 carried by the fast-movement rules.
@@ -187,7 +187,7 @@ count it is laid out for. The beta's three arenas, the medium, the small and the
 in, built from asset-tooling's arena kit; two interim greybox maps stay:
 
 - `assembly-works`, the medium arena (shooter#52; 4 to 12 players, 14 spawn points): a multilevel
-  robotic assembly factory repurposed for combat (the owner's choice of setting), a 56 m hall
+  robotic assembly factory repurposed for combat (the owner's choice of setting), a 68 m hall
   inside 10 m walls, point-symmetric. Its ground is the central assembly floor, broken up by 2 m
   barriers, 1.2 m low cover, a parts container, 4 m pillars and generators, with the assembly line
   under the bridge (a 2 m assembly cradle in the middle, an arm reaching into it and a 1 m
@@ -218,7 +218,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   [docs/captures/152](docs/captures/152).
 - `proving-cell`, the small close-quarters arena (shooter#53; 2 to 6 players, 12 spawn points so
   the default 12 slots still fit): a purpose-built combat test cell (the owner's choice of
-  setting), a 32 m square inside 10 m walls, point-symmetric, from the same kit as the works. In
+  setting), a 44 m square inside 10 m walls, point-symmetric, from the same kit as the works. In
   the middle stands the 2 m test stage, a 6 m dais with the rail capacitor at its centre and
   staggered low cover under the test rig (a pillar at each corner carrying a lit canopy at 6 m,
   the cell's landmark, a gantry crane head on its canopy over two pillars as its hoist), climbed
@@ -242,7 +242,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   shooter#61. Views and frames: [docs/captures/53](docs/captures/53), polished layout
   [docs/captures/151](docs/captures/151).
 - `drydock`, the large long-sightline arena (shooter#55, #153; 8 to 12 players, 14 spawn
-  points): a repurposed spaceship shipyard (the owner's choice, Atlas D2.i55.1), an 80 m square
+  points): a repurposed spaceship shipyard (the owner's choice, Atlas D2.i55.1), a 92 m square
   inside 10 m walls, from the same kit, with hybrid symmetry (D2.i55.2): the dock floor, its
   lanes, spawn points, pickups and repair anchors are point-symmetric, while the two docked
   spacecraft, head to tail either side of a 32 m central industrial corridor on the same 12 m by
@@ -520,7 +520,9 @@ the weapon. Mouse sensitivity scales with magnification. Switch guns to use each
 one’s sight. Scopes are disabled during dual fire.
 
 Each SMG shot lifts the aim briefly and kicks the firing weapon back. Amber streaks
-show the bullet path. A short flash around the reticle confirms damage to another robot.
+show the bullet path. A short flash follows the reticle even when the camera shifts around cover.
+A spark burst marks a destroyed part. A brief HUD message names a part you lost
+and counts any others that came off with it.
 
 The mouse wheel steps through the weapons your robot carries and
 still has (down or E for the next, up or Q for the previous), in the order below, wrapping round
@@ -824,9 +826,9 @@ electricity (other chassis sections nothing) and recovers nothing by itself; eac
 second from the tanks into twice as much electricity (24 a second, what the chassis used to
 regenerate), only while there is room to store it: a full robot burns nothing, and no
 electricity comes from nothing. Every named loadout carries a tank on its chassis' roof beside
-the sensor with a generator on it (the fixtures too). A
-robot spawns with both pools full; nothing refills them but its generators and an arena's resupply
-stations (#129, below). Every consumer pays electricity: an SMG bolt 2, a rail shot 30, a rocket 20, a grapple
+the sensor with a generator on it (the fixtures too). Robots spawn fully charged with half a tank on maps with fuel stations.
+On maps without a fuel supply they start with full tanks. Generators and stations
+(#129, below) are the only ways to replenish these stores. Every consumer pays electricity: an SMG bolt 2, a rail shot 30, a rocket 20, a grapple
 hook 10, a blade swing 5, a shotgun blast 12, the laser 0.6 every tick it burns (36 a second,
 more than a generator makes), a repair 15 a second, and the motors by their work (below):
 walking costs by speed and load, standing nothing. The flamethrower burns fuel instead: 0.5 every
@@ -869,7 +871,7 @@ build has its own health (provisional, Atlas Q2.i70.1: chassis 270, 290 and 310 
 rail kill still takes four hits, or three overcharged; beams 50 and 60, mount rails 45 and 55,
 adapter 40, hinge and rotor 40,
 battery 60, sensor 30, leg 70, wheel 50, track 90, armor plate
-120, light weapons 40, heavy ones 60). The host places each fighter's parts as boxes where its
+120, light weapons 60, heavy ones 90). The host places each fighter's parts as boxes where its
 mechanical robot's bodies carry them (below, **Robot movement in a match**), and resolves every strike
 onto them, deterministically, each part at most once a strike: a hitscan beam, a pellet or a
 rocket meets the parts along its path (a shot through a gap flies on); the first one takes the
@@ -935,14 +937,21 @@ so). The weapon chips show the rounds left ("SHOTGUN (14)", red at none:
 stations refill the magazines (below, **Resupply stations**); ammunition adds nothing to a
 self-destruct blast. Values are provisional (Atlas Q2.i123.2).
 
-**Resupply stations** (`shooter_sim::resupply`, #129, Atlas D2.i123.6). The three
-kit-built arenas each have an energy, a fuel and an ammunition station in either half
-(point-symmetric twins, none within 5 m of a spawn point): on the assembly works energy by the
-floor's generators, fuel by the corridor containers and ammunition in the floor's cells under the
-mezzanines' open ends; on the proving cell energy at the galleries' far ends, fuel and ammunition
-either side of the stage's ramps; on the drydock energy on the corridor floor, fuel in the outer
-lanes and ammunition on the dock gantries. A station is a plate as wide as its reach (4 m) in its
-resource's colour (energy cyan, fuel amber, ammunition red) with a glowing beacon at its corner.
+**Resupply stations** (`shooter_sim::resupply`, #129, Atlas D2.i123.6). The proving cell, assembly works
+and drydock each have twelve stations. Six sit along the original routes and six
+in a new outer lane with staggered cover. Split and Cargo each have six. The
+stations come in opposing pairs, at least 5 m from spawn points. Cyan stations
+recharge batteries, amber stations refill fuel and red stations supply ammunition.
+
+Each station also offers a full-health weapon. Find lasers at charging stations,
+flamethrowers at fuel stops and shotguns at ammunition stations. On the outer
+lane the charging stations offer rail guns and ammunition stations offer rocket
+launchers. These weapons use the same pickup, magnet and rebuild controls as
+salvage. Empty locations restock together every 30 seconds. A white dot inside
+a station marker means the weapon is available. When a connected store reaches
+25% or less, the minimap circles the nearest relevant station and gives its
+straight-line distance.
+
 Holding X (the touch bar's Resupply button; rebindable as `robot.resupply`) within its reach
 refills a tick at a time: 30 electricity or 120 fuel a second, or one round of every type the
 robot has a magazine for five times a second, never past the connected batteries, tanks and
@@ -952,8 +961,9 @@ lowest slot), so a contested station is fought over; a robot that is full, or ha
 the resource (no tank, no magazine), takes nothing and keeps nobody out. In reach the HUD says
 "HOLD [X] TO REFILL …", "REFILLING …" or "NO ROOM FOR …" in the station's colour; a station in use
 lights up for everyone and the robot it serves hears a soft tone. Snapshots carry the station
-serving each fighter and for how long, so prediction and replays agree (wire 35, replay format
-28). Bots do not resupply yet. Values are provisional (Atlas Q2.i123.2). The staged
+serving each fighter and for how long, so prediction and replays agree.
+Bots short on supplies can make an open detour of up to 18 m on their level.
+They can defend a station while refilling. Values are provisional (Atlas Q2.i123.2). The staged
 `--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
@@ -963,10 +973,18 @@ in the arena. Keep driving with WASD while you build. Right-drag or drag empty s
 to orbit independently of steering, and scroll to zoom. Press G or Escape to ease back
 to your previous aim. The match continues and you can take damage.
 
-- Press **B** while alive to pick up the nearest available part within 1.5 m.
+- Walk within 1.5 m of a dropped weapon. The nearest available one gets a green
+  outline and a hint with its remaining health and the current pickup binding.
+  Press **B** or tap **Pick up** to collect it. With a full bag, use **G** or
+  **Rebuild** to fit it directly. Destroyed weapons still leave no pickup.
   The bag holds six parts. Carried parts keep their health and modifications,
   never expire and contribute nothing to the robot until installed. Death or
   leaving the slot releases them. B still opens Edit Robot while dead.
+- A short chime and a 2.5-second notice confirm the part, mod, health and slot.
+  The new slot pulses green. Press **G** then its **number** immediately and
+  choose a lit socket. Removing a part leaves the other numbers alone. New
+  pickups take the first free slot. Dim cards have no fit in the starting
+  orientation. Try rotating the part or freeing a mount.
 - **G** opens the bar with carried parts first, followed by nearby floor parts
   you can still fit directly. **Q / E** cycle across pages, **1–6** select a
   visible card, and Tab advances a page. Click a mount or drag a card onto it.
@@ -975,7 +993,7 @@ to your previous aim. The match continues and you can take damage.
 - **C** switches between mounting and detaching. In detach mode click a leaf
   part to store it, then choose its next mount. The chassis stays attached.
   A full bag prevents detaching. **T** drops the selected carried part at
-  your feet for anyone to take. Up to 16 floor items last 30 seconds each.
+  your feet for anyone to take. Up to 16 dropped items last 30 seconds each. Station stock has its own allowance.
 - Removal is immediate. A new part slides in and locks over 0.6 seconds (36 ticks).
   On chassis, beams, rails and adapters the collar turns 45° over the incoming
   tabs before it pulls the part flush. Only the collar turns, preserving the chosen orientation.
@@ -987,7 +1005,14 @@ to your previous aim. The match continues and you can take damage.
   claimant, then the lowest slot. Losing a support or dying still drops intact weapons.
   The scripted `--scene salvage` uses the automatic claim for replay coverage.
 
-The host and client use wire version 48 and replay format 38. The offscreen
+**Combat feedback.** Red indicators point toward attackers. A brief diagram
+above the vitals shows the current build with healthy parts in white, damaged
+parts in amber, critical parts in red and the repair target in cyan. Detached
+parts disappear. Hit notices identify the weapon and part hit. Short messages
+explain blocked shots, show supplies gained and identify active arena modules.
+Arena modules activate on collection and use no bag slot.
+
+The host and client use wire version 49 and replay format 39. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 
@@ -1075,9 +1100,10 @@ a layout could not. Bots press their build's preset from their movement. The lay
 the session (not saved yet).
 **The tank drive carries a robot on wheels or tracks alone** (#250, Atlas D2.i250.1): W and S
 drive it forward and back the way its wheels and tracks roll (along its chassis on an ordinary
-build), reaching its top speed in about half a second and stopping as quickly; A and D turn it
-sharply (6 rad/s, on the spot too, the same way in reverse); it never slides sideways and the
-camera turns nothing. Its wheels and tracks roll free under it as the ground passes; steering
+build), reaching its top speed in about half a second. Braking takes half that time,
+including when reversing. A and D pivot at 6 rad/s and ease off at speed. In Simulation,
+lighter builds accelerate and brake faster and turn more tightly at speed. Assisted halves
+the mass effect and Arcade removes it. Steering stays the same in reverse. Its wheels and tracks roll free under it as the ground passes; steering
 servos still show A and D. Space does nothing unless it carries the thruster module, and the
 jump pads still throw it; in the air it flies as it was thrown. Driving pays its locomotion's
 draw from the chassis' drive resource, so with its electricity (or, on a combustion chassis,

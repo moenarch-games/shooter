@@ -149,6 +149,19 @@ fn beside(session: &mut Session, slot: u8, item: &Salvage) {
 }
 
 #[test]
+fn battered_guns_survive_the_loss_of_their_support_with_remaining_health() {
+    let mut session = match_of(2, STANDARD);
+    for id in [4, 5] {
+        hurt(&mut session, PartId(id), 45);
+    }
+    let items = cut_rail(&mut session);
+    assert_eq!(items.len(), 4);
+    for item in &items[..2] {
+        assert_eq!(item.health, 15);
+    }
+}
+
+#[test]
 fn intact_weapons_that_come_off_lie_as_items_and_destroyed_ones_do_not() {
     let mut session = match_of(2, STANDARD);
     // The rifle on the rail is destroyed first: it leaves nothing.
@@ -265,6 +278,7 @@ fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
     let mut session = match_of(2, BRAWLER);
     let mut laser = Salvage {
         carrier: None,
+        bag_slot: 0,
         install: None,
         id: 900,
         kind: LASER.id,
@@ -310,6 +324,7 @@ fn two_claims_on_one_item_resolve_once_to_the_nearer() {
     let mut session = match_of(3, STANDARD);
     let item = Salvage {
         carrier: None,
+        bag_slot: 0,
         install: None,
         id: 7,
         kind: LASER.id,
@@ -492,6 +507,7 @@ fn the_weapon_cycle_and_groups_after_a_live_salvage() {
     let held = session.fighters[0].arsenal.held.part;
     session.salvage.push(Salvage {
         carrier: None,
+        bag_slot: 0,
         install: None,
         id: 900,
         kind: LASER.id,
@@ -678,6 +694,7 @@ fn loose_laser() -> Salvage {
         modification: None,
         expires_in: LIFETIME_TICKS,
         carrier: None,
+        bag_slot: 0,
         install: None,
     }
 }
@@ -875,4 +892,37 @@ fn a_stored_part_can_only_be_fitted_by_its_owner_after_moving_away() {
             .iter()
             .any(|p| p.kind == part.kind)
     );
+}
+
+#[test]
+fn bag_numbers_survive_gaps_and_snapshots_and_new_items_fill_the_gap() {
+    use shooter_sim::salvage::Rebuild;
+    let mut s = match_of(2, STANDARD);
+    for id in [5, 3, 7] {
+        s.salvage.push(Salvage {
+            id,
+            at: Vec3i::new(0, 0, -800),
+            ..loose_laser()
+        });
+        step(&mut s, &[inventory(Rebuild::Collect)]);
+    }
+    let slots = |s: &Session| {
+        s.salvage
+            .iter()
+            .filter(|i| i.carrier.is_some())
+            .map(|i| (i.id, i.bag_slot))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(slots(&s), [(5, 0), (3, 1), (7, 2)]);
+    step(&mut s, &[inventory(Rebuild::Discard(3))]);
+    assert_eq!(slots(&s), [(5, 0), (7, 2)]);
+    let mut snap = s.snapshot();
+    assert_eq!(
+        decode_snapshot(&encode_snapshot(&snap)).unwrap().salvage,
+        s.salvage
+    );
+    snap.salvage[2].bag_slot = 0;
+    assert!(decode_snapshot(&encode_snapshot(&snap)).is_err());
+    step(&mut s, &[inventory(Rebuild::Collect)]);
+    assert_eq!(slots(&s), [(5, 0), (3, 1), (7, 2)]);
 }

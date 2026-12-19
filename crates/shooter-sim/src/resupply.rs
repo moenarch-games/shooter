@@ -207,6 +207,121 @@ pub fn refill(stores: &mut Stores, resource: Resource, served: u16) {
     }
 }
 
+/// Add a six-metre service lane outside the original combat floor. Keep the
+/// inner stations first so their indices and scripted scenes remain stable.
+pub(crate) fn circuit(half: i32, inner: &[Station]) -> Vec<Station> {
+    let edge = half - REACH_UNITS;
+    let mut stations = twinned(inner);
+    stations.extend(twinned(&[
+        Station {
+            center: Vec3i::new(-edge / 2, 0, -edge),
+            resource: Resource::Energy,
+        },
+        Station {
+            center: Vec3i::new(edge / 2, 0, -edge),
+            resource: Resource::Fuel,
+        },
+        Station {
+            center: Vec3i::new(edge, 0, 0),
+            resource: Resource::Ammo,
+        },
+    ]));
+    stations
+}
+
+/// Break up long shots along the perimeter. Alternate the shielded side
+/// so a robot can pass each screen without having to leave the lane.
+pub(crate) fn screens(half: i32) -> impl Iterator<Item = crate::arena_kit::Placement> {
+    use crate::arena_kit::{Module, Placement, Turn};
+    let edge = half - REACH_UNITS;
+    let north = [
+        Placement::new(Module::Barrier, [0, 0, -half + 120], Turn::Quarter),
+        Placement::new(Module::CoverLow, [-edge / 2, 0, -half + 530], Turn::None),
+        Placement::new(Module::CoverLow, [edge / 2, 0, -half + 530], Turn::None),
+        Placement::new(Module::Barrier, [half - 130, 0, -edge / 2], Turn::None),
+        Placement::new(Module::Barrier, [half - 470, 0, edge / 2], Turn::None),
+        Placement::new(Module::CoverLow, [half - 530, 0, 0], Turn::Quarter),
+    ];
+    north.into_iter().chain(north.map(Placement::turned_half))
+}
+
+impl Station {
+    // Weapons and bots use the open apron of a solid gallery housing.
+    // The trigger still covers the full station footprint.
+    pub(crate) fn approach(self, map: Option<crate::MapId>) -> Vec3i {
+        let mut at = self.center;
+        if matches!(map, Some(crate::MapId::Split | crate::MapId::Cargo)) {
+            at.z -= at.z.signum() * 180;
+        }
+        at
+    }
+
+    pub(crate) fn weapon(self, half: i32) -> crate::robot::PartType {
+        use crate::robot::parts;
+        let outside = self.center.x.abs().max(self.center.z.abs()) == half - REACH_UNITS;
+        match self.resource {
+            Resource::Energy if outside => parts::RAIL_GUN,
+            Resource::Energy => parts::LASER,
+            Resource::Fuel => parts::FLAMETHROWER,
+            Resource::Ammo if outside => parts::ROCKET_LAUNCHER,
+            Resource::Ammo => parts::SHOTGUN,
+        }
+    }
+}
+
+impl Stores {
+    /// Keep topping up for two seconds or until out of the low band, whichever
+    /// comes later. Leave the station available to others. Take a short, open
+    /// detour on the same level, leaving longer routes to normal navigation.
+    pub(crate) fn destination(
+        &self,
+        arena: &crate::Arena,
+        map: Option<crate::MapId>,
+        feet: Vec3i,
+        radius: i32,
+        service: Option<Resupplying>,
+    ) -> Option<(Station, Vec3i)> {
+        arena
+            .stations
+            .iter()
+            .copied()
+            .enumerate()
+            .filter_map(|(i, station)| {
+                let continuing = service
+                    .is_some_and(|r| usize::from(r.station) == i && r.served < 120)
+                    && room(self, station.resource);
+                if !continuing && !self.low(station.resource) {
+                    return None;
+                }
+                let at = station.approach(map);
+                let d = i64::from(at.x - feet.x).pow(2) + i64::from(at.z - feet.z).pow(2);
+                (station.reach(feet).is_some()
+                    || (d <= 1800 * 1800
+                        && (at.y - feet.y).abs() <= REACH_HEIGHT_UNITS
+                        && arena.clear_walk_for(feet, at, radius)))
+                .then_some((!continuing, d, (station, at)))
+            })
+            .min_by_key(|&(new, d, _)| (new, d))
+            .map(|(_, _, s)| s)
+    }
+
+    /// Flag connected stores at a quarter or less. A missing tank or
+    /// magazine cannot be refilled and must never attract a supply run.
+    #[must_use]
+    pub fn low(&self, resource: Resource) -> bool {
+        let low = |held: u32, capacity: u32| capacity > 0 && held <= capacity / 4;
+        match resource {
+            Resource::Energy => low(self.energy, self.pool.capacity),
+            Resource::Fuel => low(self.fuel, self.pool.fuel),
+            Resource::Ammo => self
+                .ammo
+                .iter()
+                .zip(self.magazines)
+                .any(|(&n, capacity)| low(n.into(), capacity.into())),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

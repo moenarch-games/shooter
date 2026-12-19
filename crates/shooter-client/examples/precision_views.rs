@@ -2,6 +2,8 @@
 //! scope, with the pinned kits (`scripts/fetch-robot-kit.sh`), on an open floor with a tall wall
 //! 15 m ahead:
 //!
+//! - `side-wall.ppm` and `corner.ppm` check alternative shoulder framing.
+//! - `salvage.ppm` and `salvage-rail.ppm` show both kinds of loose weapon geometry.
 //! - `normal.ppm` and `precision.ppm`: the standard build aiming at the wall at its guns'
 //!   height, out and fully zoomed in (the scope, the narrower view); each gun's mark sits on the
 //!   reticle.
@@ -35,10 +37,20 @@ const SIZE: (u32, u32) = (1280, 720);
 fn walled() -> Arena {
     Arena {
         half_size: 3_000,
-        pieces: vec![Piece::Block {
-            center: Vec3i::new(0, 1_000, 1_550),
-            half: Vec3i::new(2_500, 1_000, 50),
-        }],
+        pieces: vec![
+            Piece::Block {
+                center: Vec3i::new(-2000, 220, -900),
+                half: Vec3i::new(25, 220, 1000),
+            },
+            Piece::Block {
+                center: Vec3i::new(-1500, 220, -1900),
+                half: Vec3i::new(500, 220, 25),
+            },
+            Piece::Block {
+                center: Vec3i::new(0, 1_000, 1_550),
+                half: Vec3i::new(2_500, 1_000, 50),
+            },
+        ],
         pads: Vec::new(),
         posts: Vec::new(),
         spawn: Vec3i::new(0, 0, 0),
@@ -118,7 +130,8 @@ fn shoot(
     let center = Vec3::from(me.center()) * METRES_PER_UNIT;
     let eye = Vec3::from(me.eye()) * METRES_PER_UNIT;
     let forward = Vec3::from(aim::unit(shooter_sim::weapons::aim(yaw, pitch)));
-    let camera = Follow::default().place(Some(&session.world), eye, forward, 1.0 / 60.0);
+    let mut follow = Follow::default();
+    let camera = follow.shoulder(Some(&session.world), eye, forward, 1.0 / 60.0);
     let mut precision = Precision::default();
     precision.update(zoomed, 1.0);
     let reticle = Reticle::aimed(&Aiming {
@@ -141,6 +154,11 @@ fn shoot(
             .map(|(_, mark)| *mark)
             .collect::<Vec<camera::Mark>>()
     );
+    let combat = follow.combat_view(
+        camera - center,
+        (reticle.at - camera).normalize_or(forward),
+        precision,
+    );
     let frames = Frames::of_robot(&session.mechanics, 0, center);
     let view = RobotView {
         slot: 0,
@@ -161,6 +179,7 @@ fn shoot(
         },
         glow: 0.0,
         parts: PartStates {
+            terrain: Some(&session.world),
             bullets: Some(me.ammo[shooter_sim::robot::Ammo::Bullets.index()]),
             shells: Some(me.ammo[shooter_sim::robot::Ammo::Shells.index()]),
             loads: me.arsenal.loads_at(session.ticks()),
@@ -176,11 +195,11 @@ fn shoot(
         // From beside the robot (`aside`): no reticle, no scope, the view's own field.
         let shown = aside.is_none().then(|| reticle.clone());
         actors.update(&mut gpu.world, &[], &[], &[], &[], shown);
-        let (from, toward) = aside.unwrap_or((camera, forward));
+        let (from, toward) = aside.unwrap_or((camera, combat.forward));
         let mut frame = scene::frame(from, toward, Vec::new(), &scene::Lighting::GREYBOX);
         let mut ui = Vec::new();
         if aside.is_none() {
-            frame.camera.fov_y = precision.fov_y();
+            frame.camera.fov_y = combat.fov;
             ui = scope(SIZE.0, SIZE.1, precision.zoom());
         }
         ui.extend(overlay.draw(
@@ -189,6 +208,21 @@ fn shoot(
             SIZE.1,
             0.016,
         ));
+        let mut items = Vec::new();
+        for item in &session.salvage {
+            let at =
+                Vec3::new(item.at.x as f32, item.at.y as f32, item.at.z as f32) * METRES_PER_UNIT;
+            let kind = shooter_sim::robot::BETA.part_type(item.kind).unwrap();
+            items.push((item.id, kind.key, at, true));
+            ui.extend(shooter_client::overlay::salvage_prompt(
+                item,
+                &shooter_client::overlay::pickup_action(0, Some(("B", "G"))),
+                combat.project(center, at, SIZE.0, SIZE.1),
+                SIZE.0,
+                SIZE.1,
+            ));
+        }
+        robots.salvage(&mut gpu.world, &items);
         gpu.render(&mut frame, &ui, 0)?;
     }
     let (width, height, pixels) = gpu.read_frame()?;
@@ -224,6 +258,53 @@ fn main() -> Result<(), String> {
         )?;
     }
 
+    for (name, feet) in [
+        ("side-wall", [-1935., 0., -400.]),
+        ("corner", [-1935., 0., -1835.]),
+    ] {
+        standard.stand(0, feet).map_err(|e| e.to_string())?;
+        shoot(
+            &mut gpu,
+            &mut robots,
+            &mut actors,
+            &standard,
+            (0, 0),
+            false,
+            None,
+            &out.join(format!("{name}.ppm")),
+        )?;
+    }
+    standard.stand(0, [0.; 3]).map_err(|e| e.to_string())?;
+
+    for (name, kind) in [
+        ("salvage", shooter_sim::robot::parts::ENERGY_RIFLE.id),
+        ("salvage-rail", shooter_sim::robot::parts::RAIL_GUN.id),
+    ] {
+        standard.salvage.push(shooter_sim::salvage::Salvage {
+            id: 1,
+            kind,
+            at: Vec3i::new(-115, 0, 85),
+            health: 35,
+            modification: None,
+            carrier: None,
+            bag_slot: 0,
+            install: None,
+            from: 1,
+            expires_in: 600,
+        });
+        shoot(
+            &mut gpu,
+            &mut robots,
+            &mut actors,
+            &standard,
+            (0, -3200),
+            false,
+            None,
+            &out.join(format!("{name}.ppm")),
+        )?;
+        standard.salvage.clear();
+        robots.salvage(&mut gpu.world, &[]);
+    }
     // The same build aiming high up the wall: its fixed guns cannot point there.
     let high = aim_for(&mut standard, [0.0, 900.0, 1_500.0], 30, false)?;
     shoot(

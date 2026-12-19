@@ -22,7 +22,7 @@ pub mod bit {
     pub const EDIT: u32 = 1 << 10;
     /// Self-destruct (shooter#131): tapped, it arms the countdown; tapped again, it cancels.
     pub const DESTRUCT: u32 = 1 << 11;
-    /// Salvage (shooter#184): tapped, it claims the nearest intact weapon lying in reach.
+    /// Open the field workshop.
     pub const SALVAGE: u32 = 1 << 12;
     /// Resupply (shooter#129): held within a station's reach, it refills there.
     pub const RESUPPLY: u32 = 1 << 13;
@@ -32,13 +32,14 @@ pub mod bit {
     /// Every gun (shooter#127, #74): held, the control layout's all-guns button, the middle
     /// mouse button, so the default layout's weapon group fires together.
     pub const ALL_GUNS: u32 = 1 << 15;
+    pub const COLLECT: u32 = 1 << 16;
 }
 
 /// The actions the buttons hold, by bit: each pressed through whatever key or button it is
 /// bound to now ([`crate::controls::Controls::press_action`], shooter#74).
-const ACTIONS: [(u32, &str); 12] = {
+const ACTIONS: [(u32, &str); 13] = {
     use crate::controls::{
-        AIM, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE,
+        AIM, COLLECT, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE,
         SELF_DESTRUCT, SPRINT,
     };
     [
@@ -53,6 +54,7 @@ const ACTIONS: [(u32, &str); 12] = {
         (bit::REPAIR, REPAIR),
         (bit::DESTRUCT, SELF_DESTRUCT),
         (bit::SALVAGE, SALVAGE),
+        (bit::COLLECT, COLLECT),
         (bit::RESUPPLY, RESUPPLY),
     ]
 };
@@ -204,6 +206,25 @@ mod tests {
             ..frame
         };
         assert!(frame.keys().is_empty());
+    }
+
+    #[test]
+    fn pickup_is_a_single_press_distinct_from_rebuild() {
+        let mut touch = Touch::default();
+        let down = Frame {
+            on: true,
+            held: bit::COLLECT,
+            ..Frame::default()
+        };
+        assert_eq!(
+            touch.update(&down).actions_pressed,
+            [crate::controls::COLLECT]
+        );
+        assert_eq!(touch.update(&down), Changes::default());
+        assert_eq!(
+            touch.update(&Frame::default()).actions_released,
+            [crate::controls::COLLECT]
+        );
     }
 
     #[test]

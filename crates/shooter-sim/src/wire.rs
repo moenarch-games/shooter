@@ -46,6 +46,7 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 49: stable bag slots and the weapon responsible for each hit.
 /// 48: carried salvage and collect, store and discard commands.
 /// 47: magnetic grapple targets.
 /// 46: pump drum, acid reservoir and surface patches.
@@ -93,7 +94,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 48;
+pub const WIRE_VERSION: u8 = 49;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -1100,6 +1101,7 @@ fn encode_event(out: &mut Out, event: &Event) {
         Event::Hit {
             victim,
             attacker,
+            weapon,
             part,
             damage,
             at,
@@ -1107,6 +1109,7 @@ fn encode_event(out: &mut Out, event: &Event) {
             out.u8(4);
             out.u8(victim);
             out.option(attacker);
+            out.option(weapon.map(Weapon::index));
             out.u8(part.0);
             out.i32(damage);
             out.vec3(at);
@@ -1245,6 +1248,10 @@ fn decode_event(input: &mut In<'_>) -> Result<Event, WireError> {
         4 => Event::Hit {
             victim: input.u8()?,
             attacker: input.option()?,
+            weapon: input
+                .option()?
+                .map(|n| Weapon::from_index(n).ok_or(WireError::Malformed("unknown weapon")))
+                .transpose()?,
             part: PartId(input.u8()?),
             damage: input.i32()?,
             at: input.vec3()?,
@@ -1509,10 +1516,14 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         out.u8(item.from);
         out.u32(item.expires_in);
         out.u8(item.carrier.unwrap_or(NONE));
+
         out.u8(item.install.map_or(NONE, |i| i.slot));
         if let Some(i) = item.install {
             out.mount(i.at);
             out.u8(i.remaining);
+        }
+        if item.carrier.is_some() {
+            out.u8(item.bag_slot);
         }
     }
     out.u16(snapshot.next_salvage);
@@ -1770,10 +1781,10 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             Ok(drop)
         })
         .collect::<Result<Vec<_>, WireError>>()?;
-    let mut carried = [0usize; 256];
+    let mut occupied = [0u8; 256];
     let salvage = (0..input.u8()?)
         .map(|_| {
-            let item = Salvage {
+            let mut item = Salvage {
                 id: input.u16()?,
                 kind: PartTypeId(input.u8()?),
                 health: input.u16()?,
@@ -1784,18 +1795,8 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 at: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
                 from: input.u8()?,
                 expires_in: input.u32()?,
-                carrier: match input.u8()? {
-                    NONE => None,
-                    slot => {
-                        carried[usize::from(slot)] += 1;
-                        if carried[usize::from(slot)] > crate::salvage::CAPACITY
-                            || !fighters.iter().any(|f| f.slot == slot && f.alive)
-                        {
-                            return Err(WireError::Malformed("invalid part carrier"));
-                        }
-                        Some(slot)
-                    }
-                },
+                carrier: input.option()?,
+                bag_slot: 0,
                 install: match input.u8()? {
                     NONE => None,
                     slot => {
@@ -1814,6 +1815,17 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                     }
                 },
             };
+            if let Some(slot) = item.carrier {
+                item.bag_slot = input.u8()?;
+                let used = &mut occupied[usize::from(slot)];
+                if usize::from(item.bag_slot) >= crate::salvage::CAPACITY
+                    || *used & (1 << item.bag_slot) != 0
+                    || !fighters.iter().any(|f| f.slot == slot && f.alive)
+                {
+                    return Err(WireError::Malformed("invalid part carrier or bag slot"));
+                }
+                *used |= 1 << item.bag_slot;
+            }
             let catalog = BETA.part_type(item.kind).map(|kind| kind.health);
             if (item.carrier.is_some() && item.install.is_some())
                 || catalog.is_none_or(|health| item.health == 0 || item.health > health)

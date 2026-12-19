@@ -648,6 +648,24 @@ impl Effects {
                 } => {
                     self.flash(units(at), WARNING, 600_000.0, 5.0, 0.25);
                 }
+                Event::Detached {
+                    slot,
+                    part,
+                    destroyed: true,
+                } => {
+                    if let Some(at) = events.iter().find_map(|event| match event {
+                        Event::Hit {
+                            victim,
+                            part: hit,
+                            at,
+                            ..
+                        } if *victim == slot && *hit == part => Some(units(*at)),
+                        _ => None,
+                    }) {
+                        world.burst(self.impact, 24, facing(at, Vec3::Y));
+                        self.flash(at, WARNING, 90000., 1.8, 0.12);
+                    }
+                }
                 Event::Destruct { armed: false, .. }
                 | Event::Damaged { .. }
                 | Event::Hit { .. }

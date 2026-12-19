@@ -26,15 +26,15 @@ pub enum MapId {
     /// walkway, wall lines and grapple towers (shooter#82): the default until the beta arenas.
     GreyboxYard,
     /// The assembly works ([`Arena::assembly_works`]), the beta's medium arena (shooter#52): a
-    /// 56 m multilevel robotic assembly factory built from the arena kit, with mezzanines, a
+    /// 68 m multilevel robotic assembly factory built from the arena kit, with mezzanines, a
     /// gantry bridge and crane towers.
     AssemblyWorks,
     /// The proving cell ([`Arena::proving_cell`]), the beta's small close-quarters arena
-    /// (shooter#53): a 32 m purpose-built combat test cell built from the arena kit, with a 2 m
+    /// (shooter#53): a 44 m purpose-built combat test cell built from the arena kit, with a 2 m
     /// test stage, 3 m observation galleries and corner control booths.
     ProvingCell,
     /// The drydock ([`Arena::drydock`]), the beta's large long-sightline arena (shooter#55, #153):
-    /// an 80 m repurposed shipyard built from the arena kit, two distinct docked spacecraft with
+    /// a 92 m repurposed shipyard built from the arena kit, two distinct docked spacecraft with
     /// walkable hulls (the freighter's 4 m foredeck and 6 m stern deck, the cutter's 2 m prow,
     /// 4 m foredeck and 6 m bridge) flanking a central industrial corridor with 4 m dock gantries.
     Drydock,

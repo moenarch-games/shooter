@@ -689,11 +689,8 @@ pub const CELL_PAD: Scenario = Scenario {
     ],
 };
 
-/// Pitch steps from the stage grapple's eye (-100, 365, -250) up to the north wall 7 m up behind
-/// the gallery, (-100, 700, -1600): atan(335 / 1350) ≈ 13.9°, raised about 2.2° since the rope
-/// is tied at the grapple module (shooter#104): the hook sets higher on the wall, and the robot,
-/// hanging from its module, is reeled over the gallery's lip rather than into its face hard
-/// enough to knock the module off (on both physics backends).
+/// Aim about 16 degrees above horizontal from the stage at the north wall
+/// beyond the service lane. The rope pulls from the mounted grapple.
 const GALLERY_PITCH: i16 = 2_937;
 
 /// The proving cell from its stage's north edge: hook the north wall over the gallery, get reeled
@@ -724,7 +721,9 @@ pub const CELL_GRAPPLE: Scenario = Scenario {
                 grapple: true,
                 ..Intent::IDLE
             },
-            144,
+            // Release as the robot clears the lip. The wall is now six
+            // metres beyond the deck, so momentum carries it the rest of the way.
+            110,
         ),
         walk("let go onto the gallery", EAST, 25),
         stand("on the gallery", 60),
@@ -1168,6 +1167,7 @@ impl SalvageScene {
         .into_iter()
         .map(|(id, kind, (ahead, aside))| crate::salvage::Salvage {
             carrier: None,
+            bag_slot: 0,
             install: None,
             id,
             kind: kind.id,

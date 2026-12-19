@@ -432,6 +432,22 @@ impl Fighter {
         }
     }
 
+    /// On stocked maps a half tank leaves room to bank fuel before a fight.
+    /// Keep a full initial charge so every drive can reach its first stop.
+    fn provision(&mut self, stations: &[resupply::Station]) {
+        let pool = self.pool();
+        self.energy = pool.capacity;
+        self.fuel = if stations
+            .iter()
+            .any(|s| s.resource == resupply::Resource::Fuel)
+        {
+            pool.fuel / 2
+        } else {
+            pool.fuel
+        };
+        self.ammo = self.magazines();
+    }
+
     /// It is `build` this life, whole: its parts and arsenal ([`Session::rebuild`] puts its
     /// robot in the world as that build).
     fn rebuild(&mut self, build: Assembly) {
@@ -635,11 +651,13 @@ impl Fighter {
         let limit = i32::from(size.yaw_degrees()) * 65536 / 360;
         let delta = i32::from(yaw.wrapping_sub(heading).cast_signed());
         // The drive closes half the requested angle per tick. Follow at 180°/s,
-        // easing near centre. Beyond the arm stop, bound the extra catch-up
-        // so a reversing chassis cannot whip the rotor against its other stop.
+        // easing near centre. Begin catching up with one tick of normal
+        // turn left, preserving headroom to track a moving target.
+        // Bound the extra turn so reversing cannot whip the opposite stop.
         let step = 65536 / i32::from(crate::TICK_HZ);
         let chase = (delta / 3).clamp(-step, step);
-        let excess = delta - delta.clamp(-limit, limit);
+        let lead = limit - step / 2;
+        let excess = delta - delta.clamp(-lead, lead);
         let target = if excess.abs() > chase.abs() {
             excess.clamp(-2 * step, 2 * step)
         } else {
@@ -1078,6 +1096,7 @@ pub enum Event {
     Hit {
         victim: u8,
         attacker: Option<u8>,
+        weapon: Option<Weapon>,
         part: PartId,
         damage: i32,
         at: [f32; 3],
@@ -1263,17 +1282,16 @@ impl Session {
 
     /// A match on the catalogued `map`: its arena for every round, respawn and snapshot.
     pub fn on_map(map: MapId, rules: Rules) -> Result<Self, PhysicsError> {
-        let mut session = Self::with_rules(map.arena(), rules)?;
-        session.map = Some(map);
-        if let Some(control) = &mut session.control {
-            control.zone = control::zone_of(Some(map));
-        }
-        Ok(session)
+        Self::create(map.arena(), rules, Some(map))
     }
 
     /// A match in `arena`, outside the catalog (the scripted moves and test arenas). A
     /// control-point match has at most [`control::MAX_SLOTS`].
-    pub fn with_rules(arena: Arena, mut rules: Rules) -> Result<Self, PhysicsError> {
+    pub fn with_rules(arena: Arena, rules: Rules) -> Result<Self, PhysicsError> {
+        Self::create(arena, rules, None)
+    }
+
+    fn create(arena: Arena, mut rules: Rules, map: Option<MapId>) -> Result<Self, PhysicsError> {
         if rules.mode == Mode::ControlPoint {
             rules.slots = rules.slots.min(control::MAX_SLOTS);
         }
@@ -1298,7 +1316,7 @@ impl Session {
             })
             .collect();
         let mut session = Self {
-            map: None,
+            map,
             arena,
             scenery,
             world,
@@ -1308,7 +1326,7 @@ impl Session {
                 ends_at: (rules.time_limit_ticks > 0).then_some(rules.time_limit_ticks),
             },
             control: (rules.mode == Mode::ControlPoint)
-                .then(|| ControlPoint::new(control::zone_of(None))),
+                .then(|| ControlPoint::new(control::zone_of(map))),
             fighters,
             dummies: Vec::new(),
             rockets: Vec::new(),
@@ -1562,6 +1580,9 @@ impl Session {
         self.next_salvage = self.next_salvage.wrapping_add(1);
         self.salvage.push(Salvage {
             carrier,
+            bag_slot: carrier
+                .and_then(|owner| salvage::vacant(&self.salvage, owner))
+                .unwrap_or_default(),
             install: None,
             id,
             kind,
@@ -1574,13 +1595,33 @@ impl Session {
         id
     }
 
+    // A shared refill beat needs no additional snapshot timers. Unclaimed
+    // stock keeps its ID so an open rebuild menu never loses its selection.
+    fn stock_stations(&mut self) {
+        let Some(map) = self.map else { return };
+        for index in 0..self.arena.stations.len() {
+            let station = self.arena.stations[index];
+            let at = station.approach(Some(map));
+            if self
+                .salvage
+                .iter()
+                .any(|item| item.loose() && item.at == at)
+            {
+                continue;
+            }
+            let kind = station.weapon(self.arena.half_size);
+            self.add_part(kind.id, kind.health, None, at, salvage::STATION_STOCK, None);
+        }
+    }
+
     fn limit_floor(&mut self) {
-        while self.salvage.iter().filter(|i| i.loose()).count() > salvage::MAX_ITEMS {
+        let dropped = |i: &&Salvage| i.loose() && i.from != salvage::STATION_STOCK;
+        while self.salvage.iter().filter(dropped).count() > salvage::MAX_ITEMS {
             let oldest = self
                 .salvage
                 .iter()
                 .enumerate()
-                .filter(|(_, i)| i.loose())
+                .filter(|(_, i)| dropped(i))
                 .min_by_key(|(_, i)| i.expires_in)
                 .expect("excess loose parts")
                 .0;
@@ -1813,7 +1854,11 @@ impl Session {
             let item = self.salvage[index];
             let fighter = &self.fighters[usize::from(slot)];
             if fighter.intent.rebuild == Some(Rebuild::Collect) {
-                self.salvage[index].carrier = Some(slot);
+                if let Some(position) = salvage::vacant(&self.salvage, slot) {
+                    self.salvage[index].claim_stock(slot);
+                    self.salvage[index].bag_slot = position;
+                    self.salvage[index].carrier = Some(slot);
+                }
                 continue;
             }
             let held = Some(fighter.arsenal.held.part);
@@ -1830,7 +1875,9 @@ impl Session {
                 continue;
             };
             if let Some(Rebuild::Mount { at, .. }) = fighter.intent.rebuild {
+                self.salvage[index].claim_stock(slot);
                 self.salvage[index].carrier = None;
+                self.salvage[index].bag_slot = 0;
                 self.salvage[index].install = Some(salvage::Install {
                     slot,
                     at,
@@ -1898,7 +1945,7 @@ impl Session {
             self.salvage.remove(index);
         }
         for item in &mut self.salvage {
-            if item.loose() {
+            if item.loose() && item.from != salvage::STATION_STOCK {
                 item.expires_in -= 1;
             }
         }
@@ -1999,9 +2046,7 @@ impl Session {
         fighter.parts = PartDamage::fresh(&fighter.build);
         fighter.repair = None;
         fighter.arsenal = Arsenal::holding(fighter.first_weapon());
-        fighter.energy = fighter.pool().capacity;
-        fighter.fuel = fighter.pool().fuel;
-        fighter.ammo = fighter.magazines();
+        fighter.provision(&self.arena.stations);
         fighter.respawn_at = None;
         fighter.intent = Intent {
             yaw: at.yaw,
@@ -2255,9 +2300,7 @@ impl Session {
             }
             let fighter = &mut self.fighters[usize::from(slot)];
             fighter.arsenal = Arsenal::holding(fighter.first_weapon());
-            fighter.energy = fighter.pool().capacity;
-            fighter.fuel = fighter.pool().fuel;
-            fighter.ammo = fighter.magazines();
+            fighter.provision(&self.arena.stations);
         }
         true
     }
@@ -2426,6 +2469,8 @@ impl Session {
                     hooked,
                     boosted.then_some(thrust),
                 );
+                let carried =
+                    mechanics::load(&fighter.build, |index| fighter.parts.attached(index));
                 if let Some(robot) = self.mechanics.robot(id) {
                     let commanded = if playing {
                         fighter.intent.motors
@@ -2443,9 +2488,6 @@ impl Session {
                         }
                         None => commanded,
                     };
-                    let parts = &fighter.parts;
-                    let carried =
-                        crate::mechanics::load(&fighter.build, |index| parts.attached(index));
                     let pool = fighter.pool();
                     let (controls, stalled) = power_tank(
                         (pool, &mut fighter.energy, &mut fighter.fuel),
@@ -2458,7 +2500,7 @@ impl Session {
                     motors[slot] = Some(controls);
                 }
                 // On the ground, the tank drive (shooter#250): W and S along its chassis, A and D
-                // turning it, half a second to its top speed, never sideways; it stops when its
+                // turning it, about half a second to its top speed, never sideways; it stops when its
                 // drive is refused. Without wheels or tracks it lies where it is.
                 let traction = fighter.traction();
                 if traction.connected > 0
@@ -2495,13 +2537,15 @@ impl Session {
                         })
                         .unwrap_or([1.0, 0.0]),
                     ) {
-                        let velocity =
-                            crate::tank::velocity(heading, stance.velocity, forward, top);
-                        self.mechanics.drive(
-                            id,
-                            velocity,
-                            [0.0, crate::tank::turn(strafe), 0.0],
-                        )?;
+                        let (velocity, yaw) = crate::tank::drive(
+                            heading,
+                            stance.velocity,
+                            (forward, strafe),
+                            top,
+                            carried,
+                            self.rules.handling,
+                        );
+                        self.mechanics.drive(id, velocity, [0., yaw, 0.])?;
                     }
                 } else {
                     // Without traction there is no steering torque. Keep the
@@ -2907,6 +2951,9 @@ impl Session {
         self.settle_robot_statics(changed)?;
         if playing {
             self.run_pickups();
+            if self.tick.is_multiple_of(salvage::LIFETIME_TICKS) {
+                self.stock_stations();
+            }
             self.run_salvage()?;
             self.run_ammo();
             self.run_resupply();
@@ -2967,12 +3014,29 @@ impl Session {
                     let boxes = fighter.hitboxes();
                     Some(whole(boxes.get(PartDamage::root(&fighter.build)?)?.center))
                 });
+                let movement_radius = self
+                    .mechanics
+                    .robot(fighter.slot)
+                    .map_or(PLAYER_HALF_EXTENTS.x, |robot| robot.movement_radius);
+                let supplies = if alive
+                    && matches!(fighter.pilot, Pilot::Bot(_))
+                    && !self.arena.stations.is_empty()
+                {
+                    fighter.stores().destination(
+                        &self.arena,
+                        self.map,
+                        whole(fighter.feet()),
+                        movement_radius,
+                        fighter.resupply,
+                    )
+                } else {
+                    None
+                };
                 Sight {
+                    supplies,
                     center,
-                    movement_radius: self
-                        .mechanics
-                        .robot(fighter.slot)
-                        .map_or(PLAYER_HALF_EXTENTS.x, |robot| robot.movement_radius),
+                    critical: fighter.chassis_health() <= 85,
+                    movement_radius,
                     eye: alive.then(|| whole(fighter.eye())),
                     chassis,
                     heading: (alive && !fighter.connected_leg()).then(|| fighter.heading()),
@@ -3024,6 +3088,27 @@ impl Session {
                             fighter.parts.instances(&fighter.build).collect();
                         fighter.intent =
                             bot.think(slot, &sights, &self.world, &self.arena, &copies, goal, tick);
+                        // Stagger the reach checks. An existing order continues through combat
+                        // and obeys the same energy and damage pauses as a human order.
+                        if bot.between_fights()
+                            && fighter.repair.is_none()
+                            && (tick + u32::from(fighter.slot)).is_multiple_of(30)
+                        {
+                            let eligible = fighter.repairable();
+                            fighter.intent.repair = fighter
+                                .build
+                                .parts()
+                                .iter()
+                                .enumerate()
+                                .filter(|(index, _)| eligible & (1 << index) != 0)
+                                .min_by_key(|(index, _)| {
+                                    (
+                                        Some(*index) != PartDamage::root(&fighter.build),
+                                        fighter.parts.health()[*index],
+                                    )
+                                })
+                                .map(|(_, part)| Order::Start(part.id));
+                        }
                         // Its robot's actuators through its build's preset layout, from the
                         // keys its movement would press: the same commands a person's layout
                         // sends ([`crate::bindings`]).
@@ -3167,6 +3252,7 @@ impl Session {
     fn reset_pickups(&mut self) {
         self.drops.clear();
         self.salvage.clear();
+        self.stock_stations();
         self.ammo_drops.clear();
         self.pickups = self
             .arena
@@ -3378,6 +3464,7 @@ impl Session {
         self.events.push(Event::Hit {
             victim: victim as u8,
             attacker: attacker.map(|attacker| attacker as u8),
+            weapon,
             part: build.parts()[blow.index].id,
             damage: blow.damage,
             at: blow.at,

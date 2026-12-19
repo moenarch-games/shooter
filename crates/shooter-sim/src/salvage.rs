@@ -145,8 +145,19 @@ pub fn mount_at(
 pub const LIFETIME_TICKS: u32 = 30 * 60;
 /// The most items at once; past it the oldest goes.
 pub const MAX_ITEMS: usize = 16;
+/// Floor stock supplied by a station, outside the fighter slot range.
+pub const STATION_STOCK: u8 = u8::MAX;
 /// Slots per fighter, independent of the floor item limit.
 pub const CAPACITY: usize = 6;
+
+/// Fill the first gap without changing the keys for any other item.
+pub(crate) fn vacant(items: &[Salvage], owner: u8) -> Option<u8> {
+    (0..u8::try_from(CAPACITY).ok()?).find(|&n| {
+        !items
+            .iter()
+            .any(|i| i.carrier == Some(owner) && i.bag_slot == n)
+    })
+}
 
 pub fn carried(items: &[Salvage], slot: u8) -> usize {
     items.iter().filter(|s| s.carrier == Some(slot)).count()
@@ -174,6 +185,8 @@ pub struct Install {
 pub struct Salvage {
     /// Carried parts cannot be claimed, grappled, used or expire.
     pub carrier: Option<u8>,
+    /// Zero-based hotkey position while carried. Zero on the ground or during installation.
+    pub bag_slot: u8,
     pub install: Option<Install>,
     /// Its stable identity within the match (from [`crate::Session::next_salvage`]).
     pub id: u16,
@@ -184,7 +197,7 @@ pub struct Salvage {
     pub modification: Option<ModId>,
     /// Where it lies (whole units).
     pub at: Vec3i,
-    /// The slot it came off.
+    /// The slot it came off, or [`STATION_STOCK`] until claimed.
     pub from: u8,
     /// The ticks it still lies.
     pub expires_in: u32,
@@ -196,8 +209,16 @@ impl Salvage {
         self.carrier.is_none() && self.install.is_none()
     }
 
+    /// Once taken, a station weapon follows ordinary drop and expiry rules.
+    pub(crate) fn claim_stock(&mut self, slot: u8) {
+        if self.from == STATION_STOCK {
+            self.from = slot;
+        }
+    }
+
     pub(crate) fn release(&mut self, feet: Vec3i) {
         self.carrier = None;
+        self.bag_slot = 0;
         self.at = feet;
         self.expires_in = LIFETIME_TICKS;
     }
@@ -358,6 +379,7 @@ mod tests {
     fn item(kind: PartTypeId, health: u16) -> Salvage {
         Salvage {
             carrier: None,
+            bag_slot: 0,
             install: None,
             id: 1,
             kind,
@@ -395,7 +417,13 @@ mod tests {
         let mounted = mounted.expect("the laser replaces the flamethrower");
         assert_eq!(mounted.part, flame);
         let (kind, health, _) = mounted.replaced.unwrap();
-        assert_eq!((kind, health), (crate::robot::parts::FLAMETHROWER.id, 40));
+        assert_eq!(
+            (kind, health),
+            (
+                crate::robot::parts::FLAMETHROWER.id,
+                crate::robot::parts::FLAMETHROWER.health
+            )
+        );
         // A rail gun is two cells and 20 points: no room on the front, and in place of the
         // flamethrower it is over budget or blocked.
         assert_eq!(plan(&BRAWLER, &parts, None, &item(RAIL_GUN.id, 60)), None);

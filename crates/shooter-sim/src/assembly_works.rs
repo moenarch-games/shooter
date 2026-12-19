@@ -2,7 +2,7 @@
 //! robotic assembly factory repurposed for combat (owner decisions on shooter#52), built from
 //! asset-tooling's arena kit ([`crate::arena_kit`]).
 //!
-//! A 56 m square hall inside 10 m walls, point-symmetric (every placement in the north half has a
+//! A 68 m square hall inside 10 m walls, point-symmetric (every placement in the north half has a
 //! twin turned half a turn round the centre in the south), on three levels:
 //!
 //! - **Ground:** the central assembly floor, broken up by assembly cells (2 m barriers, 1.2 m
@@ -34,8 +34,8 @@ use crate::physics::Vec3i;
 use crate::pickups::{ArenaModule, ModulePad};
 use crate::resupply::{self, Resource, Station};
 
-/// The floor spans ±28 m.
-pub const HALF_SIZE: i32 = 2_800;
+/// The floor spans ±34 m.
+pub const HALF_SIZE: i32 = 3_400;
 /// The perimeter's 60 cm walls stand just outside the floor.
 const WALL_LINE: i32 = HALF_SIZE + 30;
 /// The decks' top (3 m): a walkway section sits on its supports at 2.6 m.
@@ -248,6 +248,7 @@ impl Arena {
             .chain(middle)
             .chain(north.iter().copied())
             .chain(north.iter().map(|placement| placement.turned_half()))
+            .chain(resupply::screens(HALF_SIZE))
             .collect();
         let pieces = arena_kit::pieces(&placements);
         // Beside the bridge, 8.85 m/s up and 4.5 m/s toward it: over its edge onto its middle. At the
@@ -304,6 +305,10 @@ impl Arena {
             .chain(north_spawns.iter().map(turned))
             .collect();
         let north_waypoints = [
+            // Link the bays to the outer service lane and its two flanking routes.
+            Vec3i::new(-3_100, 0, -3_100),
+            Vec3i::new(3_100, 0, -3_100),
+            Vec3i::new(3_200, 0, 0),
             // The mezzanine ramp's foot and top, the deck and the bridge.
             Vec3i::new(-1_700, 0, -50),
             Vec3i::new(-1_700, DECK_TOP, -1_600),
@@ -384,20 +389,23 @@ impl Arena {
             // the east floor's generator, fuel beside the west corridor's container, ammunition
             // in the floor's east cell by its barrier, under the mezzanine's open end. None
             // within 9 m of a spawn point.
-            stations: resupply::twinned(&[
-                Station {
-                    center: Vec3i::new(2_050, 0, -400),
-                    resource: Resource::Energy,
-                },
-                Station {
-                    center: Vec3i::new(-1_900, 0, -300),
-                    resource: Resource::Fuel,
-                },
-                Station {
-                    center: Vec3i::new(900, 0, -1_300),
-                    resource: Resource::Ammo,
-                },
-            ]),
+            stations: resupply::circuit(
+                HALF_SIZE,
+                &[
+                    Station {
+                        center: Vec3i::new(2_050, 0, -400),
+                        resource: Resource::Energy,
+                    },
+                    Station {
+                        center: Vec3i::new(-1_900, 0, -300),
+                        resource: Resource::Fuel,
+                    },
+                    Station {
+                        center: Vec3i::new(900, 0, -1_300),
+                        resource: Resource::Ammo,
+                    },
+                ],
+            ),
         }
     }
 }

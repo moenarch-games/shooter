@@ -1,6 +1,6 @@
 //! The tank drive (shooter#250, Atlas D2.i250.1): how a robot on its own wheels and tracks
-//! moves. W and S drive it forward and back along its chassis, reaching its top speed in half
-//! a second and stopping as quickly; A and D turn it sharply, on the spot too; it never slides
+//! moves. W and S drive it forward and back along its chassis, taking about half a second
+//! to accelerate and half that to stop. A and D turn it sharply, on the spot too; it never slides
 //! sideways. The drive sets its chassis' velocity and turn each tick on the ground, the way the
 //! movement drive carries a robot on legs; its wheels and tracks roll free under it, so they
 //! turn as the ground passes. In the air it flies as it was thrown.
@@ -15,7 +15,7 @@ use crate::handling::Handling;
 pub const WHEEL_SPEED_UNITS: f32 = 500.0;
 /// A robot on tracks' (or on tracks and wheels'): about 5.5, 6.5 and 7.6 m/s.
 pub const TRACK_SPEED_UNITS: f32 = 420.0;
-/// The ticks from standing to its top speed, and from its top speed to standing: half a second.
+/// Reference ticks to cruising speed. Braking takes half as long.
 pub const WINDUP_TICKS: f32 = 30.0;
 /// How fast A and D turn it (radians a second): a half turn in about half a second.
 pub const TURN_RATE: f32 = 6.0;
@@ -64,6 +64,35 @@ pub fn heading(orientation: [f32; 4], rolls: [f32; 2]) -> Option<[f32; 2]> {
 /// nothing sideways; its fall or climb as it was.
 #[must_use]
 pub fn velocity(heading: [f32; 2], velocity: [f32; 3], forward: i8, top: f32) -> [f32; 3] {
+    accelerate(heading, velocity, forward, top, WINDUP_TICKS)
+}
+
+/// Preserve full pivot speed in confined spaces. At speed, a heavier build
+/// takes a wider arc and a little longer to accelerate and brake.
+pub(crate) fn drive(
+    heading: [f32; 2],
+    velocity: [f32; 3],
+    input: (i8, i8),
+    top: f32,
+    kg: u32,
+    handling: Handling,
+) -> ([f32; 3], f32) {
+    let mass = f32::from(u16::try_from(kg).unwrap_or(u16::MAX));
+    let load = ((mass - 300.) / 180.).clamp(-1., 1.) * f32::from(handling.load) / 1000.;
+    let ticks = WINDUP_TICKS + 5. * load;
+    let v = accelerate(heading, velocity, input.0, top, ticks);
+    let speed_squared = ((v[0] * v[0] + v[2] * v[2]) / (top * top).max(1.)).min(1.);
+    let yaw = turn(input.1) * (1. - (0.12 + 0.06 * load) * speed_squared);
+    (v, yaw)
+}
+
+fn accelerate(
+    heading: [f32; 2],
+    velocity: [f32; 3],
+    forward: i8,
+    top: f32,
+    ticks: f32,
+) -> [f32; 3] {
     let along = velocity[0] * heading[0] + velocity[2] * heading[1];
     // A wall projects the drive onto its tangent. Projecting that slide back
     // onto the heading every tick would bleed speed twice. For a powered
@@ -80,7 +109,14 @@ pub fn velocity(heading: [f32; 2], velocity: [f32; 3], forward: i8, top: f32) ->
     } else {
         along
     };
-    let step = top / WINDUP_TICKS;
+    // Stop promptly when released or reversing. Spend the remaining
+    // fraction of a reversal tick accelerating in the new direction.
+    let step = top / ticks;
+    let step = if along * target <= 0. {
+        step + step.min(along.abs() * 0.5)
+    } else {
+        step
+    };
     let speed = if along < target {
         (along + step).min(target)
     } else {
@@ -101,6 +137,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn mass_affects_launch_and_running_turns_but_never_a_pivot() {
+        let response = |kg, speed, forward, handling| {
+            drive([1., 0.], [speed, 0., 0.], (forward, -1), 600., kg, handling)
+        };
+        let sim = Handling::SIMULATION;
+        assert!(response(160, 0., 1, sim).0[0] > response(470, 0., 1, sim).0[0]);
+        assert!(response(160, 600., 1, sim).1 > response(470, 600., 1, sim).1);
+        assert_eq!(response(470, 0., 0, sim).1, TURN_RATE);
+        assert_eq!(
+            response(160, 0., 1, Handling::ARCADE),
+            response(470, 0., 1, Handling::ARCADE)
+        );
+    }
+
+    #[test]
     fn it_winds_up_in_half_a_second_and_never_slides() {
         let ahead = [0.0, 1.0];
         let mut v = [40.0, -3.0, 0.0];
@@ -115,6 +166,20 @@ mod tests {
             v = velocity(ahead, v, 0, 600.0);
         }
         assert!(v[2].abs() < 1e-3, "{v:?}");
+    }
+
+    #[test]
+    fn braking_and_reversing_use_the_same_short_stop() {
+        for sign in [-1, 1] {
+            for next in [0, -sign] {
+                let mut v = [600. * f32::from(sign), 0., 0.];
+                for _ in 0..15 {
+                    v = velocity([1., 0.], v, next, 600.);
+                }
+                assert_eq!(v[0], 0.);
+                assert_eq!(velocity([1., 0.], v, next, 600.)[0], 20. * f32::from(next));
+            }
+        }
     }
 
     #[test]

@@ -179,6 +179,7 @@ pub struct App {
     hud: Hud,
     /// The drawn HUD: the weapon panel and the chassis and energy bars.
     overlay: Overlay,
+    combat: crate::overlay::combat::Combat,
     /// The weapon the controls ask for (a select key, or the next and previous steps).
     selection: Selection,
     repair_menu: RepairMenu,
@@ -422,6 +423,7 @@ impl App {
             sounds: Sounds::new(),
             hud: Hud::default(),
             overlay: Overlay::default(),
+            combat: Default::default(),
             selection: Selection::default(),
             repair_menu: RepairMenu::default(),
             shown: HudText::default(),
@@ -651,6 +653,14 @@ impl App {
         self.builder
             .as_ref()
             .is_some_and(|b| b.stage == Stage::Field)
+    }
+
+    // Open synchronously so a number pressed in the same tick reaches the bar,
+    // before normal weapon switching sees it.
+    fn open_rebuild(&mut self) {
+        if self.controls.take_salvages() > 0 && self.scripted.is_none() && self.builder.is_none() {
+            self.field_update(true);
+        }
     }
 
     fn field_update(&mut self, opening: bool) {
@@ -959,6 +969,8 @@ impl App {
             effects.reset(&mut gpu.world);
         }
         self.hud = Hud::default();
+        self.combat = Default::default();
+        self.overlay = Overlay::default();
         self.panel = crate::tuning::Panel::default();
         self.selection = Selection::default();
         self.repair_menu = RepairMenu::default();
@@ -1202,6 +1214,7 @@ impl App {
             sounds: Sounds::new(),
             hud: Hud::default(),
             overlay: Overlay::default(),
+            combat: Default::default(),
             selection: Selection::default(),
             repair_menu: RepairMenu::default(),
             shown: HudText::default(),
@@ -1353,6 +1366,7 @@ impl App {
             } else {
                 self.controls.key_down(code, false);
                 self.controls.key_up(code);
+                self.open_rebuild();
             }
         } else if let Some(builder) = &mut self.builder {
             let action = builder.key(code);
@@ -1976,9 +1990,7 @@ impl App {
         let repairs = self.controls.take_repairs();
         // Presses toggle the self-destruct (shooter#131): two in one tick cancel out.
         let destruct = self.controls.take_destructs() % 2 == 1;
-        if self.controls.take_salvages() > 0 && self.scripted.is_none() && self.builder.is_none() {
-            self.field_update(true);
-        }
+        self.open_rebuild();
         let intent = if let Some(tick) = self.scripted {
             self.scripted = Some(tick + 1);
             let intent = match self.stage {
@@ -2176,6 +2188,8 @@ impl App {
                 let degrees: f32 = match shot.weapon {
                     Weapon::EnergyRifle => 0.68,
                     Weapon::PumpGun => 1.65,
+                    Weapon::RailGun => 2.15,
+                    Weapon::RocketLauncher => 1.9,
                     Weapon::Shotgun => 2.8,
                     _ => continue,
                 };
@@ -2207,12 +2221,21 @@ impl App {
                         self.overlay.confirm_hit();
                     }
                 }
+                Event::Detached { slot, part, .. } if Some(slot) == local => {
+                    if let Some((me, _)) = self.game.as_ref().and_then(Game::local_fighter)
+                        && let Some(part) = me.build.part(part)
+                        && let Some(kind) = shooter_sim::robot::BETA.part_type(part.kind)
+                    {
+                        self.overlay.record_loss(kind.label);
+                    }
+                }
                 Event::Fired {
                     slot,
                     weapon: Weapon::EnergyBlade,
                     ..
                 } if Some(slot) != local => self.swings[usize::from(slot)] = 0.0,
                 Event::Spawned { slot, yaw } if Some(slot) == local => {
+                    self.overlay.loss = None;
                     self.shot_rise = 0.;
                     self.look = Look::new(radians(yaw));
                     self.look_input = LookInput::default();
@@ -2221,6 +2244,13 @@ impl App {
             }
         }
         if let Some(snapshot) = self.game.as_ref().and_then(Game::snapshot) {
+            if let Some(me) = local.and_then(|id| snapshot.slot(id)).filter(|me| me.alive) {
+                if self.combat.tick(me, snapshot, &tick.events, &self.stations) {
+                    self.sounds.stored(elapsed_ms);
+                }
+            } else {
+                self.combat = Default::default();
+            }
             self.hud.events(snapshot, &tick.events, local);
             if self.gpu.is_some() && self.effects.is_some() {
                 self.pending.push(Pending {
@@ -2764,6 +2794,9 @@ impl App {
                             .map(|f| f.cooldowns.loads)
                     }
                     .unwrap_or_default(),
+                    terrain: game
+                        .world()
+                        .filter(|_| !in_field && view.state.dead_for.is_none()),
                     frames: frames.as_ref(),
                     detached,
                     damaged,
@@ -2947,6 +2980,9 @@ impl App {
             scene::ZoneMarker::follow(self.zone_marker.take(), &mut gpu.world, control.as_ref());
         let (width, height) = gpu.size();
         let mut ui = crate::overlay::sight(width, height, self.precision.zoom(), optic);
+        self.overlay.aim = reticle
+            .as_ref()
+            .and_then(|mark| view.project(pivot, mark.at, width, height));
         self.overlay.paired = self.controls.keymap().paired();
         ui.extend(self.overlay.draw(vitals.as_ref(), width, height, seconds));
         if let (Some(arena), Some(state)) = (&self.arena, game.snapshot()) {
@@ -2954,7 +2990,7 @@ impl App {
             let screen = render_engine::glam::vec2(width as f32, height as f32);
             arena
                 .minimap
-                .draw(&mut ui, screen, pivot, view.forward, state);
+                .draw(&mut ui, screen, pivot, view.forward, state, me);
         }
         if let Some(control) = &control {
             ui.extend(crate::overlay::control_point(control, mine, width, height));
@@ -3001,23 +3037,38 @@ impl App {
         });
         if let Some(item) = claimable {
             let pickup = self.controls.key_label(crate::controls::COLLECT);
-            let prompt = if count == shooter_sim::salvage::CAPACITY {
-                format!("Bag full    [{salvage_label}] Fit")
-            } else {
-                format!("[{pickup}] Pick up  {count}/6    [{salvage_label}] Fit")
-            };
+            let prompt = crate::overlay::pickup_action(
+                count,
+                (!touching).then_some((&pickup, &salvage_label)),
+            );
+            #[allow(clippy::cast_precision_loss)]
+            let at =
+                Vec3::new(item.at.x as f32, item.at.y as f32, item.at.z as f32) * METRES_PER_UNIT;
             ui.extend(crate::overlay::salvage_prompt(
                 &item,
-                if touching { "Rebuild" } else { &prompt },
+                &prompt,
+                view.project(pivot, at, width, height),
                 width,
                 height,
             ));
-        } else if count > 0 && !in_field {
-            ui.extend(crate::ui::glyphs(
-                &format!("[{salvage_label}]  PARTS   {count}/6"),
-                render_engine::glam::Vec2::new(22., 44.),
-                20.,
-                crate::overlay::srgb(0x82ede0, 1.),
+        }
+        if let (Some(me), Some(snapshot), Some(vitals)) =
+            (me.filter(|me| me.alive), snapshot, vitals.as_ref())
+        {
+            ui.extend(self.combat.draw(
+                crate::overlay::combat::Frame {
+                    me,
+                    snapshot,
+                    vitals,
+                    view,
+                    pivot,
+                    world: game.world(),
+                    aim: self.overlay.aim,
+                    intent: self.sent,
+                    rebuild: (!touching).then_some(&salvage_label),
+                    size: (width, height),
+                },
+                seconds,
             ));
         }
         if let Some((resource, state)) = resupply_here {
@@ -3349,6 +3400,7 @@ impl ApplicationHandler<GpuReady> for App {
                 let button = mouse_index(button);
                 if state == ElementState::Pressed {
                     self.controls.mouse_down(button);
+                    self.open_rebuild();
                 } else {
                     self.controls.mouse_up(button);
                 }
@@ -3397,6 +3449,7 @@ impl ApplicationHandler<GpuReady> for App {
                 }
                 if event.state == ElementState::Pressed {
                     self.controls.key_down(code, event.repeat);
+                    self.open_rebuild();
                 } else {
                     self.controls.key_up(code);
                 }
