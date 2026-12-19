@@ -1606,7 +1606,7 @@ impl App {
         let Some(Err(error)) = &self.arena_art else {
             return None;
         };
-        (!map.arena().placements.is_empty())
+        (map.is_hall() || !map.arena().placements.is_empty())
             .then(|| format!("{error}: the arena is drawn as boxes"))
     }
 
@@ -1632,14 +1632,14 @@ impl App {
             return;
         };
         let arena = map.arena();
-        if !arena.placements.is_empty() && self.arena_art.is_none() {
+        if (map.is_hall() || !arena.placements.is_empty()) && self.arena_art.is_none() {
             return;
         }
         if let Some(old) = self.arena.take() {
             old.remove(&mut gpu.world);
         }
         let art = self.arena_art.as_ref().and_then(|art| art.as_ref().ok());
-        self.arena = Some(scene::build(&mut gpu.world, &arena, art));
+        self.arena = Some(scene::build_map(&mut gpu.world, map, &arena, art));
         warm_up(gpu);
         self.backdrop = Backdrop::of(map, &arena);
         self.drawn = Some(map);
@@ -1683,13 +1683,17 @@ impl App {
         let drawn = self.drawn == Some(self.menu.backdrop());
         let time = self.menu_seconds;
         let (eye, target) = if self.menu.screen == crate::menu::Screen::Practice {
-            // The arena from high over it, turning.
-            let angle = 0.7 + time * 0.05;
-            (
-                Vec3::new(angle.cos(), 0.0, angle.sin()) * 0.8 * spot.half
-                    + Vec3::Y * 0.75 * spot.half,
-                Vec3::ZERO,
-            )
+            // Keep the camera inside a roofed arena.
+            if let Some(view) = scene::interior_view(self.menu.backdrop(), time) {
+                view
+            } else {
+                let angle = 0.7 + time * 0.05;
+                (
+                    Vec3::new(angle.cos(), 0.0, angle.sin()) * 0.8 * spot.half
+                        + Vec3::Y * 0.75 * spot.half,
+                    Vec3::ZERO,
+                )
+            }
         } else {
             // The robot from in front, the arena behind it, the camera swaying slowly round it;
             // the robot right of the menu's column.

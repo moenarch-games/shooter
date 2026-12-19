@@ -140,9 +140,47 @@ const PAD_THICKNESS: f32 = 0.02;
 /// Returns the kit's placed modules, whose looks follow the match's destruction
 /// ([`ArenaArt::show`]); the boxes stand as the map authored them.
 pub fn build(world: &mut World, arena: &Arena, art: Option<&ArenaArt>) -> DrawnArena {
+    build_inner(world, arena, art, None)
+}
+
+/// A slow dolly under the roof for enclosed maps. Outdoor arenas use the overview orbit.
+#[must_use]
+pub fn interior_view(map: MapId, seconds: f32) -> Option<(Vec3, Vec3)> {
+    match map {
+        MapId::Helix => Some((
+            Vec3::new(
+                1.25 * (seconds * 0.15).cos(),
+                2.15,
+                0.5 + 1.25 * (seconds * 0.18).cos(),
+            ),
+            Vec3::new(-1., 1.85, -15.),
+        )),
+        _ => None,
+    }
+}
+
+/// Build a catalog arena, including its exported hall if present.
+pub fn build_map(
+    world: &mut World,
+    map: MapId,
+    arena: &Arena,
+    art: Option<&ArenaArt>,
+) -> DrawnArena {
+    build_inner(world, arena, art, map.is_hall().then_some(map))
+}
+
+fn build_inner(
+    world: &mut World,
+    arena: &Arena,
+    art: Option<&ArenaArt>,
+    hall: Option<MapId>,
+) -> DrawnArena {
     let mut instances = Vec::new();
-    let placed = match art.filter(|_| !arena.placements.is_empty()) {
-        Some(art) => Some(art.draw(world, arena)),
+    let placed = match art.filter(|_| !arena.placements.is_empty() || hall.is_some()) {
+        Some(art) => Some(match hall {
+            Some(id) => art.hall(world, id),
+            None => art.draw(world, arena),
+        }),
         None => {
             greybox(world, arena, &mut instances);
             None
@@ -153,7 +191,7 @@ pub fn build(world: &mut World, arena: &Arena, art: Option<&ArenaArt>) -> DrawnA
     DrawnArena {
         placed,
         instances,
-        minimap: crate::minimap::Map::new(arena),
+        minimap: crate::minimap::Map::new(arena, hall),
     }
 }
 
@@ -1124,6 +1162,13 @@ impl Lighting {
             MapId::Greybox | MapId::GreyboxYard => Self::GREYBOX,
             MapId::ProvingCell => Self::PROVING_CELL,
             MapId::AssemblyWorks => Self::ASSEMBLY_WORKS,
+            MapId::Helix => Self {
+                ambient_brightness: 4500.,
+                sun_direction: Vec3::new(0., -1., 0.35),
+                sun_illuminance: 26500.,
+                ambient_color: Vec3::new(0.69, 0.84, 1.),
+                ..Self::ASSEMBLY_WORKS
+            },
             MapId::Split => Self {
                 mist: Some((Vec3::new(0.097, 0.195, 0.27), 0.009)),
                 sun_direction: Vec3::new(0., -1., 1.04),
@@ -1138,6 +1183,15 @@ impl Lighting {
                     density: 0.83,
                 }),
                 ..Self::ASSEMBLY_WORKS
+            },
+            MapId::Terminal => Self {
+                sun_direction: Vec3::new(0., -1., -0.82),
+                sun_color: Vec3::new(1., 0.74, 0.51),
+                ambient_color: Vec3::new(0.52, 0.72, 1.),
+                ambient_brightness: 2400.,
+                sun_illuminance: 36500.,
+                mist: Some((Vec3::new(0.24, 0.17, 0.12), 0.006)),
+                ..Self::DRYDOCK
             },
             MapId::Cargo => Self {
                 mist: Some((Vec3::new(0.29, 0.165, 0.095), 0.009)),
@@ -1269,6 +1323,8 @@ mod tests {
             MapId::Drydock,
             MapId::Split,
             MapId::Cargo,
+            MapId::Terminal,
+            MapId::Helix,
         ]
         .map(Lighting::of);
         for (index, lighting) in kit.iter().enumerate() {

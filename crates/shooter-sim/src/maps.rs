@@ -40,6 +40,8 @@ pub enum MapId {
     Drydock,
     Split,
     Cargo,
+    Helix,
+    Terminal,
 }
 
 /// The players a map is laid out for, inclusive. A recommendation for whoever sets up a
@@ -83,8 +85,13 @@ impl fmt::Display for UnknownMap {
 impl std::error::Error for UnknownMap {}
 
 impl MapId {
+    /// A Blender hall with a shared module scene and static collision export.
+    #[must_use]
+    pub const fn is_hall(self) -> bool {
+        matches!(self, Self::Helix | Self::Terminal)
+    }
     /// Every catalogued map.
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 9] = [
         Self::Greybox,
         Self::GreyboxYard,
         Self::AssemblyWorks,
@@ -92,6 +99,8 @@ impl MapId {
         Self::Drydock,
         Self::Split,
         Self::Cargo,
+        Self::Helix,
+        Self::Terminal,
     ];
     /// The map a match is played on when none is chosen.
     pub const DEFAULT: Self = Self::GreyboxYard;
@@ -107,6 +116,8 @@ impl MapId {
             Self::Drydock => "drydock",
             Self::Split => "split",
             Self::Cargo => "cargo",
+            Self::Helix => "helix",
+            Self::Terminal => "terminal",
         }
     }
 
@@ -121,6 +132,8 @@ impl MapId {
             Self::Drydock => 5,
             Self::Split => 6,
             Self::Cargo => 7,
+            Self::Helix => 8,
+            Self::Terminal => 9,
         }
     }
 
@@ -143,9 +156,9 @@ impl MapId {
             Self::AssemblyWorks => Capacity { min: 4, max: 12 },
             // Small: a duel to a 6-player skirmish. Its 12 spawn points still take the default
             // 12 slots (practice, a host that sets none), only crowded.
-            Self::ProvingCell => Capacity { min: 2, max: 6 },
+            Self::ProvingCell | Self::Helix => Capacity { min: 2, max: 6 },
             // Large: from an 8-player match to the default 12, two spawn points to spare.
-            Self::Split | Self::Cargo => Capacity { min: 4, max: 8 },
+            Self::Split | Self::Cargo | Self::Terminal => Capacity { min: 4, max: 8 },
             Self::Drydock => Capacity { min: 8, max: 12 },
         }
     }
@@ -163,6 +176,8 @@ impl MapId {
         let depth = self.arena().half_size / 50;
         let width = match self {
             Self::Split | Self::Cargo => crate::combat::width(self == Self::Split),
+            Self::Helix => crate::halls::LABORATORY.width,
+            Self::Terminal => crate::halls::TERMINAL.width,
             _ => depth,
         };
         (width, depth)
@@ -178,6 +193,8 @@ impl MapId {
             Self::Drydock => Arena::drydock(),
             Self::Split => crate::combat::split(),
             Self::Cargo => crate::combat::cargo(),
+            Self::Helix => crate::halls::helix(),
+            Self::Terminal => crate::halls::terminal(),
         }
     }
 }

@@ -938,14 +938,14 @@ impl KitData {
     }
 }
 
-/// A KTX2 (Basis Universal) texture with its own mips, the top [`SKIPPED_MIPS`] levels dropped,
+/// A KTX2 (Basis Universal) texture with its own mips, the requested top levels dropped,
 /// transcoded to RGBA8.
-fn decode_texture(bytes: &[u8], srgb: bool) -> Result<TextureData, String> {
+pub(crate) fn decode_texture(bytes: &[u8], srgb: bool, skip: u32) -> Result<TextureData, String> {
     let transcoder =
         basisu::Transcoder::new(bytes).map_err(|error| format!("robot kit: texture: {error:?}"))?;
     let (width, height) = transcoder.base_dimensions();
     let levels = transcoder.level_count();
-    let skip = SKIPPED_MIPS.min(levels.saturating_sub(1));
+    let skip = skip.min(levels.saturating_sub(1));
     let levels = (skip..levels)
         .map(|level| {
             transcoder
@@ -1217,7 +1217,7 @@ fn scene(
         let bytes = files
             .get(&file)
             .ok_or_else(|| fail(&format!("{file} is not among its resources")))?;
-        textures.push(decode_texture(bytes, srgb)?);
+        textures.push(decode_texture(bytes, srgb, SKIPPED_MIPS)?);
         texture_ids.insert((file, srgb), textures.len() - 1);
         Ok(Some(textures.len() - 1))
     };
