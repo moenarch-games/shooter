@@ -4,7 +4,7 @@
 //! assembly works: the ships' exterior hulls are the kit's hull modules, the dock machinery its
 //! walkways, ramps, platforms, containers and cover. No ship has an interior.
 //!
-//! An 80 m square dock inside 10 m walls with hybrid symmetry (D2.i55.2): the dock floor, its
+//! A 92 m square dock inside 10 m walls with hybrid symmetry (D2.i55.2): the dock floor, its
 //! lanes, spawn points, pickups and repair anchors are point-symmetric (every placement west of
 //! the centre line has a twin turned half a turn round the centre in the east), while the two
 //! ships lie head to tail on the same 12 m by 56 m footprint with distinct silhouettes, details,
@@ -58,8 +58,8 @@ use crate::physics::Vec3i;
 use crate::pickups::{ArenaModule, ModulePad};
 use crate::resupply::{self, Resource, Station};
 
-/// The floor spans ±40 m.
-pub const HALF_SIZE: i32 = 4_000;
+/// The floor spans ±46 m.
+pub const HALF_SIZE: i32 = 4_600;
 /// The perimeter's 60 cm walls stand just outside the floor.
 const WALL_LINE: i32 = HALF_SIZE + 30;
 /// The perimeter walls' height (10 m).
@@ -541,6 +541,8 @@ fn floor(out: &mut Vec<Placement>) {
     out.push(place(Module::Container, SHIP_X, 0, -3_400, Turn::None));
     out.push(place(Module::Generator, -3_600, 0, -3_700, Turn::None));
     out.push(place(Module::Barrier, -400, 0, -3_800, Turn::Quarter));
+    // Shelter the turn from the dock corridor into the longer service lane.
+    out.push(place(Module::Barrier, -1_200, 0, -4_150, Turn::Quarter));
     // The stern lane: a container behind the stern and a barrier toward the corridor.
     out.push(place(Module::Container, SHIP_X, 0, 3_400, Turn::None));
     out.push(place(Module::Barrier, -600, 0, 3_500, Turn::Quarter).destructible());
@@ -596,6 +598,7 @@ impl Arena {
             .into_iter()
             .chain(west())
             .chain(east().into_iter().map(Placement::turned_half))
+            .chain(resupply::screens(HALF_SIZE))
             .collect();
         let pieces = arena_kit::pieces(&placements);
         let pads = FREIGHTER_PADS
@@ -677,6 +680,10 @@ impl Arena {
             Vec3i::new(SHIP_X + 50, STERN_TOP, 1_100),
         ];
         let floor_waypoints = [
+            // Route around both ends of the hull to reach the new service lane.
+            Vec3i::new(-4_300, 0, -4_300),
+            Vec3i::new(-4_300, 0, 4_300),
+            Vec3i::new(-4_400, 0, 0),
             // The gantry's ramps' feet.
             Vec3i::new(GANTRY_X, 0, -3_200),
             Vec3i::new(GANTRY_X, 0, 3_200),
@@ -746,20 +753,23 @@ impl Arena {
             // corridor floor south of the pylon by its low cover, fuel in the outer lane (the
             // covered flank) by its barrier, ammunition on the middle of the dock gantry (the
             // exposed high ground). None within 9 m of a spawn point.
-            stations: resupply::twinned(&[
-                Station {
-                    center: Vec3i::new(-700, 0, 2_000),
-                    resource: Resource::Energy,
-                },
-                Station {
-                    center: Vec3i::new(-3_300, 0, 300),
-                    resource: Resource::Fuel,
-                },
-                Station {
-                    center: Vec3i::new(GANTRY_X, GANTRY_TOP, 0),
-                    resource: Resource::Ammo,
-                },
-            ]),
+            stations: resupply::circuit(
+                HALF_SIZE,
+                &[
+                    Station {
+                        center: Vec3i::new(-700, 0, 2_000),
+                        resource: Resource::Energy,
+                    },
+                    Station {
+                        center: Vec3i::new(-3_300, 0, 300),
+                        resource: Resource::Fuel,
+                    },
+                    Station {
+                        center: Vec3i::new(GANTRY_X, GANTRY_TOP, 0),
+                        resource: Resource::Ammo,
+                    },
+                ],
+            ),
         }
     }
 }

@@ -12,7 +12,7 @@
 //!
 //! The rig's client-side tuning lives here, in one place.
 
-use render_engine::glam::Vec3;
+use render_engine::glam::{Vec2, Vec3};
 use shooter_sim::aim;
 use shooter_sim::physics::World;
 
@@ -60,10 +60,29 @@ pub fn clear_reach(world: &World, eye: Vec3, to: Vec3) -> f32 {
 /// A view relative to the moving robot. Keeping the offset local to its centre
 /// lets the camera follow a walking robot throughout the handoff.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct View {
+pub struct View {
     pub offset: Vec3,
     pub forward: Vec3,
     pub fov: f32,
+}
+
+impl View {
+    /// Project a point in metres into the rendered frame, including shoulder shifts and zoom.
+    #[allow(clippy::cast_precision_loss)]
+    pub fn project(self, pivot: Vec3, point: Vec3, width: u32, height: u32) -> Option<Vec2> {
+        let delta = point - (pivot + self.offset);
+        let (forward, right, up) = basis(self.forward);
+        let depth = delta.dot(forward);
+        if depth <= 0.01 {
+            return None;
+        }
+        let centre = Vec2::new(width as f32, height as f32) * 0.5;
+        Some(
+            centre
+                + Vec2::new(delta.dot(right), -delta.dot(up))
+                    * (centre.y / (depth * (self.fov * 0.5).tan())),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -138,6 +157,7 @@ pub struct Follow {
     // In the aim basis, so quick mouse turns never drag the camera through the robot.
     offset: Option<Vec3>,
     obstruction: f32,
+    previous_eye: Option<Vec3>,
 }
 
 impl Default for Follow {
@@ -146,6 +166,7 @@ impl Default for Follow {
             reach: f32::INFINITY,
             offset: None,
             obstruction: 0.,
+            previous_eye: None,
         }
     }
 }
@@ -179,19 +200,37 @@ impl Follow {
         let offset = |v: Vec3| right * v.x + up * v.y - forward * v.z;
         let advance = aim::CAMERA_DISTANCE_UNITS * METRES_PER_UNIT - 1.8;
         let preferred = local(desired(eye, forward) - eye + forward * advance);
-        let clear = |v: Vec3| {
+        // Look a tenth of a second ahead when strafing toward a post or
+        // backing into cover. Never extrapolate a spawn or correction.
+        let travel = eye - self.previous_eye.replace(eye).unwrap_or(eye);
+        let ahead = if seconds > 0. && travel.length() < 0.4 {
+            (travel * (0.1 / seconds)).clamp_length_max(0.55)
+        } else {
+            Vec3::ZERO
+        };
+        let clear_at = |origin: Vec3, v: Vec3| {
             let Some(world) = world else { return v };
-            v.clamp_length_max(clear_reach(world, eye, eye + offset(v)))
+            v.clamp_length_max(clear_reach(world, origin, origin + offset(v)))
+        };
+        let clear = |v| clear_at(eye, v);
+        let predicted = |v| {
+            if ahead.length_squared() > 0.0001 {
+                clear_at(eye + ahead, v)
+            } else {
+                v
+            }
         };
         let mut best = clear(preferred);
-        if best.distance(preferred) > 0.01 {
+        if predicted(best).distance(preferred) > 0.01 {
             // A small preference for the current side prevents switching back
             // and forth at the edge of a pillar. Earlier candidates win ties.
             let score = |v: Vec3| {
-                v.z + 0.65 * v.length()
+                let v = v.lerp(predicted(v), 0.55);
+                v.z + 0.65 * v.length() + 0.55 * v.x.abs().min(0.6)
                     - 0.15 * v.distance(preferred)
                     - 0.2 * self.offset.map_or(0., |last| v.distance(last))
             };
+            let mut best_score = score(best);
             for candidate in [
                 Vec3::new(0., 0.3, 1.8),
                 Vec3::new(-0.6, 0.3, 1.8),
@@ -206,7 +245,9 @@ impl Follow {
                 Vec3::new(-1.2, 0., 0.08),
             ] {
                 let candidate = clear(candidate);
-                if score(candidate) > score(best) {
+                let value = score(candidate);
+                if value > best_score {
+                    best_score = value;
                     best = candidate;
                 }
             }
@@ -238,7 +279,7 @@ impl Follow {
 
     /// Keep the chassis and the projected shot in frame when the wall leaves no
     /// room behind the robot. Precision aim progressively centres the target.
-    pub(crate) fn combat_view(&self, offset: Vec3, aim: Vec3, precision: Precision) -> View {
+    pub fn combat_view(&self, offset: Vec3, aim: Vec3, precision: Precision) -> View {
         let toward_robot = (-offset).normalize_or(aim);
         let angle = aim.angle_between(toward_robot);
         let half = COMBAT_FOV_Y * 0.5;
@@ -463,7 +504,7 @@ impl Precision {
     /// How far in the zoom is, 0 to 1.
     #[must_use]
     pub const fn zoom(&self) -> f32 {
-        self.zoom
+        self.zoom * self.zoom * (3. - 2. * self.zoom)
     }
 
     /// The zoom factor from the normal view to the equipped sight's full power.
@@ -474,7 +515,7 @@ impl Precision {
             Some(shooter_sim::robot::SURVEY) => 4.,
             _ => PRECISION_ZOOM,
         };
-        1.0 + (power - 1.0) * self.zoom
+        1.0 + (power - 1.0) * self.zoom()
     }
 
     /// The vertical field of view now (radians): [`COMBAT_FOV_Y`] narrowed by [`Self::factor`].
@@ -656,6 +697,26 @@ mod tests {
     }
 
     #[test]
+    fn shoulder_starts_moving_before_the_post_blocks_it() {
+        let world = world(&[([-60, 160, -170], [12, 160, 12])]);
+        let mut follow = Follow::default();
+        let eye = Vec3::new(0.5, 1.65, 0.);
+        let preferred = Follow::default().shoulder(None, eye, Vec3::Z, 1. / 60.);
+        assert_eq!(
+            Follow::default().shoulder(Some(&world), eye, Vec3::Z, 1. / 60.),
+            preferred
+        );
+        follow.shoulder(Some(&world), eye + Vec3::X * 0.08, Vec3::Z, 1. / 60.);
+        let camera = follow.shoulder(Some(&world), eye, Vec3::Z, 1. / 60.);
+        assert!(camera.x > preferred.x + 0.01, "{preferred} {camera}");
+        follow.reset();
+        assert_eq!(
+            follow.shoulder(Some(&world), eye, Vec3::Z, 1. / 60.),
+            preferred
+        );
+    }
+
+    #[test]
     fn walking_along_a_wall_and_past_a_post_keeps_the_camera_clear() {
         let world = world(&[
             ([-55, 180, 0], [20, 180, 400]),
@@ -667,7 +728,11 @@ mod tests {
                 let eye = Vec3::new(0., 1.65, -3. + frame as f32 * 3. / hz);
                 let camera = follow.shoulder(Some(&world), eye, Vec3::Z, 1. / hz);
                 assert!(camera.distance(eye) > HIDE_WITHIN, "{frame}: {camera}");
-                assert!(camera.x > -0.35 && camera.x < 0.35, "{frame}: {camera}");
+                assert!(
+                    camera.x > -0.35
+                        && (camera.z.abs() + 0.001 >= 0.2 + CLEARANCE || camera.x < 0.35),
+                    "{frame}: {camera}"
+                );
                 assert!(clear_reach(&world, eye, camera) + 0.001 >= camera.distance(eye));
             }
         }

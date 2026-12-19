@@ -3,7 +3,7 @@
 //! past its connected storage; letting go, leaving, dying and the round's end stop it; a contested
 //! station serves one robot at a time (the nearest, then the lowest slot) and grants nothing twice;
 //! a robot without the storage, or one full, takes nothing and keeps nobody out; rounds come on
-//! the station's beat; the three kit-built maps place one of each resource in each half; and the
+//! the station's beat; the maps place paired resources in each half; and the
 //! wire, a reconnect and a replay carry it.
 // The platform's floats only check results here; the simulation uses libm (clippy.toml).
 #![allow(clippy::disallowed_methods)]
@@ -328,7 +328,7 @@ fn the_wire_a_reconnect_and_a_replay_carry_it() {
 }
 
 #[test]
-fn every_kit_built_map_places_one_of_each_resource_in_each_half() {
+fn every_kit_built_map_places_paired_resources_clear_of_spawns() {
     for map in [
         MapId::AssemblyWorks,
         MapId::ProvingCell,
@@ -337,7 +337,12 @@ fn every_kit_built_map_places_one_of_each_resource_in_each_half() {
         MapId::Cargo,
     ] {
         let arena = map.arena();
-        assert_eq!(arena.stations.len(), 6, "{map:?}");
+        let pairs = if matches!(map, MapId::Split | MapId::Cargo) {
+            1
+        } else {
+            2
+        };
+        assert_eq!(arena.stations.len(), 6 * pairs, "{map:?}");
         for resource in Resource::ALL {
             let twins: Vec<Vec3i> = arena
                 .stations
@@ -345,12 +350,14 @@ fn every_kit_built_map_places_one_of_each_resource_in_each_half() {
                 .filter(|station| station.resource == resource)
                 .map(|station| station.center)
                 .collect();
-            assert_eq!(twins.len(), 2, "{map:?} {resource:?}");
-            assert_eq!(
-                twins[1],
-                Vec3i::new(-twins[0].x, twins[0].y, -twins[0].z),
-                "{map:?}: point-symmetric"
-            );
+            assert_eq!(twins.len(), 2 * pairs, "{map:?} {resource:?}");
+            for pair in twins.as_chunks::<2>().0 {
+                assert_eq!(
+                    pair[1],
+                    Vec3i::new(-pair[0].x, pair[0].y, -pair[0].z),
+                    "{map:?}: point-symmetric"
+                );
+            }
         }
         // Away from the spawn points: none within 5 m.
         for station in &arena.stations {
@@ -368,4 +375,125 @@ fn every_kit_built_map_places_one_of_each_resource_in_each_half() {
         }
     }
     assert!(MapId::GreyboxYard.arena().stations.is_empty());
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn station_weapons_can_be_collected_and_restock_without_renumbering() {
+    use shooter_sim::salvage::{LIFETIME_TICKS, Rebuild, STATION_STOCK};
+    for map in [
+        MapId::ProvingCell,
+        MapId::AssemblyWorks,
+        MapId::Drydock,
+        MapId::Split,
+        MapId::Cargo,
+    ] {
+        let mut game = Session::on_map(map, Rules::solo()).unwrap();
+        let initial = game.salvage.clone();
+        assert_eq!(initial.len(), game.arena.stations.len());
+        for (i, item) in initial.iter().enumerate() {
+            assert!(game.arena.stations[i].reach(item.at).is_some());
+            assert!(item.weapon().is_some());
+            assert_eq!(item.from, STATION_STOCK);
+            let at = item.at;
+            assert!(game.arena.clear_walk(at, at), "{map:?} {at:?}");
+            game.stand(0, [at.x as f32, at.y as f32, at.z as f32])
+                .unwrap();
+            game.tick(Intent {
+                rebuild: Some(Rebuild::Collect),
+                ..Intent::IDLE
+            })
+            .unwrap();
+            let held = game.salvage.iter().find(|s| s.id == item.id).unwrap();
+            assert_eq!(held.carrier, Some(0), "{map:?} {at:?}");
+            game.tick(Intent {
+                rebuild: Some(Rebuild::Discard(item.id)),
+                ..Intent::IDLE
+            })
+            .unwrap();
+            assert_ne!(
+                game.salvage.iter().find(|s| s.id == item.id).unwrap().from,
+                STATION_STOCK
+            );
+        }
+    }
+    let mut game = Session::on_map(MapId::ProvingCell, Rules::solo()).unwrap();
+    let first = game.salvage[0];
+    let other = game.salvage[1];
+    let at = first.at;
+    game.stand(0, [at.x as f32, at.y as f32, at.z as f32])
+        .unwrap();
+    game.tick(Intent {
+        rebuild: Some(Rebuild::Collect),
+        ..Intent::IDLE
+    })
+    .unwrap();
+    while game.ticks() < LIFETIME_TICKS - 1 {
+        game.tick(Intent::IDLE).unwrap();
+    }
+    assert!(!game.salvage.iter().any(|s| s.loose() && s.at == at));
+    game.tick(Intent::IDLE).unwrap();
+    assert!(game.salvage.contains(&other));
+    assert!(
+        game.salvage
+            .iter()
+            .any(|s| s.id != first.id && s.loose() && s.at == at)
+    );
+    assert!(
+        game.salvage
+            .iter()
+            .any(|s| s.id == first.id && s.carrier == Some(0))
+    );
+    let snapshot = game.snapshot();
+    assert_eq!(
+        decode_snapshot(&encode_snapshot(&snapshot)).unwrap(),
+        snapshot
+    );
+}
+
+#[test]
+fn bots_seek_and_hold_a_nearby_station_when_low() {
+    for (map, start) in [
+        (MapId::AssemblyWorks, [-1100., 0., -3200.]),
+        (MapId::Split, [1700., 0., -1000.]),
+    ] {
+        let rules = Rules {
+            slots: 1,
+            ..Rules::deathmatch(14)
+        };
+        let mut game = Session::on_map(map, rules).unwrap();
+        game.stand(0, start).unwrap();
+        game.fighters[0].energy = 10_000;
+        game.fighters[0].fuel = 0;
+        assert!(
+            (0..240).any(|_| {
+                game.step().unwrap();
+                game.fighters[0].resupply.is_some_and(|s| s.served >= 30)
+            }),
+            "{map:?}: bot did not stay to recharge"
+        );
+    }
+}
+
+#[test]
+fn provision_matches_the_map_and_restarts_with_fresh_stock() {
+    for map in [MapId::GreyboxYard, MapId::AssemblyWorks, MapId::Cargo] {
+        let rules = Rules {
+            time_limit_ticks: 2,
+            intermission_ticks: 2,
+            ..Rules::solo()
+        };
+        let mut game = Session::on_map(map, rules).unwrap();
+        let count = game.arena.stations.len();
+        let fuel = game.local().pool().fuel / if count == 0 { 1 } else { 2 };
+        assert_eq!(game.local().fuel, fuel);
+        assert_eq!(game.local().energy, game.local().pool().capacity);
+        game.fighters[0].fuel = 0;
+        game.salvage.clear();
+        for _ in 0..5 {
+            game.tick(Intent::IDLE).unwrap();
+        }
+        assert_eq!(game.local().fuel, fuel);
+        assert_eq!(game.salvage.len(), count);
+    }
 }

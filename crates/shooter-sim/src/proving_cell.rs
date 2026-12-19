@@ -2,7 +2,7 @@
 //! close-quarters arena, a purpose-built combat test facility (owner decisions on shooter#53),
 //! built from asset-tooling's arena kit ([`crate::arena_kit`]) like the assembly works.
 //!
-//! A 32 m square cell inside 10 m walls, point-symmetric (every placement in the north half has a
+//! A 44 m square cell inside 10 m walls, point-symmetric (every placement in the north half has a
 //! twin turned half a turn round the centre in the south), on three levels:
 //!
 //! - **Ground:** the test floor round the stage, with a 2 m barrier, an assembly line (a 2 m
@@ -45,8 +45,8 @@ use crate::physics::Vec3i;
 use crate::pickups::{ArenaModule, ModulePad};
 use crate::resupply::{self, Resource, Station};
 
-/// The floor spans ±16 m.
-pub const HALF_SIZE: i32 = 1_600;
+/// The floor spans ±22 m.
+pub const HALF_SIZE: i32 = 2_200;
 /// The perimeter's 60 cm walls stand just outside the floor.
 const WALL_LINE: i32 = HALF_SIZE + 30;
 /// The stage's top (2 m).
@@ -228,6 +228,7 @@ impl Arena {
             .chain(stage())
             .chain(north.iter().copied())
             .chain(north.iter().map(|placement| placement.turned_half()))
+            .chain(resupply::screens(HALF_SIZE))
             .collect();
         let pieces = arena_kit::pieces(&placements);
         // In front of the gallery, 8.85 m/s up and 4.5 m/s north: over its edge onto its deck.
@@ -358,20 +359,23 @@ impl Arena {
             // north gallery's far (east) end behind its low cover, the high ground's; fuel on
             // the floor west of the stage's north ramp by the crates; ammunition east of it by
             // the open floor's barrier. None within 5 m of a spawn point.
-            stations: resupply::twinned(&[
-                Station {
-                    center: Vec3i::new(300, DECK_TOP, -1_400),
-                    resource: Resource::Energy,
-                },
-                Station {
-                    center: Vec3i::new(-800, 0, -900),
-                    resource: Resource::Fuel,
-                },
-                Station {
-                    center: Vec3i::new(350, 0, -750),
-                    resource: Resource::Ammo,
-                },
-            ]),
+            stations: resupply::circuit(
+                HALF_SIZE,
+                &[
+                    Station {
+                        center: Vec3i::new(300, DECK_TOP, -1_400),
+                        resource: Resource::Energy,
+                    },
+                    Station {
+                        center: Vec3i::new(-800, 0, -900),
+                        resource: Resource::Fuel,
+                    },
+                    Station {
+                        center: Vec3i::new(350, 0, -750),
+                        resource: Resource::Ammo,
+                    },
+                ],
+            ),
         }
     }
 }

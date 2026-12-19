@@ -54,6 +54,7 @@ const MANIFEST: &str = r#"{
     { "kind": "player.hurt", "clips": ["hurt"], "max_voices": 1, "gain_db": -6, "cooldown_ms": 80 },
     { "kind": "destruct.armed", "clips": ["warn"], "priority": 80, "max_voices": 2, "gain_db": -2, "spatial": true },
     { "kind": "destruct.cancelled", "clips": ["warn"], "max_voices": 1, "gain_db": -10 },
+    { "kind": "bag.store", "clips": ["refill"], "max_voices": 1, "gain_db": -12, "cooldown_ms": 90 },
     { "kind": "station.refill", "clips": ["refill"], "max_voices": 1, "gain_db": -10, "cooldown_ms": 300 }
   ]
 }"#;
@@ -312,6 +313,10 @@ impl Sounds {
             }
         }
         self.previous_loads = loads;
+    }
+
+    pub(crate) fn stored(&mut self, now_ms: f64) {
+        self.cue("bag.store", None, now_ms);
     }
 
     /// While a resupply station serves the local robot (shooter#129): a soft tone on a beat

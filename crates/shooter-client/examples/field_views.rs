@@ -48,7 +48,15 @@ fn main() -> Result<(), String> {
     frame(&mut app)?;
     app.press(KeyCode::KeyB);
     frame(&mut app)?;
+    save(&app, "pickup")?;
+    app.press(KeyCode::KeyB);
+    frame(&mut app)?;
+    save(&app, "second-pickup")?;
+    // A rebuild press and number before the next simulation tick.
     app.press(KeyCode::KeyG);
+    app.press(KeyCode::Digit2);
+    assert_eq!(read(&app)["hand"], "weapon.rail-gun");
+    app.press(KeyCode::Digit1);
     for _ in 0..8 {
         frame(&mut app)?;
     }

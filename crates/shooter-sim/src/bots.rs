@@ -99,6 +99,8 @@ fn entries(zone: Zone) -> [Vec3i; 8] {
 pub struct Sight {
     pub center: Option<Vec3i>,
     pub movement_radius: i32,
+    pub critical: bool,
+    pub supplies: Option<(crate::resupply::Station, Vec3i)>,
     pub eye: Option<Vec3i>,
     pub chassis: Option<Vec3i>,
     /// Which way its chassis faces (binary yaw) when it steers it itself, on wheels or tracks
@@ -266,7 +268,23 @@ impl Bot {
                     || (armed(Weapon::EnergyBlade)
                         && (target.y - eye.y).abs() < crate::player::EYE_HEIGHT_UNITS)
             }) {
-            Some(target) => self.fight(me, (eye, target), world, copies, sights[me], tick),
+            Some(target) => self.fight(me, (eye, target), (world, arena), copies, sights[me], tick),
+            None if let Some((station, approach)) = sights[me].supplies => {
+                let feet = Vec3i::new(
+                    center.x,
+                    center.y - crate::player::PLAYER_HALF_EXTENTS.y,
+                    center.z,
+                );
+                if station.reach(feet).is_some() {
+                    Intent {
+                        yaw: self.yaw,
+                        resupply: true,
+                        ..Intent::IDLE
+                    }
+                } else {
+                    self.go(feet, approach, sights[me].heading)
+                }
+            }
             None => self.wander(
                 center,
                 sights[me].heading,
@@ -275,6 +293,8 @@ impl Bot {
                 goal,
             ),
         };
+        // A bot can defend a station while holding the same input as a player.
+        intent.resupply |= sights[me].supplies.is_some();
         // Backing out, the way it last strafed as it backs: on wheels or tracks turning (shooter#133:
         // straight back, a chassis wedged in a corner drove back into it), on legs back and aside
         // (shooter#58: a robot hopping on one leg wedged in a corner hopped straight back into it).
@@ -342,11 +362,58 @@ impl Bot {
         self.pitch = i16::try_from(i32::from(self.pitch) + step).unwrap_or(0);
     }
 
+    pub(crate) const fn between_fights(&self) -> bool {
+        self.target.is_none()
+    }
+
+    /// Check both lateral routes at each change of strafe. Prefer a firing lane
+    /// while healthy and a break in line of sight when the chassis is critical.
+    #[allow(clippy::cast_precision_loss)]
+    fn flank(
+        arena: &Arena,
+        world: &World,
+        own: Sight,
+        target: Vec3i,
+        yaw: u16,
+        preferred: i8,
+    ) -> i8 {
+        let Some(center) = own.center else { return 0 };
+        let feet = Vec3i::new(
+            center.x,
+            center.y - crate::player::PLAYER_HALF_EXTENTS.y,
+            center.z,
+        );
+        let mut fallback = 0;
+        for side in [preferred, -preferred] {
+            let (x, z) = trig::direction(turned(yaw, -i32::from(side) * 16384));
+            let to = Vec3i::new(
+                feet.x + trig::checked_scale(180, x).unwrap_or(0),
+                feet.y,
+                feet.z + trig::checked_scale(180, z).unwrap_or(0),
+            );
+            if !arena.clear_walk_for(feet, to, own.movement_radius) {
+                continue;
+            }
+            if fallback == 0 {
+                fallback = side;
+            }
+            let from = [to.x, center.y, to.z].map(|v| v as f32);
+            let along = [target.x - to.x, target.y - center.y, target.z - to.z].map(|v| v as f32);
+            let covered = world
+                .cast_ray(from, along, |body| slot_of(body).is_none())
+                .is_some();
+            if covered == own.critical {
+                return side;
+            }
+        }
+        fallback
+    }
+
     fn fight(
         &mut self,
         me: usize,
         (eye, target): (Vec3i, Vec3i),
-        world: &World,
+        (world, arena): (&World, &Arena),
         copies: &[Instance],
         own: Sight,
         tick: u32,
@@ -399,12 +466,18 @@ impl Bot {
         };
         if tick >= self.strafe_until {
             self.strafe = if self.rng.below(2) == 0 { -1 } else { 1 };
+            if own.heading.is_none() {
+                self.strafe = Self::flank(arena, world, own, target, aim_yaw, self.strafe);
+            }
             self.strafe_until = tick + 40 + self.rng.below(60);
         }
         // It rushes in only on a target about level with it (shooter#58: one on a 2 m stage above
         // it walked it into the stage's face); close to one above or below it backs off.
         let level = dy.abs() < crate::player::EYE_HEIGHT_UNITS;
-        let range = if weapon == Weapon::EnergyBlade
+        let withdraw = own.critical && weapon.gun() && distance < BACK_OFF_UNITS;
+        let range = if withdraw {
+            -1
+        } else if weapon == Weapon::EnergyBlade
             || distance > CLOSE_IN_UNITS
             || (distance < RUSH_UNITS && level)
         {
@@ -423,11 +496,12 @@ impl Bot {
                 let facing = turn(heading, yaw).abs() < GUN_CONE;
                 // Facing its target within rocket range it stops to fire: a moving robot's shots
                 // stray (shooter#133, [`crate::accuracy`]).
-                let forward = if weapon.gun() && facing && distance < ROCKET_RANGE_UNITS {
-                    0
-                } else {
-                    forward
-                };
+                let forward =
+                    if !withdraw && weapon.gun() && facing && distance < ROCKET_RANGE_UNITS {
+                        0
+                    } else {
+                        forward
+                    };
                 (forward, side, false, facing)
             }
             None => (range, self.strafe, self.rng.below(90) == 0, true),
@@ -468,7 +542,6 @@ impl Bot {
             destruct: false,
             salvage: false,
             rebuild: None,
-            // Bots do not resupply yet (shooter#129: a person's held binding).
             resupply: false,
             // The session resolves its build's preset from its movement ([`crate::bindings`]).
             motors: crate::bindings::Motors::REST,
@@ -617,4 +690,42 @@ pub const fn steer(heading: u16, toward: u16, forward: i8) -> (i8, i8) {
     };
     let roll = if off.abs() < ROLL_CONE { forward } else { 0 };
     (roll, side)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Piece;
+
+    #[test]
+    fn a_flank_needs_a_clear_route_and_can_break_sight_when_hurt() {
+        let mut arena = Arena::greybox();
+        arena.pieces = vec![Piece::Block {
+            center: Vec3i::new(-120, 120, 300),
+            half: Vec3i::new(45, 120, 30),
+        }];
+        arena.posts.clear();
+        let mut bot = Sight {
+            center: Some(Vec3i::new(0, 90, 0)),
+            movement_radius: 30,
+            critical: false,
+            supplies: None,
+            eye: None,
+            chassis: None,
+            heading: None,
+            armed: [false; Weapon::ALL.len()],
+            team: None,
+        };
+        let target = Vec3i::new(0, 90, 900);
+        let world = arena.build_world(Vec3i::new(0, 0, 0)).unwrap();
+        assert_eq!(Bot::flank(&arena, &world, bot, target, 0, 1), -1);
+        bot.critical = true;
+        assert_eq!(Bot::flank(&arena, &world, bot, target, 0, -1), 1);
+        arena.pieces.push(Piece::Block {
+            center: Vec3i::new(-90, 120, 0),
+            half: Vec3i::new(20, 120, 80),
+        });
+        let world = arena.build_world(Vec3i::new(0, 0, 0)).unwrap();
+        assert_eq!(Bot::flank(&arena, &world, bot, target, 0, 1), -1);
+    }
 }

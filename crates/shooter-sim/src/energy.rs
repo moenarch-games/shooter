@@ -5,7 +5,8 @@
 //! [`crate::robot::ROOT_CAPACITY`]); each battery adds electricity storage
 //! ([`crate::robot::Kind::Battery`]) and each fuel tank fuel storage
 //! ([`crate::robot::Kind::FuelTank`]). A robot's pools are its build's ([`Pool::of`]); it comes
-//! to life with both full. A battery or tank the robot loses ([`crate::damage`]) takes its
+//! to life fully charged, with half a tank on maps offering fuel and a full tank elsewhere.
+//! A battery or tank the robot loses ([`crate::damage`]) takes its
 //! storage with it ([`Pool::attached`]) and its share of the stored amount, once
 //! ([`Pool::shrink`], [`Pool::shrink_fuel`]). Everything is integer: amounts and costs are
 //! milli-units ([`MILLI`] to one unit).

@@ -19,6 +19,7 @@ const NUMBERS: [KeyCode; PAGE] = [
 pub(super) struct Field {
     pub(super) sweep: Option<crate::camera::Sweep>,
     pub(super) nearby: Vec<Salvage>,
+    incompatible: Vec<u16>,
     pub(super) selected: Option<u16>,
     page: usize,
     health: u16,
@@ -29,6 +30,36 @@ pub(super) struct Field {
     detach: bool,
     waiting: Option<Rebuild>,
     installing: Option<u8>,
+}
+
+impl Field {
+    // Carried items retain their number even after dropping an earlier one.
+    // Nearby floor items follow the highest occupied bag position.
+    fn card(&self, index: usize) -> usize {
+        let Some(item) = self.nearby.get(index) else {
+            return 0;
+        };
+        if item.carrier.is_some() {
+            return usize::from(item.bag_slot);
+        }
+        let stored = self
+            .nearby
+            .iter()
+            .take_while(|i| i.carrier.is_some())
+            .count();
+        let start = self.nearby[..stored]
+            .last()
+            .map_or(0, |i| usize::from(i.bag_slot) + 1);
+        start + index - stored
+    }
+
+    fn at_card(&self, n: usize) -> Option<usize> {
+        (0..self.nearby.len()).find(|&index| self.card(index) == self.page * PAGE + n)
+    }
+
+    fn pages(&self) -> usize {
+        self.card(self.nearby.len().saturating_sub(1)) / PAGE + 1
+    }
 }
 
 /// Keep the camera boom outside the scenery. If a wall shortens it, try
@@ -184,13 +215,25 @@ impl Builder {
         let new_item = nearby
             .iter()
             .position(|item| !field.nearby.iter().any(|old| old.id == item.id));
+        // Floor expiry and distance change every tick. Only revalidate new
+        // items or a changed robot, using the same pose as the pickup bar.
+        field
+            .incompatible
+            .retain(|id| !changed && nearby.iter().any(|item| item.id == *id));
+        for item in &nearby {
+            if (changed || !field.nearby.iter().any(|old| old.id == item.id))
+                && !fits_now(&build, &damage, item)
+            {
+                field.incompatible.push(item.id);
+            }
+        }
         field.health = damage.chassis_health(&build);
         field.damage = damage;
         field.nearby = nearby;
-        field.page = field.page.min(field.nearby.len().saturating_sub(1) / PAGE);
+        field.page = field.page.min(field.pages() - 1);
         if opening || (removed && new_item.is_some()) {
             let at = if opening { 0 } else { new_item.unwrap_or(0) };
-            field.page = at / PAGE;
+            field.page = field.card(at) / PAGE;
             self.field_select(at);
             if removed {
                 if let Some(field) = &mut self.field {
@@ -228,7 +271,7 @@ impl Builder {
     pub(super) fn field_key(&mut self, code: KeyCode) -> Option<Action> {
         let field = self.field.as_mut()?;
         if let Some(n) = NUMBERS.iter().position(|k| *k == code) {
-            let index = field.page * PAGE + n;
+            let index = field.at_card(n).unwrap_or(usize::MAX);
             self.field_select(index);
             return None;
         }
@@ -250,7 +293,7 @@ impl Builder {
                 } else {
                     (current.unwrap_or(0) + len - 1) % len
                 };
-                field.page = next / PAGE;
+                field.page = field.card(next) / PAGE;
                 self.field_select(next);
             }
             KeyCode::KeyT => {
@@ -262,7 +305,7 @@ impl Builder {
                 }
             }
             KeyCode::Tab => {
-                field.page = (field.page + 1) % field.nearby.len().div_ceil(PAGE).max(1);
+                field.page = (field.page + 1) % field.pages();
                 self.field_select(usize::MAX);
             }
             KeyCode::KeyR | KeyCode::KeyY | KeyCode::KeyF if self.bench.hand.is_some() => {
@@ -313,7 +356,7 @@ impl Builder {
             return None;
         }
         if let Some(n) = (0..PAGE).find(|n| self.field_card(*n).contains(at)) {
-            let index = self.field.as_ref()?.page * PAGE + n;
+            let index = self.field.as_ref()?.at_card(n).unwrap_or(usize::MAX);
             self.field_select(index);
             return None;
         }
@@ -468,12 +511,8 @@ impl Builder {
                 if self.notice.is_some() { accent } else { fg },
             );
             let stored = field.nearby.iter().filter(|i| i.carrier.is_some()).count();
-            let page = if field.nearby.len() > PAGE {
-                format!(
-                    "   Tab  {}/{}",
-                    field.page + 1,
-                    field.nearby.len().div_ceil(PAGE)
-                )
+            let page = if field.pages() > 1 {
+                format!("   Tab  {}/{}", field.page + 1, field.pages())
             } else {
                 String::new()
             };
@@ -484,7 +523,7 @@ impl Builder {
         }
         for n in 0..PAGE {
             let r = self.field_card(n);
-            let item = field.nearby.get(field.page * PAGE + n);
+            let item = field.at_card(n).map(|i| &field.nearby[i]);
             let selected = item.is_some_and(|i| Some(i.id) == field.selected);
             p.round_rect(
                 r.x,
@@ -501,6 +540,11 @@ impl Builder {
             if let Some(item) = item
                 && let Some(part) = BETA.part_type(item.kind)
             {
+                let fg = if field.incompatible.contains(&item.id) {
+                    srgb(MUTED, 1.)
+                } else {
+                    fg
+                };
                 let info = format!(
                     "{}   {} HP",
                     if item.carrier.is_some() {
@@ -516,6 +560,14 @@ impl Builder {
                     name.pop();
                 }
                 p.text(r.x + 9., r.y + 42., CELL, &name, fg);
+                let hp = f32::from(item.health) / f32::from(part.health.max(1));
+                p.rect(
+                    r.x + 8.,
+                    r.y + r.height - 9.,
+                    (r.width - 16.) * hp,
+                    3.,
+                    if hp < 1. { srgb(0xffad48, 1.) } else { accent },
+                );
             }
         }
     }
@@ -528,6 +580,27 @@ mod tests {
     use shooter_sim::{
         Arena, MapId, Piece, physics::Vec3i, robot::STANDARD, scenarios::SalvageScene,
     };
+
+    #[test]
+    fn numbers_and_clicks_use_the_same_slots_after_a_gap() {
+        let mut b = Builder::field(STANDARD, "G".into());
+        let mut items = SalvageScene::of(MapId::DEFAULT).items();
+        items[0].carrier = Some(0);
+        items[0].bag_slot = 2;
+        let laser = items[0].kind;
+        let rail = items[1].kind;
+        b.sync_field(STANDARD, PartDamage::fresh(&STANDARD), items, true, None);
+        b.key(KeyCode::Digit1);
+        assert_eq!(b.bench.hand, None);
+        b.key(KeyCode::Digit3);
+        assert_eq!(b.bench.hand, Some(laser));
+        b.key(KeyCode::KeyE);
+        assert_eq!(b.bench.hand, Some(rail));
+        let card = b.field_card(2);
+        b.cursor_moved(card.x + 10., card.y + 10.);
+        b.mouse(false, true);
+        assert_eq!(b.bench.hand, Some(laser));
+    }
 
     #[test]
     fn orbit_lifts_at_a_wall_and_preserves_a_clear_view() {

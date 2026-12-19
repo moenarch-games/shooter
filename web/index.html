@@ -175,7 +175,11 @@
         left: 50%;
         top: calc(env(safe-area-inset-top) + 10px);
         display: flex;
-        gap: 8px;
+        gap: 4px;
+        max-width: 98vw;
+        flex-wrap: wrap;
+        justify-content: center;
+        width: max-content;
         transform: translateX(-50%);
       }
       #touch #touch-bar button {
@@ -359,6 +363,7 @@
         <button class="repair" data-bit="256" aria-label="Repair">Repair</button>
         <button class="edit" data-bit="1024" aria-label="Edit robot">Edit</button>
         <button class="destruct" data-bit="2048" aria-label="Self-destruct (tap again to cancel)">Destruct</button>
+        <button class="collect" data-bit="65536" aria-label="Pick up the nearest weapon">Pick up</button>
         <button class="salvage" data-bit="4096" aria-label="Rebuild and equip nearby parts">Rebuild</button>
         <button class="resupply" data-bit="8192" aria-label="Resupply at a station (hold)">Resupply</button>
       </div>

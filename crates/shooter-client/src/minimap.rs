@@ -6,7 +6,13 @@ use crate::{
     ui::{Item, glyphs},
 };
 use render_engine::glam::{Vec2, Vec3, Vec3Swizzles, Vec4, vec2};
-use shooter_sim::{Arena, Piece, Snapshot, arena_kit::Module, physics::RampRise};
+use shooter_sim::{
+    Arena, Piece, Snapshot,
+    arena_kit::Module,
+    physics::RampRise,
+    resupply::{Station, Stores},
+    wire::FighterState,
+};
 
 struct Footprint {
     at: Vec2,
@@ -22,7 +28,7 @@ enum Kind {
 pub(crate) struct Map {
     half: Vec2,
     shapes: Vec<Footprint>,
-    stations: Vec<(Vec2, Vec4)>,
+    stations: Vec<Station>,
 }
 
 fn rect(at: Vec2, size: Vec2, radius: f32, color: Vec4) -> Item {
@@ -97,11 +103,7 @@ impl Map {
                 });
             }
         }
-        let stations = arena
-            .stations
-            .iter()
-            .map(|s| (metres(s.center).xz(), station_tint(s.resource).extend(1.)))
-            .collect();
+        let stations = arena.stations.clone();
         Self {
             half,
             shapes,
@@ -116,6 +118,7 @@ impl Map {
         pivot: Vec3,
         forward: Vec3,
         state: &Snapshot,
+        local: Option<&FighterState>,
     ) {
         let size = (screen.y * 0.25).min(screen.x * 0.24).min(260.);
         if size < 70. {
@@ -167,8 +170,44 @@ impl Map {
                 ));
             }
         }
-        for &(at, color) in &self.stations {
-            ui.push(rect(pos(at), Vec2::splat(6.), 1., color));
+        let needed = local.filter(|me| me.alive).and_then(|me| {
+            let stores = Stores {
+                energy: me.energy,
+                fuel: me.fuel,
+                ammo: me.ammo,
+                pool: shooter_sim::energy::Pool::attached(&me.build, &me.parts),
+                magazines: shooter_sim::ammo::capacity(&me.build, &me.parts),
+            };
+            self.stations
+                .iter()
+                .filter(|s| stores.low(s.resource))
+                .map(|s| (s, metres(s.center).distance(pivot)))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+        });
+        for station in &self.stations {
+            let at = pos(metres(station.center).xz());
+            let color = station_tint(station.resource).extend(1.);
+            if let Some((_, distance)) = needed.filter(|(s, _)| *s == station) {
+                ui.push(rect(at, Vec2::splat(16.), 8., color));
+                ui.push(rect(at, Vec2::splat(12.), 6., srgb(0x06121b, 1.)));
+                let label = format!("{}  {distance:.0} m", station.resource.label());
+                ui.extend(glyphs(
+                    &label,
+                    origin + vec2(-span.x, span.y + 17.),
+                    13.,
+                    color,
+                ));
+            }
+            ui.push(rect(at, Vec2::splat(7.), 1., color));
+            if state.salvage.iter().any(|item| {
+                item.from == shooter_sim::salvage::STATION_STOCK
+                    && item.loose()
+                    && station.reach(item.at).is_some()
+                    && state.retrieving(item.id).is_none()
+            }) {
+                ui.push(rect(at, Vec2::splat(4.), 2., srgb(0x06121b, 1.)));
+                ui.push(rect(at, Vec2::splat(2.5), 1., Vec4::ONE));
+            }
         }
         for pad in &state.pickups {
             let center = pos(metres(pad.center).xz());
@@ -205,13 +244,15 @@ impl Map {
                 Vec4::ONE,
             ));
         }
-        let label = if high { "UPPER" } else { "GROUND" };
-        ui.extend(glyphs(
-            label,
-            origin + vec2(-span.x, span.y + 17.),
-            13.,
-            srgb(0x91e8f4, 1.),
-        ));
+        if needed.is_none() {
+            let label = if high { "UPPER" } else { "GROUND" };
+            ui.extend(glyphs(
+                label,
+                origin + vec2(-span.x, span.y + 17.),
+                13.,
+                srgb(0x91e8f4, 1.),
+            ));
+        }
         ui.extend(glyphs(
             "N",
             origin + vec2(span.x - 10., -span.y + 13.),
@@ -237,13 +278,30 @@ fn map_tracks_height_heading_and_pickups_without_revealing_fighters() {
             .snapshot();
         let draw = |y, dir, state: &Snapshot| {
             let mut items = Vec::new();
-            map.draw(&mut items, vec2(1280., 720.), Vec3::Y * y, dir, state);
+            map.draw(&mut items, vec2(1280., 720.), Vec3::Y * y, dir, state, None);
             items
         };
         let ground = draw(0.8, Vec3::X, &state);
         assert!(ground.len() > 10);
         assert_ne!(ground, draw(3.8, Vec3::X, &state));
         assert_ne!(ground, draw(0.8, Vec3::Z, &state));
+        if !state.salvage.is_empty() {
+            let mut depleted = state.fighters[0].clone();
+            depleted.energy = 0;
+            let mut low = Vec::new();
+            map.draw(
+                &mut low,
+                vec2(1280., 720.),
+                Vec3::Y * 0.8,
+                Vec3::X,
+                &state,
+                Some(&depleted),
+            );
+            assert_ne!(low, ground);
+            let mut empty = state.clone();
+            empty.salvage.clear();
+            assert_ne!(ground, draw(0.8, Vec3::X, &empty));
+        }
         state.fighters.clear();
         assert_eq!(ground, draw(0.8, Vec3::X, &state));
         if matches!(id, MapId::Split | MapId::Cargo) {

@@ -1168,6 +1168,7 @@ impl SalvageScene {
         .into_iter()
         .map(|(id, kind, (ahead, aside))| crate::salvage::Salvage {
             carrier: None,
+            bag_slot: 0,
             install: None,
             id,
             kind: kind.id,

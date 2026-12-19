@@ -344,7 +344,11 @@ fn several_parts_come_off_at_once_and_lost_weapons_cannot_fire() {
     let b = &session.fighters[1];
     assert!(b.alive());
     assert_eq!(b.parts.health()[3], 0);
-    assert_eq!(b.parts.health()[7], 40, "carried off whole, not destroyed");
+    assert_eq!(
+        b.parts.health()[7],
+        BETA.part_type(b.build.parts()[7].kind).unwrap().health,
+        "carried off whole, not destroyed"
+    );
     assert_eq!(b.parts.lost().count_ones(), 4);
     assert!(b.parts.weapon_lost(&b.build, Weapon::EnergyRifle));
     assert!(b.parts.weapon_lost(&b.build, Weapon::EnergyBlade));

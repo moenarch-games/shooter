@@ -789,3 +789,17 @@ fn a_repair_match_replays_bit_for_bit() {
     assert!(healed > 0);
     assert!(play().1 == bytes, "the match replays bit for bit");
 }
+
+#[test]
+fn a_bot_uses_its_module_between_fights() {
+    let mut session = duel();
+    session.leave(A).unwrap();
+    session.fighters[1].pilot =
+        shooter_sim::session::Pilot::Bot(Box::new(shooter_sim::bots::Bot::new(1, 1, 0)));
+    wear(&mut session, LEG, 30);
+    let before = health(&session, 1, LEG);
+    for _ in 0..45 {
+        session.step().unwrap();
+    }
+    assert!(health(&session, 1, LEG) > before);
+}

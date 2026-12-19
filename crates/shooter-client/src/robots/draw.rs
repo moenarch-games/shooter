@@ -9,6 +9,7 @@ use super::weapon::Memory;
 use crate::gfx::{AlphaMode, StandardMaterial};
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, SkinId, TextureId, World};
 use render_engine::glam::{Mat4, Vec3, Vec4};
+use render_engine::mesh::MeshData;
 use shooter_sim::Assembly;
 use shooter_sim::robot::{LOADOUTS, PartId};
 use std::collections::HashMap;
@@ -90,6 +91,87 @@ struct SlotRobot {
     memory: Option<Memory>,
 }
 
+/// A drop location is on the floor, while a weapon's origin is its mount.
+/// Centre the resting geometry on the pickup and put the lowest vertex on the floor.
+fn floor_pose<'a>(pieces: impl IntoIterator<Item = (Mat4, &'a MeshData)>) -> Mat4 {
+    let side = Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2);
+    let mut low = Vec3::splat(f32::INFINITY);
+    let mut high = Vec3::splat(f32::NEG_INFINITY);
+    for (local, mesh) in pieces {
+        if local == HIDDEN {
+            continue;
+        }
+        let transform = side * local;
+        for &position in &mesh.positions {
+            let at = transform.transform_point3(position);
+            low = low.min(at);
+            high = high.max(at);
+        }
+    }
+    if !low.is_finite() {
+        return side;
+    }
+    let centre = (low + high) * 0.5;
+    Mat4::from_translation(-Vec3::new(centre.x, low.y, centre.z)) * side
+}
+
+/// Inside-out shells share the original pose and depth test. Cache geometry per mesh
+/// and reuse the instances as the nearest pickup changes.
+#[derive(Default)]
+struct Outline {
+    meshes: HashMap<MeshId, MeshId>,
+    instances: Vec<InstanceId>,
+}
+
+fn shell(source: &MeshData) -> MeshData {
+    let mut mesh = source.clone();
+    // Smooth split normals at hard edges so there are no gaps between faces.
+    let mut sums = HashMap::new();
+    let key = |p: Vec3| p.to_array().map(|x| if x == 0. { 0 } else { x.to_bits() });
+    for (&p, &n) in mesh.positions.iter().zip(&mesh.normals) {
+        *sums.entry(key(p)).or_insert(Vec3::ZERO) += n;
+    }
+    for (p, n) in mesh.positions.iter_mut().zip(&mut mesh.normals) {
+        *p += sums[&key(*p)].normalize_or(*n) * 0.012;
+        *n = -*n;
+    }
+    for tri in mesh.indices.as_chunks_mut::<3>().0 {
+        tri.swap(1, 2);
+    }
+    mesh.colors.clear();
+    mesh
+}
+
+impl Outline {
+    fn show(
+        &mut self,
+        world: &mut World,
+        sources: &[(InstanceId, &MeshData)],
+        material: MaterialId,
+    ) {
+        for (i, &(id, data)) in sources.iter().enumerate() {
+            let source = world.instance(id);
+            let mesh = *self
+                .meshes
+                .entry(source.mesh)
+                .or_insert_with(|| world.add_mesh(&shell(data)));
+            let instance = Instance {
+                mesh,
+                material,
+                ..source
+            };
+            if let Some(&id) = self.instances.get(i) {
+                world.set_instance(id, instance);
+            } else {
+                self.instances.push(world.add_instance(instance));
+            }
+        }
+        for id in self.instances.drain(sources.len()..) {
+            world.remove_instance(id);
+        }
+    }
+}
+
 /// Every fighter's robot.
 pub struct Robots {
     rear: crate::overlay::rear::Panel,
@@ -114,6 +196,8 @@ pub struct Robots {
     slots: Vec<Option<SlotRobot>>,
     /// The salvage lying about (shooter#184), by item ID: its kit model's instance and skin.
     loose: HashMap<u16, super::cycle::Mounted>,
+    outline: Outline,
+    floor_poses: HashMap<&'static str, Mat4>,
     salvage: Vec<(u16, InstanceId, Option<SkinId>)>,
     /// The kit's materials as the salvage draws them (made on first use).
     salvage_materials: Vec<MaterialId>,
@@ -278,7 +362,17 @@ impl Robots {
                     .get(&key)
                     .ok_or_else(|| format!("missing chassis mesh {key}"))?
             } else {
-                world.add_mesh(&std::mem::take(&mut entry.mesh))
+                // Loose weapons need their source geometry for the pickup silhouette.
+                let mesh = world.add_mesh(&entry.mesh);
+                if entry.variant != super::kit::VARIANTS[0]
+                    || !shooter_sim::robot::BETA.parts.iter().any(|part| {
+                        part.asset.key == entry.key
+                            && matches!(part.kind, shooter_sim::robot::Kind::Weapon(_))
+                    })
+                {
+                    entry.mesh = MeshData::default();
+                }
+                mesh
             };
             meshes.push(mesh);
         }
@@ -323,6 +417,8 @@ impl Robots {
             models,
             slots: Vec::new(),
             loose: HashMap::new(),
+            outline: Outline::default(),
+            floor_poses: HashMap::new(),
             salvage: Vec::new(),
             salvage_materials: Vec::new(),
             clock: 0.0,
@@ -366,10 +462,10 @@ impl Robots {
     }
 
     /// Draws the salvage lying about (shooter#184): each item `(id, part key, where it lies in
-    /// metres, lit)` as its weapon's kit model lying on the floor where the host has it, in the
-    /// repair highlight's glow when it is the one the local robot would claim; items no longer
-    /// listed leave.
+    /// metres, lit)` as its weapon's kit model lying on the floor where the host has it, with
+    /// a glowing outline when it is the one the local robot would claim.
     pub fn salvage(&mut self, world: &mut World, items: &[(u16, &str, Vec3, bool)]) {
+        let mut outlined = Vec::new();
         self.salvage.retain(|(id, instance, skin)| {
             let kept = items.iter().any(|item| item.0 == *id);
             if !kept {
@@ -390,27 +486,32 @@ impl Robots {
             kept
         });
         for &(id, key, at, lit) in items {
-            if let Some(kind) = shooter_sim::robot::BETA
-                .parts
-                .iter()
-                .find(|p| p.key == key)
-                .map(|p| p.kind)
+            let Some(part) = shooter_sim::robot::BETA.parts.iter().find(|p| p.key == key) else {
+                continue;
+            };
+            if let std::collections::hash_map::Entry::Vacant(slot) = self.loose.entry(id)
+                && let Some(model) = self.cycles.spawn(world, part.kind)
             {
-                if let std::collections::hash_map::Entry::Vacant(slot) = self.loose.entry(id)
-                    && let Some(model) = self.cycles.spawn(world, kind)
-                {
-                    slot.insert(model);
+                slot.insert(model);
+            }
+            if let Some(model) = self.loose.get(&id) {
+                let pose = self.floor_poses.entry(part.key).or_insert_with(|| {
+                    model.idle(world, &self.cycles, Mat4::IDENTITY);
+                    floor_pose(
+                        model
+                            .pieces()
+                            .map(|(id, mesh)| (world.instance(id).world_from_local, mesh)),
+                    )
+                });
+                model.idle(world, &self.cycles, Mat4::from_translation(at) * *pose);
+                if lit {
+                    for (id, mesh) in model.pieces() {
+                        if world.instance(id).world_from_local != HIDDEN {
+                            outlined.push((id, mesh));
+                        }
+                    }
                 }
-                if let Some(model) = self.loose.get(&id) {
-                    model.idle(
-                        world,
-                        &self.cycles,
-                        Mat4::from_translation(at)
-                            * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2),
-                        lit.then_some(self.highlight_material),
-                    );
-                    continue;
-                }
+                continue;
             }
             let Some(entry) = self
                 .kit
@@ -425,36 +526,40 @@ impl Robots {
                     .map(|material| world.add_material(material))
                     .collect();
             }
-            let material = if lit {
-                self.highlight_material
-            } else {
-                self.salvage_materials[self.kit.entries[entry].material]
-            };
+            let material = self.salvage_materials[self.kit.entries[entry].material];
             let placed = Instance {
                 mesh: self.meshes[entry],
                 material,
-                // Lying on its side on the floor, its muzzle across.
                 world_from_local: Mat4::from_translation(at)
-                    * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                    * *self.floor_poses.entry(part.key).or_insert_with(|| {
+                        floor_pose([(Mat4::IDENTITY, &self.kit.entries[entry].mesh)])
+                    }),
                 skin: None,
             };
-            if let Some((_, instance, skin)) = self.salvage.iter().find(|item| item.0 == id) {
-                world.set_instance(
-                    *instance,
-                    Instance {
-                        skin: *skin,
-                        ..placed
-                    },
-                );
-            } else {
-                let skin = self.kit.entries[entry]
-                    .rig
-                    .as_ref()
-                    .map(|rig| world.add_skin(&rig.palette(&rig.rest())));
-                let instance = world.add_instance(Instance { skin, ..placed });
-                self.salvage.push((id, instance, skin));
+            let instance =
+                if let Some((_, instance, skin)) = self.salvage.iter().find(|item| item.0 == id) {
+                    world.set_instance(
+                        *instance,
+                        Instance {
+                            skin: *skin,
+                            ..placed
+                        },
+                    );
+                    *instance
+                } else {
+                    let skin = self.kit.entries[entry]
+                        .rig
+                        .as_ref()
+                        .map(|rig| world.add_skin(&rig.palette(&rig.rest())));
+                    let instance = world.add_instance(Instance { skin, ..placed });
+                    self.salvage.push((id, instance, skin));
+                    instance
+                };
+            if lit {
+                outlined.push((instance, &self.kit.entries[entry].mesh));
             }
         }
+        self.outline.show(world, &outlined, self.highlight_material);
     }
 
     /// The kit `materials` as fighter `paint` (a colourway, on the `painted` ones) shows them,

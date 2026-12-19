@@ -241,6 +241,8 @@ impl Animation {
 /// armor.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PartStates<'a> {
+    /// Arena surface for visual suspension and foot placement during play.
+    pub terrain: Option<&'a shooter_sim::physics::World>,
     /// Magazine and thermal states by mounted part.
     pub loads: shooter_sim::weapons::Loads,
     /// Total rifle rounds. Workshop previews default to full.
@@ -363,10 +365,25 @@ fn leg_rotations(rig: &Rig, [hip, knee, ankle]: [f32; 3]) -> Vec<Quat> {
     rotations
 }
 
+fn ground_offset(world: &shooter_sim::physics::World, sole: Vec3) -> Option<f32> {
+    // Probe only near the contact point. Ignore fighters, steep faces and
+    // distant floors so a wheel cannot stretch down a ledge.
+    let start = sole + Vec3::Y * 0.16;
+    let hit = world.cast_ray((start * 100.).to_array(), [0., -32., 0.], |id| {
+        id.0 < shooter_sim::arena::FIRST_PLAYER_BODY
+    })?;
+    (hit.normal[1] > 0.7).then_some(0.16 - 0.32 * hit.fraction)
+}
+
 /// The curved shells have longer links than the straight kit leg. Solve the
 /// triangle in the leg's sagittal plane, keeping both ends and the sole on
 /// the simulation's pose. In the glTF frame +Y runs down and -Z is forward.
-fn leg_palette(rig: &Rig, hip: f32, knee: f32) -> Vec<Mat4> {
+fn leg_palette(
+    rig: &Rig,
+    hip: f32,
+    knee: f32,
+    contact: Option<(&shooter_sim::physics::World, Mat4)>,
+) -> Vec<Mat4> {
     let mut palette = rig.palette(&leg_rotations(rig, [hip, knee, 0.0]));
     let (Some(thigh), Some(shin), Some(foot)) =
         (rig.joint("hip"), rig.joint("knee"), rig.joint("ankle"))
@@ -376,6 +393,15 @@ fn leg_palette(rig: &Rig, hip: f32, knee: f32) -> Vec<Mat4> {
     let hip_at = Vec3::new(0.0, 0.08, 0.0);
     let pivot = Vec3::new(0.0, 0.43, -0.115);
     let ankle = Vec3::new(0.0, 0.73, 0.0);
+    if let Some((world, frame)) = contact {
+        let sole = frame.transform_point3(palette[foot].transform_point3(Vec3::new(0., 0.8, 0.)));
+        if let Some(height) = ground_offset(world, sole) {
+            // Keep the swing phase free. Only the supporting foot settles.
+            let correction = height.clamp(-0.025, 0.075) * (1. - ramp(-height, 0.025, 0.085));
+            let shift = frame.inverse().transform_vector3(Vec3::Y * correction);
+            palette[foot] = Mat4::from_translation(shift) * palette[foot];
+        }
+    }
     let end = palette[foot].transform_point3(ankle);
     let distance = hip_at.distance(end);
     let axis = (end - hip_at).normalize_or(Vec3::Y);
@@ -624,7 +650,10 @@ pub fn pose(
                 let [hip, knee] = frames
                     .and_then(|frames| leg_angles(part, frames))
                     .unwrap_or_default();
-                leg_palette(rig, hip, knee)
+                let contact = parts
+                    .terrain
+                    .map(|world| (world, bases[index] * part.robot_from_local));
+                leg_palette(rig, hip, knee, contact)
             }
             Kind::Weapon(held) if attached && kit.entries[entry].gear.is_some() => {
                 let gear = kit.entries[entry]
@@ -732,6 +761,29 @@ pub fn pose(
             Some(world) => world * part.robot_from_local,
             None => bases[index] * part.robot_from_local,
         };
+        if let (Some(world), Some(roll), None) = (parts.terrain, &part.roll, lost[index]) {
+            // Each wheel travels independently. A track rests on the higher
+            // of its two road-wheel contacts. Keep its tread out of the ramp.
+            let radius = roll.radius
+                - if part.kind == Kind::Locomotion(Locomotion::Track) {
+                    shooter_sim::mechanics::TRACK_CLEARANCE * crate::scene::METRES_PER_UNIT
+                } else {
+                    0.
+                };
+            let lift = roll
+                .centres
+                .iter()
+                .filter_map(|hub| {
+                    ground_offset(
+                        world,
+                        bases[index].transform_point3(*hub) - Vec3::Y * radius,
+                    )
+                })
+                .reduce(f32::max)
+                .unwrap_or_default()
+                .clamp(-0.08, 0.08);
+            world_from_local.w_axis.y += lift;
+        }
         if part.kind == Kind::Weapon(Weapon::EnergyRifle) && lost[index].is_none() {
             let age = state.since_shot(Instance {
                 part: part.id,
@@ -849,6 +901,20 @@ fn anchored(rig: &Rig, palette: &[Mat4], anchor: &super::kit::Anchor) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suspension_only_follows_nearby_ground() {
+        let mut arena = shooter_sim::Arena::greybox();
+        arena.pieces.clear();
+        arena.posts.clear();
+        let world = arena
+            .build_world(shooter_sim::physics::Vec3i::new(0, 0, 0))
+            .unwrap();
+        for height in [-0.06, 0.06] {
+            assert!((ground_offset(&world, Vec3::Y * height).unwrap() + height).abs() < 0.001);
+        }
+        assert_eq!(ground_offset(&world, Vec3::Y * 0.3), None);
+    }
 
     #[test]
     fn inverted_magazine_stays_in_the_rear_port_until_locked() {

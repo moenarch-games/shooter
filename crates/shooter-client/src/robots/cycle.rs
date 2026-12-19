@@ -248,13 +248,15 @@ pub(super) struct Placement {
     pub highlight: Option<MaterialId>,
 }
 impl Mounted {
-    pub fn idle(
-        &self,
-        world: &mut World,
-        library: &Library,
-        frame: Mat4,
-        highlight: Option<MaterialId>,
-    ) {
+    pub fn pieces(&self) -> impl Iterator<Item = (InstanceId, &'static MeshData)> + '_ {
+        let cycle = &CYCLES[self.index];
+        self.ids
+            .iter()
+            .copied()
+            .zip(cycle.pieces.iter().map(|&(mesh, _)| &cycle.meshes[mesh].0))
+    }
+
+    pub fn idle(&self, world: &mut World, library: &Library, frame: Mat4) {
         let cycle = &CYCLES[self.index];
         let rest = match cycle.weapon {
             Weapon::PumpGun => cycle.clips[1].last().unwrap(),
@@ -275,7 +277,7 @@ impl Mounted {
                 frame,
                 deck: None,
                 hook: None,
-                highlight,
+                highlight: None,
             },
         );
     }

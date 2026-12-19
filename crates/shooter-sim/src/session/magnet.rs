@@ -126,6 +126,7 @@ impl Session {
         let Some(item) = self.salvage.iter_mut().find(|s| s.id == id && s.loose()) else {
             return;
         };
+        item.claim_stock(f.slot);
         item.at = whole(f.feet());
         if busy || f.intent.rebuild.is_some() {
             return;
