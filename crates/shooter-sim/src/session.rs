@@ -634,13 +634,19 @@ impl Fighter {
         let heading = self.heading();
         let limit = i32::from(size.yaw_degrees()) * 65536 / 360;
         let delta = i32::from(yaw.wrapping_sub(heading).cast_signed());
-        // The upright drive closes half its error per tick. Request at most
-        // twice 90 degrees/s, easing out over the last 15 degrees.
-        let step = 65536 / (2 * i32::from(crate::TICK_HZ));
-        let chase = (delta / 5).clamp(-step, step);
-        let lead = (delta - chase).clamp(-limit, limit);
+        // The drive closes half the requested angle per tick. Follow at 180°/s,
+        // easing near centre. Beyond the arm stop, bound the extra catch-up
+        // so a reversing chassis cannot whip the rotor against its other stop.
+        let step = 65536 / i32::from(crate::TICK_HZ);
+        let chase = (delta / 3).clamp(-step, step);
+        let excess = delta - delta.clamp(-limit, limit);
+        let target = if excess.abs() > chase.abs() {
+            excess.clamp(-2 * step, 2 * step)
+        } else {
+            chase
+        };
         (
-            yaw.wrapping_sub_signed(i16::try_from(lead).unwrap_or_default()),
+            heading.wrapping_add_signed(i16::try_from(target).unwrap_or_default()),
             heading,
         )
     }

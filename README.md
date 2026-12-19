@@ -476,17 +476,17 @@ The 10° cone is provisional (Atlas Q2.i123.2).
 roof socket, then mount a gun on the top hinge. The gun starts level. The arm is
 one undoable edit. Its joints are ordinary parts for damage, power and saved builds.
 
-| Selected gun mount | Camera speed per axis | Travel |
+| Selected gun mount | Camera speed (yaw / pitch) | Travel |
 | --- | --- | --- |
-| Chassis | 90°/s | Chassis leans up to 20° up or down |
-| Small arm (rotor and wrist) | 170°/s | 45° yaw each way |
-| Large arm (rotor, elbow and wrist) | 340°/s | 75° yaw each way |
+| Chassis | 180 / 90°/s | Chassis leans up to 20° up or down |
+| Small arm (rotor and wrist) | 340 / 170°/s | 45° yaw each way |
+| Large arm (rotor, elbow and wrist) | 680 / 340°/s | 75° yaw each way |
 
 Mouse, touch and right stick share these camera speed limits. Excess motion
 is discarded each frame, so stopping or reversing takes effect immediately.
 With a fixed gun, a walker turns and walks with the view. With an aim arm, the default controls
 keep the arm tracking the reticle even in hip-fire. The chassis follows at
-about 90°/s, turns faster near the arm’s travel limit and eases into alignment
+about 180°/s, turns faster near the arm’s travel limit and eases into alignment
 when the view settles. Walking and strafing follow the chassis through the turn.
 The large arm shares pitch between its elbow and wrist. Both shoulder arms
 track together in dual mode. Wheel and track steering stays on A and D.
