@@ -1283,6 +1283,20 @@ whether resupply locks movement or firing (Q2.i123.3).
   `nothing_a_robot_runs_into_and_no_fall_damages_it` (a broadside ram at 30 m/s each, a wall at
   30 m/s, 60 m falls on its feet and on its bare chassis: no blow, no kill), its debris tests
   breaking the beam by scripted damage.
+- **Match movement tuning** (2026-12-19, provisional, revises D2.i223.1 and D2.i250.1).
+  A single upright capsule lets robots pivot against walls. Connected parts contribute their
+  mass times squared horizontal distance from the pivot in the authored pose. Divide by the
+  full build mass and take the square root so losing parts cannot increase clearance needs.
+  `Layout::movement_radius` adds half the spread above 18 cm to a 30 cm radius, capped at
+  40 cm. New builds use the same rule. Check narrow doors, sliding past corners and turn times
+  in `tests/handling.rs`. Walkers turn toward aim at up to 12, 20 and 40 rad/s in Simulation,
+  Assisted and Arcade. Wheels and tracks turn at 6 rad/s in either direction.
+- **Combat camera** (2026-12-19, extends D2.i102.1). Only the rendered view moves around
+  obstructions. Keep the simulation's targeting ray and muzzle checks independent of frame
+  history. Score alternative offsets in the aim frame by clear depth, distance from the robot,
+  preferred shoulder and previous offset. Check each eased position against the same scenery
+  as the simulation. Extend the candidate list in `Follow::shoulder` and exercise new obstacles
+  with the projection and clearance checks in the client camera tests.
 
 ## 3. Platforms
 

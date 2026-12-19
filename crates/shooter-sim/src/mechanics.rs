@@ -61,17 +61,14 @@
 //! A part shot off leaves the bodies ([`Layout::connected`], [`Mechanics::sever`]): it no longer
 //! weighs, touches or drives anything, and the bodies that stay keep their pose and motion
 //! ([`crate::physics::articulated::rebase`]). Its actuators take the commands its person's control
-//! layout resolved ([`crate::bindings::Motors::controls`]). A robot on wheels or tracks alone
-//! rolls and turns on them with its own friction (shooter#58); the match's interim movement drive
-//! ([`Mechanics::drive`]) sets the velocity of a robot with a connected leg and turns it (the
-//! bounded fallback until legs walk on their own servos), its bodies slide frictionless over the
-//! arena (the drive is what carries it) and its legs bend only within their gaits' range
-//! ([`Mechanics::for_match`]).
+//! layout resolved ([`crate::bindings::Motors::controls`]). One upright capsule moves each
+//! robot. The root follows that sweep and the other bodies animate without collision response.
+//! Part transforms still determine damage and detachment.
 //!
 //! **Debris** (shooter#75, Atlas D2.i70.10). In the match a part carried away whole (its parent
 //! broke) and at least [`DEBRIS_MIN_MASS_KG`] heavy becomes a body of its own where its robot
 //! carried it, moving as that point did ([`Mechanics::break_off`], [`DebrisState`]): one box with
-//! the part's mass and friction, colliding with the arena, the robots and other debris. It
+//! the part's mass and friction, colliding with the arena and other debris. It
 //! retires after [`DEBRIS_LIFETIME_TICKS`], or after lying still [`DEBRIS_REST_TICKS`], or when
 //! it falls out of the arena ([`Mechanics::retire_debris`]), or when its robot respawns
 //! ([`Mechanics::clear_debris`]); past [`MAX_DEBRIS`] the oldest piece retires. Debris is part of
@@ -1139,6 +1136,26 @@ impl Layout {
             .filter(|actuator| actuator.kind == Actuator::Locomotion(Locomotion::Leg))
     }
 
+    /// Blend the compact chassis clearance with the spread of the load. Use rest
+    /// positions so turning, aiming and striding never wedge a robot. Keeping the
+    /// original mass in the denominator means shedding parts can only shrink it.
+    fn movement_radius(&self, build: &Assembly) -> i32 {
+        let mass: f32 = build.parts().iter().map(mass_of).sum();
+        let moment: f32 = self
+            .bodies
+            .iter()
+            .flat_map(|body| &body.children)
+            .map(|child| {
+                let [x, _, z] = child.position;
+                child.mass * (x * x + z * z)
+            })
+            .sum();
+        // Each 2 cm of spread beyond 18 cm costs 1 cm of clearance per side.
+        let spread = (moment / mass).sqrt();
+        crate::player::PLAYER_HALF_EXTENTS.x
+            + ((spread - 18.0) * 0.5).clamp(0.0, 10.0).round() as i32
+    }
+
     /// The lowest point of any child in the robot's frame (its Y).
     fn lowest(&self) -> f32 {
         self.bodies
@@ -1487,6 +1504,9 @@ pub struct Robot {
     pub clock: u32,
     /// The first body id.
     base: u64,
+    supported: bool,
+    pub(crate) reach: f32,
+    pub(crate) movement_radius: i32,
     hinges: Vec<HingeId>,
     /// Each actuator's state after the last tick, in [`Layout::actuators`] order.
     pub actuators: Vec<ActuatorState>,
@@ -1665,13 +1685,9 @@ pub struct Mechanics {
     /// it pays the motors first in the tick and passes a refused one as idle, and runs the
     /// generators after every request.
     pub metered: bool,
-    /// The match's friction for the bodies of every robot with a connected leg, if not their own
-    /// (and its legs' narrower limits): the interim movement drive ([`Mechanics::drive`]) is what
-    /// carries such a robot over the ground, so its feet slide where it drives them instead of
-    /// dragging it over, and it slides along walls as the capsule did (Atlas D2.3's fast movement
-    /// on mechanical robots: the bounded fallback until legs walk on their own servos, shooter#58).
-    /// A robot on wheels or tracks alone keeps its own friction and rolls on its actuators.
-    traction: Option<f32>,
+    /// Match movement is swept as upright capsules. The articulated world
+    /// animates their parts and simulates detached debris independently.
+    characters: Option<Box<crate::physics::World>>,
     /// The match's handling (shooter#238): its wheel and track knobs scale the locomotion motors'
     /// top rates, torque and traction control, and the steering servos' angle, as
     /// [`Mechanics::step`] sets them. [`Handling::AUTHORED`] (the parts as authored) until the
@@ -1711,7 +1727,7 @@ impl Mechanics {
             statics: statics.to_vec(),
             gravity,
             metered: true,
-            traction: None,
+            characters: None,
             handling: Handling::AUTHORED,
             debris: Vec::new(),
         })
@@ -1758,18 +1774,19 @@ impl Mechanics {
         let mut fresh = Self {
             world: Articulated::with_gravity(&self.statics, self.gravity)?,
             robots: Vec::new(),
-            statics: std::mem::take(&mut self.statics),
+            statics: Vec::new(),
             gravity: self.gravity,
             metered: self.metered,
-            traction: self.traction,
+            characters: if self.characters.is_some() {
+                Some(Self::characters(&self.statics, self.gravity)?)
+            } else {
+                None
+            },
             handling: self.handling,
             debris: Vec::new(),
         };
-        let admitted = fresh.admit_all(state);
-        if let Err(error) = admitted {
-            self.statics = fresh.statics;
-            return Err(error);
-        }
+        fresh.admit_all(state)?;
+        fresh.statics = std::mem::take(&mut self.statics);
         *self = fresh;
         Ok(())
     }
@@ -1790,10 +1807,75 @@ impl Mechanics {
         rebuilt
     }
 
-    /// The match's robots ([`crate::session`]): under `gravity` (m/s²), their resources metered
-    /// by the match; a robot with a connected leg frictionless (the interim movement drive carries
-    /// it) with its legs bending only within the gait presets' range, one on wheels or tracks
-    /// alone rolling on its own (shooter#58).
+    fn characters(
+        statics: &[RigidBody],
+        gravity: [f32; 3],
+    ) -> Result<Box<crate::physics::World>, PhysicsError> {
+        // The articulated world takes m/s², the capsule controller takes
+        // subunits per tick squared.
+        let gravity = crate::session::per_tick(gravity.map(|a| a * 100.0 / f32::from(TICK_HZ)));
+        let mut world = Box::new(crate::physics::World::new(gravity));
+        world.set_step_up(Some(crate::player::STEP_UP));
+        for body in statics {
+            world.add_body(body.clone())?;
+        }
+        Ok(world)
+    }
+
+    /// Build the complete batch from the serialized root poses each tick.
+    /// No hidden character state survives a rollback or a change of loadout.
+    fn move_characters(&mut self) -> Result<(), PhysicsError> {
+        let Some(world) = &mut self.characters else {
+            return Ok(());
+        };
+        let hz = f32::from(TICK_HZ);
+        let half_height = crate::player::PLAYER_HALF_EXTENTS.y;
+        let height = crate::session::HALF[1];
+        for robot in &self.robots {
+            let root = robot.body(0);
+            let mut center = self
+                .world
+                .origin(root)
+                .ok_or_else(|| crate::physics::error("missing robot pivot"))?
+                .position;
+            center[1] += height - robot.reach;
+            let velocity = self
+                .world
+                .motion(root)
+                .ok_or_else(|| crate::physics::error("missing robot motion"))?
+                .velocity;
+            world.add_body(RigidBody::moving(
+                crate::session::body_of(robot.slot),
+                center,
+                velocity.map(|v| v / hz),
+                crate::physics::Vec3i::new(
+                    robot.movement_radius,
+                    half_height,
+                    robot.movement_radius,
+                ),
+            ))?;
+        }
+        world.step()?;
+        for robot in &mut self.robots {
+            let id = crate::session::body_of(robot.slot);
+            robot.supported = world.grounded(id);
+            let capsule = world
+                .remove_body(id)
+                .ok_or_else(|| crate::physics::error("missing robot capsule"))?;
+            let mut position = capsule.exact_position();
+            position[1] += robot.reach - height;
+            self.world.follow(
+                robot.body(0),
+                position,
+                capsule.exact_velocity().map(|v| v * hz),
+                robot.layout.legs().next().is_none(),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The match meters resources and drives one capsule per living robot.
+    /// Animated joints keep their travel limits without making contact.
     ///
     /// # Errors
     ///
@@ -1801,7 +1883,7 @@ impl Mechanics {
     pub fn for_match(statics: &[RigidBody], gravity: [f32; 3]) -> Result<Self, PhysicsError> {
         let mut mechanics = Self::with_gravity(statics, gravity)?;
         mechanics.metered = false;
-        mechanics.traction = Some(0.0);
+        mechanics.characters = Some(Self::characters(statics, gravity)?);
         Ok(mechanics)
     }
 
@@ -2128,19 +2210,21 @@ impl Mechanics {
         )
     }
 
-    /// The velocity (units a second) of the whole robot in `slot`'s centre of mass: what the
-    /// movement rules see it realize.
+    /// Match capsule velocity or standalone centre-of-mass velocity, in units per second.
     #[must_use]
     pub fn velocity(&self, slot: u8) -> Option<[f32; 3]> {
+        if self.characters.is_some() {
+            return self
+                .world
+                .motion(self.robot(slot)?.body(0))
+                .map(|motion| motion.velocity);
+        }
         let bodies = self.masses(slot);
         (!bodies.is_empty()).then(|| Self::centre(&bodies).1)
     }
 
-    /// Sets the robot in `slot` moving with its whole centre of mass at `velocity` (units a
-    /// second) and its root body spinning at `angular_velocity` (radians a second), as one rigid
-    /// whole would: the change from its motion now is added to every body (the spin's about the
-    /// whole robot's centre of mass, so it moves none of it), so the joints' own motion stays
-    /// (the match's movement drive).
+    /// Sets the capsule velocity (units per second) and pivot spin (radians per second).
+    /// Standalone mechanics distributes the change across the whole articulated body.
     ///
     /// # Errors
     ///
@@ -2151,6 +2235,13 @@ impl Mechanics {
         velocity: [f32; 3],
         angular_velocity: [f32; 3],
     ) -> Result<(), PhysicsError> {
+        if self.characters.is_some()
+            && let Some(robot) = self.robot(slot)
+        {
+            return self
+                .world
+                .set_velocity(robot.body(0), velocity, angular_velocity);
+        }
         let bodies = self.masses(slot);
         let Some(&(_, root, _)) = bodies.first() else {
             return Ok(());
@@ -2182,6 +2273,12 @@ impl Mechanics {
         let Some(robot) = self.robot(slot) else {
             return Footing::default();
         };
+        if self.characters.is_some() {
+            return Footing {
+                feet: robot.supported,
+                any: robot.supported,
+            };
+        }
         let mut footing = Footing::default();
         for (index, body) in robot.layout.bodies.iter().enumerate() {
             if self.world.supported(robot.body(index)) {
@@ -2246,7 +2343,7 @@ impl Mechanics {
         let mut layout = robot.layout();
         // Install travel stops on the actual match joints. They also constrain
         // manual bindings. Standalone mechanics measures the raw authored parts.
-        if self.traction.is_some() {
+        if self.characters.is_some() {
             for gun in BETA.weapons(&build) {
                 let Some(arm) = crate::aim::AimArm::carrying(&build, gun.part) else {
                     continue;
@@ -2276,7 +2373,7 @@ impl Mechanics {
         }
         // In the match a leg's hip and knee stay within its gaits' range ([`CARRIED_HIP`],
         // [`CARRIED_KNEE`]): bumps and landings cannot fold it past what a step uses.
-        let carried = self.traction.is_some();
+        let carried = self.characters.is_some();
         let leg_limits = |at: usize| {
             layout
                 .legs()
@@ -2317,11 +2414,14 @@ impl Mechanics {
             pool: Pool::connected(&build, |index| index >= 32 || lost & (1 << index) == 0),
             build,
             lost,
+            reach: -layout.lowest(),
+            movement_radius: layout.movement_radius(&build),
             layout,
             charge,
             fuel,
             clock,
             base,
+            supported: false,
             hinges,
             actuators,
             commanded,
@@ -2391,10 +2491,10 @@ impl Mechanics {
 
     /// The robots of `state` into this world, which has none.
     fn admit_all(&mut self, state: &State) -> Result<(), PhysicsError> {
-        let traction = self.traction;
+        let character = self.characters.is_some();
         for robot in &state.robots {
             let layout = robot.layout();
-            let legged = layout.legs().next().is_some();
+
             if layout.bodies.len() != robot.bodies.len() {
                 return Err(crate::physics::error(
                     "a robot's bodies do not match its build",
@@ -2408,11 +2508,12 @@ impl Mechanics {
                 return Err(crate::physics::error("robots out of slot order"));
             }
             self.admit(robot, |world, id, body, index| {
-                let mut spec = spec(id, body);
-                if let Some(friction) = traction.filter(|_| legged) {
-                    spec.friction = friction;
+                let spec = spec(id, body);
+                if character {
+                    world.restore_link(spec, robot.bodies[index], index == 0)
+                } else {
+                    world.restore_body(spec, robot.bodies[index])
                 }
-                world.restore_body(spec, robot.bodies[index])
             })?;
         }
         if state.debris.len() > MAX_DEBRIS {
@@ -2487,7 +2588,7 @@ impl Mechanics {
             // The match drive supplies balance. Give the returning foot time to clear
             // the ground and reach forward, keeping the other foot in stance.
             let cycle = match gait.unwrap_or(Gait::Biped) {
-                Gait::Biped if self.traction.is_some() => Cycle {
+                Gait::Biped if self.characters.is_some() => Cycle {
                     period: 28,
                     swing: 13,
                     stride: 0.27,
@@ -2595,7 +2696,7 @@ impl Mechanics {
                                 robot.clock.wrapping_add(offset),
                                 cycle,
                                 controls.in_place,
-                                self.traction.is_some(),
+                                self.characters.is_some(),
                             );
                             // Against the chassis' lean (shooter#244): the lean turns the
                             // robot about its right (+Z), so a hip on that axis turns back as
@@ -2619,6 +2720,22 @@ impl Mechanics {
                             unreachable!("idle actuators are not powered")
                         }
                     }
+                } else if self.characters.is_some()
+                    && matches!(
+                        actuator.kind,
+                        Actuator::Locomotion(Locomotion::Wheel | Locomotion::Track)
+                    )
+                {
+                    // Without contact friction, roll each hub at the speed
+                    // the capsule achieved, including opposite sides of a turn.
+                    actuator
+                        .hinges
+                        .iter()
+                        .map(|&hinge| MotorDrive::Rate {
+                            rate: ground_rate(&self.world, robot, hinge).unwrap_or(0.),
+                            max_torque,
+                        })
+                        .collect()
                 } else {
                     vec![MotorDrive::Off; actuator.hinges.len()]
                 };
@@ -2633,6 +2750,7 @@ impl Mechanics {
             }
             robot.clock = robot.clock.wrapping_add(1);
         }
+        self.move_characters()?;
         self.world.step()?;
         for robot in &mut self.robots {
             for (at, actuator) in robot.layout.actuators.iter().enumerate() {

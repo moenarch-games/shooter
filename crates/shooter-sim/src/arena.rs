@@ -467,7 +467,10 @@ impl Arena {
     /// waypoints they can walk to.
     #[must_use]
     pub fn clear_walk(&self, from: Vec3i, to: Vec3i) -> bool {
-        const MARGIN: i32 = 40;
+        self.clear_walk_for(from, to, crate::player::PLAYER_HALF_EXTENTS.x)
+    }
+
+    pub(crate) fn clear_walk_for(&self, from: Vec3i, to: Vec3i, radius: i32) -> bool {
         // At least every 50 cm, so no wall slips between two samples.
         let samples = ((to.x - from.x).abs().max((to.z - from.z).abs()) / 50).max(16);
         let step_up = crate::player::STEP_UP.max_height;
@@ -478,10 +481,10 @@ impl Arena {
             .iter()
             .filter(|piece| {
                 let (center, half) = (piece.center(), piece.half());
-                center.x + half.x + MARGIN >= from.x.min(to.x)
-                    && center.x - half.x - MARGIN <= from.x.max(to.x)
-                    && center.z + half.z + MARGIN >= from.z.min(to.z)
-                    && center.z - half.z - MARGIN <= from.z.max(to.z)
+                center.x + half.x + radius >= from.x.min(to.x)
+                    && center.x - half.x - radius <= from.x.max(to.x)
+                    && center.z + half.z + radius >= from.z.min(to.z)
+                    && center.z - half.z - radius <= from.z.max(to.z)
             })
             .collect();
         (0..=samples).all(|step| {
@@ -490,8 +493,11 @@ impl Arena {
             let feet = from.y + (to.y - from.y) * step / samples;
             near.iter().all(|piece| {
                 let (center, half) = (piece.center(), piece.half());
-                if (x - center.x).abs() > half.x + MARGIN || (z - center.z).abs() > half.z + MARGIN
-                {
+                // Match the circular footprint, including a capsule already
+                // touching a wall that wants to slide away from it.
+                let dx = ((x - center.x).abs() - half.x).max(0);
+                let dz = ((z - center.z).abs() - half.z).max(0);
+                if dx >= radius || dz >= radius || dx * dx + dz * dz >= radius * radius {
                     return true;
                 }
                 let bottom = center.y - half.y;

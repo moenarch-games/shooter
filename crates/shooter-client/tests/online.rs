@@ -164,7 +164,7 @@ fn two_clients_play_a_hosted_deathmatch() {
     let mut start = None;
     let mut moved = 0.0f32;
     // It walks the way its spawn point faces (every spawn faces its way out): straight ahead from
-    // some spawns runs into the greybox's cover, and its chassis turns at most 6 rad/s
+    // some spawns runs into the greybox's cover, and its chassis turns at most 12 rad/s
     // (shooter#133).
     let mut out = None;
     while Instant::now() < deadline {

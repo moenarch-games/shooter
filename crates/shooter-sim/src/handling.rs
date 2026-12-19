@@ -3,11 +3,9 @@
 //! in snapshots for the clients' prediction and kept in replays. It is a set of named knobs, plain
 //! data the movement rules read, not code branches; the presets ([`Preset`]) are named sets of
 //! them, from the forgiving [`Preset::Arcade`] through [`Preset::Assisted`] to
-//! [`Preset::Simulation`], which is the handling the game had before the setting (but for its
-//! faster wheels and tracks, shooter#238) and stays the default. The presets cover every
+//! [`Preset::Simulation`], the default. The presets cover every
 //! locomotion (shooter#238, Atlas D2.i238.1): wheels roll faster than legs sprint under each,
-//! tracks at least as fast as legs walk, and under every preset the upright assist keeps a robot
-//! on its own wheels and tracks from tumbling (shooter#249: no living robot tips over).
+//! tracks at least as fast as legs walk. All presets use an upright movement capsule.
 //!
 //! Every knob is an integer (thousandths, or milliradians a second), so native and `wasm32`
 //! builds agree bit for bit. The Arcade and Assisted values are provisional starting points
@@ -44,22 +42,17 @@ pub struct Handling {
     /// The steering servos' angle, in thousandths of what the control layout commands
     /// ([`crate::bindings::STEER`] in the presets): a steered chassis' lock.
     pub steer: u16,
-    /// The upright assist (shooter#238): how fast, at most, a robot on its own wheels and tracks
-    /// is turned back toward upright once it leans past [`UPRIGHT_LEAN`], milliradians a second
-    /// (at least [`Handling::MIN_UPRIGHT`]: a living robot never tips over, shooter#249).
+    /// Legacy setting retained for saved presets and the wire format. Match robots
+    /// stay upright independently of this value.
     pub upright: u16,
 }
-
-/// How far a robot on its own locomotion leans before the upright assist acts: the height of its
-/// up axis, `cos 25°` (a 1:4 ramp leans it 14°, so it climbs and turns on one untouched).
-pub const UPRIGHT_LEAN: f32 = 0.906;
 
 // The wheel and track knobs of Arcade, Assisted and Simulation (provisional, shooter#238).
 const WHEEL: [u16; 3] = [1_900, 1_600, 1_230];
 const TRACK: [u16; 3] = [1_800, 1_550, 1_320];
 const TORQUE: [u16; 3] = [2_000, 1_750, 1_000];
 const STEER: [u16; 3] = [1_500, 1_500, 1_000];
-// The upright assist under every preset (shooter#249: a living robot never tips over).
+// Preserve the original preset encodings.
 const UPRIGHT: [u16; 3] = [20_000, 20_000, 20_000];
 
 /// The named handling presets.
@@ -114,11 +107,10 @@ impl Default for Handling {
 }
 
 impl Handling {
-    /// The handling the game had before the setting, but for its wheels and tracks
-    /// (shooter#238): wheels roll faster than the legs sprint, tracks about as fast as they walk.
+    /// Full load and damage slowdown, with a walker turn limit of 12 rad/s.
     pub const SIMULATION: Self = Self {
         speed: 1_000,
-        turn: 6_000,
+        turn: 12_000,
         load: 1_000,
         damage: 1_000,
         jump: 1_000,
@@ -129,11 +121,11 @@ impl Handling {
         steer: STEER[2],
         upright: UPRIGHT[2],
     };
-    /// Provisional: walks 6.2 m/s, turns 10 rad/s, half the load and damage slowdown; wheels
+    /// Provisional: walks 6.2 m/s, turns 20 rad/s, half the load and damage slowdown; wheels
     /// and tracks faster, and kept upright.
     pub const ASSISTED: Self = Self {
         speed: 1_150,
-        turn: 10_000,
+        turn: 20_000,
         load: 500,
         damage: 500,
         jump: 1_100,
@@ -144,11 +136,11 @@ impl Handling {
         steer: STEER[1],
         upright: UPRIGHT[1],
     };
-    /// Provisional: walks 7.2 m/s, turns 20 rad/s, no load or damage slowdown; wheels and tracks
+    /// Provisional: walks 7.2 m/s, turns 40 rad/s, no load or damage slowdown; wheels and tracks
     /// fastest, and kept upright.
     pub const ARCADE: Self = Self {
         speed: 1_330,
-        turn: 20_000,
+        turn: 40_000,
         load: 0,
         damage: 0,
         jump: 1_200,
@@ -174,8 +166,7 @@ impl Handling {
     /// second): beyond them a match would not be playable.
     pub const MAX_PERMILLE: u16 = 4_000;
     pub const MAX_TURN: u16 = 40_000;
-    /// The least upright assist a match may have (milliradians a second): no handling lets a
-    /// living robot tip over (shooter#249).
+    /// Legacy lower bound for compatibility with existing preset encodings.
     pub const MIN_UPRIGHT: u16 = 10_000;
 
     /// How many knobs there are.

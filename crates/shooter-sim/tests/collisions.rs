@@ -2,7 +2,7 @@
 //! shooter#251, D2.i251.1): nothing a robot runs into and no fall damages it (a ram, a wall at
 //! speed, 60 m falls); a parent part broken (scripted damage) and its branch coming off as debris
 //! that falls, collides and retires; the debris budget, exact continuation and the wire; a robot
-//! hung on a ledge's lip by its chassis stepping off when steered (and a legless one staying
+//! dropping past a ledge despite its overhanging chassis (and a legless one staying
 //! put); and a bounded multi-robot scene measuring active debris and update cost.
 //!
 //! `cargo test -p shooter-sim --test collisions`; the scene:
@@ -517,30 +517,19 @@ fn by_a_block(build: Assembly) -> Session {
     session
 }
 
-/// Facing the block from just north of it, dropped from above its feet's reach: it comes to
-/// rest hung on the lip, upright, its feet 39 cm off the floor.
-fn hung_on_the_lip(build: Assembly) -> Session {
-    let mut session = by_a_block(build);
-    place(&mut session, 0, [0.0, 40.0, 90.0], SOUTH);
-    run(&mut session, &[facing(SOUTH)], 120);
-    session
-}
-
 /// Facing -Z (yaw a half turn).
 const SOUTH: u16 = 32_768;
 
 #[test]
-fn a_robot_hung_on_a_ledge_by_its_chassis_steps_off_when_steered() {
-    let mut session = hung_on_the_lip(STANDARD);
-    // Resting on its body with its feet in the air, it lies where it is while idle...
+fn overhanging_parts_cannot_suspend_a_robot_on_a_ledge() {
+    let mut session = by_a_block(STANDARD);
+    place(&mut session, 0, [0.0, 40.0, 90.0], SOUTH);
     run(&mut session, &[facing(SOUTH)], 120);
     let fighter = &session.fighters[0];
-    let footing = fighter.stance.as_ref().unwrap().footing;
-    assert!(footing.any && !footing.feet, "{footing:?}");
-    assert!(fighter.feet()[1] > 30.0, "{:?}", fighter.feet());
-    let hung = fighter.feet();
-    // ...but steered away from the block it steps off and stands on the floor (it would hang
-    // there for good if resting on its body always held the drive).
+    let landed = fighter.feet();
+    assert!(fighter.stance.as_ref().unwrap().footing.feet);
+    assert!(landed[1].abs() < 2., "{landed:?}");
+    assert!((landed[2] - 90.).abs() < 2., "{landed:?}");
     let back = Intent {
         forward: -1,
         ..facing(SOUTH)
@@ -552,8 +541,8 @@ fn a_robot_hung_on_a_ledge_by_its_chassis_steps_off_when_steered() {
     assert!(footing.feet, "{footing:?} at {:?}", fighter.feet());
     assert!(fighter.feet()[1].abs() < 5.0, "{:?}", fighter.feet());
     assert!(
-        fighter.feet()[2] > hung[2] + 50.0,
-        "{hung:?} -> {:?}",
+        fighter.feet()[2] > landed[2] + 50.0,
+        "{landed:?} -> {:?}",
         fighter.feet()
     );
 }
@@ -561,7 +550,7 @@ fn a_robot_hung_on_a_ledge_by_its_chassis_steps_off_when_steered() {
 #[test]
 fn a_legless_robot_resting_on_its_body_stays_put_when_steered() {
     // Without its legs nothing walks it: steered at the lip or lying on the floor, it stays
-    // (a tipped-over one, too: `session::upright`'s unit test).
+
     let steer = Intent {
         forward: -1,
         strafe: 1,
@@ -577,4 +566,25 @@ fn a_legless_robot_resting_on_its_body_stays_put_when_steered() {
         let drift = (moved[0] - rest[0]).hypot(moved[2] - rest[2]);
         assert!(drift < 5.0, "{rest:?} -> {moved:?}");
     }
+}
+
+#[test]
+fn a_wide_robot_slides_past_a_walker_without_interlocking() {
+    let mut world = Mechanics::for_match(&arena(false).statics(), match_gravity()).unwrap();
+    let tracked = shooter_sim::robot::loadout("bulwark").unwrap();
+    let upright = [0.0, 0.0, 0.0, 1.0];
+    world
+        .spawn_at(0, tracked, [-300.0, 0.0, 0.0], upright)
+        .unwrap();
+    world.spawn_at(1, STANDARD, [0.0; 3], upright).unwrap();
+    let mut closest = f32::MAX;
+    for _ in 0..100 {
+        world.drive(0, [500.0, 0.0, 0.0], [0.0; 3]).unwrap();
+        world.step(&[]).unwrap();
+        let [x, _, z] = world.root(0).unwrap().position;
+        let [other_x, _, other_z] = world.root(1).unwrap().position;
+        closest = closest.min((x - other_x).hypot(z - other_z));
+    }
+    assert!((69.9..72.0).contains(&closest), "separation {closest}");
+    assert!(world.root(0).unwrap().position[0] > 300.0);
 }

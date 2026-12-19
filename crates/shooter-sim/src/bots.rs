@@ -30,8 +30,13 @@ pub const SCAN_TICKS: u32 = 6;
 pub const SIGHT_UNITS: i64 = 3_000;
 /// It waits 0.35 s after spotting someone before it fires.
 pub const REACTION_TICKS: u32 = 21;
-/// It turns at most 6° a tick (360°/s).
-pub const TURN_PER_TICK: i32 = 1_092;
+/// Match the default walker drive so a sweeping bot aim does not outrun
+/// the chassis. Convert milliradians per second to binary yaw per tick.
+pub const TURN_PER_TICK: i32 = (crate::handling::Handling::SIMULATION.turn as f32 * 65_536.
+    / (1_000. * std::f32::consts::TAU * crate::TICK_HZ as f32))
+    as i32;
+/// Vertical aim still moves at most 6° a tick.
+const PITCH_PER_TICK: i32 = 1_092;
 /// Its aim wanders up to ±3.3° in yaw and ±2° in pitch...
 pub const AIM_ERROR_YAW: u32 = 600;
 pub const AIM_ERROR_PITCH: u32 = 360;
@@ -93,6 +98,7 @@ fn entries(zone: Zone) -> [Vec3i; 8] {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Sight {
     pub center: Option<Vec3i>,
+    pub movement_radius: i32,
     pub eye: Option<Vec3i>,
     pub chassis: Option<Vec3i>,
     /// Which way its chassis faces (binary yaw) when it steers it itself, on wheels or tracks
@@ -123,6 +129,7 @@ pub struct Bot {
     last_heading: Option<u16>,
     /// Ticks it still backs out ([`BACK_OUT_TICKS`]).
     backing: u32,
+    escape: (i8, i8),
     /// The waypoint it last gave up on, stuck: it picks another (shooter#133).
     avoid: Option<usize>,
     /// Its clear way into the control point's zone, while it heads there (shooter#59).
@@ -165,6 +172,7 @@ impl Bot {
             last: None,
             last_heading: None,
             backing: 0,
+            escape: (0, 0),
             avoid: None,
             entry: None,
             blocked: None,
@@ -259,15 +267,20 @@ impl Bot {
                         && (target.y - eye.y).abs() < crate::player::EYE_HEIGHT_UNITS)
             }) {
             Some(target) => self.fight(me, (eye, target), world, copies, sights[me], tick),
-            None => self.wander(center, sights[me].heading, arena, goal),
+            None => self.wander(
+                center,
+                sights[me].heading,
+                sights[me].movement_radius,
+                arena,
+                goal,
+            ),
         };
         // Backing out, the way it last strafed as it backs: on wheels or tracks turning (shooter#133:
         // straight back, a chassis wedged in a corner drove back into it), on legs back and aside
         // (shooter#58: a robot hopping on one leg wedged in a corner hopped straight back into it).
         if self.backing > 0 {
             self.backing -= 1;
-            intent.forward = -1;
-            intent.strafe = self.strafe;
+            (intent.forward, intent.strafe) = self.escape;
         }
         // Stuck against something while walking or strafing (within a few centimetres of where it
         // last got stuck: a robot jostles against a wall): hop (on legs), back out and head
@@ -304,6 +317,13 @@ impl Bot {
                 self.blocked = self.entry.take().or(self.blocked);
                 self.waypoint = None;
                 intent.jump = true;
+                // A capsule can slide along either wall of a corner. If reversing
+                // also failed, try the next diagonal instead of hopping in place.
+                self.escape = if heading.is_none() && self.backing > 0 {
+                    (-self.escape.1, self.escape.0)
+                } else {
+                    (-1, self.strafe)
+                };
                 self.backing = BACK_OUT_TICKS;
             }
         } else {
@@ -317,7 +337,8 @@ impl Bot {
             self.yaw,
             turn(self.yaw, yaw).clamp(-TURN_PER_TICK, TURN_PER_TICK),
         );
-        let step = (i32::from(pitch) - i32::from(self.pitch)).clamp(-TURN_PER_TICK, TURN_PER_TICK);
+        let step =
+            (i32::from(pitch) - i32::from(self.pitch)).clamp(-PITCH_PER_TICK, PITCH_PER_TICK);
         self.pitch = i16::try_from(i32::from(self.pitch) + step).unwrap_or(0);
     }
 
@@ -461,6 +482,7 @@ impl Bot {
         &mut self,
         center: Vec3i,
         heading: Option<u16>,
+        radius: i32,
         arena: &Arena,
         goal: Option<Zone>,
     ) -> Intent {
@@ -490,18 +512,21 @@ impl Bot {
                 return self.go(feet, entry, heading);
             }
         }
-        let reached = self.waypoint.is_some_and(|index| {
-            let point = points[index];
+        let reached = |point: &Vec3i| {
             i64::try_from(trig::xz_length(point.x - feet.x, point.z - feet.z)).unwrap_or(0)
                 < WAYPOINT_REACH_UNITS
-        });
-        if reached || self.waypoint.is_none_or(|index| index >= points.len()) {
+        };
+        if self
+            .waypoint
+            .and_then(|index| points.get(index))
+            .is_none_or(reached)
+        {
             if let Some(zone) = goal {
                 // A clear walk into the zone, the nearest way in first.
                 self.entry = entries(zone)
                     .into_iter()
                     .filter(|entry| Some(*entry) != self.blocked)
-                    .filter(|entry| arena.clear_walk(feet, *entry))
+                    .filter(|entry| arena.clear_walk_for(feet, *entry, radius))
                     .min_by_key(|entry| trig::xz_length(entry.x - feet.x, entry.z - feet.z));
                 if let Some(entry) = self.entry {
                     return self.go(feet, entry, heading);
@@ -509,7 +534,9 @@ impl Bot {
             }
             let open: Vec<usize> = (0..points.len())
                 .filter(|index| Some(*index) != self.waypoint && Some(*index) != self.avoid)
-                .filter(|index| arena.clear_walk(feet, points[*index]))
+                // Don't alternate between two nearby waypoints already reached.
+                .filter(|index| !reached(&points[*index]))
+                .filter(|index| arena.clear_walk_for(feet, points[*index], radius))
                 .collect();
             // Heading for the zone, it picks among the waypoints nearer it than it is.
             let open = match goal {
@@ -564,8 +591,9 @@ impl Bot {
     }
 }
 
-/// Off by more than this (binary yaw, about 11°) a chassis turns toward where it means to go...
-pub const STEER_CONE: i32 = 2_048;
+/// Stop steering within roughly one tick of turn (5.7°). A wider dead zone
+/// than the gun cone can leave a bot neither turning nor firing.
+pub const STEER_CONE: i32 = 1_024;
 /// ...and rolls only while within this (45°) of it.
 pub const ROLL_CONE: i32 = 8_192;
 /// A chassis' guns fire only while it faces within this (10°) of its aim

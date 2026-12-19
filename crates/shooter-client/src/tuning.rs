@@ -14,7 +14,7 @@ use render_engine::glam::Vec2;
 use shooter_sim::handling::{Handling, Preset};
 
 /// Each knob's row: its label, its step and how it reads.
-const KNOBS: [(&str, u16, Unit); Handling::KNOBS] = [
+const KNOBS: [(&str, u16, Unit); Handling::KNOBS - 1] = [
     ("Leg speed", 50, Unit::Percent),
     ("Turn rate", 1_000, Unit::Rate),
     ("Load slowdown", 100, Unit::Percent),
@@ -25,7 +25,6 @@ const KNOBS: [(&str, u16, Unit); Handling::KNOBS] = [
     ("Track speed", 100, Unit::Percent),
     ("Wheel torque", 100, Unit::Percent),
     ("Steering lock", 100, Unit::Percent),
-    ("Upright assist", 2_000, Unit::Rate),
 ];
 
 #[derive(Clone, Copy)]
@@ -238,12 +237,13 @@ mod tests {
     fn its_buttons_step_the_knobs_within_bounds_and_put_presets_back() {
         let arcade = Handling::ARCADE;
         assert_eq!(
-            act(Target::Up(1), arcade),
+            act(Target::Up(1), Handling::ASSISTED),
             Action::Play(Handling {
                 turn: 21_000,
-                ..arcade
+                ..Handling::ASSISTED
             })
         );
+        assert_eq!(act(Target::Up(1), arcade), Action::Play(arcade));
         // Load slowdown is already none in arcade: it stays at none.
         assert_eq!(act(Target::Down(2), arcade), Action::Play(arcade));
         let mut handling = Handling::SIMULATION;

@@ -167,29 +167,16 @@ fn the_assembly_works_routes_reach_its_high_ground() {
 }
 
 /// The assembly works' cover collides as the kit's proxies say: the 1.2 m low cover stops a walk
-/// and a jump onto its lip and another off it clear it; the 2 m barrier stops a walk at its face.
+/// and a thruster jump clears it; the 2 m barrier stops a walk at its face.
 #[test]
 fn the_assembly_works_cover_blocks_and_is_jumped() {
     let samples = run(scenarios::WORKS_COVER);
     let stopped = end_of(&samples, "into the cover").unwrap();
-    // The cover's north face is at z -1130: the robot's legs stop against it (its guns, 1.3 m
-    // up, reach over the 1.2 m cover).
-    assert!(
-        (-1_150.0..-1_130.0).contains(&stopped.center[2]),
-        "{stopped:?}"
-    );
-    // A jump, then a second press off the lip its legs caught (no air jump since shooter#133),
-    // clears it.
-    assert!(
-        samples
-            .iter()
-            .any(|s| s.leg == "jump off the lip" && s.center[1] > 120.0)
-    );
+    // The capsule stops one radius short of the cover's north face at z = -1130.
+    assert!((stopped.center[2] + 1_160.0).abs() < 1.0, "{stopped:?}");
     let over = end_of(&samples, "land").unwrap();
-    assert!(over.center[2] > -1_070.0, "{over:?}");
-    // Where a robot lands after the cover depends on how its legs caught the lip; the 2 m
-    // barrier is checked from straight west of it. Its west face is at x -1030: the robot's
-    // guns, ahead of its legs, stop against it.
+    assert!(over.grounded && over.center[2] > -1_040.0, "{over:?}");
+    // Approach the barrier's west face at x = -1030 head on.
     let mut session = Session::new(shooter_sim::Arena {
         spawn: shooter_sim::physics::Vec3i::new(-1_400, 0, -600),
         spawn_yaw: shooter_sim::tour::EAST,
@@ -204,7 +191,7 @@ fn the_assembly_works_cover_blocks_and_is_jumped() {
     let samples = run_legs(&mut session, &legs).expect("scenario runs");
     let against = end_of(&samples, "against the barrier").unwrap();
     assert!(
-        against.grounded && (-1_090.0..-1_040.0).contains(&against.center[0]),
+        against.grounded && (against.center[0] + 1_060.0).abs() < 1.0,
         "{against:?}"
     );
 }

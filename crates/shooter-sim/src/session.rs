@@ -15,29 +15,12 @@
 //! start, until the person releases it (Ready, Atlas D2.i70.11). A person who stops sending
 //! inputs (a lost connection) lets go of it after [`HOLD_INPUT_TICKS`].
 //!
-//! **Mechanical robots** (shooter#73, Atlas D2.i70.5). Every living fighter is its robot in the
-//! articulated world ([`crate::mechanics`], [`Session::mechanics`]), keyed by its slot: the
-//! robot's compound bodies are its only body (no capsule), and every part's box is where its
-//! body carries it ([`Fighter::hitboxes`]). A spawn adds the robot, a death or a slot changing
-//! hands removes it, and a part that comes off ([`crate::damage`]) leaves the bodies, so it no
-//! longer weighs, touches or drives anything ([`Mechanics::sever`]); each of those rebuilds the
-//! world from its exact state, so the host, a predicting client and a replay continue alike.
-//! A robot without a connected leg moves on its own wheels and tracks alone (shooter#58, Atlas
-//! D2.i74.1): no drive carries or turns it, its actuators take its control layout's commands and
-//! pay by them ([`mechanics::draw`]; a refused wheel or track brakes), a jump press fires the
-//! thruster module it carries and nothing else, and the arena's jump pads throw it
-//! ([`crate::player::Motion::act`]). A robot with a connected leg stays on the interim movement
-//! drive, the bounded fallback until legs walk on their own servos: each tick the movement rules
-//! ([`crate::player::Motion::drive`]: walk, sprint, the jump, pads, air control, the rope)
-//! give the velocity the drive sets on the whole robot ([`Mechanics::drive`]), and it also
-//! balances the robot and faces it toward the aim (an interim chassis drive, Atlas D2.i70.5). Its
-//! actuators take what its person's control layout resolved ([`crate::bindings`]; a bot's, its
-//! build's preset from its movement keys), its motors paying first in the tick: its locomotion for
-//! the walk the drive carries it on, by speed and load ([`walk_draw`]; a refused walk leaves it
-//! standing), its joints as commanded ([`mechanics::draw`]); and its legs, wheels and tracks
-//! slide where the drive takes them. It walks on its feet: only a connected leg,
-//! wheel or track on the ground is footing, and the wished speeds scale by the share of its
-//! locomotion it still has ([`crate::player::Traction`]).
+//! **Mechanical robots**. Each living slot has an upright movement capsule in
+//! [`Mechanics`]. The capsule supplies traction and resolves contacts with scenery and
+//! other players. The articulated root follows it, carrying animated limbs and the
+//! individual damage boxes ([`Fighter::hitboxes`]). A joint can never push the capsule.
+//! Walkers use [`crate::player::Motion::drive`], wheels and tracks use [`crate::tank`].
+//! Connected parts still determine traction, power draw and which controls work.
 //!
 //! **Debris** (shooter#75, Atlas D2.i70.10; collision damage dropped by shooter#251, D2.i251.1).
 //! A large part a robot loses whole stays a physical body for
@@ -715,7 +698,7 @@ pub fn match_gravity() -> [f32; 3] {
 
 /// Subunits a tick of a velocity in units a second, rounded.
 #[allow(clippy::cast_possible_truncation)]
-fn per_tick(velocity: [f32; 3]) -> Vec3i {
+pub(crate) fn per_tick(velocity: [f32; 3]) -> Vec3i {
     let [x, y, z] = velocity
         .map(|axis| (axis * SUBUNITS_PER_UNIT as f32 / f32::from(crate::TICK_HZ)).round() as i32);
     Vec3i::new(x, y, z)
@@ -797,7 +780,10 @@ fn power(
             }
             mechanics::Actuator::Locomotion(_) => {}
             mechanics::Actuator::Joint(_) => {
-                if !energy::spend(charge, mechanics::draw(actuator, *command, load_kg)) {
+                // Even a zero-angle hold needs a live power supply.
+                if *charge == 0
+                    || !energy::spend(charge, mechanics::draw(actuator, *command, load_kg))
+                {
                     *command = mechanics::Command::Idle;
                 }
             }
@@ -827,40 +813,16 @@ fn power_tank(
         match actuator.kind {
             mechanics::Actuator::Locomotion(_) => *command = mechanics::Command::Idle,
             mechanics::Actuator::Joint(_) => {
-                if !energy::spend(charge, mechanics::draw(actuator, *command, load_kg)) {
+                // Even a zero-angle hold needs a live power supply.
+                if *charge == 0
+                    || !energy::spend(charge, mechanics::draw(actuator, *command, load_kg))
+                {
                     *command = mechanics::Command::Idle;
                 }
             }
         }
     }
     (controls, stalled)
-}
-
-/// Below this speed up or down (units a second) a robot held up by its chassis has come to rest
-/// there rather than glancing off on its way down...
-const PERCHED_REST: f32 = 2.0;
-/// ...and with no scenery this far (units) under its feet it is hung up on it, not leaning on
-/// a wall a step above the ground.
-const PERCHED_HEIGHT: f32 = 20.0;
-
-/// A robot held up by its chassis, upright, at rest and high off the ground: perched on a
-/// ledge's lip rather than tipped over.
-fn perched(world: &World, stance: &Stance) -> bool {
-    let feet = stance.feet();
-    upright(stance.origin.orientation)
-        && stance.velocity[1].abs() < PERCHED_REST
-        && world
-            .cast_ray(feet, [0.0, -PERCHED_HEIGHT, 0.0], |body| {
-                body.0 < FIRST_PLAYER_BODY
-            })
-            .is_none()
-}
-
-/// A robot's frame at `orientation` leans less than 45° from upright: its up axis's height,
-/// `1 - 2 (x² + z²)`, is above `cos 45°` (arithmetic only, so every platform agrees).
-fn upright(orientation: [f32; 4]) -> bool {
-    let [x, _, z, _] = orientation;
-    1.0 - 2.0 * (x * x + z * z) > std::f32::consts::FRAC_1_SQRT_2
 }
 
 /// How far the movement drive leans a robot's chassis, its frame at `origin`, for an aim at
@@ -908,7 +870,7 @@ fn leaning(yaw: u16, lean: i16) -> [f32; 4] {
 /// drive's balance and aim. Arithmetic only (no transcendental functions), so every platform
 /// agrees.
 fn steer(orientation: [f32; 4], yaw: u16, lean: i16, handling: Handling) -> [f32; 3] {
-    // At most the match's turn (shooter#223): 6 rad/s in its simulation preset.
+    // At most the match's turn (shooter#223): 12 rad/s in its simulation preset.
     let max_turn = f32::from(handling.turn) / 1_000.0;
     let target = leaning(yaw, lean);
     let [qx, qy, qz, qw] = orientation;
@@ -932,43 +894,6 @@ fn steer(orientation: [f32; 4], yaw: u16, lean: i16, handling: Handling) -> [f32
     }
 }
 
-/// The upright assist (shooter#238, Atlas D2.i238.1): the angular velocity (radians a second)
-/// for a robot's root at `orientation`, spinning at `angular_velocity`, that turns it back
-/// toward upright once it leans past [`crate::handling::UPRIGHT_LEAN`], at most the match's
-/// `upright` rate: its spin about the world's up stays, its tipping spin is replaced. `None`
-/// while it leans less, or with the assist off. Arithmetic only, so every platform agrees.
-fn righting(
-    orientation: [f32; 4],
-    angular_velocity: [f32; 3],
-    handling: Handling,
-) -> Option<[f32; 3]> {
-    if handling.upright == 0 {
-        return None;
-    }
-    let [x, y, z, w] = orientation;
-    // Its up axis in the world.
-    let up = [
-        2.0 * (x * y - w * z),
-        1.0 - 2.0 * (x * x + z * z),
-        2.0 * (y * z + w * x),
-    ];
-    if up[1] > crate::handling::UPRIGHT_LEAN {
-        return None;
-    }
-    // About up × the world's up, which turns its up toward the world's (any level axis when it
-    // is upside down).
-    let axis = [-up[2], up[0]];
-    let length = (axis[0] * axis[0] + axis[1] * axis[1]).sqrt();
-    let axis = if length < 1e-3 {
-        [1.0, 0.0]
-    } else {
-        [axis[0] / length, axis[1] / length]
-    };
-    let rate = ((crate::handling::UPRIGHT_LEAN - up[1]) * f32::from(crate::TICK_HZ))
-        .min(f32::from(handling.upright) / 1_000.0);
-    Some([axis[0] * rate, angular_velocity[1], axis[1] * rate])
-}
-
 /// How far (units) below its feet a robot still counts as standing, and the fastest it may be
 /// rising then (units a second): its legs' give lifts it off the ground for a tick now and
 /// then, and it does not lose its footing for that.
@@ -986,53 +911,6 @@ fn on_ground(world: &World, stance: &Stance) -> bool {
                 |body| body.0 < FIRST_PLAYER_BODY,
             )
             .is_some()
-}
-
-/// How far ahead of its feet (units) a robot feels for a ledge to step onto...
-const STEP_PROBE_UNITS: f32 = 35.0;
-/// ...at these heights above its feet (units): the lowest blocked, the first clear one above it
-/// the ledge's top, at most [`STEP_UP`]'s height.
-const STEP_PROBES: [i32; 6] = [3, 10, 17, 24, 31, STEP_UP.max_height + 3];
-
-/// Step-up for robots (what the capsule's step-up was, [`STEP_UP`]): a robot moving toward
-/// scenery that blocks its feet but not [`STEP_UP`]'s height above them hops just high enough
-/// to land on it, on the ground or in the air (a ledge caught at a jump's top). Its feet's
-/// boxes would otherwise catch on every kerb, stair and ledge lip. Integer square root, so
-/// every platform agrees.
-#[allow(clippy::cast_precision_loss)]
-fn step_up(world: &World, intent: Intent, feet: [f32; 3], velocity: Vec3i) -> Vec3i {
-    let Some((x, z)) = crate::player::wish_direction(intent) else {
-        return velocity;
-    };
-    let one = crate::trig::TRIG_ONE as f32;
-    let ahead = [
-        x as f32 / one * STEP_PROBE_UNITS,
-        0.0,
-        z as f32 / one * STEP_PROBE_UNITS,
-    ];
-    let scenery = |body: BodyId| body.0 < FIRST_PLAYER_BODY;
-    let blocked = |height: i32| {
-        world
-            .cast_ray([feet[0], feet[1] + height as f32, feet[2]], ahead, scenery)
-            .is_some()
-    };
-    if !blocked(STEP_PROBES[0]) {
-        return velocity;
-    }
-    let Some(top) = STEP_PROBES[1..]
-        .iter()
-        .copied()
-        .find(|height| !blocked(*height))
-    else {
-        return velocity;
-    };
-    // Rising `top` units under gravity: v² = 2 g h, in subunits.
-    let lift = u64::from(top.unsigned_abs())
-        * 2
-        * u64::from(GRAVITY.y.unsigned_abs())
-        * u64::from(SUBUNITS_PER_UNIT.unsigned_abs());
-    let hop = i32::try_from(crate::trig::isqrt(lift)).unwrap_or(i32::MAX);
-    Vec3i::new(velocity.x, velocity.y.max(hop), velocity.z)
 }
 
 /// The commands the preset layout of the robot in `slot` ([`Bindings::preset`], from its
@@ -1522,9 +1400,11 @@ impl Session {
     fn refresh(&mut self, slot: usize) -> Result<(), PhysicsError> {
         let id = u8::try_from(slot).unwrap_or(u8::MAX);
         let fighter = &mut self.fighters[slot];
-        let (Some(origin), Some(velocity)) =
-            (self.mechanics.root(slot), self.mechanics.velocity(id))
-        else {
+        let (Some(origin), Some(velocity), Some(robot)) = (
+            self.mechanics.root(slot),
+            self.mechanics.velocity(id),
+            self.mechanics.robot(id),
+        ) else {
             fighter.stance = None;
             return Ok(());
         };
@@ -1532,7 +1412,7 @@ impl Session {
         fighter.stance = Some(Stance {
             origin,
             velocity,
-            reach: mechanics::stance(&fighter.build),
+            reach: robot.reach,
             footing: self.mechanics.footing(id),
             hitboxes: Hitboxes::posed(&fighter.build, &fighter.parts, &frames),
         });
@@ -2602,25 +2482,30 @@ impl Session {
                         traction.connected,
                         traction.mounted,
                     );
-                    if let (Some(heading), Some(root)) = (
-                        crate::tank::heading(
-                            stance.origin.orientation,
-                            mechanics::roll_direction(&fighter.build, |index| {
-                                fighter.parts.attached(index)
-                            })
-                            .unwrap_or([1.0, 0.0]),
-                        ),
-                        self.mechanics.root_motion(slot),
+                    if let Some(heading) = crate::tank::heading(
+                        stance.origin.orientation,
+                        mechanics::roll_direction(&fighter.build, |index| {
+                            fighter.parts.attached(index)
+                        })
+                        .unwrap_or([1.0, 0.0]),
                     ) {
                         let velocity =
                             crate::tank::velocity(heading, stance.velocity, forward, top);
-                        let spin = [
-                            root.angular_velocity[0],
-                            crate::tank::turn(strafe),
-                            root.angular_velocity[2],
-                        ];
-                        self.mechanics.drive(id, velocity, spin)?;
+                        self.mechanics.drive(
+                            id,
+                            velocity,
+                            [0.0, crate::tank::turn(strafe), 0.0],
+                        )?;
                     }
+                } else {
+                    // Without traction there is no steering torque. Keep the
+                    // launch or tow momentum, but never coast on a bare chassis.
+                    let velocity = if traction.connected == 0 && footing.grounded && !hooked {
+                        [0.0, stance.velocity[1], 0.0]
+                    } else {
+                        stance.velocity
+                    };
+                    self.mechanics.drive(id, velocity, [0.0; 3])?;
                 }
                 // A thruster jump is the tick's next request; a pad's throw costs nothing.
                 let mut moves_now = launch.moves;
@@ -2754,20 +2639,6 @@ impl Session {
                 traction,
                 self.rules.handling,
             );
-            // Resting on its body rather than its feet (its legs shot off, tipped over), it lies
-            // where it is: the movement drive is all that slides a robot over the ground. One
-            // still upright and hung up on a ledge by its chassis, its feet in the air
-            // ([`perched`]), steps off it under the drive's air control while it means to move
-            // (else it hangs there for good).
-            let perched = fighter.parts.mobile(&fighter.build)
-                && crate::player::wish_direction(intent).is_some()
-                && perched(&self.world, stance);
-            let velocity = if stance.footing.any && !stance.footing.feet && !hooked && !perched {
-                Vec3i::new(0, velocity.y, 0)
-            } else {
-                velocity
-            };
-            let velocity = step_up(&self.world, intent, stance.feet(), velocity);
             let velocity = per_second(velocity);
             let angular_velocity = steer(
                 origin.orientation,
@@ -3010,40 +2881,16 @@ impl Session {
                 robot.fuel = fuel;
             }
         }
-        // The match's handling for the wheels and tracks (shooter#238), and its upright assist:
-        // a robot on its own locomotion that leans too far is turned back toward upright, as
-        // the legged assist keeps a legged one (control, like traction control: it adds no push).
-        let handling = self.rules.handling;
-        self.mechanics.set_handling(handling);
-        if handling.upright > 0 {
-            for (slot, fighter) in self.fighters.iter().enumerate() {
-                if !fighter.alive() || fighter.connected_leg() {
-                    continue;
-                }
-                let id = u8::try_from(slot).unwrap_or(u8::MAX);
-                // How it leans: its robot frame's (the root body's own frame need not be upright).
-                let (Some(stance), Some(root), Some(velocity)) = (
-                    fighter.stance.as_ref(),
-                    self.mechanics.root_motion(slot),
-                    self.mechanics.velocity(id),
-                ) else {
-                    continue;
-                };
-                if let Some(spin) =
-                    righting(stance.origin.orientation, root.angular_velocity, handling)
-                {
-                    self.mechanics.drive(id, velocity, spin)?;
-                }
-            }
-        }
+        self.mechanics.set_handling(self.rules.handling);
         self.mechanics.step(&controls)?;
         self.world.step()?;
         self.tick += 1;
-        for slot in 0..self.fighters.len() {
-            self.refresh(slot)?;
-        }
         #[allow(clippy::cast_precision_loss)]
         for slot in 0..self.fighters.len() {
+            // Contact recovery must never rescue a body already below the kill plane.
+            if self.fighters[slot].feet()[1] >= KILL_HEIGHT_UNITS as f32 {
+                self.refresh(slot)?;
+            }
             let fighter = &self.fighters[slot];
             if fighter.alive() && fighter.feet()[1] < KILL_HEIGHT_UNITS as f32 {
                 self.kill(slot, None, None);
@@ -3116,6 +2963,10 @@ impl Session {
                 });
                 Sight {
                     center,
+                    movement_radius: self
+                        .mechanics
+                        .robot(fighter.slot)
+                        .map_or(PLAYER_HALF_EXTENTS.x, |robot| robot.movement_radius),
                     eye: alive.then(|| whole(fighter.eye())),
                     chassis,
                     heading: (alive && !fighter.connected_leg()).then(|| fighter.heading()),
@@ -4563,27 +4414,5 @@ impl Session {
             self.strike(slot, attacker, &blows, Weapon::RocketLauncher);
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::upright;
-
-    /// Only a robot leaning less than 45° may step off a ledge it is hung on: one tipped over
-    /// lies where it is (`tests/collisions.rs` steps an upright one off a block's lip).
-    #[test]
-    fn only_a_robot_leaning_less_than_45_degrees_is_upright() {
-        // Upright, then turned half round about the vertical: upright either way.
-        assert!(upright([0.0, 0.0, 0.0, 1.0]));
-        assert!(upright([0.0, 1.0, 0.0, 0.0]));
-        // Leaning 30° forward (about X) and 40° sideways (about Z): upright.
-        assert!(upright([0.258_819, 0.0, 0.0, 0.965_926]));
-        assert!(upright([0.0, 0.0, 0.342_020, 0.939_693]));
-        // Leaning 50°, on its side and upside down: tipped over.
-        assert!(!upright([0.422_618, 0.0, 0.0, 0.906_308]));
-        let half = std::f32::consts::FRAC_1_SQRT_2;
-        assert!(!upright([0.0, 0.0, half, half]));
-        assert!(!upright([1.0, 0.0, 0.0, 0.0]));
     }
 }
