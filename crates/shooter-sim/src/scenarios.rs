@@ -537,11 +537,15 @@ pub const WORKS_RAMP_AND_BRIDGE: Scenario = Scenario {
 };
 
 /// The assembly works' floor north-west of the bridge: south into a 1.2 m low cover module, a
-/// jump onto its lip and another off it over it, and east into the 2 m barrier no jump clears.
+/// thruster jump over it, and east into the 2 m barrier.
 pub const WORKS_COVER: Scenario = Scenario {
     name: "the works' cover",
     arena: || Arena {
         spawn: Vec3i::new(-1_100, 0, -1_500),
+        module_pads: vec![ModulePad {
+            center: Vec3i::new(-1_100, 0, -1_500),
+            module: ArenaModule::Thrusters,
+        }],
         spawn_yaw: SOUTH,
         ..Arena::assembly_works()
     },
@@ -550,9 +554,8 @@ pub const WORKS_COVER: Scenario = Scenario {
         walk("into the cover", SOUTH, 64),
         jump_toward("jump", SOUTH),
         walk("rise", SOUTH, 16),
-        jump_toward("jump off the lip", SOUTH),
         walk("over", SOUTH, 40),
-        stand("land", 10),
+        stand("land", 45),
         walk("into the barrier", EAST, 48),
         stand("against the barrier", 10),
     ],
@@ -643,10 +646,10 @@ pub const CELL_GALLERY: Scenario = Scenario {
     },
     legs: &[
         stand("settle", 10),
-        walk("up the ramp", NORTH, 219),
-        walk("along the gallery", EAST, 147),
+        walk("up the ramp", NORTH, 174),
+        walk("along the gallery", EAST, 123),
         stand("on the gallery", 10),
-        walk("off the edge", SOUTH, 64),
+        walk("off the edge", SOUTH, 44),
         stand("below", 75),
     ],
 };
@@ -871,7 +874,7 @@ pub const DOCK_BRIDGE: Scenario = Scenario {
         stand("settle", 10),
         walk("up the fore ramp", NORTH, 187),
         stand("on the bridge", 20),
-        walk("down the after ramp", NORTH, 147),
+        walk("down the after ramp", NORTH, 167),
         stand("on the after deck", 20),
     ],
 };

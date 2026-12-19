@@ -301,7 +301,31 @@ impl World {
             self.requests = requests;
             return Err(failure);
         }
-        for ((request, &velocity), result) in requests.iter().zip(&self.velocities).zip(&results) {
+        let mut retry = Vec::new();
+        for ((request, &velocity), result) in
+            requests.iter().zip(&self.velocities).zip(&mut results)
+        {
+            // On a steep edge under a low ceiling a downward slide can be
+            // blocked on both sides. Let the player walk out along the seam
+            // without building up fall speed or stepping up into the ceiling.
+            let mut velocity = velocity;
+            if velocity[1] < 0.0
+                && !result.grounded
+                && result.translation == Vector::ZERO
+                && result.depenetration == Vector::ZERO
+            {
+                velocity[1] = 0.0;
+                let slide = CharacterMove {
+                    body: result.body,
+                    desired: Vector(request.desired[0], 0.0, request.desired[2]),
+                    exclude: None,
+                    autostep: None,
+                };
+                self.engine
+                    .move_characters(&[slide], &mut retry)
+                    .map_err(|e| engine_error("slide along seam", e))?;
+                *result = retry[0];
+            }
             let moved = array(result.translation);
             let position = if moved == [0.0; 3] && result.depenetration == Vector::ZERO {
                 None
@@ -317,7 +341,6 @@ impl World {
                 .bodies
                 .get_mut(&request.body)
                 .ok_or_else(|| error("moved body vanished"))?;
-            let mut velocity = velocity;
             if (result.grounded && velocity[1] <= 0.0)
                 || (velocity[1] > 0.0 && moved[1] < velocity[1] - CEILING_TOLERANCE_UNITS)
             {

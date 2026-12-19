@@ -3,7 +3,8 @@
 //! simulates it (its compound bodies, #567, and revolute joints with motors, #568).
 //!
 //! This is a different world from [`super::World`], whose characters are kinematic capsules the
-//! shooter moves itself: here the engine integrates every body.
+//! shooter moves itself. In a match the capsule drives a contactless root pivot and
+//! the engine integrates its joints. Standalone robots and loose debris remain physical.
 //!
 //! **Bodies.** A body is a list of [`Child`] shapes with their masses, authored in one frame
 //! (the robot's): its centre of mass, inertia and stability come from where each mass is. The
@@ -88,6 +89,15 @@ pub struct Motion {
     pub pose: Pose,
     pub velocity: [f32; 3],
     pub angular_velocity: [f32; 3],
+}
+
+impl Motion {
+    fn check_finite(&self) -> Result<(), PhysicsError> {
+        finite(&self.pose.position)?;
+        finite(&self.pose.orientation)?;
+        finite(&self.velocity)?;
+        finite(&self.angular_velocity)
+    }
 }
 
 /// A body to add: its id, its children and its friction (zero is frictionless against
@@ -204,11 +214,36 @@ impl Articulated {
     ///
     /// As [`Self::add_body`].
     pub fn restore_body(&mut self, spec: BodySpec<'_>, motion: Motion) -> Result<(), PhysicsError> {
-        finite(&motion.pose.position)?;
-        finite(&motion.pose.orientation)?;
-        finite(&motion.velocity)?;
-        finite(&motion.angular_velocity)?;
-        self.0.restore_body(spec, motion)
+        motion.check_finite()?;
+        self.0.restore_body(spec, motion, engine::Role::Physical)
+    }
+
+    pub(crate) fn restore_link(
+        &mut self,
+        spec: BodySpec<'_>,
+        motion: Motion,
+        root: bool,
+    ) -> Result<(), PhysicsError> {
+        motion.check_finite()?;
+        self.0.restore_body(
+            spec,
+            motion,
+            if root {
+                engine::Role::Root
+            } else {
+                engine::Role::Link
+            },
+        )
+    }
+
+    pub(crate) fn follow(
+        &mut self,
+        id: BodyId,
+        position: [f32; 3],
+        velocity: [f32; 3],
+        level: bool,
+    ) -> Result<(), PhysicsError> {
+        self.0.follow(id, position, velocity, level)
     }
 
     /// Joins two bodies.

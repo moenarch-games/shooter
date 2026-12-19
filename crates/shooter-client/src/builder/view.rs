@@ -2706,8 +2706,8 @@ mod tests {
         assert!(session.local().aim_arm().is_none());
         let start = session.local().heading();
         for tick in 1..=40 {
-            // A continuous sweep at the fixed mount's 90 degrees per second.
-            let yaw = start.wrapping_add(tick * 273);
+            // A continuous sweep at the fixed mount's 180 degrees per second.
+            let yaw = start.wrapping_add(tick * 546);
             let input = session.with_preset(
                 0,
                 shooter_sim::Intent {

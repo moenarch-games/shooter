@@ -17,8 +17,8 @@ pub const WHEEL_SPEED_UNITS: f32 = 500.0;
 pub const TRACK_SPEED_UNITS: f32 = 420.0;
 /// The ticks from standing to its top speed, and from its top speed to standing: half a second.
 pub const WINDUP_TICKS: f32 = 30.0;
-/// How fast A and D turn it (radians a second): a half turn in about a second.
-pub const TURN_RATE: f32 = 3.0;
+/// How fast A and D turn it (radians a second): a half turn in about half a second.
+pub const TURN_RATE: f32 = 6.0;
 
 /// The top speed (units a second) of a robot `tracked` (it has a connected track) or on wheels
 /// alone, under `handling`, `connected` of its `mounted` wheels and tracks still on it: lost ones
@@ -65,7 +65,21 @@ pub fn heading(orientation: [f32; 4], rolls: [f32; 2]) -> Option<[f32; 2]> {
 #[must_use]
 pub fn velocity(heading: [f32; 2], velocity: [f32; 3], forward: i8, top: f32) -> [f32; 3] {
     let along = velocity[0] * heading[0] + velocity[2] * heading[1];
+    // A wall projects the drive onto its tangent. Projecting that slide back
+    // onto the heading every tick would bleed speed twice. For a powered
+    // glancing slide, recover the drive speed from |slide|² = drive * along.
+    // Limit the correction to twice the projection ratio of a 45° slide,
+    // tapering to zero at a head-on stop. Braking and reversing stay direct.
     let target = top * f32::from(forward.signum());
+    let along = if along * target > 0.0 && along.abs() < top {
+        let squared = velocity[0] * velocity[0] + velocity[2] * velocity[2];
+        (squared / along.abs())
+            .min(4.0 * along.abs())
+            .min(top)
+            .copysign(along)
+    } else {
+        along
+    };
     let step = top / WINDUP_TICKS;
     let speed = if along < target {
         (along + step).min(target)

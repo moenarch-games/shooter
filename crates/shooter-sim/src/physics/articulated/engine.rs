@@ -65,7 +65,17 @@ fn motor(drive: Drive) -> Motor {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Role {
+    Physical,
+    Root,
+    Link,
+}
+
 struct Entry {
+    // Character velocity is the controller's result, independent of the
+    // animated root's centre-of-mass offset and the engine's pose velocity.
+    drive: Option<([f32; 3], [f32; 3])>,
     handle: EngineId,
     prepared: PreparedCompound,
 }
@@ -114,6 +124,7 @@ impl World {
     fn insert(
         &mut self,
         spec: BodySpec<'_>,
+        role: Role,
         place: impl FnOnce(&PreparedCompound, &mut Body),
     ) -> Result<(), PhysicsError> {
         if self.bodies.contains_key(&spec.id) {
@@ -130,16 +141,33 @@ impl World {
         }
         body.sleep_allowed = false;
         place(&prepared, &mut body);
-        let handle = self
-            .engine
-            .add_compound(&prepared, body)
-            .map_err(|failure| engine_error("add_compound", failure))?;
-        self.bodies.insert(spec.id, Entry { handle, prepared });
+        if role != Role::Physical {
+            body.layers = physics_engine::CollisionLayers3d::new(0, 0);
+        }
+        let drive =
+            (role == Role::Root).then(|| (array(body.velocity), array(body.angular_velocity)));
+        let handle = if role == Role::Root {
+            // External bodies cannot be compounds. Keep the prepared frame
+            // for joint anchors and child poses, and drive a contactless pivot.
+            body.external = true;
+            self.engine.add_body(body)
+        } else {
+            self.engine.add_compound(&prepared, body)
+        }
+        .map_err(|failure| engine_error("add articulated body", failure))?;
+        self.bodies.insert(
+            spec.id,
+            Entry {
+                handle,
+                prepared,
+                drive,
+            },
+        );
         Ok(())
     }
 
     pub fn add_body(&mut self, spec: BodySpec<'_>, origin: Pose) -> Result<(), PhysicsError> {
-        self.insert(spec, |prepared, body| {
+        self.insert(spec, Role::Physical, |prepared, body| {
             let (position, orientation) = prepared.body_pose(
                 vector(origin.position),
                 quaternion(origin.orientation).normalized(),
@@ -149,8 +177,13 @@ impl World {
         })
     }
 
-    pub fn restore_body(&mut self, spec: BodySpec<'_>, motion: Motion) -> Result<(), PhysicsError> {
-        self.insert(spec, |_, body| {
+    pub fn restore_body(
+        &mut self,
+        spec: BodySpec<'_>,
+        motion: Motion,
+        role: Role,
+    ) -> Result<(), PhysicsError> {
+        self.insert(spec, role, |_, body| {
             body.position = vector(motion.pose.position);
             body.orientation = quaternion(motion.pose.orientation);
             body.velocity = vector(motion.velocity);
@@ -207,14 +240,18 @@ impl World {
     }
 
     pub fn motion(&self, id: BodyId) -> Option<Motion> {
-        let body = self.engine.body(self.bodies.get(&id)?.handle)?;
+        let entry = self.bodies.get(&id)?;
+        let body = self.engine.body(entry.handle)?;
+        let (velocity, angular_velocity) = entry
+            .drive
+            .unwrap_or_else(|| (array(body.velocity), array(body.angular_velocity)));
         Some(Motion {
             pose: Pose {
                 position: array(body.position),
                 orientation: quad(body.orientation),
             },
-            velocity: array(body.velocity),
-            angular_velocity: array(body.angular_velocity),
+            velocity,
+            angular_velocity,
         })
     }
 
@@ -229,14 +266,46 @@ impl World {
     }
 
     pub fn child_pose(&self, id: BodyId, child: usize) -> Option<Pose> {
-        let (position, orientation) = self
-            .engine
-            .compound_child_pose(self.bodies.get(&id)?.handle, child)
-            .ok()?;
+        let entry = self.bodies.get(&id)?;
+        let body = self.engine.body(entry.handle)?;
+        let child = entry.prepared.children().get(child)?;
+        let position = body.position + body.orientation.rotate(child.position);
+        let orientation = body.orientation * child.orientation;
         Some(Pose {
             position: array(position),
             orientation: quad(orientation),
         })
+    }
+
+    pub fn follow(
+        &mut self,
+        id: BodyId,
+        position: [f32; 3],
+        velocity: [f32; 3],
+        level: bool,
+    ) -> Result<(), PhysicsError> {
+        let origin = self
+            .origin(id)
+            .ok_or_else(|| error("missing character root"))?;
+        let entry = self
+            .bodies
+            .get_mut(&id)
+            .ok_or_else(|| error("missing pivot"))?;
+        let (speed, spin) = entry
+            .drive
+            .as_mut()
+            .ok_or_else(|| error("expected character pivot"))?;
+        *speed = velocity;
+        let mut orientation = quaternion(origin.orientation);
+        if level {
+            *spin = [0., spin[1], 0.];
+            orientation = Quaternion(0., orientation.1, 0., orientation.3).normalized();
+        }
+        let target = orientation.integrate(vector(*spin), 1. / f32::from(TICK_HZ));
+        let (center, rotation) = entry.prepared.body_pose(vector(position), target);
+        self.engine
+            .set_next_kinematic_pose(entry.handle, center, rotation)
+            .map_err(|failure| engine_error("move character pivot", failure))
     }
 
     /// The linear velocity is set outright; the angular one through a couple of impulses
@@ -248,6 +317,14 @@ impl World {
         velocity: [f32; 3],
         angular_velocity: [f32; 3],
     ) -> Result<(), PhysicsError> {
+        if let Some(drive) = self
+            .bodies
+            .get_mut(&id)
+            .and_then(|entry| entry.drive.as_mut())
+        {
+            *drive = (velocity, angular_velocity);
+            return Ok(());
+        }
         let entry = self.entry(id)?;
         let handle = entry.handle;
         let inertia = entry.prepared.principal_inertia();

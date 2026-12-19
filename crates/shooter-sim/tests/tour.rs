@@ -38,16 +38,11 @@ fn walking_reaches_the_platform_and_the_wall() {
         wall.grounded && (wall.center[1] - half).abs() < 3.0,
         "{wall:?}"
     );
-    // The wall's face is at x = -2000; the standard robot's guns reach about 45 units ahead
-    // of its centre, turned to the wall.
-    assert!((-1_965.0..-1_940.0).contains(&wall.center[0]), "{wall:?}");
-
-    // The 80 cm crate at (-12 m, 12 m) blocks walking and a running jump clears it.
+    // Both obstacles stop the centre one capsule radius from the face.
+    assert!((wall.center[0] + 1_970.0).abs() < 1.0, "{wall:?}");
     let blocked = end_of(&samples, "against the crate").unwrap();
-    // Its north face is at z 11.6 m: the robot's legs stop against it (swinging back as far as
-    // their hips let them) while its body, above the crate's top, leans over it.
     assert!(
-        (1_130.0..1_180.0).contains(&blocked.center[2]) && blocked.center[1] < half + 20.0,
+        (blocked.center[2] - 1_130.0).abs() < 1.0 && blocked.center[1] < half + 20.0,
         "{blocked:?}"
     );
     // After a short step back, a jump carries its feet over the top.

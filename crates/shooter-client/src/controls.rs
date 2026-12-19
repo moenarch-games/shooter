@@ -1239,23 +1239,27 @@ impl Look {
                 value.signum() * ((value.abs() - STICK_DEADZONE) / (1.0 - STICK_DEADZONE)).powi(2)
             }
         };
-        let step = rate * seconds;
+        let yaw_step = rate * seconds;
+        let pitch_step = yaw_step * 0.5;
         let LookInput { right, down } = std::mem::take(input);
-        let right = right + shape(pads.axes[standard::RIGHT_X]) * step;
-        let down = down + shape(pads.axes[standard::RIGHT_Y]) * step;
+        let right = right + shape(pads.axes[standard::RIGHT_X]) * yaw_step;
+        let down = down + shape(pads.axes[standard::RIGHT_Y]) * pitch_step;
         if right != 0. || down != 0. {
-            self.turn(right.clamp(-step, step), down.clamp(-step, step));
+            self.turn(
+                right.clamp(-yaw_step, yaw_step),
+                down.clamp(-pitch_step, pitch_step),
+            );
         }
     }
 
-    /// Maximum camera speed in radians per second for the held weapon.
+    /// Maximum yaw speed in radians per second for the held weapon. Pitch runs at half speed.
     #[must_use]
     pub fn rate(arm: Option<shooter_sim::aim::ArmSize>) -> f32 {
         use shooter_sim::aim::ArmSize;
         match arm {
-            None => 90.0_f32,
-            Some(ArmSize::Small) => 170.0,
-            Some(ArmSize::Large) => 340.0,
+            None => 180.0_f32,
+            Some(ArmSize::Small) => 340.0,
+            Some(ArmSize::Large) => 680.0,
         }
         .to_radians()
     }
@@ -1708,9 +1712,9 @@ mod tests {
     fn camera_speed_follows_the_held_mount_on_both_axes() {
         use shooter_sim::aim::ArmSize;
         for (arm, degrees) in [
-            (None, 90.0),
-            (Some(ArmSize::Small), 170.0),
-            (Some(ArmSize::Large), 340.0),
+            (None, 180.0),
+            (Some(ArmSize::Small), 340.0),
+            (Some(ArmSize::Large), 680.0),
         ] {
             for hz in [30_u16, 60, 120] {
                 let mut look = Look::new(0.0);
@@ -1726,7 +1730,7 @@ mod tests {
                 }
                 let turned = (std::f32::consts::TAU - look.yaw).to_degrees();
                 assert!((turned - degrees / 5.0).abs() < 0.01);
-                assert!((look.pitch.to_degrees() - degrees / 5.0).abs() < 0.01);
+                assert!((look.pitch.to_degrees() - degrees / 10.0).abs() < 0.01);
             }
         }
     }

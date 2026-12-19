@@ -133,7 +133,7 @@ fn the_tank_drive_rolls_along_the_chassis_and_turns_it_on_the_spot() {
         );
     }
     assert!(
-        turn(before, session.local().heading()) < -8_000,
+        (-32_000..=-30_000).contains(&turn(before, session.local().heading())),
         "{before} {}",
         session.local().heading()
     );
@@ -437,6 +437,8 @@ fn bots_play_the_dog_and_the_mini_tank_on_the_yard() {
 fn steering_turns_toward_and_rolls_only_when_roughly_facing() {
     // Facing the target: roll, no turn.
     assert_eq!(steer(0, 500, 1), (1, 0));
+    // Just outside the gun cone, it must still turn to line up the shot.
+    assert_eq!(steer(0, 1_900, 0), (0, -1));
     // A quarter turn to the left (yaw grows to the left): turn left on the spot.
     assert_eq!(steer(0, 16_384, 1), (0, -1));
     // 30° to the right: turn right while rolling.
@@ -512,7 +514,7 @@ fn a_steered_car_turns_on_its_steering_servos() {
         "{:?}",
         servos(&session)
     );
-    let (right, moved) = hold(&mut session, keys(1, 1), 60);
+    let (right, moved) = hold(&mut session, keys(1, 1), 30);
     assert!(right < -3_000 && moved > 150.0, "{right} {moved}");
     let [left_servo, right_servo] = servos(&session);
     assert!(
@@ -528,7 +530,7 @@ fn a_steered_car_turns_on_its_steering_servos() {
     );
     let (straight, _) = hold(&mut session, keys(1, 0), 30);
     assert!(straight.abs() < 600, "{straight}");
-    let (left, _) = hold(&mut session, keys(1, -1), 60);
+    let (left, _) = hold(&mut session, keys(1, -1), 30);
     assert!(left > 3_000, "{left}");
     assert!(
         servos(&session).iter().all(|angle| *angle < -0.1),

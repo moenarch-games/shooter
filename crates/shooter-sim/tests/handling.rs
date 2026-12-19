@@ -1,6 +1,6 @@
 //! A match's handling (shooter#223, Atlas D2.i223.1): the presets change how legged robots move
 //! (speed, turning, load and damage slowdown) for everyone in the match, the simulation preset
-//! is the handling the game had, a snapshot carries it so a client predicts with it, and a match
+//! is the default, a snapshot carries it so a client predicts with it, and a match
 //! under any preset replays exactly.
 // The platform's floats only check results here; the simulation uses libm (clippy.toml).
 #![allow(clippy::disallowed_methods)]
@@ -130,7 +130,10 @@ fn the_presets_change_how_fast_legged_robots_walk_and_turn() {
     // Arcade turns a half turn about three times as fast.
     let slow = half_turn(STANDARD, Handling::SIMULATION);
     let fast = half_turn(STANDARD, Handling::ARCADE);
-    assert!(slow < 60 && fast * 2 < slow, "{slow} ticks against {fast}");
+    let assisted = half_turn(STANDARD, Handling::ASSISTED);
+    assert!((15..=19).contains(&slow), "{slow} ticks");
+    assert!((9..=13).contains(&assisted), "{assisted} ticks");
+    assert!((5..=8).contains(&fast), "{fast} ticks");
 }
 
 #[test]
@@ -295,13 +298,13 @@ fn tipping(build: Assembly, handling: Handling) -> [(f32, f32); 3] {
 }
 
 /// No living robot tips over (shooter#249, superseding shooter#238's Simulation-only tumbling):
-/// under every preset the upright assist keeps every wheeled and tracked loadout on its wheels
+/// under every preset the capsule keeps every wheeled and tracked loadout level
 /// through a full-lock turn at top speed, a drive off a ledge and a hard hit, and a custom
 /// handling cannot switch it off.
 #[test]
 fn no_preset_lets_wheels_and_tracks_tumble() {
-    // The least height a robot's up axis may reach and still count as upright: 60° off.
-    let tumbled = 0.5;
+    // Allow only rounding in the up axis of a level chassis.
+    let level = 0.9999;
     let custom = Handling {
         upright: 0,
         ..Handling::SIMULATION
@@ -321,7 +324,7 @@ fn no_preset_lets_wheels_and_tracks_tumble() {
                 .zip(tipping(build, handling))
             {
                 assert!(
-                    least > tumbled && end > 0.9,
+                    least > level && end > level,
                     "{handling:?} {name} {way}: leaned to {least}, ended at {end}"
                 );
             }
@@ -683,5 +686,129 @@ fn traversal_per_preset() {
         ("mini-tank", (loadout("mini-tank"), Some(false))),
     ] {
         traverse(&open, &course, build);
+    }
+}
+
+fn through_door(name: &str, half_width: i32) -> [f32; 3] {
+    let build = shooter_sim::robot::loadout(name).unwrap();
+    let mut arena = floor();
+    for x in [-(100 + half_width), 100 + half_width] {
+        arena.pieces.push(shooter_sim::Piece::Block {
+            center: Vec3i::new(x, 150, 0),
+            half: Vec3i::new(100, 150, 200),
+        });
+    }
+    arena.pieces.push(shooter_sim::Piece::Block {
+        center: Vec3i::new(0, 150, 410),
+        half: Vec3i::new(500, 150, 10),
+    });
+    let mut session = settled(arena, build, Handling::SIMULATION);
+    for _ in 0..300 {
+        session.tick(session.with_preset(0, keys(1, 0))).unwrap();
+    }
+    session.local().feet()
+}
+
+#[test]
+fn build_spread_changes_clearance_but_every_drive_fits_a_ninety_cm_door() {
+    for name in [
+        "standard",
+        "heavy",
+        "interceptor",
+        "rover",
+        "steer-car",
+        "bulwark",
+        "mini-tank",
+    ] {
+        let [x, y, z] = through_door(name, 45);
+        assert!(
+            (358.0..=371.0).contains(&z) && x.abs() < 2. && y.abs() < 2.,
+            "{name}: {x}, {y}, {z}"
+        );
+    }
+    // A compact walker fits a 70 cm gap. A wide track base stops at its entrance.
+    assert!(through_door("standard", 35)[2] > 368.);
+    assert!(through_door("mini-tank", 35)[2] < -200.);
+}
+
+#[test]
+fn glancing_contact_slides_past_the_corner_without_releasing_forward() {
+    for name in ["standard", "rover", "mini-tank"] {
+        let mut arena = floor();
+        arena.spawn_yaw = 8192;
+        arena.pieces.push(shooter_sim::Piece::Block {
+            center: Vec3i::new(200, 150, -300),
+            half: Vec3i::new(100, 150, 300),
+        });
+        let build = shooter_sim::robot::loadout(name).unwrap();
+        let mut session = settled(arena, build, Handling::SIMULATION);
+        let diagonal = Intent {
+            yaw: 8192,
+            ..keys(1, 0)
+        };
+        for tick in 1..=180 {
+            session.tick(session.with_preset(0, diagonal)).unwrap();
+            let [x, y, z] = session.local().feet();
+            if tick == 60 {
+                assert!(
+                    (58.0..=71.0).contains(&x) && z < 0.,
+                    "{name}: {x}, {y}, {z}"
+                );
+            }
+            if tick == 180 {
+                assert!(
+                    x > 150. && z > 100. && y.abs() < 2.,
+                    "{name}: {x}, {y}, {z}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_robot_can_walk_out_of_the_gap_between_the_cradle_and_bridge() {
+    let mut session = Session::new(Arena::assembly_works()).unwrap();
+    // A recorded position touching the cradle, the adjacent arm base and the deck above.
+    session.stand(0, [130.25, 79.497_33, -85.12]).unwrap();
+    for _ in 0..60 {
+        session.tick(keys(-1, 0)).unwrap();
+    }
+    assert!(
+        session.local().feet()[1] < 1.0,
+        "{:?}",
+        session.local().feet()
+    );
+}
+
+#[test]
+fn boxed_in_drives_can_pivot_and_leave_without_backing_up() {
+    for name in ["rover", "mini-tank"] {
+        let mut arena = floor();
+        arena.spawn_yaw = 8192;
+        for (center, half) in [
+            (Vec3i::new(310, 150, -300), Vec3i::new(10, 150, 500)),
+            (Vec3i::new(300, 150, -290), Vec3i::new(500, 150, 10)),
+        ] {
+            arena
+                .pieces
+                .push(shooter_sim::Piece::Block { center, half });
+        }
+        let build = shooter_sim::robot::loadout(name).unwrap();
+        let mut session = settled(arena, build, Handling::SIMULATION);
+        let mut drive = |ticks, intent| {
+            for _ in 0..ticks {
+                session.tick(session.with_preset(0, intent)).unwrap();
+            }
+            session.local().feet()
+        };
+        let [x, _, z] = drive(100, keys(1, 0));
+        assert!(
+            (258.0..=271.0).contains(&x) && (-342.0..=-329.0).contains(&z),
+            "{name}: {x}, {z}"
+        );
+        let [px, _, pz] = drive(31, keys(0, 1));
+        assert!((px - x).hypot(pz - z) < 2., "{name}: {px}, {pz}");
+        let [ex, _, ez] = drive(60, keys(1, 0));
+        assert!(ex < x - 200. && ez < z - 200., "{name}: {ex}, {ez}");
     }
 }

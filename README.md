@@ -80,12 +80,11 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   **Handling** (#223) picks how realistic the match moves, for everyone in it (bots too), and
   Play Offline's bot match uses the same choice (a public match plays its host's): **Simulation** (the default, the full physical
   handling), **Assisted** or **Arcade**. Arcade's legged robots walk a third faster
-  (7.2 m/s), turn 20 rad/s instead of 6, are not slowed by load or lost legs (a last leg still
+  (7.2 m/s), turn up to 40 rad/s instead of 12, are not slowed by load or lost legs (a last leg still
   hops), jump a fifth higher and their moving shots barely stray; Assisted is between the two.
   Every preset covers wheels and tracks too (#238): wheels roll faster than the legs sprint
   (about 6.2, 8 and 9.6 m/s in Simulation, Assisted and Arcade), tracks at least as fast as the
-  legs walk, and under every preset an upright assist keeps a robot on its own wheels and
-  tracks from tumbling: no living robot tips over (#249). The values are provisional starting points
+  legs walk. Every preset uses the build's upright collision capsule. The values are provisional starting points
   for tuning (`shooter_sim::handling`, Atlas D2.i223.1, D2.i238.1). The choice is kept with the preferences. In a practice or offline bot match **F7**
   opens the handling panel ([capture](docs/captures/223/handling-panel.jpg)): the three presets
   and each knob a step down or up, played by everyone in the match from the next tick (orange:
@@ -435,14 +434,16 @@ still text: the page's overlay in the browser and the window title natively.
 
 Screenshots: [docs/captures/92](docs/captures/92).
 
-**Camera and aim.** The third-person camera sits over the right shoulder, 0.6 m to the
-right and 0.3 m above the eye. In open space it moves forward along the simulation’s
-sight line from 3.5 m to 1.8 m behind the eye. Combat uses a 62° vertical field of view.
-It keeps 0.2 m clear of the arena (it is pulled in at once in front of a wall, floor or ceiling
-and eases back out), never through it; fighters do not push it, and your own fighter is not
-drawn while the camera is inside it. The camera picks the target, the weapon fires (#102, Atlas
-D2.i102.1): the camera's centre ray (from level with your eye on) picks what you aim at, the
-arena or another fighter as you see them, and the reticle sits on it at the screen's centre. A
+**Camera and aim.** In open space the combat camera sits 1.8 m behind the eye, 0.6 m to the
+right and 0.3 m above it, with a 62° vertical field of view. Near walls or pillars it tries a
+centred view, the other shoulder and raised or side views. It checks the space from the eye
+to the camera as it slides back into place. Other fighters don't push it. If even the closest
+safe view would put the camera inside the robot, the client hides the local model.
+
+The host and client keep the same aiming ray (#102, Atlas D2.i102.1). It starts level with
+the eye along the simulation's right-shoulder view, shortened by scenery. The client projects
+that target into the current view. With little space behind the robot the view can widen and
+the reticle can move off centre to keep the chassis in sight. Precision aim centres the target. A
 ranged shot (SMG, rail gun, rockets, shotgun, laser, flamethrower) leaves the held weapon's
 muzzle where your robot carries it (the weapons kit's muzzle anchor on the weapon part, the long
 barrel's when it has one) and flies toward that point, so cover beside your robot that the
@@ -475,17 +476,17 @@ The 10° cone is provisional (Atlas Q2.i123.2).
 roof socket, then mount a gun on the top hinge. The gun starts level. The arm is
 one undoable edit. Its joints are ordinary parts for damage, power and saved builds.
 
-| Selected gun mount | Camera speed per axis | Travel |
+| Selected gun mount | Camera speed (yaw / pitch) | Travel |
 | --- | --- | --- |
-| Chassis | 90°/s | Chassis leans up to 20° up or down |
-| Small arm (rotor and wrist) | 170°/s | 45° yaw each way |
-| Large arm (rotor, elbow and wrist) | 340°/s | 75° yaw each way |
+| Chassis | 180 / 90°/s | Chassis leans up to 20° up or down |
+| Small arm (rotor and wrist) | 340 / 170°/s | 45° yaw each way |
+| Large arm (rotor, elbow and wrist) | 680 / 340°/s | 75° yaw each way |
 
 Mouse, touch and right stick share these camera speed limits. Excess motion
 is discarded each frame, so stopping or reversing takes effect immediately.
 With a fixed gun, a walker turns and walks with the view. With an aim arm, the default controls
 keep the arm tracking the reticle even in hip-fire. The chassis follows at
-about 90°/s, turns faster near the arm’s travel limit and eases into alignment
+about 180°/s, turns faster near the arm’s travel limit and eases into alignment
 when the view settles. Walking and strafing follow the chassis through the turn.
 The large arm shares pitch between its elbow and wrist. Both shoulder arms
 track together in dual mode. Wheel and track steering stays on A and D.
@@ -869,7 +870,7 @@ rail kill still takes four hits, or three overcharged; beams 50 and 60, mount ra
 adapter 40, hinge and rotor 40,
 battery 60, sensor 30, leg 70, wheel 50, track 90, armor plate
 120, light weapons 40, heavy ones 60). The host places each fighter's parts as boxes where its
-mechanical robot's bodies carry them (below, **Mechanical robots in the match**), and resolves every strike
+mechanical robot's bodies carry them (below, **Robot movement in a match**), and resolves every strike
 onto them, deterministically, each part at most once a strike: a hitscan beam, a pellet or a
 rocket meets the parts along its path (a shot through a gap flies on); the first one takes the
 damage, unless it is an armor plate and the weapon penetrates, when the plate takes the rest and
@@ -1075,7 +1076,7 @@ the session (not saved yet).
 **The tank drive carries a robot on wheels or tracks alone** (#250, Atlas D2.i250.1): W and S
 drive it forward and back the way its wheels and tracks roll (along its chassis on an ordinary
 build), reaching its top speed in about half a second and stopping as quickly; A and D turn it
-sharply (3 rad/s, on the spot too, the same way in reverse); it never slides sideways and the
+sharply (6 rad/s, on the spot too, the same way in reverse); it never slides sideways and the
 camera turns nothing. Its wheels and tracks roll free under it as the ground passes; steering
 servos still show A and D. Space does nothing unless it carries the thruster module, and the
 jump pads still throw it; in the air it flies as it was thrown. Driving pays its locomotion's
@@ -1138,32 +1139,19 @@ a colon and the joint name. The Workshop's rotor and first hinge use matched
 bends the longer legs between the simulated hip and ankle while preserving the foot pose.
 These visual changes leave collision, mounting and aim unchanged.
 
-**Mechanical robots in the match** (#73). Every living fighter is its robot in that world, in its
-slot (its bodies' ids follow from the slot; an open slot has none): no capsule. A spawn adds it
-standing at its spawn point, a death or a slot changing hands removes it, and a part shot off
-leaves its bodies (it no longer weighs, touches or drives anything; what stays keeps its pose and
-motion); each change rebuilds the world from its exact state, so the host, a predicting client and
-a replay hold the same world. A robot without a connected leg moves on its own actuators (above);
-for a robot with a connected leg the fast-movement rules (sprint, the jump, jump pads, air
-control, the grapple's rope) give the velocity a movement drive sets on the whole robot's centre
-of mass, and the drive keeps it upright and turns it to face the aim (at most 6 rad/s, a half
-turn in about half a second, #133: its guns trail a fast camera turn). Its legs
-stride and its wheels and tracks roll as its control layout tells them (above, **Control layouts**; until #74 at the rate its speed gave them), and
-its motors pay first in the tick: its locomotion for the walk the drive carries it on, by speed
-and load (the standard robot's two legs: about 6.1 a second walking, 6.7 sprinting, nothing
-standing; provisional, #128), its joints as commanded. The simplest mapping
-while the bindings do not carry a robot, with what it costs: the robot's bodies slide frictionless where the
-drive takes them (its feet do not drag it), its legs bend only within the gaits' range (±0.4 rad
-at the hip, 0.8 at the knee) so bumps cannot fold them, it walks only with a leg, wheel or track
-on the ground, it hops onto ledges up to 35 cm its feet catch (the capsule's step-up), and a
-landing does not bounce it back up. Its parts' boxes are where its bodies carry them; it collides
-as its bodies (its guns reach over a 1.2 m cover and stop it a little further from a wall than
-the capsule did; two of the capsule-tuned routes, the works' 4 m step from the 2 m one and the
-thruster jump onto a 2 m ledge, no longer land for the standard robot). Snapshots carry each
-living robot's exact state (every body's motion, its lost parts, its gait clock; wire version
-18), from which a client resumes its prediction: bit for bit like the host, whole or one-legged
-(`cargo test -p shooter-sim --test match_robots`). Both clients draw each robot where those
-bodies are (below).
+**Robot movement in a match**. Every living robot moves through the arena as one upright
+capsule, 1.8 m tall and 60–80 cm across. Spreading heavy parts away from the chassis centre
+makes the robot wider. Standard fits through a 70 cm gap, while the mini-tank needs more room.
+Bots use their own width to choose routes. The capsule stays round as the robot turns or aims,
+so a long arm can visually overlap cover without catching on it. Robots slide along walls,
+step up ledges up to 35 cm high and collide with scenery, target dummies and each other.
+Detached debris can tumble without blocking a player.
+
+Wheels and tracks steer like a tank and stay level through turns, jumps and impacts. Walkers
+can strafe, sprint, jump and lean to aim. The animated joints follow the moving chassis.
+Shots still hit individual parts where they appear. Losing locomotion reduces speed, and losing
+all of it leaves the chassis on the ground without powered movement. Snapshots carry the root
+motion, joint poses, lost parts and gait clock so clients can resume prediction.
 
 **Robot models** (`shooter_client::robots`, #54). Both clients draw every fighter as its validated
 build from three asset-tooling kits: `shooter-combat-robot` (the chassis, beams, hinge, rotor,
@@ -1298,7 +1286,7 @@ robot's shared energy pool (owner option B on #62).
 Bots are deliberately beatable and fully deterministic (seeded): they walk between spawn points
 and the map's waypoints (wall gaps, doorways, ramp ends, the decks, the platforms), taking only straight
 walks no wall or ramp side blocks (pressed against a wall, with no such walk, the nearest point),
-spot the nearest fighter in sight, react after 0.35 s, turn at most 360°/s and aim with a few
+spot the nearest fighter in sight, react after 0.35 s, turn their view horizontally at up to 12 rad/s and aim with a few
 degrees of wandering error, strafing as they fire; the flamethrower inside 5 m, the SMG (even
 slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off,
 and inside 3 m they rush in and swing the blade. With no loaded guns left, a bot with a

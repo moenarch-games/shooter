@@ -2908,11 +2908,10 @@ impl App {
                 fov: orbit.fov,
             }
         } else {
-            let end = camera::View {
-                offset: camera - pivot,
-                forward,
-                fov: self.precision.fov_y(),
-            };
+            let aim = reticle
+                .as_ref()
+                .map_or(forward, |mark| (mark.at - camera).normalize_or(forward));
+            let end = self.follow.combat_view(camera - pivot, aim, self.precision);
             sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
         };
         self.handoff.record(view);
