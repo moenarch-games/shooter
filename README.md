@@ -14,23 +14,25 @@ weapons and locomotion kits, and the small, medium and large arenas are built fr
 kit. The beta's acceptance (#63) collects the evidence for each of its steps in
 [docs/captures/63](docs/captures/63/README.md); still open there: the owner's visual review of
 the robots and arenas (#54).
-Not in the beta: a public host or accounts (Play Online is an in-process bot
-match for now), more than 12 slots, a testing chamber, emergent self-balancing or
-physics-driven dismemberment beyond the authored part loss below, and team or objective modes
-beyond the one control point (#59). Everything below describes what works today: a third-person,
-12-slot deathmatch on the kit-built 68 m assembly works (the medium arena, the menu's Play
-Online), 44 m proving cell (the small arena) and 92 m drydock (the large arena) from the main
-menu, the 76 m greybox yard (still the default of a host and of the profile runs) and the 40 m
-greybox hall as test fixtures, every fighter a mechanical robot (its compound bodies on motorised joints)
-carried by the fast-movement rules.
+
+Not in the beta: accounts, more than 12 slots, a testing chamber, emergent self-balancing,
+physics-driven dismemberment beyond the authored part loss below, or team and objective modes
+beyond the one control point (#59).
+
+The main menu offers three kit-built arenas: the 68 m assembly works (medium), 44 m proving
+cell (small) and 92 m drydock (large). The 76 m greybox yard (still the default for a host
+and profile runs) and the 40 m greybox hall serve as test fixtures. Every fighter is a
+mechanical robot (its compound bodies on motorised joints) carried by the fast-movement rules.
 
 ## What a player does
 
-Open the native client or the browser build on Pages: the main menu's Play Online starts a
-deathmatch at once (for now against bots in your own client, labelled offline; no public host
-exists yet), Practice picks an arena, how many fight and the mode (deathmatch, or two teams
-contesting a control point, #59), and the Robot Workshop builds your
-robot. Bots fill the empty slots. Move: walk (5.4 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
+In the native client or the browser build on Pages, **Play Online** looks for a public
+deathmatch on the host. If it can't join, the menu explains why and offers **Play Offline**
+for a local bot match. Choose **Practice** to pick the arena, fighter count and mode
+(deathmatch or two teams contesting a control point, #59). Build your robot in the
+**Robot Workshop**. Bots fill the empty slots.
+
+Move: walk (5.4 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
 rocket jumps, the grapple hook (a module your robot mounts) and air control, under the match's
 9.84 m/s² (Earth's, near enough; #58: a jump rises about 1 m). Fight with energy guns and melee
 weapons.

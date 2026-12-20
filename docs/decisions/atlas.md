@@ -7,8 +7,8 @@ supersedes them. New entries take an issue-derived ID (parent ID + `i` + issue n
 (`D2.i46.1`, `D2.i46.2`, …).
 
 Decisions state product intent, not shipped behaviour. What works today is described in the
-[README](../../README.md); the robot beta (D1.i46.1) is tracked in shooter#45 and is not
-implemented yet.
+[README](../../README.md). Track the robot beta (D1.i46.1) in shooter#45 and its acceptance in
+shooter#63.
 
 ## 1. Purpose
 
