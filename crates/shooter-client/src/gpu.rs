@@ -1,10 +1,11 @@
 //! Window and offscreen rendering through render-engine.
 use crate::gfx::World;
+use crate::prefs::Graphics;
 use crate::ui::Atlas;
 use crate::ui::Item;
 use render_engine::renderer::{
-    AmbientOcclusion, AmbientOcclusionDepth, AmbientOcclusionQuality, Bloom, Renderer, Viewport,
-    Warmup,
+    AmbientOcclusion, AmbientOcclusionDepth, AmbientOcclusionQuality, Bloom, Msaa, Renderer,
+    Viewport, Warmup,
 };
 use render_engine::scene::Scene;
 use render_engine::wgpu;
@@ -45,6 +46,7 @@ enum Output {
 }
 
 pub struct Gpu {
+    graphics: Graphics,
     output: Output,
     pub world: World,
     size: (u32, u32),
@@ -84,11 +86,18 @@ fn engine(
     view_format: wgpu::TextureFormat,
     width: u32,
     height: u32,
+    graphics: Graphics,
 ) -> (Box<Renderer>, Box<Viewport>, World) {
     let renderer = Renderer::new(device, queue, view_format);
     let world = World::engine(render_engine::world::World::new(&renderer));
-    let mut viewport = Viewport::new(&renderer, width, height);
-    finish(&renderer, &mut viewport);
+    // A saved Potato preference should never allocate a full-size multisampled
+    // scene just to discard it before the first frame.
+    let mut viewport = match graphics {
+        Graphics::Standard => Viewport::new(&renderer, width, height),
+        Graphics::Potato => Viewport::new(&renderer, 1, 1),
+    };
+    configure_graphics(&renderer, &mut viewport, graphics);
+    viewport.resize(&renderer, width, height);
     (Box::new(renderer), Box::new(viewport), world)
 }
 
@@ -110,13 +119,23 @@ const AMBIENT_OCCLUSION: AmbientOcclusion = AmbientOcclusion {
     depth: AmbientOcclusionDepth::MainPass,
 };
 
-/// How every render-engine frame is finished, whatever the map (its grade is its own,
-/// [`Gpu::set_grade`]): bloom, ambient occlusion where the device runs it, and a deband dither
-/// over the haze and the sky.
-fn finish(renderer: &Renderer, viewport: &mut Viewport) {
-    viewport.set_bloom(renderer, Some(BLOOM));
-    if let Err(error) = viewport.set_ambient_occlusion(renderer, Some(AMBIENT_OCCLUSION)) {
-        crate::log(&format!("no ambient occlusion: {error}"));
+/// Keep the overlay at output resolution. Drop the expensive effects before
+/// resizing down, and restore them only after the full-size targets are ready.
+fn configure_graphics(renderer: &Renderer, viewport: &mut Viewport, graphics: Graphics) {
+    if graphics == Graphics::Potato {
+        viewport.set_bloom(renderer, None);
+        if let Err(error) = viewport.set_ambient_occlusion(renderer, None) {
+            crate::log(&format!("disabling ambient occlusion: {error}"));
+        }
+        viewport.set_msaa(renderer, Msaa::Off);
+    }
+    viewport.set_render_scale(renderer, graphics.render_scale());
+    if graphics == Graphics::Standard {
+        viewport.set_msaa(renderer, Msaa::Sample4);
+        viewport.set_bloom(renderer, Some(BLOOM));
+        if let Err(error) = viewport.set_ambient_occlusion(renderer, Some(AMBIENT_OCCLUSION)) {
+            crate::log(&format!("no ambient occlusion: {error}"));
+        }
     }
     viewport.set_deband_dither(true);
 }
@@ -131,12 +150,12 @@ fn has_webgpu() -> bool {
 }
 
 impl Gpu {
-    pub async fn new(window: Arc<Window>) -> Result<Self, String> {
+    pub async fn new(window: Arc<Window>, graphics: Graphics) -> Result<Self, String> {
         #[cfg(target_arch = "wasm32")]
         {
             // A canvas cannot switch context types. Probe the device before creating a surface.
             if !has_webgpu() || webgl::requested() {
-                return Self::webgl(&window).await;
+                return Self::webgl(&window, graphics).await;
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -161,7 +180,7 @@ impl Gpu {
         #[cfg(target_arch = "wasm32")]
         if let Err(error) = &request {
             crate::log(&format!("WebGPU unavailable ({error}), trying WebGL 2"));
-            return Self::webgl(&window).await;
+            return Self::webgl(&window, graphics).await;
         }
         let (adapter, device, queue) = request?;
         let surface = instance
@@ -187,10 +206,17 @@ impl Gpu {
         config.present_mode = wgpu::PresentMode::AutoVsync;
         let size = (config.width, config.height);
         surface.configure(&device, &config);
-        let (renderer, viewport, mut world) =
-            engine(&device, &queue, view_format, config.width, config.height);
+        let (renderer, viewport, mut world) = engine(
+            &device,
+            &queue,
+            view_format,
+            config.width,
+            config.height,
+            graphics,
+        );
         let ui = Atlas::new(&mut world);
         Ok(Self {
+            graphics,
             size,
             output: Output::Device(Box::new(Device {
                 target: Target::Surface { surface, config },
@@ -206,7 +232,7 @@ impl Gpu {
     }
 
     #[cfg(target_arch = "wasm32")]
-    async fn webgl(window: &Window) -> Result<Self, String> {
+    async fn webgl(window: &Window, graphics: Graphics) -> Result<Self, String> {
         use winit::platform::web::WindowExtWebSys;
         let canvas = window.canvas().ok_or("Missing game canvas")?;
         webgl::start(canvas.into()).await.map_err(webgl::error)?;
@@ -218,6 +244,7 @@ impl Gpu {
         let world = World::engine(mirror);
         crate::log("render-engine on WebGL 2");
         Ok(Self {
+            graphics,
             output: Output::WebGl,
             size: (size.width.max(1), size.height.max(1)),
             world,
@@ -260,9 +287,17 @@ impl Gpu {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
-        let (renderer, viewport, mut world) = engine(&device, &queue, view_format, width, height);
+        let (renderer, viewport, mut world) = engine(
+            &device,
+            &queue,
+            view_format,
+            width,
+            height,
+            Graphics::Standard,
+        );
         let ui = Atlas::new(&mut world);
         Ok(Self {
+            graphics: Graphics::Standard,
             output: Output::Device(Box::new(Device {
                 target: Target::Offscreen(texture),
                 view_format,
@@ -303,6 +338,22 @@ impl Gpu {
             }
             #[cfg(target_arch = "wasm32")]
             Output::WebGl => self.size = (width, height),
+        }
+    }
+
+    /// Change render targets only on a settings change. The overlay, window and
+    /// pointer coordinate system keep their original size on both renderers.
+    pub(crate) fn set_graphics(&mut self, graphics: Graphics) {
+        if self.graphics == graphics {
+            return;
+        }
+        self.graphics = graphics;
+        match &mut self.output {
+            Output::Device(gpu) => {
+                configure_graphics(&gpu.renderer, &mut gpu.viewport, graphics);
+            }
+            #[cfg(target_arch = "wasm32")]
+            Output::WebGl => {}
         }
     }
 
@@ -369,10 +420,23 @@ impl Gpu {
         ui: &[Item],
         particle_steps: u32,
     ) -> Result<(), String> {
+        // Apply before scene_json so WebGL skips the same shadow passes as wgpu.
+        if self.graphics == Graphics::Potato
+            && let Some(sun) = &mut scene.sun
+        {
+            sun.shadows = None;
+        }
         match &mut self.output {
             Output::Device(gpu) => gpu.render(&mut self.world, scene, ui, particle_steps),
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl => webgl::render(&mut self.world, scene, ui, self.size, particle_steps),
+            Output::WebGl => webgl::render(
+                &mut self.world,
+                scene,
+                ui,
+                self.size,
+                self.graphics.render_scale(),
+                particle_steps,
+            ),
         }
     }
 

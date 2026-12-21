@@ -1,5 +1,5 @@
 //! The person's preferences, set in the main menu's Settings ([`crate::menu`], shooter#154): the
-//! name they play under online and the mouse's look sensitivity. Each is one small value under
+//! name, graphics and look sensitivity. Each is one small value under
 //! its own key, kept where this client keeps such things: natively a file per key in the config
 //! directory's `shooter/` (`$XDG_CONFIG_HOME`, else `~/.config`, or `%APPDATA%`; the name in
 //! `shooter/name`, as `--name` has always remembered it), in the browser the page's
@@ -140,6 +140,32 @@ pub const SENSITIVITY_MIN: u16 = 20;
 pub const SENSITIVITY_MAX: u16 = 300;
 pub const SENSITIVITY_DEFAULT: u16 = 100;
 
+/// Display choices only. Match rules and tick rate are independent of graphics.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Graphics {
+    #[default]
+    Standard,
+    Potato,
+}
+
+impl Graphics {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Potato => "Potato",
+        }
+    }
+
+    /// The 3D scene's share of each axis. UI and input stay at window resolution.
+    pub const fn render_scale(self) -> f32 {
+        match self {
+            Self::Standard => 1.0,
+            Self::Potato => 2.0 / 3.0,
+        }
+    }
+}
+
+const GRAPHICS: &str = "graphics";
 const NAME: &str = "name";
 const SENSITIVITY: &str = "sensitivity";
 const KEYS: &str = "keys";
@@ -152,6 +178,7 @@ const CUSTOM: &str = "custom";
 /// What the person set.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Prefs {
+    pub graphics: Graphics,
     /// The name they play under online ([`shooter_sim::names::sanitize`]d); none: the host
     /// shows "Player N".
     pub name: Option<String>,
@@ -173,6 +200,7 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            graphics: Graphics::default(),
             name: None,
             sensitivity: SENSITIVITY_DEFAULT,
             keys: Keymap::default(),
@@ -192,6 +220,10 @@ impl Prefs {
             .read(CUSTOM_HANDLING)
             .and_then(|text| Handling::parse(&text));
         Self {
+            graphics: match store.read(GRAPHICS).as_deref() {
+                Some("potato") => Graphics::Potato,
+                _ => Graphics::Standard,
+            },
             name: store
                 .read(NAME)
                 .and_then(|name| shooter_sim::names::sanitize(&name)),
@@ -226,6 +258,10 @@ impl Prefs {
     ///
     /// If the store cannot be written.
     pub fn save(&self, store: &dyn PrefStore) -> Result<(), String> {
+        store.write(
+            GRAPHICS,
+            (self.graphics == Graphics::Potato).then_some("potato"),
+        )?;
         store.write(NAME, self.name.as_deref())?;
         store.write(KEYS, self.keys.text().as_deref())?;
         let chosen = if self.custom_chosen && self.custom.is_some() {

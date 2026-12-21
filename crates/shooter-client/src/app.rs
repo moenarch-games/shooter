@@ -217,6 +217,7 @@ pub struct App {
     local_swing: f32,
     started: Instant,
     last_frame: Instant,
+    fps: FrameRate,
     /// Seconds not yet simulated.
     accumulator: f32,
     previous_center: [f32; 3],
@@ -445,6 +446,7 @@ impl App {
             local_swing: f32::INFINITY,
             started: now,
             last_frame: now,
+            fps: FrameRate::default(),
             accumulator: 0.0,
             previous_center: center,
             center,
@@ -919,6 +921,7 @@ impl App {
         self.builder = None;
         #[cfg(target_arch = "wasm32")]
         crate::web::set_mode(&format!("Click to play: {label}"));
+        self.fps = FrameRate::default();
         self.match_label = Some(label);
         self.last_frame = Instant::now();
     }
@@ -935,6 +938,7 @@ impl App {
         self.private_request = None;
         self.menu.private_settled();
         self.builder = None;
+        self.fps = FrameRate::default();
         self.match_label = None;
         self.reset_match();
         self.capture(false);
@@ -1232,6 +1236,7 @@ impl App {
             local_swing: f32::INFINITY,
             started: now,
             last_frame: now,
+            fps: FrameRate::default(),
             accumulator: 0.0,
             previous_center: center,
             center,
@@ -1746,9 +1751,12 @@ impl App {
         } else {
             None
         };
-        let ui = self
-            .menu
-            .frame(width, height, self.previews.as_ref(), loading);
+        let note = if self.menu.screen == crate::menu::Screen::Settings {
+            loading.or(self.fps.label.as_deref())
+        } else {
+            loading
+        };
+        let ui = self.menu.frame(width, height, self.previews.as_ref(), note);
         let lighting = self
             .drawn
             .map_or(scene::Lighting::GREYBOX, scene::Lighting::of);
@@ -1812,6 +1820,8 @@ impl App {
             "inProcess": game.is_some_and(Game::in_process),
             "people": self.hosted_people(),
             "label": self.match_label,
+            "graphics": self.menu.prefs.graphics.name(),
+            "averageFps": self.fps.average,
             "build": shooter_sim::wire::encode_build(&self.active)
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
@@ -2269,13 +2279,18 @@ impl App {
 
     fn frame(&mut self) {
         let now = Instant::now();
-        let seconds = (now - self.last_frame).as_secs_f32().min(0.25);
+        let elapsed = now - self.last_frame;
+        self.fps.record(elapsed.as_secs_f64());
+        let seconds = elapsed.as_secs_f32().min(0.25);
         self.last_frame = now;
         self.advance(now, seconds);
     }
 
     /// `seconds` of play: the ticks they hold, then the drawing. False once the match fails.
     fn advance(&mut self, now: Instant, seconds: f32) -> bool {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.set_graphics(self.menu.prefs.graphics);
+        }
         #[cfg(target_arch = "wasm32")]
         self.poll_kit();
         #[cfg(target_arch = "wasm32")]
@@ -2327,6 +2342,8 @@ impl App {
         } else {
             self.accumulator + seconds
         };
+        #[cfg(target_arch = "wasm32")]
+        let tick_start = self.profile.as_ref().map(|_| crate::web::now());
         let mut ticks = 0;
         while self.accumulator >= tick {
             self.accumulator -= tick;
@@ -2338,6 +2355,10 @@ impl App {
             if !self.tick(now) {
                 return false;
             }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let (Some(profile), Some(start)) = (&mut self.profile, tick_start) {
+            profile.tick_ms.push(crate::web::now() - start);
         }
         let ticks = ticks.min(MAX_TICKS_PER_FRAME);
         self.draw_map();
@@ -3089,7 +3110,13 @@ impl App {
                 height,
             ));
         }
-        ui.extend(crate::menu::match_items(width, height, leave, label));
+        ui.extend(crate::menu::match_items(
+            width,
+            height,
+            leave,
+            label,
+            self.fps.label.as_deref(),
+        ));
         if let Some(handling) = tuning {
             ui.extend(self.panel.items(width, height, handling, pointer));
         }
@@ -3116,10 +3143,45 @@ impl App {
             );
         }
         gpu.set_lighting(lighting);
+        #[cfg(target_arch = "wasm32")]
+        let render_start = self.profile.as_ref().map(|_| crate::web::now());
         if let Err(error) = gpu.render(&mut scene, &ui, ticks) {
             crate::log(&error);
+            #[cfg(target_arch = "wasm32")]
+            if self.profile.is_some() {
+                crate::fail(&error);
+                return false;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let (Some(profile), Some(start)) = (&mut self.profile, render_start) {
+            profile.render_ms.push(crate::web::now() - start);
         }
         true
+    }
+}
+
+/// Live frame cadence, independent of the fixed simulation step and its catch-up cap.
+/// Scripted captures use their own clock and keep timing text out of the picture.
+#[derive(Default)]
+struct FrameRate {
+    seconds: f64,
+    intervals: u32,
+    average: Option<f64>,
+    label: Option<String>,
+}
+
+impl FrameRate {
+    fn record(&mut self, elapsed: f64) {
+        self.seconds += elapsed;
+        self.intervals += 1;
+        if self.seconds >= 1.0 {
+            let rate = f64::from(self.intervals) / self.seconds;
+            self.average = Some(rate);
+            self.label = Some(format!("Avg FPS {rate:.0}"));
+            self.seconds = 0.0;
+            self.intervals = 0;
+        }
     }
 }
 
@@ -3207,8 +3269,9 @@ impl ApplicationHandler<GpuReady> for App {
         let Some(proxy) = self.proxy.clone() else {
             return;
         };
+        let graphics = self.menu.prefs.graphics;
         let create = async move {
-            let _ = proxy.send_event(Gpu::new(window).await);
+            let _ = proxy.send_event(Gpu::new(window, graphics).await);
         };
         #[cfg(not(target_arch = "wasm32"))]
         pollster::block_on(create);
@@ -3505,6 +3568,17 @@ fn warm_up(gpu: &Gpu) {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn live_fps_uses_whole_unclamped_windows() {
+        let mut rate = super::FrameRate::default();
+        rate.record(0.25);
+        assert_eq!(rate.average, None);
+        rate.record(0.75);
+        assert_eq!(rate.average, Some(2.0));
+        rate.record(1.25);
+        assert_eq!(rate.average, Some(0.8));
+    }
+
     use shooter_sim::robot::{ARMORY, HEAVY, STANDARD};
 
     #[test]

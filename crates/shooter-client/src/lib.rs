@@ -293,8 +293,9 @@ pub fn offscreen(
     }
     let total = started.elapsed().as_secs_f64();
     let stats = FrameStats::of(times);
+    let fps = stats.average_fps();
     println!(
-        "offscreen {width}x{height} on {map}: {frames} frames in {total:.2} s; frame ms mean {:.2} p50 {:.2} p95 {:.2} max {:.2}",
+        "offscreen {width}x{height} on {map}: {frames} frames in {total:.2} s; avg FPS {fps:.1}; frame ms mean {:.2} p50 {:.2} p95 {:.2} max {:.2}",
         stats.mean, stats.p50, stats.p95, stats.max
     );
     Ok(())
@@ -310,6 +311,17 @@ pub struct FrameStats {
 }
 
 impl FrameStats {
+    /// Frames per elapsed second for samples of full frame intervals in milliseconds.
+    /// No rate is measurable until at least one nonzero interval has passed.
+    #[must_use]
+    pub fn average_fps(self) -> f64 {
+        if self.mean > 0.0 {
+            1_000.0 / self.mean
+        } else {
+            0.0
+        }
+    }
+
     #[must_use]
     pub fn of(mut times: Vec<f64>) -> Self {
         times.sort_by(f64::total_cmp);
@@ -674,6 +686,9 @@ pub(crate) mod web {
         map: shooter_sim::MapId,
         /// Milliseconds in the frame's work (the tick, the scene and the GPU submission).
         work: Vec<f64>,
+        /// The game tick and render submission within work, including any calls back into JS.
+        pub tick_ms: Vec<f64>,
+        pub render_ms: Vec<f64>,
         /// Milliseconds between consecutive frames' starts (including waiting on the GPU).
         intervals: Vec<f64>,
         first: Option<f64>,
@@ -687,6 +702,8 @@ pub(crate) mod web {
                 frames,
                 map,
                 work: Vec::with_capacity(frames as usize),
+                tick_ms: Vec::with_capacity(frames as usize),
+                render_ms: Vec::with_capacity(frames as usize),
                 intervals: Vec::with_capacity(frames as usize),
                 first: None,
                 last: None,
@@ -742,12 +759,16 @@ pub(crate) mod web {
                     (size(window.inner_width()), size(window.inner_height()))
                 })
                 .unwrap_or_default();
+            let intervals = crate::FrameStats::of(self.intervals.clone());
             publish(&format!(
-                r#"{{"frames":{},"map":"{}","width":{width},"height":{height},"seconds":{total:.3},"workMs":{},"intervalMs":{},"broken":{broken:?}}}"#,
+                r#"{{"frames":{},"map":"{}","width":{width},"height":{height},"seconds":{total:.3},"averageFps":{:.3},"workMs":{},"intervalMs":{},"tickMs":{},"renderMs":{},"broken":{broken:?}}}"#,
                 self.work.len(),
                 self.map,
+                intervals.average_fps(),
                 json(crate::FrameStats::of(self.work.clone())),
-                json(crate::FrameStats::of(self.intervals.clone())),
+                json(intervals),
+                json(crate::FrameStats::of(self.tick_ms.clone())),
+                json(crate::FrameStats::of(self.render_ms.clone())),
             ));
         }
     }
@@ -763,6 +784,12 @@ pub(crate) mod web {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn average_fps_uses_elapsed_intervals_including_stalls() {
+        assert_eq!(super::FrameStats::of(vec![10.0, 40.0]).average_fps(), 40.0);
+        assert_eq!(super::FrameStats::of(vec![]).average_fps(), 0.0);
+    }
+
     #[test]
     fn parses_certificate_hashes_in_plain_and_colon_hex() {
         let plain = "00ff".repeat(16);

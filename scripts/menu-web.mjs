@@ -15,6 +15,9 @@
 // resize and a second match, and the touch AIM and ALL buttons on an emulated phone, each
 // checked against what the match readout says the client sent.
 //
+// SHOOTER_MENU_ONLY=graphics checks Standard and Potato with mouse and phone touch,
+// including the rendered dimensions, reload, resize, a match and its average FPS.
+//
 // Usage (after scripts/build-web.sh): node scripts/menu-web.mjs OUT
 // e.g. node scripts/menu-web.mjs docs/captures/154
 // It exits non-zero on the first step that does not do what it should.
@@ -166,11 +169,12 @@ async function shoot(name, timeout = 30_000) {
 }
 
 /** Clicks the readout's item called `name` (its position is in the window's device pixels). */
-async function click(state, name) {
+async function click(state, name, touch = false) {
   const target = state.targets.find((item) => item.name === name);
   check(target, `${name} is on the ${state.screen} page`, state);
   const ratio = await page.evaluate(() => devicePixelRatio);
   const [x, y] = target.at.map((value) => value / ratio);
+  if (touch) return page.touchscreen.tap(x, y);
   await page.mouse.move(x, y, { steps: 3 });
   await page.mouse.down();
   await page.mouse.up();
@@ -192,6 +196,96 @@ async function holding(key, ready, what) {
   const state = await until(ready, what);
   await page.keyboard.up(key);
   return state;
+}
+
+// Observe the actual targets on the JS side of wasm-bindgen, independently of
+// the menu's reported preference. WebGPU renders into scaled depth and colour
+// targets while WebGL has separate 3D and HUD canvases.
+async function graphicsSettings(touch) {
+  const renderer = process.env.SHOOTER_MENU_RENDERER;
+  const webgl = renderer === "webgl2";
+  page = await open(touch
+    ? { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
+    : { viewport: { width: 1280, height: 720 } });
+  await page.addInitScript(() => {
+    window.depthSizes = [];
+    if (!window.GPUDevice) return;
+    const create = GPUDevice.prototype.createTexture;
+    GPUDevice.prototype.createTexture = function (descriptor) {
+      const texture = create.call(this, descriptor);
+      if (texture.format.startsWith("depth")) window.depthSizes.push({ size: [texture.width, texture.height], samples: texture.sampleCount });
+      return texture;
+    };
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const query = new URLSearchParams({ loadout: "warden" });
+  if (webgl) query.set("renderer", "webgl2");
+  if (touch) query.set("touch", "1");
+  await page.goto(`http://127.0.0.1:${port}/?${query}`);
+  let state = await until((s) => s.screen === "Main" && s.graphics === "Standard", "Standard is the default");
+  const press = (name) => click(state, name, touch);
+  async function dimensions(scale) {
+    await settle(3);
+    const sizes = await page.evaluate(async () => {
+      const canvas = document.querySelector("canvas");
+      // Read the same output box as winit. Emulation can scale input coordinates
+      // without changing the device pixels in the canvas's content box.
+      const output = await new Promise((resolve) => {
+        const observer = new ResizeObserver(([entry]) => {
+          observer.disconnect();
+          const box = entry.devicePixelContentBoxSize[0];
+          resolve([box.inlineSize, box.blockSize]);
+        });
+        observer.observe(canvas, { box: "device-pixel-content-box" });
+      });
+      const gl = canvas.dataset.renderer === "webgl2";
+      const hud = gl ? canvas.nextElementSibling : canvas;
+      const depth = window.depthSizes.splice(0);
+      return { gl, depth, canvas: [canvas.width, canvas.height], hud: [hud.width, hud.height], output };
+    });
+    const matches = (size, factor) => size.every((n, i) => n === Math.round(sizes.output[i] * factor));
+    check(sizes.gl === webgl && matches(sizes.hud, 1), "the selected renderer keeps the full HUD", sizes);
+    const samples = scale === 1 ? 4 : 1;
+    check(webgl ? matches(sizes.canvas, scale) :
+      sizes.depth.some((entry) => matches(entry.size, scale) && entry.samples === samples),
+      `the 3D scene uses scale ${scale.toFixed(2)} and the expected sample count`, sizes);
+  }
+  await press("Settings");
+  state = await until((s) => s.screen === "Settings", "Settings opens");
+  await dimensions(1);
+  await press("Potato");
+  state = await until((s) => s.graphics === "Potato", "Potato applies live");
+  await dimensions(2 / 3);
+  await shoot("potato-settings");
+  await press("Standard");
+  state = await until((s) => s.graphics === "Standard", "Standard restores full resolution");
+  await dimensions(1);
+  await press("Potato");
+  await until((s) => s.graphics === "Potato", "Potato selected again");
+  await page.reload();
+  state = await until((s) => s.screen === "Main" && s.graphics === "Potato", "reload keeps Potato");
+  await dimensions(2 / 3);
+  await page.setViewportSize(touch ? { width: 812, height: 375 } : { width: 1152, height: 648 });
+  await settle();
+  await dimensions(2 / 3);
+  state = await read();
+  await press("Practice");
+  state = await until((s) => s.screen === "Practice", "Practice opens after resizing");
+  await press("Start");
+  state = await until((s) => s.screen === "Match" && s.graphics === "Potato" && s.averageFps > 0,
+    "the match reports average FPS to JavaScript");
+  if (touch) {
+    await page.locator("#touch-play").tap();
+    await until((s) => s.captured, "touch play captures input");
+    await page.locator("#touch .aim").tap();
+    await until((s) => s.aim && s.sent.tracking, "touch aim reaches the WASM simulation");
+  }
+  await settle(70);
+  console.log(`avg FPS ${(await read()).averageFps.toFixed(1)}`);
+  await shoot("potato-match");
+  check(!errors.length, "no browser exceptions", { errors });
+  await page.context().close();
 }
 
 /**
@@ -301,12 +395,7 @@ async function controlsInMatch() {
   page = await open({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
   await page.goto(`http://127.0.0.1:${port}/?loadout=warden&touch=1${renderer}`, { waitUntil: "load" });
   state = await until((s) => s.screen === "Main", "the phone opens on the main menu");
-  const tap = async (name) => {
-    const target = state.targets.find((item) => item.name === name);
-    check(target, `${name} is on the ${state.screen} page`, state);
-    const ratio = await page.evaluate(() => devicePixelRatio);
-    await page.touchscreen.tap(target.at[0] / ratio, target.at[1] / ratio);
-  };
+  const tap = (name) => click(state, name, true);
   await tap("Practice");
   state = await until((s) => s.screen === "Practice", "a tap opens Practice");
   await tap("Map:proving-cell");
@@ -415,7 +504,11 @@ async function privateMatches() {
 
 try {
   // SHOOTER_MENU_ONLY=controls (shooter#74) or private (shooter#157): only those checks.
-  if (process.env.SHOOTER_MENU_ONLY === "private") {
+  if (process.env.SHOOTER_MENU_ONLY === "graphics") {
+    await graphicsSettings(false);
+    await graphicsSettings(true);
+    check(foreign.length === 0, `no request left the page's server (${foreign.join(", ")})`);
+  } else if (process.env.SHOOTER_MENU_ONLY === "private") {
     await privateMatches();
     check(foreign.length === 0, `no request left the page's server and the host (${foreign.join(", ")})`);
   } else if (process.env.SHOOTER_MENU_ONLY === "controls") {
