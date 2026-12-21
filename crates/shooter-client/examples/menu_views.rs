@@ -79,6 +79,22 @@ impl Run {
         self.frames(2)
     }
 
+    /// Keep drawing until the requested pipelines are ready before capturing the view.
+    fn graphics(&mut self, name: &str) -> Result<(), String> {
+        self.click(name)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while self.menu()?["graphicsPending"] == true {
+            if std::time::Instant::now() >= deadline {
+                return Err(format!("timed out preparing {name}"));
+            }
+            self.frames(1)?;
+        }
+        self.check(
+            self.menu()?["graphics"] == name,
+            &format!("{name} graphics applied"),
+        )
+    }
+
     /// The open builder's readout.
     fn bench(&self) -> Result<serde_json::Value, String> {
         let readout = self
@@ -207,17 +223,9 @@ fn main() -> Result<(), String> {
 
     // Settings changes the live view without moving the menu's hit regions.
     run.click("Settings")?;
-    run.click("Potato")?;
-    run.check(
-        run.menu()?["graphics"] == "Potato",
-        "Potato graphics selected",
-    )?;
+    run.graphics("Potato")?;
     run.shoot("potato")?;
-    run.click("Standard")?;
-    run.check(
-        run.menu()?["graphics"] == "Standard",
-        "Standard graphics restored",
-    )?;
+    run.graphics("Standard")?;
     run.click("Advanced")?;
     run.frames(10)?;
     run.check(

@@ -1526,6 +1526,9 @@ impl App {
 
     /// The GPU is up: the effects and actors go into its world (and the arena, once known).
     fn attach(&mut self, mut gpu: Gpu) {
+        if self.in_menu() {
+            gpu.prime_menu_graphics();
+        }
         self.effects = Some(Effects::new(&mut gpu.world));
         // A new world has no ring yet.
         self.zone_marker = None;
@@ -1752,7 +1755,11 @@ impl App {
             None
         };
         let note = if self.menu.screen == crate::menu::Screen::Settings {
-            loading.or(self.fps.label.as_deref())
+            if self.menu.graphics_pending {
+                Some("Preparing graphics")
+            } else {
+                loading.or(self.fps.label.as_deref())
+            }
         } else {
             loading
         };
@@ -1821,6 +1828,7 @@ impl App {
             "people": self.hosted_people(),
             "label": self.match_label,
             "graphics": self.menu.prefs.graphics.name(),
+            "graphicsPending": self.menu.graphics_pending,
             "averageFps": self.fps.average,
             "build": shooter_sim::wire::encode_build(&self.active)
                 .iter()
@@ -2289,7 +2297,7 @@ impl App {
     /// `seconds` of play: the ticks they hold, then the drawing. False once the match fails.
     fn advance(&mut self, now: Instant, seconds: f32) -> bool {
         if let Some(gpu) = &mut self.gpu {
-            gpu.set_graphics(self.menu.prefs.graphics);
+            self.menu.graphics_pending = gpu.set_graphics(self.menu.prefs.graphics);
         }
         #[cfg(target_arch = "wasm32")]
         self.poll_kit();
@@ -3556,7 +3564,7 @@ impl ApplicationHandler<GpuReady> for App {
 /// Compiles the pipelines `gpu`'s world now needs ([`Gpu::warm_up`], render-engine #245), behind
 /// the loading (the GPU's first frame, a kit arriving, an arena shown), and says how many and how
 /// long they took when there were any: startup evidence.
-fn warm_up(gpu: &Gpu) {
+fn warm_up(gpu: &mut Gpu) {
     let started = web_time::Instant::now();
     let compiled = gpu.warm_up();
     if compiled > 0 {

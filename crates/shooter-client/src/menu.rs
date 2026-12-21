@@ -502,6 +502,8 @@ pub struct Menu {
     pub selected: usize,
     fighters: [u8; PRACTICE_MAPS.len()],
     pub prefs: Prefs,
+    /// The selected quality is saved, but the previous quality is still being drawn.
+    pub(crate) graphics_pending: bool,
     store: Rc<dyn PrefStore>,
     /// The advanced developer connection is shown, and what it holds.
     advanced: bool,
@@ -546,6 +548,7 @@ impl Menu {
                 .unwrap_or(0),
             fighters: infos.map(|info| info.default_fighters()),
             prefs,
+            graphics_pending: false,
             store,
             advanced: false,
             url: String::new(),
@@ -1298,6 +1301,7 @@ impl Menu {
             "name": self.prefs.name,
             "sensitivity": self.prefs.sensitivity,
             "graphics": self.prefs.graphics.name(),
+            "graphicsPending": self.graphics_pending,
             "handling": if self.prefs.custom_chosen && self.prefs.custom.is_some() {
                 "custom"
             } else {
