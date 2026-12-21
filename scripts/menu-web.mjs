@@ -16,7 +16,7 @@
 // checked against what the match readout says the client sent.
 //
 // SHOOTER_MENU_ONLY=graphics checks Standard and Potato with mouse and phone touch,
-// including the rendered dimensions, reload, resize, a match and its average FPS.
+// including background compilation, rendered dimensions, reload, resize, a match and its average FPS.
 //
 // Usage (after scripts/build-web.sh): node scripts/menu-web.mjs OUT
 // e.g. node scripts/menu-web.mjs docs/captures/154
@@ -210,6 +210,30 @@ async function graphicsSettings(touch) {
   await page.addInitScript(() => {
     window.depthSizes = [];
     if (!window.GPUDevice) return;
+    window.resetPipelines = () => { window.lit = { sync: 0, async: 0, modules: 0 }; };
+    window.resetPipelines();
+    const submit = GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit = function (buffers) {
+      if (window.shooterMenu?.graphicsPending) window.drewWhilePending = true;
+      return submit.call(this, buffers);
+    };
+    const shader = GPUDevice.prototype.createShaderModule;
+    GPUDevice.prototype.createShaderModule = function (descriptor) {
+      if (descriptor.label?.startsWith("lit")) window.lit.modules++;
+      return shader.call(this, descriptor);
+    };
+    for (const [method, kind] of [["createRenderPipeline", "sync"], ["createRenderPipelineAsync", "async"]]) {
+      const original = GPUDevice.prototype[method];
+      GPUDevice.prototype[method] = function (descriptor) {
+        const result = original.call(this, descriptor);
+        if (descriptor.label !== "lit") return result;
+        window.lit[kind]++;
+        if (kind === "async" && window.holdPipelines) {
+          return Promise.all([result, window.holdPipelines]).then(([pipeline]) => pipeline);
+        }
+        return result;
+      };
+    }
     const create = GPUDevice.prototype.createTexture;
     GPUDevice.prototype.createTexture = function (descriptor) {
       const texture = create.call(this, descriptor);
@@ -251,21 +275,66 @@ async function graphicsSettings(touch) {
       sizes.depth.some((entry) => matches(entry.size, scale) && entry.samples === samples),
       `the 3D scene uses scale ${scale.toFixed(2)} and the expected sample count`, sizes);
   }
-  await press("Settings");
-  state = await until((s) => s.screen === "Settings", "Settings opens");
+  // Include opening Settings in the trace so moving the stall one click earlier fails too.
+  async function firstSwitch(name, scale) {
+    await settle(30);
+    // Hold real WebGPU promises for one touch switch to exercise a change of mind
+    // even on a machine whose pipeline cache is hot.
+    const cancel = touch && !webgl && name === "Potato";
+    await page.evaluate((hold) => {
+      window.resetPipelines?.();
+      if (hold) window.holdPipelines = new Promise((resolve) => { window.releasePipelines = resolve; });
+      let last = performance.now();
+      window.switchGap = 0;
+      const frame = () => {
+        const now = performance.now();
+        window.switchGap = Math.max(window.switchGap, now - last);
+        last = now;
+        window.switchFrame = requestAnimationFrame(frame);
+      };
+      frame();
+    }, cancel);
+    await press("Settings");
+    state = await until((s) => s.screen === "Settings", "Settings opens");
+    await press(name);
+    if (cancel) {
+      await until((s) => s.graphics === name && s.graphicsPending, "the change waits for WebGPU");
+      await press("Standard");
+      await until((s) => s.graphics === "Standard" && !s.graphicsPending, "input cancels the pending switch");
+      check(await page.evaluate(() => window.drewWhilePending &&
+        window.depthSizes.every(({ size }) => size[0] === 1)),
+        "frames keep submitting without replacing the live targets");
+      await press(name);
+      await until((s) => s.graphics === name && s.graphicsPending, "the new selection still waits");
+      await page.evaluate(() => window.releasePipelines());
+    }
+    state = await until((s) => s.graphics === name && !s.graphicsPending, `${name} applies live`);
+    await dimensions(scale);
+    await settle(10);
+    const trace = await page.evaluate(() => {
+      cancelAnimationFrame(window.switchFrame);
+      return { maxGapMs: Math.round(window.switchGap), lit: window.lit };
+    });
+    console.log(`First switch to ${name}`, trace);
+    if (!webgl) check(trace.lit.modules === 0 && trace.lit.sync === 0 && trace.lit.async > 0,
+      "the lighting shader is ready and new pipelines compile asynchronously", trace);
+  }
   await dimensions(1);
-  await press("Potato");
-  state = await until((s) => s.graphics === "Potato", "Potato applies live");
-  await dimensions(2 / 3);
+  await firstSwitch("Potato", 2 / 3);
   await shoot("potato-settings");
   await press("Standard");
-  state = await until((s) => s.graphics === "Standard", "Standard restores full resolution");
+  state = await until((s) => s.graphics === "Standard" && !s.graphicsPending, "Standard restores full resolution");
   await dimensions(1);
   await press("Potato");
-  await until((s) => s.graphics === "Potato", "Potato selected again");
+  await until((s) => s.graphics === "Potato" && !s.graphicsPending, "Potato selected again");
   await page.reload();
   state = await until((s) => s.screen === "Main" && s.graphics === "Potato", "reload keeps Potato");
   await dimensions(2 / 3);
+  await firstSwitch("Standard", 1);
+  await press("Potato");
+  state = await until((s) => s.graphics === "Potato" && !s.graphicsPending, "return to Potato");
+  await press("Back");
+  state = await until((s) => s.screen === "Main", "return to main");
   await page.setViewportSize(touch ? { width: 812, height: 375 } : { width: 1152, height: 648 });
   await settle();
   await dimensions(2 / 3);
@@ -273,7 +342,7 @@ async function graphicsSettings(touch) {
   await press("Practice");
   state = await until((s) => s.screen === "Practice", "Practice opens after resizing");
   await press("Start");
-  state = await until((s) => s.screen === "Match" && s.graphics === "Potato" && s.averageFps > 0,
+  state = await until((s) => s.screen === "Match" && s.graphics === "Potato" && !s.graphicsPending && s.averageFps > 0,
     "the match reports average FPS to JavaScript");
   if (touch) {
     await page.locator("#touch-play").tap();

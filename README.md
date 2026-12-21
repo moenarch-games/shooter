@@ -128,8 +128,10 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
 - **Settings → Graphics** offers **Standard** (the default) and **Potato** for phones and
   slower computers. Potato draws the 3D scene at two-thirds width and height, keeps the HUD
   and touch controls at their usual size and skips sun shadows. Native and WebGPU also skip
-  bloom, ambient occlusion and multisampling. The switch takes effect immediately and survives
-  restarts. Physics still runs at 60 ticks per second. **Avg FPS** in Settings and during play
+  bloom, ambient occlusion and multisampling. The selection is saved immediately. While
+  **Preparing graphics** is visible, the game keeps drawing at the previous quality as native
+  workers or WebGPU compile the new pipelines. You can change your mind during the switch.
+  Physics still runs at 60 ticks per second. **Avg FPS** in Settings and during play
   counts frames over the last completed sampling window of at least one second.
 - **Settings** also keeps your online name and look sensitivity (mouse and touch). Preferences
   live in the config directory's `shooter/` natively and in the browser's `localStorage`.
@@ -231,6 +233,8 @@ and `renderMs`. The tick covers game logic including physics. Render measures CP
 submission, including calls back into JavaScript. The WebGL JS draw time is part of render.
 The script checks that each WASM frame contains a WebGPU submission or WebGL draw. The menu
 checks switch modes, reload, resize and start a match on desktop and an emulated touch phone.
+They report the longest animation frame interval from opening Settings through each first
+switch, and check that WebGPU compiles new lighting pipelines asynchronously in both directions.
 
 **Maps.** Every match is played on a map from one catalog in the simulation
 (`shooter_sim::maps`), which both clients and the host share: a stable ID, its arena

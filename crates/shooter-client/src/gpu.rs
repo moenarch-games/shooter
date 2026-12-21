@@ -37,6 +37,8 @@ struct Device {
     queue: wgpu::Queue,
     renderer: Box<Renderer>,
     viewport: Box<Viewport>,
+    /// Both sample counts have been requested for the currently loaded kits.
+    alternate_queued: bool,
 }
 
 enum Output {
@@ -119,6 +121,13 @@ const AMBIENT_OCCLUSION: AmbientOcclusion = AmbientOcclusion {
     depth: AmbientOcclusionDepth::MainPass,
 };
 
+fn samples(graphics: Graphics) -> Msaa {
+    match graphics {
+        Graphics::Potato => Msaa::Off,
+        Graphics::Standard => Msaa::Sample4,
+    }
+}
+
 /// Keep the overlay at output resolution. Drop the expensive effects before
 /// resizing down, and restore them only after the full-size targets are ready.
 fn configure_graphics(renderer: &Renderer, viewport: &mut Viewport, graphics: Graphics) {
@@ -127,11 +136,11 @@ fn configure_graphics(renderer: &Renderer, viewport: &mut Viewport, graphics: Gr
         if let Err(error) = viewport.set_ambient_occlusion(renderer, None) {
             crate::log(&format!("disabling ambient occlusion: {error}"));
         }
-        viewport.set_msaa(renderer, Msaa::Off);
+        viewport.set_msaa(renderer, samples(graphics));
     }
     viewport.set_render_scale(renderer, graphics.render_scale());
     if graphics == Graphics::Standard {
-        viewport.set_msaa(renderer, Msaa::Sample4);
+        viewport.set_msaa(renderer, samples(graphics));
         viewport.set_bloom(renderer, Some(BLOOM));
         if let Err(error) = viewport.set_ambient_occlusion(renderer, Some(AMBIENT_OCCLUSION)) {
             crate::log(&format!("no ambient occlusion: {error}"));
@@ -225,6 +234,7 @@ impl Gpu {
                 queue,
                 renderer,
                 viewport,
+                alternate_queued: false,
                 ui,
             })),
             world,
@@ -305,6 +315,7 @@ impl Gpu {
                 queue,
                 renderer,
                 viewport,
+                alternate_queued: false,
                 ui,
             })),
             world,
@@ -341,20 +352,48 @@ impl Gpu {
         }
     }
 
-    /// Change render targets only on a settings change. The overlay, window and
-    /// pointer coordinate system keep their original size on both renderers.
-    pub(crate) fn set_graphics(&mut self, graphics: Graphics) {
-        if self.graphics == graphics {
-            return;
+    /// Prime single-sample lighting and particle shaders during Standard menu loading.
+    /// Even with async pipelines, creating these modules can stall the browser's GPU
+    /// queue. Leave saved Potato starts and direct matches free of extra work.
+    pub(crate) fn prime_menu_graphics(&self) {
+        if self.graphics == Graphics::Standard {
+            match &self.output {
+                Output::Device(gpu) => gpu.prepare_graphics(
+                    Graphics::Potato,
+                    &Warmup {
+                        particles: true,
+                        ..Warmup::default()
+                    },
+                ),
+                #[cfg(target_arch = "wasm32")]
+                Output::WebGl => {}
+            }
         }
-        self.graphics = graphics;
+    }
+
+    /// Returns true while the requested quality is still being prepared. Keep drawing the
+    /// current viewport in full until the new pipelines are ready. Choosing the current
+    /// setting again cancels the switch without discarding any background work.
+    pub(crate) fn set_graphics(&mut self, graphics: Graphics) -> bool {
+        if self.graphics == graphics {
+            return false;
+        }
         match &mut self.output {
             Output::Device(gpu) => {
+                if !gpu.alternate_queued {
+                    gpu.prepare_graphics(graphics, &Warmup::of(&self.world.world));
+                    gpu.alternate_queued = true;
+                }
+                if gpu.renderer.pipelines_compiling() != 0 {
+                    return true;
+                }
                 configure_graphics(&gpu.renderer, &mut gpu.viewport, graphics);
             }
             #[cfg(target_arch = "wasm32")]
             Output::WebGl => {}
         }
+        self.graphics = graphics;
+        false
     }
 
     /// Update and clear viewport effects together when switching from one hall to another.
@@ -396,9 +435,10 @@ impl Gpu {
     /// #245), and the sky's where the device draws one. The shooter's scene has no water and no
     /// light-cast shadows but the sun's, so nothing else is added on top. Called again as kits
     /// arrive, it compiles only new pipelines and returns their count.
-    pub fn warm_up(&self) -> usize {
-        match &self.output {
+    pub fn warm_up(&mut self) -> usize {
+        match &mut self.output {
             Output::Device(gpu) => {
+                gpu.alternate_queued = false;
                 let warmup = Warmup {
                     sky: gpu.renderer.capabilities().sky,
                     ..Warmup::of(&self.world.world)
@@ -493,6 +533,18 @@ impl Gpu {
 }
 
 impl Device {
+    fn prepare_graphics(&self, graphics: Graphics, warmup: &Warmup) {
+        // Only the sample count selects the scene pipelines. Avoid allocating
+        // a second full-size set of targets or changing the live viewport.
+        let mut preview = Viewport::new(&self.renderer, 1, 1);
+        preview.set_msaa(&self.renderer, samples(graphics));
+        // Native pipeline workers or WebGPU createRenderPipelineAsync. Limit
+        // async mode to warm-up: enabling it for draws can omit visible parts.
+        self.renderer.set_async_pipelines(true);
+        self.renderer.warm_up(&preview, warmup);
+        self.renderer.set_async_pipelines(false);
+    }
+
     fn render(
         &mut self,
         world: &mut World,
