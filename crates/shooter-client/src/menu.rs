@@ -17,7 +17,7 @@
 //! - **Private Match**: a private match on the public host (shooter#157, [`crate::private`]):
 //!   created on one of Practice's arenas with the fighters chosen, or joined with a room code; if
 //!   it cannot, the page says why.
-//! - **Settings**: the name played under online and the look sensitivity ([`crate::prefs`]), and
+//! - **Settings**: graphics, name and look sensitivity ([`crate::prefs`]), and
 //!   under the advanced developer connection a hosted match's URL and certificate to join.
 //!
 //! The menu decides nothing about matches: it hands back a [`Choice`] the app starts with the
@@ -30,7 +30,7 @@ use crate::controls::{REBINDABLE, Stroke};
 use crate::gfx::{TextureId, World};
 use crate::overlay::palette::{GRAPHITE, MUTED, ORANGE, PALE, RED, SHADOW, STEEL};
 use crate::overlay::{Painter, srgb, text_width};
-use crate::prefs::{PrefStore, Prefs};
+use crate::prefs::{Graphics, PrefStore, Prefs};
 use crate::ui::Item;
 use render_engine::glam::{Vec2, Vec4};
 use render_engine::material::{Sampler, TextureData};
@@ -256,6 +256,7 @@ pub enum Target {
     Name,
     Slower,
     Faster,
+    Graphics(Graphics),
     /// Shows or hides the advanced developer connection.
     Advanced,
     Url,
@@ -274,6 +275,7 @@ impl Target {
     /// Its name in the readout ([`Menu::readout`]).
     fn name(self) -> String {
         match self {
+            Self::Graphics(graphics) => graphics.name().to_owned(),
             Self::Map(index) => format!("Map:{}", PRACTICE_MAPS[index]),
             Self::Rebind(index) => format!("Rebind:{}", REBINDABLE[index]),
             Self::Handling(index) => format!("Handling:{}", Preset::ALL[index].as_str()),
@@ -390,6 +392,7 @@ pub fn match_items(
     height: u32,
     leave: Option<(Rect, bool)>,
     label: Option<&str>,
+    fps: Option<&str>,
 ) -> Vec<Item> {
     #[allow(clippy::cast_precision_loss)]
     let (frame_width, frame_height) = (width as f32, height as f32);
@@ -421,6 +424,13 @@ pub fn match_items(
             srgb(GRAPHITE, 0.8),
         );
         painter.text(centre - width / 2.0, y + 7.0, 2.0, label, srgb(PALE, 1.0));
+    }
+    // Keep the rate away from the top-centre row of phone controls and the minimap.
+    if let Some(rate) = fps {
+        let cell = painter.snap_cell(2.2);
+        let width = text_width(rate, cell);
+        painter.round_rect(20.0, 100.0, width + 20.0, 32.0, 6.0, srgb(GRAPHITE, 0.8));
+        painter.text(30.0, 108.0, cell, rate, srgb(PALE, 1.0));
     }
     painter.quads
 }
@@ -794,12 +804,22 @@ impl Menu {
                     Target::Faster,
                 ));
                 targets.push((rows.control(2, 340.0), Target::Controls));
-                targets.push((rows.control(3, 340.0), Target::Advanced));
+                let row = rows.control(3, 340.0);
+                let width = (row.width - 8.0) / 2.0;
+                for (offset, graphics) in
+                    [(0.0, Graphics::Standard), (width + 8.0, Graphics::Potato)]
+                {
+                    targets.push((
+                        Rect::new(row.x + offset, row.y, width, row.height),
+                        Target::Graphics(graphics),
+                    ));
+                }
+                targets.push((rows.control(4, 340.0), Target::Advanced));
                 if self.advanced {
                     let wide = rows.room.min(520.0);
-                    targets.push((rows.control(4, wide), Target::Url));
-                    targets.push((rows.control(5, wide), Target::Certificate));
-                    targets.push((rows.control(6, 220.0), Target::Connect));
+                    targets.push((rows.control(5, wide), Target::Url));
+                    targets.push((rows.control(6, wide), Target::Certificate));
+                    targets.push((rows.control(7, 220.0), Target::Connect));
                 }
                 targets
             }
@@ -907,8 +927,8 @@ impl Menu {
             SettingsRows {
                 label_x: left,
                 control_x: left,
-                top: 120.0,
-                step: 86.0,
+                top: 100.0,
+                step: 72.0,
                 label_above: true,
                 room: self.width() - 2.0 * left,
             }
@@ -1140,6 +1160,10 @@ impl Menu {
                     .step_sensitivity(if target == Target::Faster { 1 } else { -1 });
                 self.save();
             }
+            Target::Graphics(graphics) => {
+                self.prefs.graphics = graphics;
+                self.save();
+            }
             Target::Advanced => self.advanced = !self.advanced,
             Target::Connect => return self.connect(),
             Target::Controls => self.open(Screen::Controls),
@@ -1273,6 +1297,7 @@ impl Menu {
             "range": [info.fewest, info.most],
             "name": self.prefs.name,
             "sensitivity": self.prefs.sensitivity,
+            "graphics": self.prefs.graphics.name(),
             "handling": if self.prefs.custom_chosen && self.prefs.custom.is_some() {
                 "custom"
             } else {
@@ -1695,8 +1720,20 @@ impl Menu {
                     };
                     button(painter, rect, rebound, lit, false);
                 }
+                Target::Graphics(graphics) => {
+                    if graphics == Graphics::Standard {
+                        rows.label(painter, 3, "Graphics");
+                    }
+                    button(
+                        painter,
+                        rect,
+                        graphics.name(),
+                        lit,
+                        self.prefs.graphics == graphics,
+                    );
+                }
                 Target::Advanced => {
-                    rows.label(painter, 3, "Advanced");
+                    rows.label(painter, 4, "Advanced");
                     let label = if self.advanced {
                         "Hide developer connection"
                     } else {
@@ -1705,7 +1742,7 @@ impl Menu {
                     button(painter, rect, label, lit, false);
                 }
                 Target::Url => {
-                    rows.label(painter, 4, "Match URL");
+                    rows.label(painter, 5, "Match URL");
                     let url = (!self.url.is_empty()).then_some(self.url.as_str());
                     self.field(
                         painter,
@@ -1717,7 +1754,7 @@ impl Menu {
                     );
                 }
                 Target::Certificate => {
-                    rows.label(painter, 5, "Certificate");
+                    rows.label(painter, 6, "Certificate");
                     let placeholder = if cfg!(target_arch = "wasm32") {
                         "SHA-256 of a development host's (optional)"
                     } else {
@@ -2309,6 +2346,28 @@ mod tests {
         menu.cursor_moved(5.0, 5.0);
         assert_eq!(menu.mouse(false), None);
         assert_eq!(menu.screen, Screen::Main);
+    }
+
+    #[test]
+    fn graphics_survive_restart_and_fit_phone_and_desktop_settings() {
+        let store = Rc::new(MemoryPrefs::default());
+        for (width, height) in [(390, 844), (844, 390), (1280, 720)] {
+            let mut menu = Menu::new(store.clone());
+            menu.frame(width, height, None, None);
+            click(&mut menu, Target::Settings);
+            assert_eq!(menu.prefs.graphics, Graphics::Standard);
+            click(&mut menu, Target::Graphics(Graphics::Potato));
+            assert_eq!(Menu::new(store.clone()).prefs.graphics, Graphics::Potato);
+            click(&mut menu, Target::Graphics(Graphics::Standard));
+            assert_eq!(Prefs::load(store.as_ref()).graphics, Graphics::Standard);
+            click(&mut menu, Target::Advanced);
+            for (rect, target) in menu.targets() {
+                assert!(
+                    rect.x + rect.width <= menu.width() && rect.y + rect.height <= 720.0,
+                    "{target:?}"
+                );
+            }
+        }
     }
 
     #[test]

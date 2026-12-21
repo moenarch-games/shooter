@@ -205,8 +205,19 @@ fn main() -> Result<(), String> {
     }
     run.click("Back")?;
 
-    // Settings, the developer connection open.
+    // Settings changes the live view without moving the menu's hit regions.
     run.click("Settings")?;
+    run.click("Potato")?;
+    run.check(
+        run.menu()?["graphics"] == "Potato",
+        "Potato graphics selected",
+    )?;
+    run.shoot("potato")?;
+    run.click("Standard")?;
+    run.check(
+        run.menu()?["graphics"] == "Standard",
+        "Standard graphics restored",
+    )?;
     run.click("Advanced")?;
     run.frames(10)?;
     run.check(
@@ -350,7 +361,8 @@ fn main() -> Result<(), String> {
         )?;
         click_panel(&mut run, Target::Down(1))?;
         run.check(
-            run.app.match_handling().map(|handling| handling.turn) == Some(19_000),
+            run.app.match_handling().map(|handling| handling.turn)
+                == Some(Handling::ARCADE.turn - 1_000),
             "a knob's - turns the match's turn rate down a step",
         )?;
         click_panel(&mut run, Target::Save)?;

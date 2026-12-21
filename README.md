@@ -125,9 +125,15 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   people hold every slot. It closes 5 minutes after nobody plays in it (or when the host
   restarts), and the menu says when a code is mistyped, unknown, closed or full. At most four
   run at once on the host (`docs/hosting.md`).
-- **Settings**: the name you play under online and the look sensitivity (mouse and the touch
-  look pad), kept natively in the config directory's `shooter/` and in the browser's
-  `localStorage`; under Advanced, the developer connection: a hosted match's URL and a
+- **Settings → Graphics** offers **Standard** (the default) and **Potato** for phones and
+  slower computers. Potato draws the 3D scene at two-thirds width and height, keeps the HUD
+  and touch controls at their usual size and skips sun shadows. Native and WebGPU also skip
+  bloom, ambient occlusion and multisampling. The switch takes effect immediately and survives
+  restarts. Physics still runs at 60 ticks per second. **Avg FPS** in Settings and during play
+  counts frames over the last completed sampling window of at least one second.
+- **Settings** also keeps your online name and look sensitivity (mouse and touch). Preferences
+  live in the config directory's `shooter/` natively and in the browser's `localStorage`.
+  Under Advanced, the developer connection takes a hosted match's URL and a
   development host's certificate (natively its PEM file, in the browser its SHA-256), typed in
   place natively and into the page's prompts in the browser, then Connect. **Controls**
   (#74) rebinds every action but moving and firing (jump, sprint, crouch, the blade, the
@@ -205,6 +211,26 @@ Use `?renderer=webgl2` to test the fallback, or set `SHOOTER_CAPTURE_RENDERER=we
 `scripts/capture-web.mjs`. The build stages the packages locally using `scripts/fetch-webgl.sh`.
 When updating render-engine, pin the corresponding `dist/three-lighting` commit and archive
 checksum there. The build checks its `SOURCE_SHA` against the Rust dependency.
+
+**Measuring frame rate.** After `scripts/build-web.sh --pages`, run the same scripted match
+in both modes. Omit `SHOOTER_CAPTURE_RENDERER` for the default browser renderer. Set
+`SHOOTER_CAPTURE_CPU_RATE=3` for Chromium's simulated threefold CPU slowdown.
+
+```sh
+for graphics in standard potato; do
+  heavy --gpu env SHOOTER_CAPTURE_GRAPHICS="$graphics" SHOOTER_CAPTURE_RENDERER=webgl2 \
+    node scripts/capture-web.mjs "target/$graphics" drydock:240 assembly-works:240
+done
+heavy --gpu env SHOOTER_MENU_ONLY=graphics node scripts/menu-web.mjs target/graphics
+heavy --gpu env SHOOTER_MENU_ONLY=graphics SHOOTER_MENU_RENDERER=webgl2 node scripts/menu-web.mjs target/graphics-gl
+```
+
+The capture reports average FPS over all start-to-start intervals and separately after the
+first 60 frames. `window.shooterProfile` exposes `averageFps`, `intervalMs`, `workMs`, `tickMs`
+and `renderMs`. The tick covers game logic including physics. Render measures CPU work through
+submission, including calls back into JavaScript. The WebGL JS draw time is part of render.
+The script checks that each WASM frame contains a WebGPU submission or WebGL draw. The menu
+checks switch modes, reload, resize and start a match on desktop and an emulated touch phone.
 
 **Maps.** Every match is played on a map from one catalog in the simulation
 (`shooter_sim::maps`), which both clients and the host share: a stable ID, its arena

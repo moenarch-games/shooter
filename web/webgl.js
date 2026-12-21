@@ -31,6 +31,7 @@ export async function start(canvas) {
     camera: new three.PerspectiveCamera(), emitters: [],
     lightSlots: pointLightSlots(three),
     updateBounds: skinBounds(three),
+    profiling: new URLSearchParams(location.search).has("frames"),
   };
 }
 
@@ -99,11 +100,16 @@ export function skinBounds(three) {
   };
 }
 
-export function draw(commands, data, sceneJson, items, [width, height], steps, dt) {
+export function draw(commands, data, sceneJson, items, [width, height], scale, steps, dt) {
+  const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, hud } = lane;
-  if (hud.canvas.width !== width || hud.canvas.height !== height ||
-      renderer.domElement.width !== width || renderer.domElement.height !== height) {
-    renderer.setSize(width, height, false);
+  // Only the 3D canvas is upscaled by CSS. Keep HUD and hit regions at native size.
+  const sceneWidth = Math.max(1, Math.round(width * scale));
+  const sceneHeight = Math.max(1, Math.round(height * scale));
+  if (renderer.domElement.width !== sceneWidth || renderer.domElement.height !== sceneHeight) {
+    renderer.setSize(sceneWidth, sceneHeight, false);
+  }
+  if (hud.canvas.width !== width || hud.canvas.height !== height) {
     hud.canvas.width = width;
     hud.canvas.height = height;
   }
@@ -120,8 +126,9 @@ export function draw(commands, data, sceneJson, items, [width, height], steps, d
   for (let tick = 0; tick < steps; tick++) {
     for (const emitter of lane.emitters) emitter.step(dt);
   }
-  lighting.render(renderer, scene, camera, null, width, height);
+  lighting.render(renderer, scene, camera, null, sceneWidth, sceneHeight);
   paintHud(hud, items);
+  if (lane.profiling) performance.measure("shooter-webgl-draw", { start });
 }
 
 // WorldMirror omits the engine overlay. Preserve the game's pixel positions,

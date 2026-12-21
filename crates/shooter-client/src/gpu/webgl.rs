@@ -22,6 +22,7 @@ extern "C" {
         scene: &str,
         ui: &[f32],
         size: &[u32],
+        scale: f32,
         steps: u32,
         dt: f32,
     ) -> Result<(), JsValue>;
@@ -102,6 +103,7 @@ pub fn render(
     scene: &Scene,
     ui: &[Item],
     size: (u32, u32),
+    scale: f32,
     steps: u32,
 ) -> Result<(), String> {
     let changes = world.world.mirror_changes(&[]);
@@ -151,6 +153,7 @@ pub fn render(
         &render_engine::mirror::scene_json(scene),
         &items,
         &[size.0, size.1],
+        scale,
         steps,
         1. / f32::from(shooter_sim::TICK_HZ),
     )
