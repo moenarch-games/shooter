@@ -1,8 +1,9 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ graphics, countImports, noWorkers, gpuTiming }) {
+export function observe({ graphics, countImports, noWorkers, gpuTiming, verifyTextures }) {
   if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
+  const checks = [];
   window.Worker = class extends Worker {
     constructor(url, options) {
       if (!String(url).endsWith("/texture-worker.js")) {
@@ -11,9 +12,17 @@ export function observe({ graphics, countImports, noWorkers, gpuTiming }) {
       }
       if (noWorkers) throw new DOMException("Test blocked worker", "SecurityError");
       super(url, options);
-      const record = { startMs: performance.now() };
-      workers.push(record);
+      const pending = [];
+      const send = this.postMessage.bind(this);
+      this.postMessage = (data, buffers) => {
+        const record = { startMs: performance.now(), inputBytes: buffers.reduce((sum, b) => sum + b.byteLength, 0) };
+        workers.push(record);
+        pending.push({ record, inputs: verifyTextures ? structuredClone(data.inputs) : null });
+        send(data, buffers);
+      };
       this.addEventListener("message", ({ data }) => {
+        const { record, inputs } = pending.shift();
+        if (inputs) checks.push({ inputs, data });
         record.endMs = performance.now();
         record.textures = data.length;
         record.rgbaBytes = data.flatMap(([, , ...levels]) => levels)
@@ -98,6 +107,7 @@ export function observe({ graphics, countImports, noWorkers, gpuTiming }) {
 
   addEventListener("pointermove", () => work.pointerPackets++, { capture: true, passive: true });
   let phase = "startup";
+  let phaseStart = 0;
   let input;
   let index = 0;
   let last;
@@ -118,10 +128,28 @@ export function observe({ graphics, countImports, noWorkers, gpuTiming }) {
   };
   window.shooterTrace = {
     importsByName, workers,
-    get fired() { return frames.some((row) => row.phase === "first-fire" && row.shots); },
+    // Optional correctness check after sampling. Re-run the same pinned inputs
+    // locally and compare dimensions and every byte of every transferred mip.
+    async verify() {
+      const { transcodeTexture } = await import("/shooter_client.js");
+      for (const { inputs, data } of checks) {
+        if (data.length !== inputs.length) throw new Error("Texture count changed");
+        inputs.forEach((bytes, i) => {
+          const [width, height, ...mips] = transcodeTexture(bytes);
+          const [w, h, ...actual] = data[i];
+          if (width !== w || height !== h || mips.length !== actual.length ||
+              mips.some((mip, level) => mip.length !== actual[level].length ||
+                mip.some((value, j) => value !== actual[level][j]))) {
+            throw new Error("Mismatched worker texture " + i);
+          }
+        });
+      }
+      return checks.reduce((count, item) => count + item.data.length, 0);
+    },
+    get fired() { return frames.some((row) => row.index >= phaseStart && row.shots); },
     get ready() { return last?.assetsReady; },
     get count() { return index; },
-    phase(name) { phase = name; },
+    phase(name) { phase = name; phaseStart = index; },
     drain(final) {
       // Keep the open frame until its end timestamp is known.
       return { frames: frames.splice(0, final ? frames.length : Math.max(0, frames.length - 1)),

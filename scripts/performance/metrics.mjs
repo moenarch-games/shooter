@@ -52,6 +52,7 @@ export function analyze(rows, { renderer, graphics, countImports, scenario }) {
     if (renderer === "webgpu" && !(row.submits > 0 && row.draws > 0)) {
       throw new Error(`No WebGPU draw/submission in frame ${index}`);
     }
+    if (renderer === "native" && !(row.draws > 0)) throw new Error(`Missing native draw in frame ${index}`);
     if (renderer === "webgl2" && !(row.glDraws > 0)) throw new Error(`No WebGL draw in frame ${index}`);
     if (countImports && !(row.wasmImports > 0)) throw new Error(`Missing WASM import calls in frame ${index}`);
   }
@@ -67,9 +68,11 @@ export function analyze(rows, { renderer, graphics, countImports, scenario }) {
     const quality = switching ? name.slice(7).toLowerCase() : graphics;
     const target = budgets[quality];
     const summary = summarize(frames, quality);
+    const longest = frames.reduce((worst, row) => (row.intervalMs ?? -1) > (worst.intervalMs ?? -1) ? row : worst);
+    summary.worstFrame = longest.intervalMs == null ? null : longest.index;
     phases[name] = summary;
     if (switching && summary.intervalMs?.max > target.switchMs) misses.push(`${name} > ${target.switchMs} ms`);
-    if (["combat", "scripted", "menu-idle"].includes(name)) {
+    if (["combat", "scripted", "menu-idle", "live"].includes(name)) {
       if (summary.intervalMs?.p99 > target.p99Ms) misses.push(`${name} p99 > ${target.p99Ms} ms`);
       if (summary.stallsOver100Ms) misses.push(`${name} > 100 ms`);
       if (summary.averageFps && summary.averageFps < target.fps * 0.99) misses.push(`${name} below ${target.fps} FPS`);

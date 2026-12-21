@@ -8,6 +8,8 @@ export const journeys = {
   hosted: { live: true, cycles: 1 },
   idle: { map: "assembly-works", scene: "stand", frames: 180 },
   battle: { map: "drydock", frames: 600 },
+  // Seed 1, scripted player 0 breaks assembly works cover by tick 556.
+  destruction: { map: "assembly-works", frames: 660, breaksCover: true },
   cover: { map: "assembly-works", scene: "cover", frames: 180 },
   swing: { map: "assembly-works", scene: "swing", frames: 240 },
 };
@@ -50,6 +52,7 @@ export async function play(page, origin, options, drain, host) {
     if (result.error || result.frames !== journey.frames || result.map !== journey.map) {
       throw new Error(JSON.stringify(result));
     }
+    if (journey.breaksCover && !result.broken?.length) throw new Error("No cover was destroyed");
     return result;
   }
 
@@ -86,9 +89,6 @@ export async function play(page, origin, options, drain, host) {
     await phase("join");
     if (scenario === "hosted") {
       const answers = [host, process.env.SHOOTER_MENU_CERTHASH];
-      if (!answers[0] || !answers[1] || !["localhost", "127.0.0.1"].includes(new URL(answers[0]).hostname)) {
-        throw new Error("hosted needs a loopback SHOOTER_MENU_CONNECT and SHOOTER_MENU_CERTHASH");
-      }
       page.on("dialog", (dialog) => dialog.accept(answers.shift()));
       await press("Settings");
       await screen("Settings");
@@ -116,6 +116,7 @@ export async function play(page, origin, options, drain, host) {
     await until(() => window.shooterMenu.captured);
     if (scenario === "input") {
       if (phone) throw new Error("input exercises a locked desktop mouse");
+      await frames(2); // Let the browser settle the initial lock and recenter.
       await phase("pointer-burst");
       // A packet with many coalesced samples. Reading them in winit turns one
       // mouse move into thousands of calls across the WASM boundary.

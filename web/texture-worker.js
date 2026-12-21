@@ -3,8 +3,12 @@
 // stay in the client for validation and recovery if a worker fails.
 import { initSync, transcodeTexture } from "./shooter_client.js";
 
+let ready = false;
 self.onmessage = ({ data: { module, inputs } }) => {
-  initSync({ module });
+  if (!ready) {
+    initSync({ module });
+    ready = true;
+  }
   const result = inputs.map((bytes) => transcodeTexture(bytes));
   postMessage(result, result.flatMap(([, , ...levels]) => levels.map((level) => level.buffer)));
 };

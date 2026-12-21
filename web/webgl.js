@@ -60,7 +60,9 @@ export function pointLightSlots(three) {
   const projection = new three.Matrix4();
   const view = new three.Frustum();
   const sphere = new three.Sphere();
-  const sizes = [4, 8, 16, 32, 64, 128];
+  // Drydock's first firefight crosses four lights. Start at eight so that
+  // flash can use the programs already linked while loading the arena.
+  const sizes = [8, 16, 32, 64, 128];
   const off = {
     position: [0, -10000, 0], color: [0, 0, 0], intensity: 0, range: 1, radius: 0.05, shadows: null,
   };

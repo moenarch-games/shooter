@@ -14,10 +14,11 @@ import { serve } from "./serve.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   renderer: { type: "string", default: "webgpu" }, graphics: { type: "string", default: "standard" },
-  "gpu-timing": { type: "boolean" }, "no-workers": { type: "boolean" }, phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
+  "gpu-timing": { type: "boolean" }, "no-workers": { type: "boolean" },
+  phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
   cpu: { type: "string", default: "1" }, repeats: { type: "string", default: "1" },
   delay: { type: "string", default: "0" }, seconds: { type: "string", default: "900" },
-  "cpu-profile": { type: "boolean" },
+  "cpu-profile": { type: "boolean" }, "verify-textures": { type: "boolean" },
   baseline: { type: "string" }, out: { type: "string", default: "target/performance" },
 } });
 const { renderer, graphics, out, baseline } = values;
@@ -30,7 +31,7 @@ if (!["webgpu", "webgl2"].includes(renderer) || !["standard", "potato"].includes
     !Number.isInteger(repeats) || repeats < 1 || repeats > 15 || !(cpu >= 1 && cpu <= 20) ||
     !(delay >= 0 && delay <= 500) || (delay && !scenarios.includes("hosted")) ||
     !Number.isInteger(seconds) || seconds < 1 || seconds > 3600 ||
-    (values.phone && scenarios.includes("input")) ||
+    (values["no-workers"] && values["verify-textures"]) || (values.phone && scenarios.includes("input")) ||
     scenarios.some((name) => !Object.hasOwn(journeys, name))) {
   throw new Error(`Expected webgpu/webgl2, standard/potato, 1–15 repeats, CPU 1–20 and scenarios ${Object.keys(journeys)}`);
 }
@@ -66,7 +67,13 @@ async function sample(options, repeat) {
   try {
     page.on("pageerror", (e) => errors.push(e.message));
     page.on("console", (log) => { if (logs.length < 50) logs.push(log.text()); });
-    if (options.scenario === "hosted") connection = await connect(process.env.SHOOTER_MENU_CONNECT, delay);
+    if (options.scenario === "hosted") {
+      const host = process.env.SHOOTER_MENU_CONNECT;
+      if (!host || !process.env.SHOOTER_MENU_CERTHASH) {
+        throw new Error("hosted needs a loopback SHOOTER_MENU_CONNECT and SHOOTER_MENU_CERTHASH");
+      }
+      connection = await connect(host, delay);
+    }
     if (options.cpuProfile) {
       profiler = await page.context().newCDPSession(page);
       await profiler.send("Profiler.enable");
@@ -107,9 +114,11 @@ async function sample(options, repeat) {
         (info.workers.length !== 2 || info.workers.some((w) => !w.rgbaBytes)))) {
       throw new Error("Missing kits or texture worker results " + JSON.stringify(info.workers));
     }
+    const verifiedTextures = options.verifyTextures ? await page.evaluate(() => window.shooterTrace.verify()) : null;
+    if (options.verifyTextures && !verifiedTextures) throw new Error("No textures verified");
     for (const row of frames) Object.assign(row, timings.get(row.startMs));
     const summary = analyze(frames, options);
-    return { workers: info.workers, adapter: info.adapter, importsByName: info.importsByName, summary, frames, longTasks, resources: info.resources, result, logs };
+    return { verifiedTextures, workers: info.workers, adapter: info.adapter, importsByName: info.importsByName, summary, frames, longTasks, resources: info.resources, result, logs };
   } catch (error) {
     const partial = await page.evaluate(() => ({
       ...window.shooterTrace?.drain(true), importsByName: window.shooterTrace?.importsByName,
@@ -139,7 +148,9 @@ try {
   for (const scenario of scenarios) {
     const workload = { scenario, ...journeys[scenario],
       ...(scenario === "soak" && { seconds }), ...(scenario === "hosted" && { delay }),
-      cpuProfile: !!values["cpu-profile"], graphics, renderer, phone, viewport, cpu, swiftshader, countImports, gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
+      graphics, renderer, phone, viewport, cpu, swiftshader, countImports,
+      cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
+      gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
     const report = { version: 1, artifact, source, workload, runs: [] };
     for (let i = 0; i < repeats; i++) {
       const run = await sample(workload, i + 1);

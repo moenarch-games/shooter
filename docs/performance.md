@@ -1,0 +1,133 @@
+# Measuring a slow frame
+
+Start with the player action on the release build. Repeat it with the same hardware,
+renderer and quality. Keep the raw report, change one thing, then check the action and
+the surrounding frames again. A fast average can hide a single stall.
+
+## Run a browser journey
+
+From the repository root, install the locked dependencies and build once. On the shared
+GPU machine, use `heavy --gpu` for one short measurement at a time. The runner serves the
+built directory on loopback, opens a fresh browser context per sample and closes both
+the page and the server. Repetitions share the Chromium process and can warm driver caches.
+
+```sh
+bun install --frozen-lockfile
+bunx playwright install chromium
+scripts/build-web.sh --pages
+node --test web/webgl.test.mjs scripts/performance/*.test.mjs
+
+heavy --gpu node scripts/performance/run.mjs --out target/live menu match
+heavy --gpu node scripts/performance/run.mjs --out target/phone --phone --graphics potato --renderer webgl2 match
+heavy --gpu node scripts/performance/run.mjs --out target/bridge --details --verify-textures input
+heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destruction
+```
+
+| Journey | Work measured |
+| --- | --- |
+| `menu` | Load, idle, open Settings, change quality both ways, enter the Workshop and edit a build |
+| `match` | Two 12-slot Drydock practice matches, capture input, fire, fight, leave and rejoin |
+| `input` | Two locked mouse packets representing 2,048 samples, consumed once as a net movement through WASM |
+| `hosted` | Join a loopback WebTransport host through Settings, shoot and leave. Supply `SHOOTER_MENU_CONNECT` and `SHOOTER_MENU_CERTHASH` as in [menu-web-host.sh](../scripts/menu-web-host.sh). `--delay 35` adds 35 ms each way over UDP |
+| `soak` | One live 15-minute match. Use a dedicated machine for the full run. `--seconds 12` exercises collection and draining in a short run |
+| `idle`, `cover`, `swing` | One tick per frame on Assembly Works, standing still, firing into cover or grappling |
+| `battle`, `destruction` | Scripted practice on Drydock or Assembly Works. Destruction requires broken cover at the end |
+
+Live play uses the normal accumulator. After a hitch, check the following frame for
+catch-up ticks and the eight-tick cap. Scripted runs advance exactly one 60 Hz tick per
+frame and separate the first 60 frames. Use these to reproduce a particular tick.
+A scripted run cannot measure how input and catch-up interact during a live stall.
+
+`--phone` uses landscape touch emulation with a 2× pixel ratio. `--cpu 4` requests
+Chromium CPU throttling. Both leave the host GPU in place. `--swiftshader` selects
+software WebGPU and shortens the live runs for functional checks. Confirm mobile results
+on a physical phone, including sustained performance and temperature.
+
+## Read the report
+
+Each JSON report includes the checkout revision and dirty flag, a digest of the actual
+distribution, hardware and browser details, the workload, and individual runs. The
+checkout identifies the runner. Rebuild before measuring a changed client. Use separate
+output directories for different diagnostic flags to preserve the same scenario filename.
+
+1. Find the affected phase under `runs[].summary.phases`. Check average FPS, interval
+   p50/p95/p99/max, over-budget frames, stalls over 100 ms and catch-up. FPS uses counted
+   start-to-start intervals divided by elapsed time. The last open frame has no interval.
+2. Open `frames[worstFrame]` for that phase or follow the five overall `summary.worst`
+   windows. Look one frame on either side. An interval includes browser scheduling,
+   rendering and time outside the game loop. Compare it to `workMs` and the browser's
+   `longTasks`. `firstFrameMs` and `assetsReadyMs` measure CPU submission from navigation
+   in the browser or from trace creation on native. Neither measures display scanout.
+3. `tickMs` includes the local decisions and physics step sections. Those sections
+   measure input and bot decisions and the two physics world steps in practice. Hosted
+   server CPU time is unavailable. Render CPU time includes preparation, submission and
+   the WebGL JS call. These nested timings overlap. Avoid summing them.
+4. Check draws, passes, instance writes, new pipelines and allocations of GPU resources.
+   `mirrorBytes` counts the arguments of the WebGL draw bridge, including serialized
+   scene data, UI and world changes. Upload counts describe API calls. WASM memory is
+   linear memory capacity and the JS heap is a browser sample. Neither is a count of
+   live Rust allocations. Compare their trends over repeated cycles.
+5. `inputToSubmitMs` starts with a key, button or touch press and ends at the next
+   observed frame submission. It is a responsiveness proxy. For firing, the runner
+   also waits for a local shot. Worker records include input and decoded byte counts.
+   The worker shares the compiled WASM module and owns its memory. It processes both
+   kit requests in order, transferring buffers and terminating when idle. GPU setup
+   allows up to 200 ms for already dispatched decoding before the first upload. Remote
+   downloads continue independently. Worker failures use the original validated files.
+
+For diagnosis add `--details` to count imported WASM calls on the main thread,
+`--gpu-timing` for supported WebGPU adapters, or `--cpu-profile` for a Chromium
+CPU profile. These options add overhead. GPU times sum render-engine's pass timestamp
+pairs. The four asynchronous readback slots skip samples when busy. Unsupported or
+late measurements are absent. WebGL has CPU and program-link counts only.
+`--verify-textures` retains staging data to compare every transferred mip to the
+local decoder after sampling. `--no-workers` forces the recovery path. Keep these
+correctness runs separate from timing baselines.
+
+## Decide whether a change helped
+
+| Starting target | Average FPS | p99 interval | Longest frame during a switch to this setting |
+| --- | ---: | ---: | ---: |
+| Standard | 60 | 25 ms | 33 ms |
+| Potato | 30 | 50 ms | 50 ms |
+
+These targets are advisory. The average warning allows 1% jitter. The runner flags
+steady gameplay or menu intervals above 100 ms separately. Shared CI checks correctness,
+including simulation snapshots with observation enabled, input handling, worker cleanup
+and report calculations. The nightly [profile workflow](../.github/workflows/profile.yml)
+saves native and browser traces, exercises real JS/WASM calls and verifies texture
+transfers. Performance misses remain visible in artifacts without failing a shared runner.
+
+On a dedicated host set `SHOOTER_PERF_MACHINE` to a stable identifier. Build and collect
+the baseline, then rebuild the candidate and run the second command on that same host.
+
+```sh
+heavy --gpu node scripts/performance/run.mjs --repeats 3 --out target/before menu
+heavy --gpu node scripts/performance/run.mjs --repeats 3 --out target/after --baseline target/before menu
+```
+
+The comparison requires at least three repeats on each side and matching environments,
+workloads and phases. It compares median per-run p99 intervals, using maxima for startup
+and switches. An increase must exceed both 2 ms and 10% to flag a regression. Check
+startup milestones and raw traces as well. A missing or incompatible baseline is
+`incomparable`. Repeat a suspected regression before attributing it to a change.
+
+## Native and foundation follow-up
+
+```sh
+cargo build --release --locked -p shooter-client --bin shooter-client
+heavy --gpu env SHOOTER_TRACE=1 SHOOTER_TRACE_GPU=1 target/release/shooter-client --frames 600 --map drydock 2>target/native.log
+node scripts/performance/native.mjs --frames 600 target/native.log target/native.json
+```
+
+Omit both `--frames` arguments for live native play. Label a Potato session with
+`--graphics potato` on the parser. Offscreen runs wait for the GPU. Compare each mode
+to its own baseline. The browser and native profilers also save `trace.json` next
+to their existing summaries.
+
+To add a case, register a map, scene and frame count in [journeys.mjs](../scripts/performance/journeys.mjs)
+or use the shared live input helpers. Assert the event that makes the case meaningful.
+Preserve the report with the affected tick, map, build and phase. For an engine change,
+reproduce the behavior in a recorded match and follow the [fixture promotion procedure](foundation-data.md).
+A browser trace alone lacks the inputs needed to replay a live match. Check the promoted
+fixture against the original symptom, then rerun the game journey after changing the pin.

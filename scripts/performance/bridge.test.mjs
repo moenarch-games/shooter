@@ -39,11 +39,21 @@ test("worker errors release the slot and leave the next kit able to transfer its
   globalThis.Worker = Worker;
   t.after(() => { globalThis.Worker = original; });
   const inputs = [new Uint8Array([7])];
-  const failed = transcode(null, [new Uint8Array([0])]);
+  await assert.rejects(transcode(null, [new Uint8Array([0])]), /failed/);
+  const first = transcode(null, [new Uint8Array([1])]);
   const next = transcode(null, inputs);
-  await assert.rejects(failed, /failed/);
+  assert.equal((await first)[0][0], 1);
   assert.equal((await next)[0][0], 7);
   assert.equal(inputs[0].byteLength, 0);
   assert.equal(peak, 1);
   assert.equal(active, 0);
+});
+
+test("the latency relay accepts only explicit local WebTransport endpoints", async () => {
+  const { connect } = await import("./latency.mjs");
+  const url = "https://localhost:4471/shooter/matches/works";
+  assert.equal((await connect(url, 0)).url, url);
+  for (const unsafe of ["https://example.org:4471", "http://localhost:4471", "https://localhost"]) {
+    await assert.rejects(connect(unsafe, 35), /loopback/);
+  }
 });

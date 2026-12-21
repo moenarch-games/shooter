@@ -9,6 +9,9 @@ use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(raw_module = "./textures.js")]
 extern "C" {
+    #[wasm_bindgen(js_name = beforeFirstUpload)]
+    pub(crate) async fn before_first_upload();
+
     #[wasm_bindgen(catch)]
     async fn transcode(module: JsValue, inputs: Array) -> Result<JsValue, JsValue>;
 }

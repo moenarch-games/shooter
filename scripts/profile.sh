@@ -51,7 +51,9 @@ if [[ "$lane" != web ]]; then
   "$profiler" capture --scenario profiles/native-client.yaml --output "$out/native-client/bundle" > /dev/null
   "$profiler" summarize --bundle "$out/native-client/bundle" | tee "$out/native-client/summary.txt"
   # The profiler discards the client's output: one more run records its frame times.
-  target/release/shooter-client --frames 600 2>&1 | tee -a "$out/native-client/summary.txt"
+  SHOOTER_TRACE=1 SHOOTER_TRACE_GPU=1 target/release/shooter-client --frames 600 \
+    2> "$out/native-client/frames.log" | tee -a "$out/native-client/summary.txt"
+  node scripts/performance/native.mjs --frames 600 "$out/native-client/frames.log" "$out/native-client/trace.json"
 fi
 
 if [[ "$lane" != native ]]; then

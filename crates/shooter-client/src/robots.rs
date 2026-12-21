@@ -18,7 +18,7 @@ pub mod pose;
 mod rifle;
 pub mod track;
 #[cfg(target_arch = "wasm32")]
-mod transcode;
+pub(crate) mod transcode;
 pub mod weapon;
 
 pub use draw::{Drawn, RobotView, Robots};

@@ -3333,7 +3333,12 @@ impl ApplicationHandler<GpuReady> for App {
         };
         let graphics = self.menu.prefs.graphics;
         let create = async move {
-            let _ = proxy.send_event(Gpu::new(window, graphics).await);
+            let gpu = Gpu::new(window, graphics).await;
+            #[cfg(target_arch = "wasm32")]
+            if gpu.is_ok() {
+                robots::transcode::before_first_upload().await;
+            }
+            let _ = proxy.send_event(gpu);
         };
         #[cfg(not(target_arch = "wasm32"))]
         pollster::block_on(create);
