@@ -3,8 +3,11 @@
 //!
 //! game-server has no room or invite capability for a WebTransport host (game-server#119), so this
 //! is the simplest equivalent for that piece only: [`Rooms`] places each room on the host's
-//! [`LiveMatchHost`] (`place`) as the match `room-<code>` and retires it (`retire`) once nobody has
-//! held a slot in it for [`IDLE`]; game-server's sessions, reconnect and the match's authoritative
+//! [`LiveMatchHost`] (`place`) as the match `room-<code>` and retires it once nobody has held a
+//! slot in it for [`IDLE`] (`retire_if_unoccupied`: the host checks the slots and fences admission
+//! in one step, so a friend admitted after a sweep looked keeps the match, shooter#239; a room's
+//! code closes only once the host confirms it retired or no longer runs the match, and any other
+//! answer is retried next sweep); game-server's sessions, reconnect and the match's authoritative
 //! map and slots ([`MatchSpec`]) do the rest. The host's HTTPS listener ([`crate::status`]) serves
 //! `POST <prefix>/private?map=<map>&slots=<n>` (create) and `GET <prefix>/private/<code>` (look up).
 //!
@@ -162,6 +165,16 @@ struct Open {
     spec: MatchSpec,
     /// Since when no person has held a slot; none while someone does.
     idle_since: Option<Instant>,
+    /// The host has placed its match (it is counted from before then).
+    placed: bool,
+}
+
+/// A room a sweep found idle long enough to close ([`Rooms::due`]), not yet retired.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Due {
+    /// The room's code.
+    pub code: String,
+    route: String,
 }
 
 #[derive(Default)]
@@ -268,6 +281,7 @@ impl Rooms {
                 Open {
                     spec,
                     idle_since: Some(now),
+                    placed: false,
                 },
             );
             code
@@ -276,6 +290,9 @@ impl Rooms {
         if let Err(error) = placed {
             self.state().rooms.remove(&code);
             return Err(error);
+        }
+        if let Some(open) = self.state().rooms.get_mut(&code) {
+            open.placed = true;
         }
         Ok(Room {
             code,
@@ -353,41 +370,76 @@ impl Rooms {
     }
 
     /// Closes the rooms nobody has held a slot in for the idle time as of `now`, and those the
-    /// host no longer runs; returns the codes closed.
+    /// host no longer runs; returns the codes closed. [`Self::due`], then [`Self::close_due`].
     pub async fn sweep(&self, now: Instant) -> Vec<String> {
+        let due = self.due(now).await;
+        self.close_due(due).await
+    }
+
+    /// The rooms that look idle for the idle time as of `now`, or whose placed match the host no
+    /// longer runs: what [`Self::sweep`] then retires. Only an observation; people may still join.
+    pub async fn due(&self, now: Instant) -> Vec<Due> {
+        // Rooms placed before the statuses are read and missing from them are gone; those placed
+        // after are looked at next time.
+        let placed: Vec<String> = self
+            .state()
+            .rooms
+            .iter()
+            .filter(|(_, open)| open.placed)
+            .map(|(code, _)| code.clone())
+            .collect();
         let statuses = self.host.statuses().await;
-        let mut idle = Vec::new();
-        {
-            let mut state = self.state();
-            let codes: Vec<String> = state.rooms.keys().cloned().collect();
-            for code in codes {
-                let Some(open) = state.rooms.get_mut(&code) else {
-                    continue;
-                };
-                let Some(status) = statuses
-                    .iter()
-                    .find(|status| status.id.as_str() == open.spec.id)
-                else {
-                    // Placed after the statuses were read: next time.
-                    continue;
-                };
-                if status.occupied_player_slots > 0 {
-                    open.idle_since = None;
-                    continue;
+        let mut due = Vec::new();
+        let mut state = self.state();
+        for code in placed {
+            let Some(open) = state.rooms.get_mut(&code) else {
+                continue;
+            };
+            let route = open.spec.id.clone();
+            match statuses.iter().find(|status| status.id.as_str() == route) {
+                Some(status) if status.occupied_player_slots > 0 => open.idle_since = None,
+                Some(_) => {
+                    let since = *open.idle_since.get_or_insert(now);
+                    if now.saturating_duration_since(since) >= self.idle {
+                        due.push(Due { code, route });
+                    }
                 }
-                let since = *open.idle_since.get_or_insert(now);
-                if now.saturating_duration_since(since) >= self.idle {
-                    idle.push((code, open.spec.id.clone()));
-                }
+                None => due.push(Due { code, route }),
             }
         }
+        due
+    }
+
+    /// Retires the rooms in `due` that are still empty, the host deciding in one step with
+    /// admission; returns the codes closed. A room someone joined since stays open; one the host
+    /// could not retire (draining, not serving, a lifecycle failure) stays open and counted, and
+    /// is tried again next sweep.
+    pub async fn close_due(&self, due: Vec<Due>) -> Vec<String> {
         let mut closed = Vec::new();
-        for (code, id) in idle {
-            if let Ok(route) = MatchId::new(id) {
-                let _ = self.host.retire(&route).await;
+        for Due { code, route } in due {
+            let retired = match MatchId::new(route) {
+                Ok(route) => self.host.retire_if_unoccupied(&route).await,
+                // No such route can have been placed.
+                Err(_) => Err(LiveHostError::UnknownMatch),
+            };
+            match retired {
+                // Retired now, or confirmed gone.
+                Ok(()) | Err(LiveHostError::UnknownMatch) => {
+                    self.state().close(&code);
+                    closed.push(code);
+                }
+                Err(LiveHostError::MatchOccupied) => {
+                    if let Some(open) = self.state().rooms.get_mut(&code) {
+                        open.idle_since = None;
+                    }
+                }
+                Err(error) => {
+                    eprintln!(
+                        "private match {} not closed yet ({error}); retrying",
+                        display(&code)
+                    );
+                }
             }
-            self.state().close(&code);
-            closed.push(code);
         }
         closed
     }
@@ -421,6 +473,44 @@ mod tests {
         assert_eq!(normalise("ab2cd3el"), None, "l is no symbol");
         assert_ne!(fresh_code().unwrap(), fresh_code().unwrap());
         assert_eq!(route_id("ab2cd3ef"), "room-ab2cd3ef");
+    }
+
+    /// A sweep the host cannot carry out (here: not serving yet) neither reports the room closed
+    /// nor frees its place; the room is tried again (shooter#239).
+    #[tokio::test]
+    async fn a_room_the_host_does_not_retire_stays_open_and_counted() {
+        let code = "ab2cd3ef".to_owned();
+        let spec = MatchSpec {
+            id: route_id(&code),
+            map: MapId::ProvingCell,
+            slots: 2,
+            handling: Handling::SIMULATION,
+            mode: Mode::Deathmatch,
+        };
+        let host = LiveMatchHost::new(crate::build_host(std::slice::from_ref(&spec), 300).unwrap());
+        let rooms = Rooms::new(host, 1, IDLE, Handling::SIMULATION, 300);
+        let created = Instant::now();
+        rooms.state().rooms.insert(
+            code.clone(),
+            Open {
+                spec,
+                idle_since: Some(created),
+                placed: true,
+            },
+        );
+        let later = created + IDLE;
+        let due = rooms.due(later).await;
+        assert_eq!(due.iter().map(|due| &due.code).collect::<Vec<_>>(), [&code]);
+        assert!(rooms.close_due(due).await.is_empty());
+        assert!(rooms.sweep(later).await.is_empty(), "retried, still not");
+        assert_eq!(rooms.codes(), std::slice::from_ref(&code));
+        assert!(!rooms.state().closed.contains(&code));
+        assert_eq!(rooms.find(&code).await.unwrap().people, 0);
+        assert_eq!(
+            rooms.create("proving-cell", "2", later).await.unwrap_err(),
+            RoomError::AtCapacity,
+            "its place stays taken"
+        );
     }
 
     #[test]

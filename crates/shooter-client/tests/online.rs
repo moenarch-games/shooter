@@ -23,6 +23,8 @@ struct Host {
     dir: PathBuf,
     stop: tokio::sync::mpsc::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Its private rooms and the runtime serving them, when it has rooms.
+    rooms: Option<(shooter_server::private::Rooms, tokio::runtime::Handle)>,
 }
 
 impl Host {
@@ -38,16 +40,18 @@ impl Host {
 
     /// A host on lane `lane` serving every match in `specs` at once (`url` names the `dm` one).
     fn serving_all(lane: u16, specs: Vec<shooter_server::MatchSpec>) -> Self {
-        Self::hosting(lane, specs, None)
+        Self::hosting(lane, specs, None, None)
     }
 
     /// A host on lane `lane` serving `specs`, and with `rooms` (how many, and after how long
     /// without people they close) its match list and private matches on the TCP port of the same
-    /// number (shooter#157), as `shooter-server` serves them; swept every 200 ms.
+    /// number (shooter#157), as `shooter-server` serves them; swept every `sweep_every`, or only
+    /// when the test sweeps ([`Host::rooms`]) without one.
     fn hosting(
         lane: u16,
         specs: Vec<shooter_server::MatchSpec>,
         rooms: Option<(usize, Duration)>,
+        sweep_every: Option<Duration>,
     ) -> Self {
         let dir =
             std::env::temp_dir().join(format!("shooter-online-{}-{lane}", std::process::id()));
@@ -68,6 +72,7 @@ impl Host {
         };
         let (stop, requests) = tokio::sync::mpsc::channel(1);
         let identity = (cert.clone(), dir.join("key.pem"));
+        let (rooms_tx, rooms_rx) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(async {
@@ -85,7 +90,10 @@ impl Host {
                         shooter_sim::handling::Handling::SIMULATION,
                         300,
                     );
-                    let expiry = tokio::spawn(rooms.clone().expire(Duration::from_millis(200)));
+                    let expiry = sweep_every.map(|every| tokio::spawn(rooms.clone().expire(every)));
+                    rooms_tx
+                        .send((rooms.clone(), tokio::runtime::Handle::current()))
+                        .unwrap();
                     let tls = status::acceptor(&identity.0, &identity.1).unwrap();
                     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
                     listener.set_nonblocking(true).unwrap();
@@ -116,7 +124,17 @@ impl Host {
             dir,
             stop,
             thread: Some(thread),
+            rooms: rooms.map(|_| rooms_rx.recv().unwrap()),
         }
+    }
+
+    /// Runs `with` on its private rooms on the host's runtime, as its sweeps do.
+    fn rooms<F, R>(&self, with: impl FnOnce(shooter_server::private::Rooms) -> F) -> R
+    where
+        F: std::future::Future<Output = R>,
+    {
+        let (rooms, runtime) = self.rooms.as_ref().expect("a host with private rooms");
+        runtime.block_on(with(rooms.clone()))
     }
 
     fn connect(&self, name: Option<&str>) -> Game {
@@ -529,6 +547,7 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
         6,
         vec!["dm=greybox:2".parse().unwrap()],
         Some((1, Duration::from_secs(1))),
+        Some(Duration::from_millis(200)),
     );
     let base = host.matches.trim_end_matches("/matches").to_owned();
     let create = Ask::Create {
@@ -634,6 +653,91 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
     );
     // Its room is free again.
     assert!(ask_host(&base, &host.cert, &create).is_ok());
+}
+
+/// Idle expiry racing a friend's join (shooter#239), through a real host whose sweeps the test
+/// drives: a sweep finds the room empty past its idle time, a friend is admitted, then the sweep
+/// retires what it found: the room stays and the friend keeps playing. Once everyone has left, a
+/// sweep closes it, a join by code is refused, its route admits nobody, and its place is free.
+#[test]
+fn idle_expiry_never_retires_a_room_someone_joined_since_the_sweep_looked() {
+    use shooter_client::private::Ask;
+    let host = Host::hosting(
+        8,
+        vec!["dm=greybox:2".parse().unwrap()],
+        Some((1, Duration::ZERO)),
+        None,
+    );
+    let base = host.matches.trim_end_matches("/matches").to_owned();
+    let create = Ask::Create {
+        map: MapId::ProvingCell,
+        fighters: 2,
+    };
+    let made = ask_host(&base, &host.cert, &create).unwrap();
+    let code = made.room.code.clone();
+    let join = Ask::Join { code: code.clone() };
+
+    // The sweep looks: nobody, past the idle time (none here).
+    let due = host.rooms(|rooms| async move { rooms.due(Instant::now()).await });
+    assert_eq!(
+        due.iter().map(|due| due.code.as_str()).collect::<Vec<_>>(),
+        [code.as_str()]
+    );
+    // A friend is admitted before it retires the room.
+    let mut game = Host::joining(made.url.clone(), &host.cert, None);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline && game.local_slot().is_none() {
+        game.tick(Intent::IDLE).unwrap();
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert!(game.local_slot().is_some(), "{:?}", game.status());
+    let closed = host.rooms(|rooms| async move { rooms.close_due(due).await });
+    assert!(closed.is_empty(), "the admitted friend keeps the room");
+
+    // The friend keeps playing: the match runs on, and the room is open with them in it.
+    let from = game.snapshot().unwrap().tick;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline && game.snapshot().unwrap().tick < from + 60 {
+        game.tick(FORWARD).unwrap();
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert!(game.snapshot().unwrap().tick >= from + 60);
+    assert!(game.ended().is_none() && game.status().is_none());
+    let found = ask_host(&base, &host.cert, &join).unwrap();
+    assert_eq!((found.room.people, found.room.open), (1, true));
+    assert!(
+        host.rooms(|rooms| async move { rooms.due(Instant::now()).await })
+            .is_empty(),
+        "a held slot is never due"
+    );
+
+    // Everyone leaves: once the reconnect grace (5 s here) passes, a sweep closes it.
+    drop(game);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let closed = loop {
+        let closed = host.rooms(|rooms| async move { rooms.sweep(Instant::now()).await });
+        if !closed.is_empty() || Instant::now() > deadline {
+            break closed;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert_eq!(closed, std::slice::from_ref(&code));
+    assert!(
+        ask_host(&base, &host.cert, &join)
+            .unwrap_err()
+            .contains("has closed")
+    );
+    let mut late = Host::joining(made.url.clone(), &host.cert, None);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline && late.ended().is_none() {
+        let _ = late.tick(Intent::IDLE);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert_eq!(late.ended().map(|(_, admitted)| admitted), Some(false));
+    assert!(
+        ask_host(&base, &host.cert, &create).is_ok(),
+        "its place is free"
+    );
 }
 
 /// Play Online against the deployed public host (shooter#156), over the network: its match list
