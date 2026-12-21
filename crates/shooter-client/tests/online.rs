@@ -663,7 +663,7 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
 fn idle_expiry_never_retires_a_room_someone_joined_since_the_sweep_looked() {
     use shooter_client::private::Ask;
     let host = Host::hosting(
-        7,
+        8,
         vec!["dm=greybox:2".parse().unwrap()],
         Some((1, Duration::ZERO)),
         None,
