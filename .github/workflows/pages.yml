@@ -5,7 +5,8 @@ on:
     branches:
       - main
     paths:
-      - "crates/**"
+      - "crates/shooter-client/**"
+      - "crates/shooter-sim/**"
       - "web/**"
       - "scripts/build-web.sh"
       - "scripts/fetch-webgl.sh"
@@ -20,8 +21,42 @@ on:
 permissions:
   contents: read
 
+# Serialize the whole delivery so a slower cold build cannot deploy over a newer one.
+concurrency:
+  group: shooter-pages-delivery-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
+  build:
+    permissions:
+      actions: read
+      contents: read
+      packages: read
+    uses: moritzbrantner/reusable-workflows/.github/workflows/build-artifact.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
+    with:
+      source_sha: ${{ github.sha }}
+      artifact_key: shooter-pages
+      cache_cargo: true
+      # Keep the release wasm target separate from the validation jobs' Cargo cache.
+      cargo_cache_dependency_path: |
+        Cargo.lock
+        rust-toolchain.toml
+        scripts/build-web.sh
+        assets/*.pin.json
+      # The prebuilt wasm-bindgen CLI matching Cargo.lock.
+      setup_command: |
+        version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)"
+        name="wasm-bindgen-${version}-x86_64-unknown-linux-musl"
+        curl -fsSL --max-time 120 "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/${name}.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+        echo "$RUNNER_TEMP/${name}" >> "$GITHUB_PATH"
+      build_command: |
+        scripts/build-web.sh --pages
+        node --test web/webgl.test.mjs
+      artifact_paths: web/dist
+      artifact_retention_days: 1
+
   deploy:
+    needs: build
     permissions:
       actions: read
       contents: read
@@ -30,15 +65,11 @@ jobs:
       id-token: write
     uses: moritzbrantner/reusable-workflows/.github/workflows/deploy-pages.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
     with:
-      node_version: ""
-      bun_version: ""
-      install_command: ""
-      cache_bun: false
-      # The prebuilt wasm-bindgen CLI matching Cargo.lock.
-      pre_command: |
-        version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)"
-        name="wasm-bindgen-${version}-x86_64-unknown-linux-musl"
-        curl -fsSL "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/${version}/${name}.tar.gz" | tar -xz -C "$RUNNER_TEMP"
-        echo "$RUNNER_TEMP/${name}" >> "$GITHUB_PATH"
-      build_command: scripts/build-web.sh
       artifact_path: web/dist
+      prebuilt_artifact_run_id: ${{ needs.build.outputs.producer_run_id }}
+      prebuilt_artifact_receipt_name: ${{ needs.build.outputs.receipt_artifact_name }}
+      prebuilt_artifact_name: ${{ needs.build.outputs.artifact_name }}
+      prebuilt_artifact_digest: ${{ needs.build.outputs.artifact_digest }}
+      prebuilt_source_sha: ${{ needs.build.outputs.source_sha }}
+      prebuilt_artifact_key: ${{ needs.build.outputs.artifact_key }}
+      prebuilt_identity_digest: ${{ needs.build.outputs.identity_digest }}

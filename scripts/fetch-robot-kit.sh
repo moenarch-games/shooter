@@ -26,7 +26,9 @@ fetch() {
   tar_sha="$(field sha256)"
   manifest_sha="$(field manifestSha256)"
 
-  if [[ -f "$dir/SHA256" && -f "$dir/kit.tar" && "$(cat "$dir/SHA256")" == "$tar_sha" ]]; then
+  # Pages restores target from the Cargo cache. Check the actual archive before publishing it.
+  if [[ -f "$dir/SHA256" && -f "$dir/kit.tar" && "$(cat "$dir/SHA256")" == "$tar_sha" ]] &&
+    echo "$tar_sha  $dir/kit.tar" | sha256sum --check --status; then
     return 0
   fi
 

@@ -171,11 +171,28 @@ in `window.shooterTouch` and the client presses the same keys and mouse buttons 
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
 new. In the builder a finger is the left mouse button (tap Ready to start).
 
+**Pages build and startup.** `scripts/build-web.sh --pages` omits WebAssembly debug names.
+Leave off `--pages` to keep function names for profiling. The Pages workflow caches Cargo
+dependencies, compiled crates and the pinned kits, then deploys the tested `web/dist` artifact.
+Changes confined to the server crate skip the browser build.
+
+The page preloads the WebAssembly module and the four kit archives together. The client
+still verifies each kit before use. When adding a kit, stage it in `scripts/build-web.sh`,
+add a matching relative fetch preload in `web/index.html` and extend the expected transfers
+in `scripts/workshop-web.mjs`. After building, `heavy --gpu node scripts/workshop-web.mjs OUT 1`
+checks that Chromium downloads each startup file once and records the transfer timings.
+
 **Browser rendering.** The client tries WebGPU first. If the browser lacks WebGPU or cannot
 create a device, the page loads render-engine's WebGL 2 package, `three-lighting`, and its
 Three.js dependency. This requires WebGL 2 with floating-point render targets. Both paths use
 the same Rust scene. On WebGL 2, `WorldMirror` draws its meshes, `ParticleEmitter` runs the
 effects and a transparent canvas paints the game's UI items over the scene.
+
+WebGL 2 compiles shaders for each point light count. To limit compilation during firefights,
+the client keeps lights whose range intersects the camera view and fills unused slots with
+zero-intensity lights. Groups of 4, 8, 16, 32, 64 and 128 cover common counts. Larger counts
+pass through unchanged. After building, `node --test web/webgl.test.mjs` checks the shipped
+adapter against the bundled Three.js, including camera turns and lights near the screen edge.
 
 Use `?renderer=webgl2` to test the fallback, or set `SHOOTER_CAPTURE_RENDERER=webgl2` for
 `scripts/capture-web.mjs`. The build stages the packages locally using `scripts/fetch-webgl.sh`.
