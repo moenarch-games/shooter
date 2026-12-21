@@ -211,7 +211,11 @@ impl Gpu {
         let canvas = window.canvas().ok_or("Missing game canvas")?;
         webgl::start(canvas.into()).await.map_err(webgl::error)?;
         let size = window.inner_size();
-        let world = World::engine(render_engine::world::World::mirrored());
+        let mut mirror = render_engine::world::World::mirrored();
+        // Batch matching parts across the arena. Splitting at cell boundaries multiplies
+        // draw calls in every pass, and the engine already culls individual shadow casters.
+        mirror.set_mirror_cell(f32::INFINITY);
+        let world = World::engine(mirror);
         crate::log("render-engine on WebGL 2");
         Ok(Self {
             output: Output::WebGl,

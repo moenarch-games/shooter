@@ -113,7 +113,7 @@ try {
       }
       const broken = result.broken?.length ? `, broken cover: ${result.broken.join(" ")}` : "";
       const work = result.workMs
-        ? `, work ms mean ${result.workMs.mean} p95 ${result.workMs.p95}`
+        ? `, work ms mean ${result.workMs.mean} p50 ${result.workMs.p50} p95 ${result.workMs.p95}`
         : "";
       const gpu = await page.evaluate(() => Reflect.get(window, "shooterGpu") ?? null);
       const timing = gpu ? `, GPU ${JSON.stringify(gpu)}` : "";

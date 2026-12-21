@@ -30,6 +30,7 @@ export async function start(canvas) {
     hud: hud.getContext("2d"), previews: new WeakMap(),
     camera: new three.PerspectiveCamera(), emitters: [],
     lightSlots: pointLightSlots(three),
+    updateBounds: skinBounds(three),
   };
 }
 
@@ -77,6 +78,27 @@ export function pointLightSlots(three) {
   };
 }
 
+// The mirror supplies mesh-local joint matrices and an unposed geometry sphere.
+// Enclose each joint's transformed box. Every weighted blend remains inside
+// their union's bounding box, even for joints with nonuniform scale.
+export function skinBounds(three) {
+  const rest = new three.Box3();
+  const joint = new three.Box3();
+  const posed = new three.Box3();
+  return (root) => {
+    for (const mesh of root.children) {
+      if (!mesh.isSkinnedMesh) continue;
+      mesh.geometry.boundingSphere.getBoundingBox(rest);
+      posed.makeEmpty();
+      for (const bone of mesh.skeleton.bones) {
+        posed.union(joint.copy(rest).applyMatrix4(bone.matrixWorld));
+      }
+      posed.getBoundingSphere(mesh.boundingSphere ??= new three.Sphere());
+      mesh.frustumCulled = true;
+    }
+  };
+}
+
 export function draw(commands, data, sceneJson, items, [width, height], steps, dt) {
   const { renderer, mirror, camera, world, engine, scene, hud } = lane;
   if (hud.canvas.width !== width || hud.canvas.height !== height ||
@@ -86,6 +108,7 @@ export function draw(commands, data, sceneJson, items, [width, height], steps, d
     hud.canvas.height = height;
   }
   mirror.apply({ commands, data });
+  lane.updateBounds(mirror.root);
   const frame = JSON.parse(sceneJson);
   lane.lighting ??= new engine.Lighting(lane.luts, world.sceneLightingOptions(frame));
   const lighting = lane.lighting;

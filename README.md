@@ -191,8 +191,15 @@ effects and a transparent canvas paints the game's UI items over the scene.
 WebGL 2 compiles shaders for each point light count. To limit compilation during firefights,
 the client keeps lights whose range intersects the camera view and fills unused slots with
 zero-intensity lights. Groups of 4, 8, 16, 32, 64 and 128 cover common counts. Larger counts
-pass through unchanged. After building, `node --test web/webgl.test.mjs` checks the shipped
-adapter against the bundled Three.js, including camera turns and lights near the screen edge.
+pass through unchanged.
+
+The WebGL 2 mirror batches matching rigid parts across the entire arena to reduce draw calls.
+The camera can draw extra instances in a visible batch, while shadow passes still cull its
+instances individually. For animated meshes, the adapter bounds the current pose using the
+mirror's mesh-local joint matrices so each camera and shadow view can skip it independently.
+New skinned parts use the same path. After building, `node --test web/webgl.test.mjs` checks
+the shipped adapter against the bundled Three.js, including moving joints, offscreen shadow
+casters, camera turns and lights near the screen edge.
 
 Use `?renderer=webgl2` to test the fallback, or set `SHOOTER_CAPTURE_RENDERER=webgl2` for
 `scripts/capture-web.mjs`. The build stages the packages locally using `scripts/fetch-webgl.sh`.
