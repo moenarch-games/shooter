@@ -6,6 +6,8 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
+import { endurance } from "./endurance.mjs";
+import { android } from "./android.mjs";
 import { journeys, play } from "./journeys.mjs";
 import { analyze, compare } from "./metrics.mjs";
 import { connect } from "./latency.mjs";
@@ -15,7 +17,7 @@ import { serve } from "./serve.mjs";
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   renderer: { type: "string", default: "webgpu" }, graphics: { type: "string", default: "standard" },
   "gpu-timing": { type: "boolean" }, "no-workers": { type: "boolean" },
-  phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
+  android: { type: "boolean" }, phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
   cpu: { type: "string", default: "1" }, repeats: { type: "string", default: "1" },
   delay: { type: "string", default: "0" }, seconds: { type: "string", default: "900" },
   "cpu-profile": { type: "boolean" }, "verify-textures": { type: "boolean" },
@@ -26,7 +28,11 @@ const repeats = Number(values.repeats);
 const cpu = Number(values.cpu);
 const delay = Number(values.delay);
 const seconds = Number(values.seconds);
+const physical = !!values.android;
 const scenarios = positionals.length ? positionals : ["menu", "match"];
+if (physical && (values.phone || values.swiftshader || cpu !== 1 || scenarios.includes("hosted") || scenarios.includes("input"))) {
+  throw new Error("--android uses the phone's own GPU, touch, CPU and offline journeys");
+}
 if (!["webgpu", "webgl2"].includes(renderer) || !["standard", "potato"].includes(graphics) ||
     !Number.isInteger(repeats) || repeats < 1 || repeats > 15 || !(cpu >= 1 && cpu <= 20) ||
     !(delay >= 0 && delay <= 500) || (delay && !scenarios.includes("hosted")) ||
@@ -46,18 +52,28 @@ for (const entry of (await readdir(root, { recursive: true, withFileTypes: true 
 const artifact = hash.digest("hex");
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const source = { revision: git("rev-parse", "HEAD"), dirty: !!git("status", "--porcelain") };
-const phone = !!values.phone;
+const phone = physical || !!values.phone;
 const swiftshader = !!values.swiftshader;
 const countImports = !!values.details;
-const viewport = phone ? { width: 844, height: 390 } : { width: 1280, height: 720 };
+const viewport = physical ? null : phone ? { width: 844, height: 390 } : { width: 1280, height: 720 };
 await mkdir(out, { recursive: true });
-const browser = await chromium.launch({ args: ["--enable-unsafe-webgpu", "--enable-precise-memory-info", "--disable-gpu-watchdog",
-  ...(swiftshader ? ["--use-webgpu-adapter=swiftshader"] : ["--enable-features=Vulkan", "--use-angle=vulkan"])] });
 const server = await serve(root);
-const origin = `http://127.0.0.1:${server.address().port}`;
+const software = renderer === "webgl2" ? "--use-angle=swiftshader" : "--use-webgpu-adapter=swiftshader";
+let browser, device;
+try {
+  if (physical) device = await android(server.address().port, chromium);
+  browser = device?.browser ?? await chromium.launch({ args: [
+    "--enable-unsafe-webgpu", "--enable-precise-memory-info", "--disable-gpu-watchdog",
+    ...(swiftshader ? [software] : ["--enable-features=Vulkan", "--use-angle=vulkan"]),
+  ] });
+} catch (error) {
+  server.close();
+  throw error;
+}
+const origin = device?.origin ?? `http://127.0.0.1:${server.address().port}`;
 
 async function sample(options, repeat) {
-  const page = await browser.newPage({ viewport, hasTouch: phone, isMobile: phone, deviceScaleFactor: phone ? 2 : 1 });
+  const page = device ? await device.newPage() : await browser.newPage({ viewport, hasTouch: phone, isMobile: phone, deviceScaleFactor: phone ? 2 : 1 });
   const errors = [];
   const frames = [];
   const timings = new Map();
@@ -83,12 +99,13 @@ async function sample(options, repeat) {
       const session = await page.context().newCDPSession(page);
       await session.send("Emulation.setCPUThrottlingRate", { rate: cpu });
     }
-    await page.addInitScript(observe, options);
+    await page.addInitScript(observe, { ...options, origin });
     const drain = async (final) => {
       const chunk = await page.evaluate((final) => window.shooterTrace.drain(final), final);
       frames.push(...chunk.frames);
       for (const timing of chunk.timings) timings.set(timing.startMs, timing);
       longTasks.push(...chunk.longTasks);
+      return chunk.elapsedMs;
     };
     const result = await play(page, origin, options, drain, connection?.url);
     await drain(true);
@@ -99,7 +116,8 @@ async function sample(options, repeat) {
       const resources = performance.getEntriesByType("resource").map((entry) => ({
         path: new URL(entry.name).pathname, duration: entry.duration, transferSize: entry.transferSize,
       }));
-      return { workers: window.shooterTrace.workers, importsByName: window.shooterTrace.importsByName, renderer: gl ? "webgl2" : "webgpu", resources,
+      return { screen: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
+        threads: navigator.hardwareConcurrency }, workers: window.shooterTrace.workers, importsByName: window.shooterTrace.importsByName, renderer: gl ? "webgl2" : "webgpu", resources,
         adapter: gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) :
           [gpu?.vendor, gpu?.architecture, gpu?.description].join(" ").trim() };
     });
@@ -117,8 +135,9 @@ async function sample(options, repeat) {
     const verifiedTextures = options.verifyTextures ? await page.evaluate(() => window.shooterTrace.verify()) : null;
     if (options.verifyTextures && !verifiedTextures) throw new Error("No textures verified");
     for (const row of frames) Object.assign(row, timings.get(row.startMs));
-    const summary = analyze(frames, options);
-    return { verifiedTextures, workers: info.workers, adapter: info.adapter, importsByName: info.importsByName, summary, frames, longTasks, resources: info.resources, result, logs };
+    const summary = analyze(frames, options, info.workers);
+    if (options.seconds) summary.endurance = endurance(frames, options.seconds);
+    return { screen: info.screen, verifiedTextures, workers: info.workers, adapter: info.adapter, importsByName: info.importsByName, summary, frames, longTasks, resources: info.resources, result, logs };
   } catch (error) {
     const partial = await page.evaluate(() => ({
       ...window.shooterTrace?.drain(true), importsByName: window.shooterTrace?.importsByName,
@@ -140,6 +159,11 @@ async function sample(options, repeat) {
       const result = await profiler.send("Profiler.stop").catch(() => null);
       if (result) await writeFile(path.join(out, `${options.scenario}-${repeat}.cpuprofile`), JSON.stringify(result.profile));
     }
+    if (device) {
+      await page.evaluate((origin) => {
+        if (location.origin === origin) localStorage.removeItem("shooter.graphics");
+      }, origin).catch(() => {});
+    }
     await page.close();
   }
 }
@@ -148,14 +172,16 @@ try {
   for (const scenario of scenarios) {
     const workload = { scenario, ...journeys[scenario],
       ...(scenario === "soak" && { seconds }), ...(scenario === "hosted" && { delay }),
-      graphics, renderer, phone, viewport, cpu, swiftshader, countImports,
+      graphics, renderer, phone, ...(physical && { physical }), viewport, cpu, swiftshader, countImports,
       cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
       gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
     const report = { version: 1, artifact, source, workload, runs: [] };
     for (let i = 0; i < repeats; i++) {
       const run = await sample(workload, i + 1);
-      const environment = { browser: browser.version(), os: os.platform(), release: os.release(), arch: os.arch(),
-        cpu: os.cpus()[0]?.model, threads: os.cpus().length, adapter: run.adapter, node: process.version,
+      const environment = { browser: browser.version(),
+        ...(device ? { ...device.environment, ...run.screen } : { os: os.platform(), release: os.release(),
+          arch: os.arch(), cpu: os.cpus()[0]?.model, threads: os.cpus().length }),
+        adapter: run.adapter, node: process.version,
         controlledId: process.env.SHOOTER_PERF_MACHINE ?? null };
       if (report.environment && JSON.stringify(report.environment) !== JSON.stringify(environment)) {
         throw new Error("Environment changed between samples");
@@ -167,7 +193,7 @@ try {
       }
       console.log("Advisory budget misses", run.summary.misses);
     }
-    const filename = `${scenario}-${renderer}-${graphics}-${phone ? "phone" : "desktop"}.json`;
+    const filename = `${scenario}-${renderer}-${graphics}-${physical ? "android" : phone ? "phone" : "desktop"}.json`;
     if (baseline) {
       const previous = await readFile(path.join(baseline, filename), "utf8").catch((e) => {
         if (e.code !== "ENOENT") throw e;
@@ -180,5 +206,6 @@ try {
   }
 } finally {
   server.close();
-  await browser.close();
+  if (device) await device.close();
+  else await browser.close();
 }

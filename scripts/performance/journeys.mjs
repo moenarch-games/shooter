@@ -1,6 +1,7 @@
 // The live journeys use real input and the real accumulator. Scripted runs
 // use exactly one tick per frame so a suspect tick can be played again.
 export const journeys = {
+  startup: { live: true },
   menu: { live: true },
   match: { live: true, map: "drydock", cycles: 2 },
   input: { live: true, map: "drydock", cycles: 1 },
@@ -34,6 +35,17 @@ export async function play(page, origin, options, drain, host) {
     const target = await page.evaluate((n) => window.shooterTrace.count + n, count);
     await until((target) => window.shooterTrace.count >= target, target);
   };
+  const touch = phone ? await page.context().newCDPSession(page) : null;
+  const tap = async (x, y) => {
+    await touch.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const button = async (selector) => {
+    const control = page.locator(selector);
+    await control.waitFor({ state: "visible" });
+    const { x, y, width, height } = await control.boundingBox();
+    await tap(x + width / 2, y + height / 2);
+  };
   const press = async (target, bench = false) => {
     const [x, y] = await page.evaluate(({ target, bench }) => {
       const current = bench ? window.shooterBuilder : window.shooterMenu;
@@ -41,11 +53,18 @@ export async function play(page, origin, options, drain, host) {
       if (!item) throw new Error(`Missing ${target} on ${current.screen}`);
       return item.at.map((value) => value / devicePixelRatio);
     }, { target, bench });
-    if (phone) await page.touchscreen.tap(x, y);
+    if (phone) await tap(x, y);
     else await page.mouse.click(x, y);
   };
   const screen = (name) => until((name) => window.shooterMenu?.screen === name, name);
   await page.goto(`${origin}/?${query}`, { waitUntil: "load", timeout: 90000 });
+  if (options.physical) {
+    await page.evaluate(async () => {
+      if (document.hidden) throw new Error("Android game tab is hidden");
+      // The browser releases this when the test tab closes or loses visibility.
+      window.shooterWakeLock = await navigator.wakeLock?.request("screen").catch(() => null);
+    });
+  }
   if (!journey.live) {
     await until(() => window.shooterProfile);
     const result = await page.evaluate(() => window.shooterProfile);
@@ -58,6 +77,7 @@ export async function play(page, origin, options, drain, host) {
 
   await screen("Main");
   await until(() => window.shooterTrace.count >= 3 && window.shooterTrace.ready);
+  if (scenario === "startup") return;
   await phase("menu-idle");
   await frames(swiftshader ? 3 : 30);
   if (scenario === "menu") {
@@ -108,12 +128,13 @@ export async function play(page, origin, options, drain, host) {
       await until((map) => window.shooterMenu.screen === "Match" && window.shooterMenu.map === map &&
         window.shooterMenu.inProcess && window.shooterMenu.fighters === 12, journey.map);
     }
-    if (phone) await page.locator("#touch-play").tap();
+    if (phone) await button("#touch-play");
     else {
       const { width, height } = page.viewportSize();
       await page.mouse.click(width / 2, height / 2);
     }
     await until(() => window.shooterMenu.captured);
+    if (touch) await frames(4);
     if (scenario === "input") {
       if (phone) throw new Error("input exercises a locked desktop mouse");
       await frames(2); // Let the browser settle the initial lock and recenter.
@@ -140,16 +161,14 @@ export async function play(page, origin, options, drain, host) {
     }
     await phase("first-fire");
     if (phone) {
-      await page.locator("#touch .aim").tap();
+      await button("#touch .aim");
       await until(() => window.shooterMenu.sent.tracking);
       const box = await page.locator("#touch .fire").boundingBox();
-      const cdp = await page.context().newCDPSession(page);
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart",
+      await touch.send("Input.dispatchTouchEvent", { type: "touchStart",
         touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
       await until(() => window.shooterMenu.sent.fire && window.shooterTrace.fired);
       await frames(5);
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      await cdp.detach();
+      await touch.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     } else {
       await page.mouse.down();
       await until(() => window.shooterMenu.sent.fire && window.shooterTrace.fired);
@@ -158,14 +177,24 @@ export async function play(page, origin, options, drain, host) {
     }
     await phase("combat");
     if (journey.seconds) {
-      const end = Date.now() + options.seconds * 1000;
-      while (Date.now() < end) {
-        await page.waitForTimeout(Math.max(1, Math.min(5000, end - Date.now())));
-        await drain(false);
+      const target = options.seconds * 1000;
+      let observed = 0;
+      let nextLog = 60000;
+      while (observed < target) {
+        await page.waitForTimeout(Math.min(5000, Math.max(100, target - observed)));
+        const elapsed = await drain(false);
+        if (!Number.isFinite(elapsed) || elapsed <= observed) {
+          throw new Error("Combat stopped advancing or the game tab was hidden during the endurance run");
+        }
+        observed = elapsed;
+        if (observed >= nextLog) {
+          console.log("Continuous combat sampled for", Math.floor(observed / 1000), "seconds");
+          nextLog += 60000;
+        }
       }
     } else await frames(swiftshader ? 8 : 120);
     await phase("leave");
-    if (phone) await page.locator("#touch .pause").tap();
+    if (phone) await button("#touch .pause");
     else await page.keyboard.press("Escape");
     await until(() => !window.shooterMenu.captured && window.shooterMenu.targets.some((t) => t.name === "Leave"));
     await press("Leave");

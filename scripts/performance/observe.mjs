@@ -1,6 +1,7 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ graphics, countImports, noWorkers, gpuTiming, verifyTextures }) {
+export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, verifyTextures }) {
+  if (origin && location.origin !== origin) return;
   if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
   const checks = [];
@@ -32,6 +33,7 @@ export function observe({ graphics, countImports, noWorkers, gpuTiming, verifyTe
   };
   const counters = () => ({
     pointerPackets: 0, submits: 0, buffers: 0, textures: 0, writeBufferBytes: 0, pipelines: 0, asyncPipelines: 0,
+    mirrorBatches: 0, mirrorBatchBytes: 0,
     glDraws: 0, glBufferBytes: 0, glPrograms: 0, wasmImports: countImports ? 0 : null,
   });
   let work = counters();
@@ -107,7 +109,12 @@ export function observe({ graphics, countImports, noWorkers, gpuTiming, verifyTe
 
   addEventListener("pointermove", () => work.pointerPackets++, { capture: true, passive: true });
   let phase = "startup";
+  let hiddenInCombat = false;
+  document.addEventListener("visibilitychange", () => {
+    if (phase === "combat" && document.hidden) hiddenInCombat = true;
+  });
   let phaseStart = 0;
+  let firstStartMs;
   let input;
   let index = 0;
   let last;
@@ -116,6 +123,7 @@ export function observe({ graphics, countImports, noWorkers, gpuTiming, verifyTe
   }
   window.shooterTraceFrame = (json) => {
     const frame = JSON.parse(json);
+    firstStartMs ??= frame.startMs;
     if (last) last.intervalMs = frame.startMs - last.startMs;
     const inputToSubmitMs = input == null || !frame.rendered ? null : performance.now() - input;
     if (inputToSubmitMs != null) input = undefined;
@@ -128,6 +136,10 @@ export function observe({ graphics, countImports, noWorkers, gpuTiming, verifyTe
   };
   window.shooterTrace = {
     importsByName, workers,
+    mirrorBatch(bytes) {
+      work.mirrorBatches++;
+      work.mirrorBatchBytes = Math.max(work.mirrorBatchBytes, bytes);
+    },
     // Optional correctness check after sampling. Re-run the same pinned inputs
     // locally and compare dimensions and every byte of every transferred mip.
     async verify() {
@@ -149,10 +161,18 @@ export function observe({ graphics, countImports, noWorkers, gpuTiming, verifyTe
     get fired() { return frames.some((row) => row.index >= phaseStart && row.shots); },
     get ready() { return last?.assetsReady; },
     get count() { return index; },
-    phase(name) { phase = name; phaseStart = index; },
+    phase(name) {
+      phase = name;
+      phaseStart = index;
+      firstStartMs = undefined;
+    },
+    get elapsedMs() {
+      if (hiddenInCombat) return null;
+      return firstStartMs == null ? 0 : last.startMs - firstStartMs;
+    },
     drain(final) {
       // Keep the open frame until its end timestamp is known.
-      return { frames: frames.splice(0, final ? frames.length : Math.max(0, frames.length - 1)),
+      return { elapsedMs: this.elapsedMs, frames: frames.splice(0, final ? frames.length : Math.max(0, frames.length - 1)),
         timings: timings.splice(0), longTasks: longTasks.splice(0) };
     },
   };
