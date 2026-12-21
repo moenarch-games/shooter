@@ -16,6 +16,8 @@ extern "C" {
     fn add_emitter(description: &str) -> u32;
     pub fn burst(id: u32, count: u32, transform: &[f32]);
     #[wasm_bindgen(catch)]
+    pub fn upload(commands: &str, data: &[u8]) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch)]
     fn draw(
         commands: &str,
         data: &[u8],
@@ -149,9 +151,11 @@ pub fn render(
         ]);
     }
     let description = render_engine::mirror::scene_json(scene);
+    let uploads = std::mem::take(&mut world.pending_upload_bytes);
     if let Some(trace) = trace {
         trace.frame.mirror_bytes = Some(
-            changes.commands.len()
+            uploads
+                + changes.commands.len()
                 + changes.data.len()
                 + description.len()
                 + std::mem::size_of_val(items.as_slice())

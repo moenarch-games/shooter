@@ -265,11 +265,7 @@ impl Robots {
     ///
     /// If a loadout uses a part the kit cannot draw.
     pub fn new(world: &mut World, mut kit: KitData) -> Result<Self, String> {
-        let textures: Vec<TextureId> = kit
-            .textures
-            .drain(..)
-            .map(|texture| world.add_texture(&texture))
-            .collect();
+        let textures = world.upload_textures(kit.textures.drain(..))?;
         let mut materials: Vec<StandardMaterial> = kit
             .materials
             .iter()

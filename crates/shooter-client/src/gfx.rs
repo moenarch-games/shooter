@@ -164,6 +164,9 @@ impl<T> Slab<T> {
 /// render-engine's world under the client's handles.
 pub struct World {
     pub(crate) world: engine::World,
+    /// Resource payloads already sent before the frame's draw.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_upload_bytes: usize,
     meshes: Slab<engine::MeshId>,
     textures: Slab<engine::TextureId>,
     materials: Slab<engine::MaterialId>,
@@ -223,6 +226,8 @@ impl World {
     pub(crate) fn engine(world: engine::World) -> Self {
         Self {
             world,
+            #[cfg(target_arch = "wasm32")]
+            pending_upload_bytes: 0,
             meshes: Slab::default(),
             textures: Slab::default(),
             materials: Slab::default(),
@@ -240,6 +245,28 @@ impl World {
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn mirror_texture(&self, id: TextureId) -> Option<u32> {
         self.world.mirror_texture_id(*self.textures.get(id.0)?)
+    }
+
+    /// Both kits can arrive before the first frame. In a mirrored world, flush
+    /// each texture in order instead of growing a single staging buffer to fit
+    /// all mip chains. WASM linear memory cannot shrink after the draw.
+    pub(crate) fn upload_textures(
+        &mut self,
+        images: impl Iterator<Item = TextureData>,
+    ) -> Result<Vec<TextureId>, String> {
+        images
+            .map(|image| {
+                let id = self.add_texture(&image);
+                #[cfg(target_arch = "wasm32")]
+                if self.world.is_mirrored() {
+                    let changes = self.world.mirror_changes(&[]);
+                    crate::gpu::webgl::upload(&changes.commands, &changes.data)
+                        .map_err(crate::gpu::webgl::error)?;
+                    self.pending_upload_bytes += changes.commands.len() + changes.data.len();
+                }
+                Ok(id)
+            })
+            .collect()
     }
 
     pub fn add_texture(&mut self, texture: &TextureData) -> TextureId {
