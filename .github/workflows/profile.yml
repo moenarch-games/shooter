@@ -56,7 +56,9 @@ jobs:
       install_playwright: true
       install_playwright_browsers: chromium
       # After Playwright's Chromium is installed: builds web/dist and captures the browser run.
-      e2e_command: scripts/profile.sh target/profile web
+      e2e_command: |
+        scripts/profile.sh target/profile web
+        node scripts/performance/run.mjs --swiftshader --details --out target/profile/live menu input match
       artifact_paths: target/profile
       upload_artifacts_on: always
       artifact_name_suffix: -web-profile

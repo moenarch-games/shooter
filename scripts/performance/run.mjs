@@ -1,0 +1,173 @@
+// Run after scripts/build-web.sh --pages. Usage and budget semantics in docs/performance.md.
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { parseArgs } from "node:util";
+import { chromium } from "playwright";
+import { journeys, play } from "./journeys.mjs";
+import { analyze, compare } from "./metrics.mjs";
+import { connect } from "./latency.mjs";
+import { observe } from "./observe.mjs";
+import { serve } from "./serve.mjs";
+
+const { values, positionals } = parseArgs({ allowPositionals: true, options: {
+  renderer: { type: "string", default: "webgpu" }, graphics: { type: "string", default: "standard" },
+  "gpu-timing": { type: "boolean" }, "no-workers": { type: "boolean" }, phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
+  cpu: { type: "string", default: "1" }, repeats: { type: "string", default: "1" },
+  delay: { type: "string", default: "0" }, seconds: { type: "string", default: "900" },
+  "cpu-profile": { type: "boolean" },
+  baseline: { type: "string" }, out: { type: "string", default: "target/performance" },
+} });
+const { renderer, graphics, out, baseline } = values;
+const repeats = Number(values.repeats);
+const cpu = Number(values.cpu);
+const delay = Number(values.delay);
+const seconds = Number(values.seconds);
+const scenarios = positionals.length ? positionals : ["menu", "match"];
+if (!["webgpu", "webgl2"].includes(renderer) || !["standard", "potato"].includes(graphics) ||
+    !Number.isInteger(repeats) || repeats < 1 || repeats > 15 || !(cpu >= 1 && cpu <= 20) ||
+    !(delay >= 0 && delay <= 500) || (delay && !scenarios.includes("hosted")) ||
+    !Number.isInteger(seconds) || seconds < 1 || seconds > 3600 ||
+    (values.phone && scenarios.includes("input")) ||
+    scenarios.some((name) => !Object.hasOwn(journeys, name))) {
+  throw new Error(`Expected webgpu/webgl2, standard/potato, 1–15 repeats, CPU 1–20 and scenarios ${Object.keys(journeys)}`);
+}
+if (baseline && path.resolve(baseline) === path.resolve(out)) throw new Error("Use a separate baseline directory");
+const root = path.resolve("web/dist");
+await readFile(path.join(root, "shooter_client_bg.wasm"));
+const hash = createHash("sha256");
+for (const entry of (await readdir(root, { recursive: true, withFileTypes: true }))
+  .filter((e) => e.isFile()).map((e) => path.join(e.parentPath, e.name)).sort()) {
+  hash.update(path.relative(root, entry)).update("\0").update(createHash("sha256").update(await readFile(entry)).digest());
+}
+const artifact = hash.digest("hex");
+const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
+const source = { revision: git("rev-parse", "HEAD"), dirty: !!git("status", "--porcelain") };
+const phone = !!values.phone;
+const swiftshader = !!values.swiftshader;
+const countImports = !!values.details;
+const viewport = phone ? { width: 844, height: 390 } : { width: 1280, height: 720 };
+await mkdir(out, { recursive: true });
+const browser = await chromium.launch({ args: ["--enable-unsafe-webgpu", "--enable-precise-memory-info", "--disable-gpu-watchdog",
+  ...(swiftshader ? ["--use-webgpu-adapter=swiftshader"] : ["--enable-features=Vulkan", "--use-angle=vulkan"])] });
+const server = await serve(root);
+const origin = `http://127.0.0.1:${server.address().port}`;
+
+async function sample(options, repeat) {
+  const page = await browser.newPage({ viewport, hasTouch: phone, isMobile: phone, deviceScaleFactor: phone ? 2 : 1 });
+  const errors = [];
+  const frames = [];
+  const timings = new Map();
+  const longTasks = [];
+  const logs = [];
+  let connection, profiler;
+  try {
+    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("console", (log) => { if (logs.length < 50) logs.push(log.text()); });
+    if (options.scenario === "hosted") connection = await connect(process.env.SHOOTER_MENU_CONNECT, delay);
+    if (options.cpuProfile) {
+      profiler = await page.context().newCDPSession(page);
+      await profiler.send("Profiler.enable");
+      await profiler.send("Profiler.start");
+    }
+    if (cpu > 1) {
+      const session = await page.context().newCDPSession(page);
+      await session.send("Emulation.setCPUThrottlingRate", { rate: cpu });
+    }
+    await page.addInitScript(observe, options);
+    const drain = async (final) => {
+      const chunk = await page.evaluate((final) => window.shooterTrace.drain(final), final);
+      frames.push(...chunk.frames);
+      for (const timing of chunk.timings) timings.set(timing.startMs, timing);
+      longTasks.push(...chunk.longTasks);
+    };
+    const result = await play(page, origin, options, drain, connection?.url);
+    await drain(true);
+    const info = await page.evaluate(async () => {
+      const gl = document.querySelector("canvas[data-renderer=webgl2]")?.getContext("webgl2");
+      const ext = gl?.getExtension("WEBGL_debug_renderer_info");
+      const gpu = gl ? null : (await navigator.gpu?.requestAdapter())?.info;
+      const resources = performance.getEntriesByType("resource").map((entry) => ({
+        path: new URL(entry.name).pathname, duration: entry.duration, transferSize: entry.transferSize,
+      }));
+      return { workers: window.shooterTrace.workers, importsByName: window.shooterTrace.importsByName, renderer: gl ? "webgl2" : "webgpu", resources,
+        adapter: gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) :
+          [gpu?.vendor, gpu?.architecture, gpu?.description].join(" ").trim() };
+    });
+    if (info.renderer !== renderer || errors.length || logs.some((s) => /box placeholders|drawn as boxes|panicked/.test(s))) {
+      throw new Error(`Expected ${renderer}, got ${info.renderer}: ${errors.join(", ")}`);
+    }
+    if (result) {
+      if (frames.length !== result.frames || frames.some((row) => row.ticks !== 1)) throw new Error("Invalid scripted cadence");
+      for (const row of frames.slice(60)) row.phase = "scripted";
+    }
+    if (!frames.some((row) => row.assetsReady) || (!options.noWorkers &&
+        (info.workers.length !== 2 || info.workers.some((w) => !w.rgbaBytes)))) {
+      throw new Error("Missing kits or texture worker results " + JSON.stringify(info.workers));
+    }
+    for (const row of frames) Object.assign(row, timings.get(row.startMs));
+    const summary = analyze(frames, options);
+    return { workers: info.workers, adapter: info.adapter, importsByName: info.importsByName, summary, frames, longTasks, resources: info.resources, result, logs };
+  } catch (error) {
+    const partial = await page.evaluate(() => ({
+      ...window.shooterTrace?.drain(true), importsByName: window.shooterTrace?.importsByName,
+    })).catch(() => null);
+    if (partial) {
+      partial.frames = frames.concat(partial.frames ?? []);
+      partial.longTasks = longTasks.concat(partial.longTasks ?? []);
+    }
+    if (partial) await writeFile(path.join(out, `${options.scenario}-failed.json`),
+      JSON.stringify({ artifact, source, workload: options, partial }));
+    console.error(errors, logs.slice(-10), await page.evaluate(() => {
+      const s = window.shooterMenu;
+      return [s?.screen, s?.map, s?.fighters, s?.captured, window.shooterTrace?.count];
+    }).catch(() => null));
+    throw error;
+  } finally {
+    connection?.close();
+    if (profiler) {
+      const result = await profiler.send("Profiler.stop").catch(() => null);
+      if (result) await writeFile(path.join(out, `${options.scenario}-${repeat}.cpuprofile`), JSON.stringify(result.profile));
+    }
+    await page.close();
+  }
+}
+
+try {
+  for (const scenario of scenarios) {
+    const workload = { scenario, ...journeys[scenario],
+      ...(scenario === "soak" && { seconds }), ...(scenario === "hosted" && { delay }),
+      cpuProfile: !!values["cpu-profile"], graphics, renderer, phone, viewport, cpu, swiftshader, countImports, gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
+    const report = { version: 1, artifact, source, workload, runs: [] };
+    for (let i = 0; i < repeats; i++) {
+      const run = await sample(workload, i + 1);
+      const environment = { browser: browser.version(), os: os.platform(), release: os.release(), arch: os.arch(),
+        cpu: os.cpus()[0]?.model, threads: os.cpus().length, adapter: run.adapter, node: process.version,
+        controlledId: process.env.SHOOTER_PERF_MACHINE ?? null };
+      if (report.environment && JSON.stringify(report.environment) !== JSON.stringify(environment)) {
+        throw new Error("Environment changed between samples");
+      }
+      report.environment = environment;
+      report.runs.push(run);
+      for (const [phase, s] of Object.entries(run.summary.phases)) {
+        console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}`);
+      }
+      console.log("Advisory budget misses", run.summary.misses);
+    }
+    const filename = `${scenario}-${renderer}-${graphics}-${phone ? "phone" : "desktop"}.json`;
+    if (baseline) {
+      const previous = await readFile(path.join(baseline, filename), "utf8").catch((e) => {
+        if (e.code !== "ENOENT") throw e;
+        return "null";
+      });
+      report.comparison = compare(JSON.parse(previous), report);
+      console.log(report.comparison);
+    }
+    await writeFile(path.join(out, filename), JSON.stringify(report));
+  }
+} finally {
+  server.close();
+  await browser.close();
+}

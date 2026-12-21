@@ -1,0 +1,174 @@
+// The live journeys use real input and the real accumulator. Scripted runs
+// use exactly one tick per frame so a suspect tick can be played again.
+export const journeys = {
+  menu: { live: true },
+  match: { live: true, map: "drydock", cycles: 2 },
+  input: { live: true, map: "drydock", cycles: 1 },
+  soak: { live: true, map: "drydock", cycles: 1, seconds: 900 },
+  hosted: { live: true, cycles: 1 },
+  idle: { map: "assembly-works", scene: "stand", frames: 180 },
+  battle: { map: "drydock", frames: 600 },
+  cover: { map: "assembly-works", scene: "cover", frames: 180 },
+  swing: { map: "assembly-works", scene: "swing", frames: 240 },
+};
+
+export async function play(page, origin, options, drain, host) {
+  const { scenario, renderer, graphics, phone, swiftshader } = options;
+  const journey = journeys[scenario];
+  const query = new URLSearchParams({ renderer });
+  if (phone) query.set("touch", "1");
+  if (journey.live) query.set("loadout", "warden");
+  if (!journey.live) {
+    query.set("frames", journey.frames);
+    query.set("map", journey.map);
+    if (journey.scene) query.set("scene", journey.scene);
+  }
+  const until = async (test, argument) => {
+    const handle = await page.waitForFunction(test, argument, { timeout: swiftshader ? 120000 : 30000 });
+    await handle.dispose();
+  };
+  const phase = (name) => page.evaluate((name) => window.shooterTrace.phase(name), name);
+  const frames = async (count) => {
+    const target = await page.evaluate((n) => window.shooterTrace.count + n, count);
+    await until((target) => window.shooterTrace.count >= target, target);
+  };
+  const press = async (target, bench = false) => {
+    const [x, y] = await page.evaluate(({ target, bench }) => {
+      const current = bench ? window.shooterBuilder : window.shooterMenu;
+      const item = current.targets.find((item) => item.name === target);
+      if (!item) throw new Error(`Missing ${target} on ${current.screen}`);
+      return item.at.map((value) => value / devicePixelRatio);
+    }, { target, bench });
+    if (phone) await page.touchscreen.tap(x, y);
+    else await page.mouse.click(x, y);
+  };
+  const screen = (name) => until((name) => window.shooterMenu?.screen === name, name);
+  await page.goto(`${origin}/?${query}`, { waitUntil: "load", timeout: 90000 });
+  if (!journey.live) {
+    await until(() => window.shooterProfile);
+    const result = await page.evaluate(() => window.shooterProfile);
+    if (result.error || result.frames !== journey.frames || result.map !== journey.map) {
+      throw new Error(JSON.stringify(result));
+    }
+    return result;
+  }
+
+  await screen("Main");
+  await until(() => window.shooterTrace.count >= 3 && window.shooterTrace.ready);
+  await phase("menu-idle");
+  await frames(swiftshader ? 3 : 30);
+  if (scenario === "menu") {
+    await phase("open-settings");
+    await press("Settings");
+    await screen("Settings");
+    for (const name of graphics === "standard" ? ["Potato", "Standard"] : ["Standard", "Potato"]) {
+      await phase(`switch-${name}`);
+      await press(name);
+      await until((name) => window.shooterMenu.graphics === name && !window.shooterMenu.graphicsPending, name);
+      await frames(5);
+    }
+    await phase("workshop-open");
+    await press("Back");
+    await screen("Main");
+    await press("Workshop");
+    await until(() => window.shooterBuilder?.sockets?.length > 0);
+    const build = await page.evaluate(() => window.shooterBuilder.build);
+    await phase("workshop-edit");
+    await press("Loadout(3)", true);
+    await until((build) => window.shooterBuilder.valid && window.shooterBuilder.build !== build, build);
+    await frames(6);
+    await press("Back", true);
+    await screen("Main");
+    await frames(3);
+    return;
+  }
+  for (let cycle = 0; cycle < journey.cycles; cycle++) {
+    await phase("join");
+    if (scenario === "hosted") {
+      const answers = [host, process.env.SHOOTER_MENU_CERTHASH];
+      if (!answers[0] || !answers[1] || !["localhost", "127.0.0.1"].includes(new URL(answers[0]).hostname)) {
+        throw new Error("hosted needs a loopback SHOOTER_MENU_CONNECT and SHOOTER_MENU_CERTHASH");
+      }
+      page.on("dialog", (dialog) => dialog.accept(answers.shift()));
+      await press("Settings");
+      await screen("Settings");
+      await press("Advanced");
+      await until(() => window.shooterMenu.targets.some((t) => t.name === "Url"));
+      await press("Url");
+      await press("Certificate");
+      await press("Connect");
+      await until(() => window.shooterMenu?.screen === "Match" && !window.shooterMenu.inProcess &&
+        window.shooterMenu.people > 0);
+    } else {
+      await press("Practice");
+      await screen("Practice");
+      await press(`Map:${journey.map}`);
+      await until((map) => window.shooterMenu.map === map && window.shooterMenu.fighters === 12, journey.map);
+      await press("Start");
+      await until((map) => window.shooterMenu.screen === "Match" && window.shooterMenu.map === map &&
+        window.shooterMenu.inProcess && window.shooterMenu.fighters === 12, journey.map);
+    }
+    if (phone) await page.locator("#touch-play").tap();
+    else {
+      const { width, height } = page.viewportSize();
+      await page.mouse.click(width / 2, height / 2);
+    }
+    await until(() => window.shooterMenu.captured);
+    if (scenario === "input") {
+      if (phone) throw new Error("input exercises a locked desktop mouse");
+      await phase("pointer-burst");
+      // A packet with many coalesced samples. Reading them in winit turns one
+      // mouse move into thousands of calls across the WASM boundary.
+      const visits = await page.evaluate(() => {
+        let visits = 0;
+        for (const dx of [30, -10]) {
+          const event = new PointerEvent("pointermove", {
+            pointerType: "mouse", button: -1, movementX: dx, bubbles: true,
+          });
+          Object.defineProperty(event, "getCoalescedEvents", { value() {
+            visits++;
+            return Array(1024).fill(event);
+          } });
+          document.pointerLockElement.dispatchEvent(event);
+        }
+        return visits;
+      });
+      if (visits) throw new Error(`Locked mouse expanded ${visits} input batches`);
+      await frames(3);
+      return;
+    }
+    await phase("first-fire");
+    if (phone) {
+      await page.locator("#touch .aim").tap();
+      await until(() => window.shooterMenu.sent.tracking);
+      const box = await page.locator("#touch .fire").boundingBox();
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart",
+        touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });
+      await until(() => window.shooterMenu.sent.fire && window.shooterTrace.fired);
+      await frames(5);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await cdp.detach();
+    } else {
+      await page.mouse.down();
+      await until(() => window.shooterMenu.sent.fire && window.shooterTrace.fired);
+      await frames(5);
+      await page.mouse.up();
+    }
+    await phase("combat");
+    if (journey.seconds) {
+      const end = Date.now() + options.seconds * 1000;
+      while (Date.now() < end) {
+        await page.waitForTimeout(Math.max(1, Math.min(5000, end - Date.now())));
+        await drain(false);
+      }
+    } else await frames(swiftshader ? 8 : 120);
+    await phase("leave");
+    if (phone) await page.locator("#touch .pause").tap();
+    else await page.keyboard.press("Escape");
+    await until(() => !window.shooterMenu.captured && window.shooterMenu.targets.some((t) => t.name === "Leave"));
+    await press("Leave");
+    await screen("Main");
+    await frames(5);
+  }
+}

@@ -105,6 +105,7 @@ pub fn render(
     size: (u32, u32),
     scale: f32,
     steps: u32,
+    trace: Option<&mut crate::trace::Trace>,
 ) -> Result<(), String> {
     let changes = world.world.mirror_changes(&[]);
     // Ten floats per item. A negative tag encodes a glyph, zero a filled
@@ -147,10 +148,20 @@ pub fn render(
             tag, at.x, at.y, extent.x, extent.y, radius, color.x, color.y, color.z, color.w,
         ]);
     }
+    let description = render_engine::mirror::scene_json(scene);
+    if let Some(trace) = trace {
+        trace.frame.mirror_bytes = Some(
+            changes.commands.len()
+                + changes.data.len()
+                + description.len()
+                + std::mem::size_of_val(items.as_slice())
+                + 8,
+        );
+    }
     draw(
         &changes.commands,
         &changes.data,
-        &render_engine::mirror::scene_json(scene),
+        &description,
         &items,
         &[size.0, size.1],
         scale,

@@ -26,7 +26,7 @@ jobs:
       cancel_in_progress: true
       # kira's cpal output (ALSA) and gilrs (udev) on Linux.
       apt_packages: libasound2-dev libudev-dev
-      format_command: cargo fmt --all -- --check
+      format_command: cargo fmt --all -- --check && node --test scripts/performance/*.test.mjs
       lint_command: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # The robot kit tests read the pinned asset-tooling releases, robot parts and weapons
       # (scripts/fetch-robot-kit.sh).

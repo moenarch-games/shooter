@@ -398,6 +398,16 @@
         lookY: 0,
         held: 0,
       });
+      import { accumulateMotion } from "./motion.js";
+      // Match winit's MouseDelta units. Chromium already supplies physical counts.
+      const physicalMouse = navigator.userAgentData?.brands?.some(({ brand }) => brand === "Chromium")
+        ?? navigator.userAgent.includes("Chrome/");
+      window.addEventListener("pointermove", (event) => {
+        accumulateMotion(event, document.pointerLockElement, touchState, physicalMouse ? 1 : devicePixelRatio);
+      }, { capture: true });
+      document.addEventListener("pointerlockchange", () => {
+        if (!touchState.on) touchState.lookX = touchState.lookY = 0;
+      });
       const touchWanted =
         query.get("touch") === "1" ||
         (query.get("touch") !== "0" && matchMedia("(pointer: coarse)").matches);

@@ -1,0 +1,131 @@
+// Installed only in a test page, before wasm-bindgen loads. The WASM callback
+// owns frame boundaries. A RAF callback alone cannot tell whether we drew.
+export function observe({ graphics, countImports, noWorkers, gpuTiming }) {
+  if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
+  const workers = [];
+  window.Worker = class extends Worker {
+    constructor(url, options) {
+      if (!String(url).endsWith("/texture-worker.js")) {
+        super(url, options);
+        return;
+      }
+      if (noWorkers) throw new DOMException("Test blocked worker", "SecurityError");
+      super(url, options);
+      const record = { startMs: performance.now() };
+      workers.push(record);
+      this.addEventListener("message", ({ data }) => {
+        record.endMs = performance.now();
+        record.textures = data.length;
+        record.rgbaBytes = data.flatMap(([, , ...levels]) => levels)
+          .reduce((sum, level) => sum + level.byteLength, 0);
+      });
+    }
+  };
+  const counters = () => ({
+    pointerPackets: 0, submits: 0, buffers: 0, textures: 0, writeBufferBytes: 0, pipelines: 0, asyncPipelines: 0,
+    glDraws: 0, glBufferBytes: 0, glPrograms: 0, wasmImports: countImports ? 0 : null,
+  });
+  let work = counters();
+  const importsByName = {};
+  const frames = [];
+  const timings = [];
+  if (gpuTiming) window.shooterTraceGpu = (json) => timings.push(JSON.parse(json));
+  const longTasks = [];
+  if (PerformanceObserver.supportedEntryTypes.includes("longtask")) {
+    new PerformanceObserver((list) => {
+      for (const { startTime, duration } of list.getEntries()) longTasks.push({ startTime, duration });
+    }).observe({ type: "longtask", buffered: true });
+  }
+  let memory;
+  const wrapped = new WeakSet();
+  for (const key of ["instantiate", "instantiateStreaming"]) {
+    const original = WebAssembly[key];
+    WebAssembly[key] = async function (source, imports) {
+      // Counting every imported call adds overhead. Mark detailed runs separately.
+      if (countImports && imports && !wrapped.has(imports)) {
+        wrapped.add(imports);
+        for (const key of Object.keys(imports)) {
+          const namespace = imports[key] = { ...imports[key] };
+          for (const [name, fn] of Object.entries(namespace)) {
+            if (typeof fn !== "function") continue;
+            namespace[name] = function (...args) {
+              work.wasmImports++;
+              importsByName[name] = (importsByName[name] ?? 0) + 1;
+              return fn.apply(this, args);
+            };
+          }
+        }
+      }
+      const result = await original.call(this, source, imports);
+      memory ??= (result.instance ?? result).exports.memory;
+      return result;
+    };
+  }
+  const hook = (prototype, method, count) => {
+    const original = prototype?.[method];
+    if (!original) return;
+    prototype[method] = function (...args) {
+      count(...args);
+      return original.apply(this, args);
+    };
+  };
+  const gpu = window.GPUDevice?.prototype;
+  for (const [method, key] of Object.entries({
+    createBuffer: "buffers", createTexture: "textures",
+    createRenderPipeline: "pipelines", createComputePipeline: "pipelines",
+    createRenderPipelineAsync: "asyncPipelines", createComputePipelineAsync: "asyncPipelines",
+  })) hook(gpu, method, () => work[key]++);
+  hook(window.GPUQueue?.prototype, "submit", () => work.submits++);
+  hook(window.GPUQueue?.prototype, "writeBuffer", (_, offset, data, start = 0, count) => {
+    const bytes = data.BYTES_PER_ELEMENT ?? 1;
+    work.writeBufferBytes += count == null ? data.byteLength - start * bytes : count * bytes;
+  });
+  const gl = window.WebGL2RenderingContext?.prototype;
+  for (const method of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
+    hook(gl, method, () => work.glDraws++);
+  }
+  hook(gl, "linkProgram", () => work.glPrograms++);
+  hook(gl, "createBuffer", () => work.buffers++);
+  hook(gl, "createTexture", () => work.textures++);
+  hook(gl, "bufferData", (_, data, usage, offset = 0, length) => {
+    if (data?.byteLength) work.glBufferBytes += length ? length * data.BYTES_PER_ELEMENT :
+      data.byteLength - offset * (data.BYTES_PER_ELEMENT ?? 1);
+  });
+  hook(gl, "bufferSubData", (_, targetOffset, data, offset = 0, length) => {
+    work.glBufferBytes += length ? length * data.BYTES_PER_ELEMENT :
+      data.byteLength - offset * (data.BYTES_PER_ELEMENT ?? 1);
+  });
+
+  addEventListener("pointermove", () => work.pointerPackets++, { capture: true, passive: true });
+  let phase = "startup";
+  let input;
+  let index = 0;
+  let last;
+  for (const event of ["pointerdown", "keydown", "touchstart"]) {
+    addEventListener(event, (e) => { input ??= e.timeStamp; }, { capture: true, passive: true });
+  }
+  window.shooterTraceFrame = (json) => {
+    const frame = JSON.parse(json);
+    if (last) last.intervalMs = frame.startMs - last.startMs;
+    const inputToSubmitMs = input == null || !frame.rendered ? null : performance.now() - input;
+    if (inputToSubmitMs != null) input = undefined;
+    last = { index: index++, phase, ...frame, ...work, inputToSubmitMs,
+      wasmMemoryBytes: memory?.buffer.byteLength ?? null,
+      // Chromium's sampled JS heap is distinct from WASM linear memory.
+      jsHeapBytes: performance.memory?.usedJSHeapSize ?? null };
+    frames.push(last);
+    work = counters();
+  };
+  window.shooterTrace = {
+    importsByName, workers,
+    get fired() { return frames.some((row) => row.phase === "first-fire" && row.shots); },
+    get ready() { return last?.assetsReady; },
+    get count() { return index; },
+    phase(name) { phase = name; },
+    drain(final) {
+      // Keep the open frame until its end timestamp is known.
+      return { frames: frames.splice(0, final ? frames.length : Math.max(0, frames.length - 1)),
+        timings: timings.splice(0), longTasks: longTasks.splice(0) };
+    },
+  };
+}

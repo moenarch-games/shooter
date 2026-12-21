@@ -30,6 +30,7 @@ pub mod repair_menu;
 pub mod robots;
 pub mod scene;
 pub mod touch;
+mod trace;
 pub mod tuning;
 pub mod ui;
 mod yard;
@@ -295,18 +296,19 @@ pub fn offscreen(
     let stats = FrameStats::of(times);
     let fps = stats.average_fps();
     println!(
-        "offscreen {width}x{height} on {map}: {frames} frames in {total:.2} s; avg FPS {fps:.1}; frame ms mean {:.2} p50 {:.2} p95 {:.2} max {:.2}",
-        stats.mean, stats.p50, stats.p95, stats.max
+        "offscreen {width}x{height} on {map}: {frames} frames in {total:.2} s; avg FPS {fps:.1}; frame ms mean {:.2} p50 {:.2} p95 {:.2} p99 {:.2} max {:.2}",
+        stats.mean, stats.p50, stats.p95, stats.p99, stats.max
     );
     Ok(())
 }
 
-/// A profile run's frame times in milliseconds: mean, median, 95th percentile and worst.
+/// A profile run's frame times in milliseconds: mean, median, 95th and 99th percentiles and worst.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub mean: f64,
     pub p50: f64,
     pub p95: f64,
+    pub p99: f64,
     pub max: f64,
 }
 
@@ -342,6 +344,7 @@ impl FrameStats {
             mean,
             p50: at(0.5),
             p95: at(0.95),
+            p99: at(0.99),
             max: at(1.0),
         }
     }
@@ -528,6 +531,9 @@ pub(crate) mod web {
 
     #[wasm_bindgen(start)]
     pub fn start() {
+        if web_sys::window().is_none() {
+            return; // The texture worker instantiates this module too.
+        }
         // Panics go to the console and the page (and a profile run's result).
         std::panic::set_hook(Box::new(|info| {
             console_error_panic_hook::hook(info);
@@ -747,8 +753,8 @@ pub(crate) mod web {
             let total = self.last.zip(self.first).map_or(0.0, |(l, f)| l - f) / 1_000.0;
             let json = |stats: crate::FrameStats| {
                 format!(
-                    r#"{{"mean":{:.3},"p50":{:.3},"p95":{:.3},"max":{:.3}}}"#,
-                    stats.mean, stats.p50, stats.p95, stats.max
+                    r#"{{"mean":{:.3},"p50":{:.3},"p95":{:.3},"p99":{:.3},"max":{:.3}}}"#,
+                    stats.mean, stats.p50, stats.p95, stats.p99, stats.max
                 )
             };
             let (width, height) = web_sys::window()

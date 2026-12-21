@@ -1017,6 +1017,14 @@ fn checked<'a>(
 /// not its pinned content, a scene is not the one-mesh part the kit standard describes, or a
 /// weapon or mod is not in the weapons kit's descriptor or lacks a state's clip.
 pub fn decode(plans: &[Plan], files: &HashMap<String, Vec<u8>>) -> Result<KitData, String> {
+    decode_prepared(plans, files, HashMap::new())
+}
+
+pub(super) fn decode_prepared(
+    plans: &[Plan],
+    files: &HashMap<String, Vec<u8>>,
+    mut prepared: HashMap<String, TextureData>,
+) -> Result<KitData, String> {
     if plans.iter().any(|plan| plan.bundle != Bundle::Arena) {
         complete(plans)?;
     }
@@ -1039,6 +1047,7 @@ pub fn decode(plans: &[Plan], files: &HashMap<String, Vec<u8>>) -> Result<KitDat
                 &files,
                 &mut textures,
                 &mut texture_ids,
+                &mut prepared,
                 &mut materials,
                 plan.bundle == Bundle::Arena,
             )?;
@@ -1174,6 +1183,7 @@ fn scene(
     files: &HashMap<String, &[u8]>,
     textures: &mut Vec<TextureData>,
     texture_ids: &mut HashMap<(String, bool), usize>,
+    prepared: &mut HashMap<String, TextureData>,
     materials: &mut Vec<KitMaterial>,
     parts: bool,
 ) -> Result<KitEntry, String> {
@@ -1217,7 +1227,15 @@ fn scene(
         let bytes = files
             .get(&file)
             .ok_or_else(|| fail(&format!("{file} is not among its resources")))?;
-        textures.push(decode_texture(bytes, srgb, SKIPPED_MIPS)?);
+        let image = if let Some(mut image) = prepared.remove(&file) {
+            if srgb {
+                image.format = wgpu::TextureFormat::Rgba8UnormSrgb;
+            }
+            image
+        } else {
+            decode_texture(bytes, srgb, SKIPPED_MIPS)?
+        };
+        textures.push(image);
         texture_ids.insert((file, srgb), textures.len() - 1);
         Ok(Some(textures.len() - 1))
     };

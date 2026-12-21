@@ -9,9 +9,9 @@
 //! buffers mapped at creation (every mesh upload) once a page has made many requests
 //! (shooter#85). Both read each manifest, then exactly the files its [`Plan`] lists, each bounded
 //! by [`MAX_FILE_BYTES`] (and in the browser by [`FETCH_TIMEOUT_MS`] and [`MAX_TAR_BYTES`]), the
-//! whole load by [`MAX_TOTAL_BYTES`], and decode them the same way ([`decode`]).
+//! whole load by [`MAX_TOTAL_BYTES`], and decode them the same way ([`super::kit::decode`]).
 
-use super::kit::{Bundle, KitData, MAX_FILE_BYTES, MAX_TOTAL_BYTES, Plan, decode};
+use super::kit::{Bundle, KitData, MAX_FILE_BYTES, MAX_TOTAL_BYTES, Plan};
 use std::collections::HashMap;
 
 /// How long the browser waits for one kit's tar (milliseconds).
@@ -29,10 +29,18 @@ pub type Files = HashMap<String, Vec<u8>>;
 ///
 /// # Errors
 ///
-/// As [`decode`].
+/// As [`super::kit::decode`].
 pub fn finish(plans: &[Plan], files: &Files) -> Result<KitData, String> {
+    finish_prepared(plans, files, HashMap::new())
+}
+
+fn finish_prepared(
+    plans: &[Plan],
+    files: &Files,
+    prepared: HashMap<String, render_engine::material::TextureData>,
+) -> Result<KitData, String> {
     let started = web_time::Instant::now();
-    let kit = decode(plans, files)?;
+    let kit = super::kit::decode_prepared(plans, files, prepared)?;
     crate::log(&format!(
         "robot kits: {} entries, {} textures decoded in {:.0} ms",
         kit.entries.len(),
@@ -292,3 +300,27 @@ mod web {
 
 #[cfg(target_arch = "wasm32")]
 pub use web::fetch;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Prepared {
+    plans: Vec<Plan>,
+    files: Files,
+    textures: HashMap<String, render_engine::material::TextureData>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Prepared {
+    pub async fn fetch(base: &str, bundles: &[Bundle]) -> Result<Self, String> {
+        let (plans, files) = fetch(base, bundles).await?;
+        let textures = super::transcode::prepare(&files).await;
+        Ok(Self {
+            plans,
+            files,
+            textures,
+        })
+    }
+
+    pub fn finish(self) -> Result<KitData, String> {
+        finish_prepared(&self.plans, &self.files, self.textures)
+    }
+}

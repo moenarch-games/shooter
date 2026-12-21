@@ -51,7 +51,7 @@ jobs:
         echo "$RUNNER_TEMP/${name}" >> "$GITHUB_PATH"
       build_command: |
         scripts/build-web.sh --pages
-        node --test web/webgl.test.mjs
+        node --test web/webgl.test.mjs scripts/performance/*.test.mjs
       artifact_paths: web/dist
       artifact_retention_days: 1
 

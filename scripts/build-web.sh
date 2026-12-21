@@ -34,7 +34,7 @@ cargo build -p shooter-client --lib --target wasm32-unknown-unknown --release --
 rm -rf web/dist
 "$bindgen" "${flags[@]}" --target web --no-typescript --out-dir web/dist \
   target/wasm32-unknown-unknown/release/shooter_client.wasm
-cp web/index.html web/dist/
+cp web/index.html web/motion.js web/textures.js web/texture-worker.js web/dist/
 scripts/fetch-webgl.sh
 mkdir -p web/dist/fonts
 cp crates/shooter-client/assets/fonts/BarlowSemiCondensed-SemiBold.ttf crates/shooter-client/assets/fonts/OFL.txt web/dist/fonts/
