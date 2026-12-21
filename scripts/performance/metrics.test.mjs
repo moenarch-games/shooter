@@ -90,3 +90,20 @@ test("WebGL applies one binary upload per kit texture plus one draw per frame", 
   rows[1].mirrorBatchBytes = 101;
   assert.throws(analyzeKits, /mirror batches/);
 });
+
+test("switch-match applies the current budget and requires a shot after the switch", () => {
+  const phases = ["menu-idle", "switch-Standard", "join", "first-fire", "combat", "leave"];
+  const rows = [30, 20, 10, 10, 30, undefined].map((ms, index) => ({
+    ...frame(ms, index), phase: phases[index], shots: index === 3 ? 1 : 0,
+  }));
+  const workload = { ...options, scenario: "switch-match", initialGraphics: "potato" };
+  const report = analyze(rows, workload);
+  assert.equal(report.phases["menu-idle"].overBudget, 0);
+  assert.equal(report.phases.combat.overBudget, 1);
+  assert.equal(report.all.overBudget, 2);
+  assert.ok(!report.misses.some((entry) => entry.includes("menu-idle")));
+  assert.throws(() => analyze(rows.map((r) => ({ ...r, shots: 0 })), workload), /shot/);
+  assert.throws(() => analyze(rows, { ...workload, initialGraphics: "standard" }), /switch/);
+  assert.throws(() => analyze(rows.map((r) => r.phase.startsWith("switch") ?
+    { ...r, phase: "switch-Potato" } : r), workload), /switch/);
+});

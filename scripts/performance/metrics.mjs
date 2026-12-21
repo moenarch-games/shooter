@@ -42,7 +42,7 @@ function summarize(rows, graphics) {
     totalTicks: rows.reduce((total, row) => total + row.ticks, 0) };
 }
 
-export function analyze(rows, { renderer, graphics, countImports, scenario }, workers = []) {
+export function analyze(rows, { renderer, graphics, initialGraphics = graphics, countImports, scenario }, workers = []) {
   if (rows.length < 2) throw new Error("Missing frame observations");
   for (const [index, row] of rows.entries()) {
     if (!row.ok || !row.rendered || row.index !== index || !Number.isFinite(row.workMs) ||
@@ -75,9 +75,10 @@ export function analyze(rows, { renderer, graphics, countImports, scenario }, wo
   }
   const phases = {};
   const misses = [];
+  let quality = initialGraphics;
   for (const [name, frames] of groups) {
     const switching = name.startsWith("switch-");
-    const quality = switching ? name.slice(7).toLowerCase() : graphics;
+    if (switching) quality = name.slice(7).toLowerCase();
     const target = budgets[quality];
     const summary = summarize(frames, quality);
     const longest = frames.reduce((worst, row) => (row.intervalMs ?? -1) > (worst.intervalMs ?? -1) ? row : worst);
@@ -90,13 +91,20 @@ export function analyze(rows, { renderer, graphics, countImports, scenario }, wo
       if (summary.averageFps && summary.averageFps < target.fps * 0.99) misses.push(`${name} below ${target.fps} FPS`);
     }
   }
+  if (scenario === "switch-match") {
+    if (initialGraphics === graphics || quality !== graphics) throw new Error("Missing graphics switch");
+    const shot = rows.find((row) => row.phase === "first-fire" && row.shots > 0);
+    if (!shot || !rows.some((row) => row.phase.startsWith("switch-") && row.index < shot.index)) {
+      throw new Error("Missing first shot after graphics switch");
+    }
+  }
   if (scenario === "input") {
     const moves = rows.filter((row) => row.phase === "pointer-burst" && row.lockedMotion);
     if (moves.length !== 1 || moves[0].lockedMotion[0] !== 20 || moves[0].lockedMotion[1] !== 0) {
       throw new Error("The client must consume the net locked mouse motion exactly once");
     }
   }
-  if (["match", "soak"].includes(scenario) && !phases.combat?.physicsStepMs) {
+  if (["match", "soak", "switch-match"].includes(scenario) && !phases.combat?.physicsStepMs) {
     throw new Error("Missing practice physics observations");
   }
   // Reference the raw rows on either side: a hitch in i may cause catch-up in i+1.
@@ -105,8 +113,10 @@ export function analyze(rows, { renderer, graphics, countImports, scenario }, wo
       index, tick, phase, intervalMs, from: Math.max(0, index - 3), to: Math.min(rows.length - 1, index + 3),
     }));
   const submit = (row) => row ? row.startMs + row.workMs : null;
+  const all = summarize(rows, graphics);
+  all.overBudget = Object.values(phases).reduce((sum, phase) => sum + phase.overBudget, 0);
   return { firstFrameMs: submit(rows[0]), assetsReadyMs: submit(rows.find((r) => r.assetsReady)),
-    all: summarize(rows, graphics), phases, worst, misses };
+    all, phases, worst, misses };
 }
 
 // Only compare repetitions of the same journey on the same dedicated machine.

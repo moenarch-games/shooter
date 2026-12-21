@@ -99,7 +99,7 @@ async function sample(options, repeat) {
       const session = await page.context().newCDPSession(page);
       await session.send("Emulation.setCPUThrottlingRate", { rate: cpu });
     }
-    await page.addInitScript(observe, { ...options, origin });
+    await page.addInitScript(observe, { ...options, origin, graphics: options.initialGraphics ?? graphics });
     const drain = async (final) => {
       const chunk = await page.evaluate((final) => window.shooterTrace.drain(final), final);
       frames.push(...chunk.frames);
@@ -172,6 +172,7 @@ try {
   for (const scenario of scenarios) {
     const workload = { scenario, ...journeys[scenario],
       ...(scenario === "soak" && { seconds }), ...(scenario === "hosted" && { delay }),
+      ...(scenario === "switch-match" && { initialGraphics: graphics === "potato" ? "standard" : "potato" }),
       graphics, renderer, phone, ...(physical && { physical }), viewport, cpu, swiftshader, countImports,
       cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
       gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };

@@ -28,11 +28,17 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 | `startup` | Load both kits and observe at least three rendered frames |
 | `menu` | Load, idle, open Settings, change quality both ways, enter the Workshop and edit a build |
 | `match` | Two 12-slot Drydock practice matches, capture input, fire, fight, leave and rejoin |
+| `switch-match` | Start on the opposite preset, switch to `--graphics`, enter Drydock, fire and fight in the same tab |
 | `input` | Two locked mouse packets representing 2,048 samples, consumed once as a net movement through WASM |
 | `hosted` | Join a loopback WebTransport host through Settings, shoot and leave. Supply `SHOOTER_MENU_CONNECT` and `SHOOTER_MENU_CERTHASH` as in [menu-web-host.sh](../scripts/menu-web-host.sh). `--delay 35` adds 35 ms each way over UDP |
 | `soak` | One live 15-minute match. Use a dedicated machine for the full run. `--seconds 12` exercises collection and draining in a short run |
 | `idle`, `cover`, `swing` | One tick per frame on Assembly Works, standing still, firing into cover or grappling |
 | `battle`, `destruction` | Scripted practice on Drydock or Assembly Works. Destruction requires broken cover at the end |
+
+Use `switch-match` to check whether a faster switch moved work to match entry or
+the first shot. Compare pipeline creation and frame intervals in the switch, `join`,
+`first-fire` and `combat` phases. The menu uses the starting preset's budget until
+the switch begins. The switch and subsequent play use the destination budget.
 
 Live play uses the normal accumulator. After a hitch, check the following frame for
 catch-up ticks and the eight-tick cap. Scripted runs advance exactly one 60 Hz tick per
