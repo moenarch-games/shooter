@@ -29,6 +29,7 @@ export async function start(canvas) {
     three, engine, world, particles, renderer, luts, mirror, scene,
     hud: hud.getContext("2d"), previews: new WeakMap(),
     camera: new three.PerspectiveCamera(), emitters: [],
+    lightSlots: pointLightSlots(three),
   };
 }
 
@@ -50,6 +51,32 @@ export function burst(id, count, transform) {
   lane.emitters[id].burst(count, new lane.three.Matrix4().fromArray(transform));
 }
 
+// three-lighting specializes each material's shader for the exact point light count.
+// Keep flashes and rockets in a few shared sizes, preserving order and every light
+// whose range touches the view. Spare slots emit nothing and cast no shadows.
+export function pointLightSlots(three) {
+  const projection = new three.Matrix4();
+  const view = new three.Frustum();
+  const sphere = new three.Sphere();
+  const sizes = [4, 8, 16, 32, 64, 128];
+  const off = {
+    position: [0, -10000, 0], color: [0, 0, 0], intensity: 0, range: 1, radius: 0.05, shadows: null,
+  };
+  return (camera, lights) => {
+    projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    view.setFromProjectionMatrix(projection);
+    const visible = lights.filter((light) => {
+      sphere.center.fromArray(light.position);
+      sphere.radius = light.range;
+      return view.intersectsSphere(sphere);
+    });
+    // Don't round a crowded scene up past the WebGL 2 uniform block limit.
+    const size = sizes.find((n) => n >= visible.length) ?? visible.length;
+    while (visible.length < size) visible.push(off);
+    return visible;
+  };
+}
+
 export function draw(commands, data, sceneJson, items, [width, height], steps, dt) {
   const { renderer, mirror, camera, world, engine, scene, hud } = lane;
   if (hud.canvas.width !== width || hud.canvas.height !== height ||
@@ -62,10 +89,11 @@ export function draw(commands, data, sceneJson, items, [width, height], steps, d
   const frame = JSON.parse(sceneJson);
   lane.lighting ??= new engine.Lighting(lane.luts, world.sceneLightingOptions(frame));
   const lighting = lane.lighting;
+  world.sceneCamera(camera, frame, width / height);
+  frame.pointLights = lane.lightSlots(camera, frame.pointLights);
   world.applyScene(lighting, frame);
   if (lane.grade) lighting.colorGrading = lane.grade;
   lighting.debandDither = true;
-  world.sceneCamera(camera, frame, width / height);
   for (let tick = 0; tick < steps; tick++) {
     for (const emitter of lane.emitters) emitter.step(dt);
   }
