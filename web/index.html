@@ -10,6 +10,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#10131a" />
     <title>shooter</title>
+    <!-- Start the module and all four kits together. Match fetch's credentials mode so
+         wasm-bindgen and the pinned kit loader consume these responses directly. -->
+    <link rel="preload" as="fetch" crossorigin href="./shooter_client_bg.wasm" fetchpriority="high" />
+    <link rel="preload" as="fetch" crossorigin href="./arena-kit/kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./robot-kit/kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./weapon-kit/kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./locomotion-kit/kit.tar" />
     <script type="importmap">
       {"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}
     </script>

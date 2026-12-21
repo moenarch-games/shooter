@@ -8,6 +8,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Keep function names for local profiling, omit them from the public download.
+flags=()
+if [[ $# == 1 && $1 == --pages ]]; then
+  flags+=(--remove-name-section)
+elif [[ $# != 0 ]]; then
+  echo "usage: scripts/build-web.sh [--pages]" >&2
+  exit 2
+fi
+
 wanted="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)"
 bindgen=wasm-bindgen
 have="$("$bindgen" --version 2>/dev/null | awk '{ print $2 }' || true)"
@@ -23,7 +32,7 @@ fi
 
 cargo build -p shooter-client --lib --target wasm32-unknown-unknown --release --locked
 rm -rf web/dist
-"$bindgen" --target web --no-typescript --out-dir web/dist \
+"$bindgen" "${flags[@]}" --target web --no-typescript --out-dir web/dist \
   target/wasm32-unknown-unknown/release/shooter_client.wasm
 cp web/index.html web/dist/
 scripts/fetch-webgl.sh

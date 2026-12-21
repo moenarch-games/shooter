@@ -5,7 +5,8 @@
 // from the click to the first animation frame on which the builder's readout
 // (`window.shooterBuilder`) has its sockets, and the animation-frame intervals of the next
 // second (p50 / p95 / max), and screenshots the opened Workshop into OUT. Page time only: no
-// GPU timing (the page has no timestamp queries).
+// GPU timing (the page has no timestamp queries). Checks that startup preloads the wasm and
+// kit archives once each and records their transfer timings alongside the Workshop results.
 //
 // Usage (after scripts/build-web.sh): node scripts/workshop-web.mjs OUT [ENTRIES]
 // e.g. node scripts/workshop-web.mjs docs/captures/180 3
@@ -111,6 +112,25 @@ try {
   let state = await until((s) => s.screen === "Main", "the main menu");
   // The arena and robot kits in, the live view drawn (as scripts/menu-web.mjs).
   await page.waitForTimeout(2_500);
+  // Check real transfers, including preload reuse. A credentials mismatch downloads twice.
+  const startup = await page.evaluate(() =>
+    performance.getEntriesByType("resource")
+      .filter(({ name }) => /(?:\.wasm|\/kit\.tar)$/.test(name))
+      .map(({ name, initiatorType, startTime, responseEnd }) => ({
+        file: new URL(name).pathname, initiatorType, startTime, responseEnd,
+      })),
+  );
+  console.log("Startup transfers (ms from navigation)", startup);
+  const expected = [
+    "/shooter_client_bg.wasm",
+    ...["arena", "robot", "weapon", "locomotion"].map((kit) => `/${kit}-kit/kit.tar`),
+  ];
+  for (const file of expected) {
+    const requests = startup.filter((entry) => entry.file === file);
+    if (requests.length !== 1 || requests[0].initiatorType !== "link") {
+      fail(`Expected one preloaded transfer of ${file}`, requests);
+    }
+  }
   for (let entry = 0; entry < entries; entry += 1) {
     // Watch from before the click: the first frame with the builder's sockets, then a second of
     // frame intervals.
@@ -176,7 +196,7 @@ try {
   });
   await writeFile(
     path.join(out, `workshop-${renderer ?? "webgpu"}.json`),
-    `${JSON.stringify({ renderer: renderer ?? "webgpu", adapter, results }, null, 2)}\n`,
+    `${JSON.stringify({ renderer: renderer ?? "webgpu", adapter, startup, results }, null, 2)}\n`,
   );
 } finally {
   await browser.close();
