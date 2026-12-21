@@ -169,13 +169,27 @@ impl Game {
 
     /// One local tick holding `intent`.
     pub fn tick(&mut self, intent: Intent) -> Result<Tick, String> {
+        self.tick_traced(intent, None)
+    }
+
+    pub(crate) fn tick_traced(
+        &mut self,
+        intent: Intent,
+        trace: Option<&mut crate::trace::Trace>,
+    ) -> Result<Tick, String> {
         match self {
             Self::Practice {
                 session,
                 snapshot,
                 others,
             } => {
-                let report = session.tick(intent).map_err(|error| error.to_string())?;
+                let report = match trace {
+                    Some(trace) => {
+                        session.tick_observed(intent, &mut |point| trace.boundary(point))
+                    }
+                    None => session.tick(intent),
+                }
+                .map_err(|error| error.to_string())?;
                 **snapshot = session.snapshot();
                 others.push(snapshot);
                 others.advance();

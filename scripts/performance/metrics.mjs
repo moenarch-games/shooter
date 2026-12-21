@@ -1,0 +1,135 @@
+import { isDeepStrictEqual } from "node:util";
+
+// Initial player-facing targets. Wall-clock observations are advisory even on CI.
+export const budgets = {
+  standard: { fps: 60, p99Ms: 25, switchMs: 33 },
+  potato: { fps: 30, p99Ms: 50, switchMs: 50 },
+};
+
+export function stats(values) {
+  const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
+  if (!sorted.length) return null;
+  const at = (p) => sorted[Math.round((sorted.length - 1) * p)];
+  return { samples: sorted.length, mean: sorted.reduce((a, b) => a + b) / sorted.length,
+    p50: at(0.5), p95: at(0.95), p99: at(0.99), max: sorted.at(-1) };
+}
+
+function summarize(rows, graphics) {
+  const target = budgets[graphics];
+  const metrics = {};
+  for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
+    "renderMs", "prepareMs", "inputToSubmitMs", "gpuMs", "ticks", "draws", "passes", "instanceUploads",
+    "instanceWrites", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
+    "shots", "mirrorBytes", "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
+    metrics[field] = stats(rows.map((row) => row[field]));
+  }
+  const passes = new Map();
+  for (const row of rows) {
+    for (const [label, ms] of row.gpuPasses ?? []) {
+      if (!passes.has(label)) passes.set(label, []);
+      passes.get(label).push(ms);
+    }
+  }
+  metrics.gpuPasses = Object.fromEntries([...passes].map(([label, times]) => [label, stats(times)]));
+  const intervals = metrics.intervalMs;
+  const averageFps = intervals?.mean > 0 ? 1000 / intervals.mean : null;
+  return { frames: rows.length, averageFps, ...metrics,
+    overBudget: rows.filter((row) => row.intervalMs > 1000 / target.fps).length,
+    stallsOver100Ms: rows.filter((row) => row.intervalMs > 100).length,
+    catchUpFrames: rows.filter((row) => row.ticks > 1).length,
+    cappedFrames: rows.filter((row) => row.capped).length,
+    totalTicks: rows.reduce((total, row) => total + row.ticks, 0) };
+}
+
+export function analyze(rows, { renderer, graphics, countImports, scenario }) {
+  if (rows.length < 2) throw new Error("Missing frame observations");
+  for (const [index, row] of rows.entries()) {
+    if (!row.ok || !row.rendered || row.index !== index || !Number.isFinite(row.workMs) ||
+        (index < rows.length - 1 && !(row.intervalMs >= 0)) ||
+        !Number.isInteger(row.ticks) || row.ticks < 0 || row.ticks > 8) {
+      throw new Error(`Invalid observation in frame ${index} ${JSON.stringify(row)}`);
+    }
+    if (renderer === "webgpu" && !(row.submits > 0 && row.draws > 0)) {
+      throw new Error(`No WebGPU draw/submission in frame ${index}`);
+    }
+    if (renderer === "native" && !(row.draws > 0)) throw new Error(`Missing native draw in frame ${index}`);
+    if (renderer === "webgl2" && !(row.glDraws > 0)) throw new Error(`No WebGL draw in frame ${index}`);
+    if (countImports && !(row.wasmImports > 0)) throw new Error(`Missing WASM import calls in frame ${index}`);
+  }
+  const groups = new Map();
+  for (const row of rows) {
+    if (!groups.has(row.phase)) groups.set(row.phase, []);
+    groups.get(row.phase).push(row);
+  }
+  const phases = {};
+  const misses = [];
+  for (const [name, frames] of groups) {
+    const switching = name.startsWith("switch-");
+    const quality = switching ? name.slice(7).toLowerCase() : graphics;
+    const target = budgets[quality];
+    const summary = summarize(frames, quality);
+    const longest = frames.reduce((worst, row) => (row.intervalMs ?? -1) > (worst.intervalMs ?? -1) ? row : worst);
+    summary.worstFrame = longest.intervalMs == null ? null : longest.index;
+    phases[name] = summary;
+    if (switching && summary.intervalMs?.max > target.switchMs) misses.push(`${name} > ${target.switchMs} ms`);
+    if (["combat", "scripted", "menu-idle", "live"].includes(name)) {
+      if (summary.intervalMs?.p99 > target.p99Ms) misses.push(`${name} p99 > ${target.p99Ms} ms`);
+      if (summary.stallsOver100Ms) misses.push(`${name} > 100 ms`);
+      if (summary.averageFps && summary.averageFps < target.fps * 0.99) misses.push(`${name} below ${target.fps} FPS`);
+    }
+  }
+  if (scenario === "input") {
+    const moves = rows.filter((row) => row.phase === "pointer-burst" && row.lockedMotion);
+    if (moves.length !== 1 || moves[0].lockedMotion[0] !== 20 || moves[0].lockedMotion[1] !== 0) {
+      throw new Error("The client must consume the net locked mouse motion exactly once");
+    }
+  }
+  if (["match", "soak"].includes(scenario) && !phases.combat?.physicsStepMs) {
+    throw new Error("Missing practice physics observations");
+  }
+  // Reference the raw rows on either side: a hitch in i may cause catch-up in i+1.
+  const worst = rows.filter((r) => r.intervalMs != null).sort((a, b) => b.intervalMs - a.intervalMs)
+    .slice(0, 5).map(({ index, tick, phase, intervalMs }) => ({
+      index, tick, phase, intervalMs, from: Math.max(0, index - 3), to: Math.min(rows.length - 1, index + 3),
+    }));
+  const submit = (row) => row ? row.startMs + row.workMs : null;
+  return { firstFrameMs: submit(rows[0]), assetsReadyMs: submit(rows.find((r) => r.assetsReady)),
+    all: summarize(rows, graphics), phases, worst, misses };
+}
+
+// Only compare repetitions of the same journey on the same dedicated machine.
+// Require both a meaningful absolute increase and a relative one.
+export function compare(base, candidate) {
+  const valid = (report) => report?.version === 1 && report.artifact && report.environment?.controlledId &&
+    report.workload?.scenario && Array.isArray(report.runs) && report.runs.length >= 3;
+  if (!valid(base) || !valid(candidate) ||
+      !isDeepStrictEqual(base.environment, candidate.environment) ||
+      !isDeepStrictEqual(base.workload, candidate.workload)) {
+    return { status: "incomparable" };
+  }
+  const changes = [];
+  const names = (run) => Object.keys(run?.summary?.phases ?? {}).sort();
+  const phases = names(candidate.runs[0]);
+  if (!phases.length || [...base.runs, ...candidate.runs].some((run) => !isDeepStrictEqual(names(run), phases))) {
+    return { status: "incomparable" };
+  }
+  for (const phase of phases) {
+    const metric = phase.startsWith("switch-") || phase === "startup" ? "max" : "p99";
+    const median = (report) => {
+      const values = report.runs.map((r) => r.summary.phases[phase]?.intervalMs?.[metric]);
+      if (!values.every(Number.isFinite)) return null;
+      values.sort((a, b) => a - b);
+      const mid = Math.floor(values.length / 2);
+      return (values[mid] + values[values.length - 1 - mid]) / 2;
+    };
+    const before = median(base);
+    const after = median(candidate);
+    if (before == null || after == null) {
+      return { status: "incomparable" };
+    }
+    const delta = after - before;
+    changes.push({ phase, metric, before, after,
+      regression: delta > 2 && delta > before * 0.1 });
+  }
+  return { status: changes.some((change) => change.regression) ? "regression" : "comparable", changes };
+}

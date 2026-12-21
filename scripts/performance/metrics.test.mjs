@@ -1,0 +1,74 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { analyze, compare, stats } from "./metrics.mjs";
+
+const options = { renderer: "webgpu", graphics: "standard", scenario: "match" };
+const frame = (intervalMs, index) => ({
+  intervalMs, index, phase: "combat", workMs: 2, ticks: 1, physicsStepMs: 0.3,
+  ok: true, rendered: true, submits: 1, draws: 7,
+});
+
+test("elapsed time, tail latency, deadline misses and catch-up are distinct", () => {
+  const rows = [10, 10, 10, 170, 10, undefined].map(frame);
+  rows[4].ticks = 8;
+  rows[4].capped = true;
+  const { phases: { combat }, worst, misses } = analyze(rows, options);
+  assert.equal(combat.averageFps, 5000 / 210);
+  assert.equal(combat.intervalMs.p99, 170);
+  assert.equal(combat.intervalMs.p50, 10);
+  assert.equal(combat.stallsOver100Ms, 1);
+  assert.equal(combat.overBudget, 1);
+  assert.equal(combat.totalTicks, 13);
+  assert.equal(combat.catchUpFrames, 1);
+  assert.equal(combat.cappedFrames, 1);
+  assert.equal(combat.gpuMs, null);
+  assert.deepEqual([worst[0].index, worst[0].from, worst[0].to], [3, 0, 5]);
+  assert.ok(misses.length);
+  assert.equal(stats([null, undefined]), null);
+});
+
+test("reject missing draws, skipped frame observations, missing physics and missing imports", () => {
+  const rows = [16, 16, undefined].map(frame);
+  for (const change of [{ draws: 0 }, { submits: 0 }, { index: 3 }, { ticks: 9 }, { ok: false }]) {
+    assert.throws(() => analyze([{ ...rows[0], ...change }, ...rows.slice(1)], options));
+  }
+  assert.throws(() => analyze(rows, { ...options, countImports: true }), /import/);
+  assert.throws(() => analyze(rows.map((row) => ({ ...row, physicsStepMs: null })), options), /physics/);
+  assert.throws(() => analyze(rows, { ...options, renderer: "webgl2" }), /WebGL/);
+});
+
+test("only matched, repeated controlled runs with both noise thresholds exceeded regress", () => {
+  const report = (ms) => ({
+    environment: { controlledId: "desktop-1" }, workload: options, artifact: "abc", version: 1,
+    runs: [ms, ms + 100, ms].map((n) => ({ summary: analyze([n, n, undefined].map(frame), options) })),
+  });
+  assert.equal(compare(report(10), report(12)).status, "comparable");
+  assert.equal(compare(report(30), report(33)).status, "comparable");
+  assert.equal(compare(report(30), report(34)).status, "regression");
+  assert.equal(compare(null, report(30)).status, "incomparable");
+  for (const change of [{ environment: {} }, { workload: {} }, { runs: [] }, { version: 2 }, { artifact: null }]) {
+    assert.equal(compare(report(30), { ...report(31), ...change }).status, "incomparable");
+  }
+});
+
+test("missing phases, corrupt repeats and shared hosts cannot give a passing comparison", () => {
+  const valid = { environment: { controlledId: "desktop-1" }, workload: options, artifact: "abc", version: 1,
+    runs: Array.from({ length: 3 }, () => ({ summary: analyze([16, 16, undefined].map(frame), options) })) };
+  for (const change of [{ runs: null }, { runs: [...valid.runs, {}] }, { environment: { controlledId: "" } },
+    { runs: [...valid.runs, { summary: { phases: { unrelated: {} } } }] }]) {
+    const invalid = { ...valid, ...change };
+    assert.equal(compare(invalid, invalid).status, "incomparable");
+  }
+});
+
+test("GPU samples can arrive sparsely and switches use the destination budget", () => {
+  const rows = [40, 40, undefined].map(frame);
+  rows[0].phase = "switch-Potato";
+  rows[1].phase = "switch-Standard";
+  rows[1].gpuPasses = [["shadow", 1], ["shadow", 3]];
+  rows[1].gpuMs = 4;
+  const { all, misses } = analyze(rows, { ...options, scenario: "menu" });
+  assert.equal(all.gpuMs.samples, 1);
+  assert.equal(all.gpuPasses.shadow.mean, 2);
+  assert.deepEqual(misses, ["switch-Standard > 33 ms"]);
+});

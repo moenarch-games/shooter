@@ -22,7 +22,7 @@ test("a flash outside the view still illuminates the edge, including after a tur
 test("light slots grow in steps and preserve every live light in order", () => {
   const slots = pointLightSlots(three);
   const camera = new three.PerspectiveCamera();
-  for (const [count, size] of [[0, 4], [3, 4], [4, 4], [5, 8], [13, 16], [1, 4], [129, 129]]) {
+  for (const [count, size] of [[0, 8], [3, 8], [4, 8], [5, 8], [8, 8], [9, 16], [13, 16], [1, 8], [129, 129]]) {
     const lights = Array.from({ length: count }, (_, i) => light([0, 0, -i - 1]));
     const drawn = slots(camera, lights);
     assert.equal(drawn.length, size);

@@ -1028,6 +1028,16 @@ pub fn slot_of(body: BodyId) -> Option<u8> {
         .flatten()
 }
 
+/// Observation points for a client profiling one practice tick. The simulation neither
+/// reads a clock nor uses the observer's results to select any work.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StepBoundary {
+    DecisionsStart,
+    DecisionsEnd,
+    PhysicsStart,
+    PhysicsEnd,
+}
+
 /// What a tick did to the local fighter (slot 0), for presentation (footsteps, landing,
 /// camera) and checks.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2322,19 +2332,36 @@ impl Session {
     }
 
     pub fn tick(&mut self, intent: Intent) -> Result<StepReport, PhysicsError> {
+        self.tick_observed(intent, &mut |_| {})
+    }
+
+    /// The same local tick as [`Self::tick`], reporting the bounds of input/bot decisions
+    /// and the two physics worlds' steps to the caller.
+    pub fn tick_observed(
+        &mut self,
+        intent: Intent,
+        observe: &mut dyn FnMut(StepBoundary),
+    ) -> Result<StepReport, PhysicsError> {
         let input = Input {
             sequence: self.fighters[0].ack.wrapping_add(1),
             intent,
             view_tick: self.tick,
         };
         self.queue(LOCAL_PLAYER, input);
-        self.step()
+        self.step_observed(observe)
     }
 
     /// One tick at [`crate::TICK_HZ`]: people apply their next input and bots think;
     /// everyone moves, the dummies walk, weapons fire, rockets fly and explode, the world
     /// steps, the fallen die, and the round may end. Reports on slot 0.
     pub fn step(&mut self) -> Result<StepReport, PhysicsError> {
+        self.step_observed(&mut |_| {})
+    }
+
+    fn step_observed(
+        &mut self,
+        observe: &mut dyn FnMut(StepBoundary),
+    ) -> Result<StepReport, PhysicsError> {
         self.events.clear();
         self.dealt.iter_mut().for_each(|dealt| *dealt = 0);
         // Debris that retired last tick leaves before anything moves a body.
@@ -2346,7 +2373,9 @@ impl Session {
         }
         let playing = matches!(self.phase, Phase::Playing { .. });
 
+        observe(StepBoundary::DecisionsStart);
         self.decide();
+        observe(StepBoundary::DecisionsEnd);
         for slot in 0..self.fighters.len() {
             let fighter = &self.fighters[slot];
             // In the builder (Edit Robot held), it waits until Ready, however long (D2.i70.11).
@@ -2932,8 +2961,10 @@ impl Session {
             }
         }
         self.mechanics.set_handling(self.rules.handling);
+        observe(StepBoundary::PhysicsStart);
         self.mechanics.step(&controls)?;
         self.world.step()?;
+        observe(StepBoundary::PhysicsEnd);
         self.tick += 1;
         #[allow(clippy::cast_precision_loss)]
         for slot in 0..self.fighters.len() {

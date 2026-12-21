@@ -198,8 +198,8 @@ effects and a transparent canvas paints the game's UI items over the scene.
 
 WebGL 2 compiles shaders for each point light count. To limit compilation during firefights,
 the client keeps lights whose range intersects the camera view and fills unused slots with
-zero-intensity lights. Groups of 4, 8, 16, 32, 64 and 128 cover common counts. Larger counts
-pass through unchanged.
+zero-intensity lights. Groups of 8, 16, 32, 64 and 128 cover common counts. Starting at eight
+lets the first firefight on the Drydock reuse the initial shaders. Larger counts pass through unchanged.
 
 The WebGL 2 mirror batches matching rigid parts across the entire arena to reduce draw calls.
 The camera can draw extra instances in a visible batch, while shadow passes still cull its
@@ -235,6 +235,11 @@ The script checks that each WASM frame contains a WebGPU submission or WebGL dra
 checks switch modes, reload, resize and start a match on desktop and an emulated touch phone.
 They report the longest animation frame interval from opening Settings through each first
 switch, and check that WebGPU compiles new lighting pipelines asynchronously in both directions.
+
+[Performance testing](docs/performance.md) covers live matches, scripted scenes, native GPU
+timing, browser workers, the JavaScript/WASM boundary and comparisons on a fixed machine.
+The browser decodes Basis textures in a worker using the same compiled module. If the worker
+is unavailable, the client uses the local decoder. The simulation still runs at 60 Hz.
 
 **Maps.** Every match is played on a map from one catalog in the simulation
 (`shooter_sim::maps`), which both clients and the host share: a stable ID, its arena

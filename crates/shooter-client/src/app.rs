@@ -44,9 +44,7 @@ pub type GpuReady = Result<Gpu, String>;
 
 /// The browser's robot kit fetch result, filled in when it finishes.
 #[cfg(target_arch = "wasm32")]
-type KitInbox = std::rc::Rc<
-    std::cell::RefCell<Option<Result<(Vec<robots::kit::Plan>, robots::load::Files), String>>>,
->;
+type KitInbox = std::rc::Rc<std::cell::RefCell<Option<Result<robots::load::Prepared, String>>>>;
 
 /// Where the browser fetches the kits: `robot-kit/`, `weapon-kit/`, `locomotion-kit/` and
 /// `arena-kit/` beside the page (`scripts/build-web.sh`).
@@ -62,7 +60,7 @@ fn fetch_kit(bundles: &'static [robots::kit::Bundle]) -> KitInbox {
     let inbox = KitInbox::default();
     let filled = inbox.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let fetched = robots::load::fetch(KIT_URL, bundles).await;
+        let fetched = robots::load::Prepared::fetch(KIT_URL, bundles).await;
         *filled.borrow_mut() = Some(fetched);
     });
     inbox
@@ -218,6 +216,7 @@ pub struct App {
     started: Instant,
     last_frame: Instant,
     fps: FrameRate,
+    trace: Option<crate::trace::Trace>,
     /// Seconds not yet simulated.
     accumulator: f32,
     previous_center: [f32; 3],
@@ -447,6 +446,7 @@ impl App {
             started: now,
             last_frame: now,
             fps: FrameRate::default(),
+            trace: crate::trace::Trace::requested(),
             accumulator: 0.0,
             previous_center: center,
             center,
@@ -1237,6 +1237,7 @@ impl App {
             started: now,
             last_frame: now,
             fps: FrameRate::default(),
+            trace: crate::trace::Trace::requested(),
             accumulator: 0.0,
             previous_center: center,
             center,
@@ -1575,7 +1576,11 @@ impl App {
         let Some(fetched) = self.kit_inbox.borrow_mut().take() else {
             return;
         };
-        let kit = fetched.and_then(|(plans, files)| robots::load::finish(&plans, &files));
+        let start = self.trace.as_ref().map(|_| Instant::now());
+        let kit = fetched.and_then(robots::load::Prepared::finish);
+        if let (Some(trace), Some(start)) = (&mut self.trace, start) {
+            trace.frame.decode_ms += start.elapsed().as_secs_f64() * 1000.;
+        }
         if let Some(mut gpu) = self.gpu.take() {
             self.robots_ready(&mut gpu, kit);
             self.gpu = Some(gpu);
@@ -1591,7 +1596,11 @@ impl App {
         let Some(fetched) = self.arena_inbox.borrow_mut().take() else {
             return;
         };
-        let kit = fetched.and_then(|(plans, files)| robots::load::finish(&plans, &files));
+        let start = self.trace.as_ref().map(|_| Instant::now());
+        let kit = fetched.and_then(robots::load::Prepared::finish);
+        if let (Some(trace), Some(start)) = (&mut self.trace, start) {
+            trace.frame.decode_ms += start.elapsed().as_secs_f64() * 1000.;
+        }
         if let Some(mut gpu) = self.gpu.take() {
             self.arena_ready(&mut gpu, kit);
             self.gpu = Some(gpu);
@@ -1778,7 +1787,7 @@ impl App {
             scene.sky = None;
         }
         gpu.set_lighting(lighting);
-        if let Err(error) = gpu.render(&mut scene, &ui, 0) {
+        if let Err(error) = gpu.render_traced(&mut scene, &ui, 0, self.trace.as_mut()) {
             crate::log(&error);
         }
         #[cfg(target_arch = "wasm32")]
@@ -1923,6 +1932,15 @@ impl App {
         if changes.edit && self.local_dead() {
             self.edit_robot();
         }
+        if self.captured && !frame.on {
+            let [dx, dy] = frame.look;
+            if dx != 0. || dy != 0. {
+                self.mouse_motion(dx, dy);
+                if let Some(trace) = &mut self.trace {
+                    trace.frame.locked_motion = Some(frame.look);
+                }
+            }
+        }
         if frame.on {
             self.board = self.touch.board();
             let [dx, dy] = frame
@@ -1934,6 +1952,15 @@ impl App {
                 self.driver.mouse(dx, dy);
             }
         }
+    }
+
+    fn mouse_motion(&mut self, dx: f64, dy: f64) {
+        self.look_input.mouse_scaled(
+            dx,
+            dy,
+            self.precision.sensitivity() * self.menu.prefs.look_share(),
+        );
+        self.driver.mouse(dx, dy);
     }
 
     fn poll_pads(&mut self) -> PadState {
@@ -2156,7 +2183,7 @@ impl App {
             return true;
         };
         self.sent = intent;
-        let tick = match game.tick(intent) {
+        let tick = match game.tick_traced(intent, self.trace.as_mut()) {
             Ok(tick) => tick,
             Err(error) => {
                 crate::log(&format!("the match failed: {error}"));
@@ -2230,6 +2257,9 @@ impl App {
         {
             self.local_swing = 0.0;
         }
+        if let Some(trace) = &mut self.trace {
+            trace.frame.shots += tick.report.volley.shots().len();
+        }
         for event in &tick.events {
             match *event {
                 Event::Hit {
@@ -2296,6 +2326,24 @@ impl App {
 
     /// `seconds` of play: the ticks they hold, then the drawing. False once the match fails.
     fn advance(&mut self, now: Instant, seconds: f32) -> bool {
+        if self.gpu.is_none() {
+            return self.advance_frame(now, seconds);
+        }
+        if let Some(trace) = &mut self.trace {
+            trace.begin();
+        }
+        let ok = self.advance_frame(now, seconds);
+        if let Some(trace) = &self.trace {
+            trace.finish(
+                self.game.as_ref().and_then(Game::snapshot).map(|s| s.tick),
+                self.robots.is_some() && self.arena_art.as_ref().is_some_and(Result::is_ok),
+                ok,
+            );
+        }
+        ok
+    }
+
+    fn advance_frame(&mut self, now: Instant, seconds: f32) -> bool {
         if let Some(gpu) = &mut self.gpu {
             self.menu.graphics_pending = gpu.set_graphics(self.menu.prefs.graphics);
         }
@@ -2352,6 +2400,7 @@ impl App {
         };
         #[cfg(target_arch = "wasm32")]
         let tick_start = self.profile.as_ref().map(|_| crate::web::now());
+        let tick_clock = self.trace.as_ref().map(|_| Instant::now());
         let mut ticks = 0;
         while self.accumulator >= tick {
             self.accumulator -= tick;
@@ -2367,6 +2416,11 @@ impl App {
         #[cfg(target_arch = "wasm32")]
         if let (Some(profile), Some(start)) = (&mut self.profile, tick_start) {
             profile.tick_ms.push(crate::web::now() - start);
+        }
+        if let (Some(trace), Some(clock)) = (&mut self.trace, tick_clock) {
+            trace.frame.tick_ms = clock.elapsed().as_secs_f64() * 1000.;
+            trace.frame.capped = ticks > MAX_TICKS_PER_FRAME;
+            trace.frame.ticks = ticks.min(MAX_TICKS_PER_FRAME);
         }
         let ticks = ticks.min(MAX_TICKS_PER_FRAME);
         self.draw_map();
@@ -2396,7 +2450,7 @@ impl App {
             let (width, height) = gpu.size();
             let robots = self.robots.as_mut().map(|robots| (&mut gpu.world, robots));
             let (mut scene, ui) = builder.frame(robots, width, height, seconds);
-            if let Err(error) = gpu.render(&mut scene, &ui, ticks) {
+            if let Err(error) = gpu.render_traced(&mut scene, &ui, ticks, self.trace.as_mut()) {
                 crate::log(&error);
             }
             #[cfg(target_arch = "wasm32")]
@@ -3153,7 +3207,7 @@ impl App {
         gpu.set_lighting(lighting);
         #[cfg(target_arch = "wasm32")]
         let render_start = self.profile.as_ref().map(|_| crate::web::now());
-        if let Err(error) = gpu.render(&mut scene, &ui, ticks) {
+        if let Err(error) = gpu.render_traced(&mut scene, &ui, ticks, self.trace.as_mut()) {
             crate::log(&error);
             #[cfg(target_arch = "wasm32")]
             if self.profile.is_some() {
@@ -3279,7 +3333,12 @@ impl ApplicationHandler<GpuReady> for App {
         };
         let graphics = self.menu.prefs.graphics;
         let create = async move {
-            let _ = proxy.send_event(Gpu::new(window, graphics).await);
+            let gpu = Gpu::new(window, graphics).await;
+            #[cfg(target_arch = "wasm32")]
+            if gpu.is_ok() {
+                robots::transcode::before_first_upload().await;
+            }
+            let _ = proxy.send_event(gpu);
         };
         #[cfg(not(target_arch = "wasm32"))]
         pollster::block_on(create);
@@ -3551,12 +3610,7 @@ impl ApplicationHandler<GpuReady> for App {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
             && self.captured
         {
-            self.look_input.mouse_scaled(
-                dx,
-                dy,
-                self.precision.sensitivity() * self.menu.prefs.look_share(),
-            );
-            self.driver.mouse(dx, dy);
+            self.mouse_motion(dx, dy);
         }
     }
 }

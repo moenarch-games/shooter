@@ -67,7 +67,8 @@ async fn device(adapter: &wgpu::Adapter) -> Result<(wgpu::Device, wgpu::Queue), 
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("shooter"),
             required_features: adapter.features()
-                & (wgpu::Features::DEPTH_CLIP_CONTROL
+                & (crate::trace::gpu::feature()
+                    | wgpu::Features::DEPTH_CLIP_CONTROL
                     | wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES
                     | wgpu::Features::FLOAT32_FILTERABLE),
             required_limits: wgpu::Limits {
@@ -460,14 +461,31 @@ impl Gpu {
         ui: &[Item],
         particle_steps: u32,
     ) -> Result<(), String> {
+        self.render_traced(scene, ui, particle_steps, None)
+    }
+
+    pub(crate) fn render_traced(
+        &mut self,
+        scene: &mut Scene,
+        ui: &[Item],
+        particle_steps: u32,
+        mut trace: Option<&mut crate::trace::Trace>,
+    ) -> Result<(), String> {
+        let start = trace.as_ref().map(|_| web_time::Instant::now());
         // Apply before scene_json so WebGL skips the same shadow passes as wgpu.
         if self.graphics == Graphics::Potato
             && let Some(sun) = &mut scene.sun
         {
             sun.shadows = None;
         }
-        match &mut self.output {
-            Output::Device(gpu) => gpu.render(&mut self.world, scene, ui, particle_steps),
+        let result = match &mut self.output {
+            Output::Device(gpu) => gpu.render(
+                &mut self.world,
+                scene,
+                ui,
+                particle_steps,
+                trace.as_deref_mut(),
+            ),
             #[cfg(target_arch = "wasm32")]
             Output::WebGl => webgl::render(
                 &mut self.world,
@@ -476,8 +494,14 @@ impl Gpu {
                 self.size,
                 self.graphics.render_scale(),
                 particle_steps,
+                trace.as_deref_mut(),
             ),
+        };
+        if let (Some(trace), Some(start)) = (trace, start) {
+            trace.frame.render_ms = start.elapsed().as_secs_f64() * 1000.;
+            trace.frame.rendered = result.is_ok();
         }
+        result
     }
 
     /// The last offscreen frame: width, height and tightly packed sRGB RGBA8 rows.
@@ -551,6 +575,7 @@ impl Device {
         scene: &mut Scene,
         ui: &[Item],
         particle_steps: u32,
+        trace: Option<&mut crate::trace::Trace>,
     ) -> Result<(), String> {
         let overlay = self.ui.quads(world, ui, 1.0);
         scene.overlay = world.engine_overlay(&overlay);
@@ -596,12 +621,39 @@ impl Device {
                 scene.sky = None;
             }
         }
+        let start = trace.as_ref().map(|_| web_time::Instant::now());
         renderer.prepare(viewport, &world.world, scene, &[]);
+        let prepared = start.map(|start| start.elapsed().as_secs_f64() * 1000.);
         for _ in 0..particle_steps {
             world.world.step_particles(&mut encoder, tick, None);
         }
-        renderer.encode(&mut encoder, viewport, &world.world, &view, None);
+        let mut trace = trace;
+        if let Some(trace) = trace.as_deref_mut() {
+            trace.frame.prepare_ms = prepared;
+            trace.frame.uploads = Some(viewport.work().instance_uploads);
+            trace.frame.writes = Some(viewport.work().instance_writes);
+        }
+        let sample = trace
+            .as_deref_mut()
+            .and_then(|trace| trace.sample(&self.device, viewport));
+        let encoded = renderer.encode(
+            &mut encoder,
+            viewport,
+            &world.world,
+            &view,
+            sample.as_ref().map(crate::trace::gpu::Sample::timestamps),
+        );
+        if let Some(sample) = &sample {
+            sample.resolve(&mut encoder);
+        }
         self.queue.submit([encoder.finish()]);
+        if let Some(sample) = sample {
+            sample.read(&self.queue, viewport);
+        }
+        if let Some(trace) = trace {
+            trace.frame.draws = Some(encoded.draws);
+            trace.frame.passes = Some(encoded.passes);
+        }
         match frame {
             Some(frame) => self.queue.present(frame),
             // Nothing presents an offscreen frame, so wait for it as presenting would.
