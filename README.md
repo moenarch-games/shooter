@@ -237,7 +237,8 @@ They report the longest animation frame interval from opening Settings through e
 switch, and check that WebGPU compiles new lighting pipelines asynchronously in both directions.
 
 [Performance testing](docs/performance.md) covers live matches, scripted scenes, native GPU
-timing, browser workers, the JavaScript/WASM boundary and comparisons on a fixed machine.
+timing, browser workers, the JavaScript/WASM boundary, Android Chrome over USB and
+sustained frame and memory measurements.
 The browser decodes Basis textures in a worker using the same compiled module. If the worker
 is unavailable, the client uses the local decoder. The simulation still runs at 60 Hz.
 

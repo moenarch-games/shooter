@@ -72,3 +72,21 @@ test("GPU samples can arrive sparsely and switches use the destination budget", 
   assert.equal(all.gpuPasses.shadow.mean, 2);
   assert.deepEqual(misses, ["switch-Standard > 33 ms"]);
 });
+
+test("WebGL applies one binary upload per kit texture plus one draw per frame", () => {
+  const webgl = { ...options, renderer: "webgl2" };
+  const rows = [16, undefined].map((ms, i) => ({
+    ...frame(ms, i), glDraws: 3, mirrorBatches: 1, mirrorBytes: 100, mirrorBatchBytes: 10,
+  }));
+  const analyzeKits = () => analyze(rows, webgl, [{ textures: 2 }, { textures: 3 }]);
+  assert.throws(analyzeKits, /mirror batches/);
+  rows[0].mirrorBatches = 6;
+  rows[0].mirrorBatchBytes = 20;
+  assert.equal(analyzeKits().all.mirrorBatchBytes.max, 20);
+  rows[0].mirrorBatches = 3;
+  assert.throws(analyzeKits, /mirror batches/);
+  rows[1].mirrorBatches = 4;
+  assert.equal(analyzeKits().all.mirrorBatches.max, 4);
+  rows[1].mirrorBatchBytes = 101;
+  assert.throws(analyzeKits, /mirror batches/);
+});

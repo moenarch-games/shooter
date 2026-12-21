@@ -9,7 +9,7 @@
 //! maps have no placements and keep their boxes
 //! (`crate::scene`).
 
-use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, TextureId, World};
+use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, World};
 use crate::robots::draw::material;
 use crate::robots::kit::KitData;
 use crate::scene::METRES_PER_UNIT;
@@ -66,11 +66,7 @@ impl ArenaArt {
     /// If a module of the simulation's table (or its broken look) is not in the kit.
     pub fn new(world: &mut World, mut kit: KitData) -> Result<Self, String> {
         crate::finish::weather(&mut kit)?;
-        let textures: Vec<TextureId> = kit
-            .textures
-            .drain(..)
-            .map(|texture| world.add_texture(&texture))
-            .collect();
+        let textures = world.upload_textures(kit.textures.drain(..))?;
         let materials: Vec<MaterialId> = kit
             .materials
             .iter()

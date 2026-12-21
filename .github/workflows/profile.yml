@@ -59,6 +59,7 @@ jobs:
       e2e_command: |
         scripts/profile.sh target/profile web
         node scripts/performance/run.mjs --swiftshader --details --verify-textures --out target/profile/live menu input match
+        node scripts/performance/run.mjs --swiftshader --renderer webgl2 --graphics potato --phone --details --out target/profile/live startup
       artifact_paths: target/profile
       upload_artifacts_on: always
       artifact_name_suffix: -web-profile

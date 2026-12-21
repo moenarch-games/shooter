@@ -20,7 +20,8 @@ function summarize(rows, graphics) {
   for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
     "renderMs", "prepareMs", "inputToSubmitMs", "gpuMs", "ticks", "draws", "passes", "instanceUploads",
     "instanceWrites", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
-    "shots", "mirrorBytes", "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
+    "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
+    "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
     metrics[field] = stats(rows.map((row) => row[field]));
   }
   const passes = new Map();
@@ -41,7 +42,7 @@ function summarize(rows, graphics) {
     totalTicks: rows.reduce((total, row) => total + row.ticks, 0) };
 }
 
-export function analyze(rows, { renderer, graphics, countImports, scenario }) {
+export function analyze(rows, { renderer, graphics, countImports, scenario }, workers = []) {
   if (rows.length < 2) throw new Error("Missing frame observations");
   for (const [index, row] of rows.entries()) {
     if (!row.ok || !row.rendered || row.index !== index || !Number.isFinite(row.workMs) ||
@@ -55,6 +56,17 @@ export function analyze(rows, { renderer, graphics, countImports, scenario }) {
     if (renderer === "native" && !(row.draws > 0)) throw new Error(`Missing native draw in frame ${index}`);
     if (renderer === "webgl2" && !(row.glDraws > 0)) throw new Error(`No WebGL draw in frame ${index}`);
     if (countImports && !(row.wasmImports > 0)) throw new Error(`Missing WASM import calls in frame ${index}`);
+  }
+  if (renderer === "webgl2") {
+    // Every draw applies one batch. The kits send each texture separately
+    // before drawing, even when both kits arrive in the same frame.
+    const textures = workers.reduce((sum, worker) => sum + worker.textures, 0);
+    const uploads = rows.reduce((sum, row) => sum + row.mirrorBatches - 1, 0);
+    if (!(uploads > 0) || (textures && uploads !== textures) ||
+        rows.some((row) => !(row.mirrorBatches >= 1 && row.mirrorBatchBytes <= row.mirrorBytes)) ||
+        !rows.some((row) => row.mirrorBatches > 1 && row.mirrorBatchBytes > 0)) {
+      throw new Error(`Invalid WebGL mirror batches for ${textures} decoded textures (${uploads} uploads)`);
+    }
   }
   const groups = new Map();
   for (const row of rows) {

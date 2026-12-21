@@ -102,6 +102,13 @@ export function skinBounds(three) {
   };
 }
 
+// A kit can send resource changes before the first draw. Both paths use
+// exactly the same ordered mirror and the same resource identifiers.
+export function upload(commands, data) {
+  lane.mirror.apply({ commands, data });
+  window.shooterTrace?.mirrorBatch?.(data.byteLength);
+}
+
 export function draw(commands, data, sceneJson, items, [width, height], scale, steps, dt) {
   const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, hud } = lane;
@@ -115,7 +122,7 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
     hud.canvas.width = width;
     hud.canvas.height = height;
   }
-  mirror.apply({ commands, data });
+  upload(commands, data);
   lane.updateBounds(mirror.root);
   const frame = JSON.parse(sceneJson);
   lane.lighting ??= new engine.Lighting(lane.luts, world.sceneLightingOptions(frame));

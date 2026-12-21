@@ -8,8 +8,8 @@ the surrounding frames again. A fast average can hide a single stall.
 
 From the repository root, install the locked dependencies and build once. On the shared
 GPU machine, use `heavy --gpu` for one short measurement at a time. The runner serves the
-built directory on loopback, opens a fresh browser context per sample and closes both
-the page and the server. Repetitions share the Chromium process and can warm driver caches.
+built directory on loopback. Local Chromium uses a fresh browser context per sample.
+The runner closes the test page and server. Repetitions share the Chromium process and can warm driver caches.
 
 ```sh
 bun install --frozen-lockfile
@@ -25,6 +25,7 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 
 | Journey | Work measured |
 | --- | --- |
+| `startup` | Load both kits and observe at least three rendered frames |
 | `menu` | Load, idle, open Settings, change quality both ways, enter the Workshop and edit a build |
 | `match` | Two 12-slot Drydock practice matches, capture input, fire, fight, leave and rejoin |
 | `input` | Two locked mouse packets representing 2,048 samples, consumed once as a net movement through WASM |
@@ -40,8 +41,32 @@ A scripted run cannot measure how input and catch-up interact during a live stal
 
 `--phone` uses landscape touch emulation with a 2× pixel ratio. `--cpu 4` requests
 Chromium CPU throttling. Both leave the host GPU in place. `--swiftshader` selects
-software WebGPU and shortens the live runs for functional checks. Confirm mobile results
-on a physical phone, including sustained performance and temperature.
+software rendering and shortens live runs for functional checks.
+
+### Test Android Chrome over USB
+
+Connect one phone with USB debugging authorized. Unlock it and leave Chrome in the
+foreground in the orientation under test. Select a device with `ANDROID_SERIAL` if
+several are connected. Use a short run first.
+
+```sh
+heavy --gpu node scripts/performance/run.mjs --android --graphics potato --renderer webgl2 --out target/pixel match
+heavy --gpu node scripts/performance/run.mjs --android --graphics potato --renderer webgl2 --seconds 12 --out target/pixel soak
+```
+
+The runner uses ADB to forward Chrome DevTools and reverse the loopback server on
+temporary ports. It opens a tab in the phone's existing Chrome profile, requests a
+screen wake lock for the test and closes the tab and both routes on exit. It leaves
+the phone's lock settings unchanged. The report records the model, OS, CPU, browser,
+GPU and viewport. `--android` supports offline touch and scripted journeys. Keep
+the tab visible and use the same screen orientation for comparisons.
+
+For sustained tests use a dedicated machine and omit `--seconds` for 15 minutes.
+`summary.endurance.windows` groups observed combat frames by minute, including the
+last partial minute. Check FPS alongside ticks per second, capped frames, p99 and
+worst interval, ending WASM capacity and median JS heap. A frame crossing a minute
+boundary belongs to the minute when it started. The runner checks elapsed time on
+the game page and fails if frames stop advancing. Check device temperature separately.
 
 ## Read the report
 
@@ -63,8 +88,11 @@ output directories for different diagnostic flags to preserve the same scenario 
    server CPU time is unavailable. Render CPU time includes preparation, submission and
    the WebGL JS call. These nested timings overlap. Avoid summing them.
 4. Check draws, passes, instance writes, new pipelines and allocations of GPU resources.
-   `mirrorBytes` counts the arguments of the WebGL draw bridge, including serialized
-   scene data, UI and world changes. Upload counts describe API calls. WASM memory is
+   `mirrorBytes` counts the bytes sent to WebGL including kit uploads, serialized
+   scene data, UI and world changes. `mirrorBatches` counts calls to the world mirror.
+   `mirrorBatchBytes` is the largest binary payload in a frame. The runner checks
+   that each worker-decoded texture gets its own upload before draw. Sending them
+   together permanently grew WASM capacity on the first frame. WASM memory is
    linear memory capacity and the JS heap is a browser sample. Neither is a count of
    live Rust allocations. Compare their trends over repeated cycles.
 5. `inputToSubmitMs` starts with a key, button or touch press and ends at the next
