@@ -109,7 +109,27 @@ export function upload(commands, data) {
   window.shooterTrace?.mirrorBatch?.(data.byteLength);
 }
 
-export function draw(commands, data, sceneJson, items, [width, height], scale, steps, dt) {
+// Keep drawing Potato until the first request for Standard has linked the
+// shadow programs. Cancelling leaves the work available to the next request.
+export function shadows_pending() {
+  lane.shadows ??= "requested";
+  return lane.shadows !== "ready";
+}
+
+function prepareShadows(state, shadows) {
+  const { lighting, renderer, scene, camera } = state;
+  // Compile after submitting the current frame. The active drawing buffer
+  // size keeps the live targets intact and shader programs survive a resize.
+  const current = lighting.sun;
+  lighting.sun = { ...current, shadows };
+  state.shadows = "pending";
+  lighting.prepare(renderer, scene, camera)
+    .catch((error) => console.warn("Preparing shadows failed, compiling on draw", error))
+    .finally(() => { state.shadows = "ready"; });
+  lighting.sun = current;
+}
+
+export function draw(commands, data, sceneJson, items, [width, height], scale, shadows, steps, dt) {
   const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, hud } = lane;
   // Only the 3D canvas is upscaled by CSS. Keep HUD and hit regions at native size.
@@ -129,6 +149,8 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
   const lighting = lane.lighting;
   world.sceneCamera(camera, frame, width / height);
   frame.pointLights = lane.lightSlots(camera, frame.pointLights);
+  const sunShadows = frame.sun?.shadows;
+  if (!shadows && frame.sun) frame.sun.shadows = null;
   world.applyScene(lighting, frame);
   if (lane.grade) lighting.colorGrading = lane.grade;
   lighting.debandDither = true;
@@ -136,6 +158,11 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
     for (const emitter of lane.emitters) emitter.step(dt);
   }
   lighting.render(renderer, scene, camera, null, sceneWidth, sceneHeight);
+  if (shadows && sunShadows) lane.shadows = "ready";
+  if (lane.shadows === "requested") {
+    if (sunShadows) prepareShadows(lane, sunShadows);
+    else lane.shadows = "ready";
+  }
   paintHud(hud, items);
   if (lane.profiling) performance.measure("shooter-webgl-draw", { start });
 }
