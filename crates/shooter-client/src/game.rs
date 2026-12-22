@@ -16,6 +16,17 @@ use shooter_sim::{Assembly, Event, Intent, MapId, Mode, Rules, Session, Snapshot
 /// The practice match's bot seed.
 pub const PRACTICE_SEED: u64 = 1;
 
+/// Exercise the first bot and physics step in the worker's private memory. Browsers
+/// that share compiled functions across instances can reuse them when play starts.
+/// Only the worker runs this throwaway two-fighter match.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = preparePractice)]
+pub fn prepare_practice() -> Result<(), String> {
+    Game::bot_match(MapId::Greybox, 2, Handling::default(), Mode::Deathmatch)
+        .tick(Intent::default())
+        .map(|_| ())
+}
+
 /// What one local tick produced.
 pub struct Tick {
     pub report: StepReport,
