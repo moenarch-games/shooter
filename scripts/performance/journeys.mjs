@@ -5,6 +5,7 @@ import { waitForSoftwareFrames, waitForSoftwarePreset, waitForSoftwareProfile } 
 export const journeys = {
   startup: { live: true },
   menu: { live: true },
+  previews: { live: true },
   match: { live: true, map: "drydock", cycles: 2 },
   "switch-match": { live: true, map: "drydock", cycles: 1 },
   input: { live: true, map: "drydock", cycles: 1 },
@@ -100,6 +101,28 @@ export async function play(page, origin, options, drain, host) {
   if (scenario === "startup") return;
   await phase("menu-idle");
   await frames(swiftshader ? 3 : 30);
+  if (scenario === "previews") {
+    for (const [target, name, map] of [
+      ["Practice", "Practice", "drydock"],
+      ["PrivateMatch", "Private", "proving-cell"],
+    ]) {
+      const prefix = name.toLowerCase();
+      await phase(`${prefix}-open`);
+      await press(target);
+      await screen(name);
+      await frames(3);
+      await phase(`${prefix}-idle`);
+      await frames(swiftshader ? 3 : 60);
+      await phase(`${prefix}-select`);
+      await press(`Map:${map}`);
+      await until(map => window.shooterMenu.map === map, map);
+      await frames(3);
+      await phase("back");
+      await press("Back");
+      await screen("Main");
+    }
+    return;
+  }
   if (scenario === "menu" || scenario === "switch-match") {
     await phase("open-settings");
     await press("Settings");

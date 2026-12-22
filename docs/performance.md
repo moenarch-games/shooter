@@ -27,6 +27,7 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 | --- | --- |
 | `startup` | Load both kits, observe at least three rendered frames and check the first WebGPU queue completion |
 | `menu` | Load, idle, open Settings, change quality both ways, enter the Workshop and edit a build |
+| `previews` | Open Practice and Private Match, idle on each set of map cards, then change the selection and go back |
 | `match` | Two 12-slot Drydock practice matches, capture input, fire, fight, leave and rejoin |
 | `switch-match` | Start on Potato for Standard or Balanced, or on Standard for Potato, switch to `--graphics`, enter Drydock, fire and fight in the same tab |
 | `input` | Two locked mouse packets representing 2,048 samples, consumed once as a net movement through WASM |
@@ -310,6 +311,11 @@ output directories for different diagnostic flags to preserve the same scenario 
    so an edit can start within a glyph or rectangle. A shorter list can
    remove commands with an empty span. The page and render worker retain
    their own copy for resize, context restoration and preview texture changes.
+   The painter checks the visible image handles against the mirror and each
+   texture's version. In-place writes must set Three.js `needsUpdate` so a
+   retained image refreshes. Run `--renderer webgl2 --boundary previews` with
+   and without `--render-worker`. Compare `webgl.hudMs` for opening, idling
+   and selecting separately. The first open creates the preview canvases.
    Keep the encoder in `gpu/webgl.rs` and the painter in `web/webgl.js` in sync.
    Compare `mirrorBytes` and, with `--render-worker`, `workerTransferBytes`
    in `switch-match` during menu idle and combat. Also check a scripted

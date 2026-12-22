@@ -6,13 +6,14 @@ function fixture() {
   const calls = [];
   const canvas = Object.assign(new EventTarget(), { width: 100, height: 50 });
   const ctx = {
-    canvas, beginPath() {}, roundRect() {},
+    canvas, beginPath() {}, roundRect() {}, save() {}, clip() {}, restore() {},
+    drawImage(image) { calls.push(["image", image.pixel]); },
     clearRect(...rect) { calls.push(["clear", ...rect]); },
     fillText(text) { calls.push(["text", text]); },
     fill() { calls.push(["fill", this.globalAlpha]); },
   };
   const mirror = { texture(id) { calls.push(["texture", id]); } };
-  return { calls, canvas, draw: hudPainter(ctx, mirror) };
+  return { calls, canvas, ctx, mirror, draw: hudPainter(ctx, mirror) };
 }
 
 const glyph = () => new Float32Array([-65, 10, 20, 12, 12, 0, 1, 1, 1, 1]);
@@ -84,4 +85,65 @@ test("HUD retains both sides of an edit through insertions, removals and a resiz
   assert.equal(paint(empty, 20, 0, 200), "AC");
   assert.equal(paint(empty, 0, 0, 200), "");
   assert.deepEqual(calls, [["clear", 0, 0, 200, 50]]);
+});
+
+test("unchanged HUD patches still follow preview loading, edits, replacement and removal", (t) => {
+  const { calls, mirror, draw } = fixture();
+  const original = { OffscreenCanvas: globalThis.OffscreenCanvas, ImageData: globalThis.ImageData };
+  t.after(() => Object.assign(globalThis, original));
+  const uploads = [];
+  globalThis.ImageData = class {
+    constructor(data) {
+      assert.ok(data instanceof Uint8ClampedArray);
+      assert.equal(data.length, 4);
+      this.data = data;
+    }
+  };
+  globalThis.OffscreenCanvas = class {
+    getContext() { return this; }
+    putImageData({ data }) { uploads.push(data.buffer); this.pixel = data[0]; }
+  };
+  const make = pixel => ({ version: 1, image: { width: 1, height: 1,
+    data: new Uint8Array([0, pixel, 0, 0, 255, 0]).subarray(1, 5) } });
+  const first = make(10);
+  const second = make(20);
+  const textures = new Map([[0, first]]);
+  mirror.texture = id => textures.get(id);
+  const commands = Float32Array.of(...glyph(), ...glyph());
+  commands[0] = 1;
+  commands[10] = 2;
+  const unchanged = () => draw(new Float32Array(), 100, 50, commands.length);
+  draw(commands, 100, 50);
+  unchanged();
+  textures.set(1, second);
+  unchanged();
+  draw(commands, 100, 50);
+  first.image.data[0] = 30;
+  first.version++;
+  unchanged();
+  const replacement = make(40);
+  textures.set(1, replacement);
+  unchanged();
+  textures.delete(0);
+  unchanged();
+  unchanged();
+  assert.deepEqual(calls.filter(([kind]) => kind === "image").map(([, pixel]) => pixel),
+    [10, 10, 20, 30, 20, 30, 40, 40]);
+  assert.equal(uploads.length, 4);
+  assert.equal(uploads[0], first.image.data.buffer);
+  assert.equal(uploads[3], replacement.image.data.buffer);
+});
+
+test("HUD glyph runs share paint state until the colour or opacity changes", () => {
+  const { ctx, draw } = fixture();
+  const colours = [];
+  const alphas = [];
+  Object.defineProperty(ctx, "fillStyle", { set(value) { colours.push(value); } });
+  Object.defineProperty(ctx, "globalAlpha", { set(value) { alphas.push(value); } });
+  const items = Float32Array.of(...glyph(), ...glyph(), ...glyph(), ...glyph());
+  items[26] = items[36] = 0;
+  items[39] = 0.5;
+  draw(items, 100, 50);
+  assert.deepEqual(colours, ["rgb(255,255,255)", "rgb(0,255,255)"]);
+  assert.deepEqual(alphas, [1, 0.5]);
 });
