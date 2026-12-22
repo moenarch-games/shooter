@@ -38,18 +38,23 @@ fi
 rm -rf "$out"
 mkdir -p "$out"
 
+capture_process() {
+  local scenario="$1"
+  local directory="$out/$scenario"
+  mkdir -p "$directory"
+  "$profiler" capture --scenario "profiles/$scenario.yaml" --output "$directory/bundle" > /dev/null
+  node scripts/performance/process.mjs "$directory/bundle"
+  "$profiler" summarize --bundle "$directory/bundle" | tee "$directory/summary.txt"
+}
+
 if [[ "$lane" != web ]]; then
   scripts/fetch-robot-kit.sh
   cargo build --release --locked -p shooter-server --bin shooter-replay -p shooter-client --bin shooter-client
-  mkdir -p "$out/bot-match" "$out/native-client"
-
-  "$profiler" capture --scenario profiles/bot-match.yaml --output "$out/bot-match/bundle" > /dev/null
-  "$profiler" summarize --bundle "$out/bot-match/bundle" | tee "$out/bot-match/summary.txt"
+  capture_process bot-match
   target/release/shooter-replay record --ticks 20000 -o "$out/bot-match/bot-match.shrp" |
     tee -a "$out/bot-match/summary.txt"
 
-  "$profiler" capture --scenario profiles/native-client.yaml --output "$out/native-client/bundle" > /dev/null
-  "$profiler" summarize --bundle "$out/native-client/bundle" | tee "$out/native-client/summary.txt"
+  capture_process native-client
   # The profiler discards the client's output: one more run records its frame times.
   SHOOTER_TRACE=1 SHOOTER_TRACE_GPU=1 target/release/shooter-client --frames 600 \
     2> "$out/native-client/frames.log" | tee -a "$out/native-client/summary.txt"

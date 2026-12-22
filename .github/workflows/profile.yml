@@ -11,19 +11,29 @@ on:
     # Full performance evidence once per night, not for every PR or main push.
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      lane:
+        description: Profile jobs to run
+        type: choice
+        default: all
+        options: [all, native, web, menu-web]
 
 permissions:
   contents: read
 
 jobs:
   profile:
+    if: github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'native'
     permissions:
       contents: read
       packages: read
     uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
     with:
       bun_version: ""
-      node_version: ""
+      node_version: "24"
+      # Three measured samples and a separate trace at up to 45 minutes each,
+      # plus checkout, the release build and the bot replay.
+      timeout_minutes: 195
       install_command: ""
       cache_bun: false
       cache_cargo: true
@@ -39,6 +49,7 @@ jobs:
       concurrency_group: ${{ github.workflow }}-${{ github.ref }}-native
 
   web:
+    if: github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'web'
     permissions:
       contents: read
       packages: read
@@ -69,6 +80,7 @@ jobs:
   # to a local host's assembly works match, the controls checks after it. Unlike the profiles,
   # this fails the job on a failed check; the screenshots and logs are its artifact.
   menu-web:
+    if: github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'menu-web'
     permissions:
       contents: read
       packages: read
