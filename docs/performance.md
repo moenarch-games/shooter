@@ -798,6 +798,15 @@ opaque rigid pieces that differ only by a colour multiplier. Keep separate
 materials for different textures or emissive effects. Compare draw counts,
 buffer writes and the colours of two fighters when only one takes a hit.
 
+Rigid robot parts use the same per-instance paint. Chassis with the same
+mesh share a finish even during a hit. Parts with glowing detail share one
+finish per kit material and hit brightness (nine levels including rest).
+A new painted part with no rig uses this path automatically. Verify the
+repair highlight and Workshop ghost replace the tint and restore it on
+deselection. When measuring a new batch, group draws by mesh, material
+and skin first. Check both the number of draws saved and any additional
+triangles submitted at the edge of the view.
+
 WebGL 2 groups copies of a mesh for drawing. One visible gun can keep a
 whole batch in view. In Potato matches, before sending updates to JavaScript,
 the client tests each rigid part's transformed bounds against the sides of
