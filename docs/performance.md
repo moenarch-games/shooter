@@ -132,6 +132,20 @@ on the first menu draw. The graphics test opens a direct match on the Proving
 Cell, checks that no sky pipeline is built, then leaves and switches to Standard
 using the pipeline the menu prepared.
 
+After submitting the first Settings frame, WebGPU requests the other sample
+count's lighting and particle variants in the background. Standard and Balanced
+share four samples. Potato uses one. The preview also warms the live camera's
+tone mapper at both scales. Opening Settings therefore spends some compilation
+work even if the player only changes controls. Bloom, ambient occlusion and
+changes to the live targets still wait for a preset selection. Loading a new
+kit refreshes the requests to cover its materials.
+
+The graphics check observes a blended or double-sided lighting request for
+the other sample count before the click. It also checks that neither direction
+creates a synchronous tone mapper. Measure both `open-settings` and the switch
+in `switch-match`, which clicks through immediately. A player who spends time
+choosing a preset gives the browser longer to finish those requests.
+
 On WebGPU, startup and kit loads request render pipelines in the background.
 A draw uses the completed pipeline or builds it immediately if still pending.
 The warm-up log measures time spent requesting pipelines. To check for delays

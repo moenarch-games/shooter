@@ -265,7 +265,10 @@ async function graphicsSettings(touch) {
       if (pipeline.label === "render sky") window.skyDraws++;
       return setPipeline.call(this, pipeline);
     };
-    window.resetPipelines = () => {
+    window.resetPipelines = (samples) => {
+      window.alternateSamples = samples;
+      window.alternateLit = 0;
+      window.syncTonemaps = 0;
       window.lit = { sync: 0, async: 0, modules: 0, blended: 0, doubleSided: 0, combined: 0 };
       window.effects = { particles: 0, shaded: 0, waits: 0, bloom: 0, live: false, late: [] };
     };
@@ -310,14 +313,19 @@ async function graphicsSettings(touch) {
         if (descriptor.label === "render sky") window.skyPrograms++;
         if (descriptor.label?.startsWith("bloom ")) window.effects.bloom++;
         if (kind === "sync" && window.effects.live) window.effects.late.push(descriptor.label);
+        if (kind === "sync" && descriptor.label === "tonemap") window.syncTonemaps++;
         if (descriptor.label !== "lit") return result;
+        const alternate = (descriptor.multisample?.count ?? 1) === window.alternateSamples;
         window.lit[kind]++;
         const blend = !!descriptor.fragment?.targets?.[0]?.blend;
         const doubleSided = descriptor.primitive?.cullMode === "none";
+        // The menu already primes plain opaque lighting at startup.
+        const kitVariant = alternate && (blend || doubleSided);
+        if (kind === "async" && kitVariant) window.alternateLit++;
         if (blend) window.lit.blended++;
         if (doubleSided) window.lit.doubleSided++;
         if (blend && doubleSided) window.lit.combined++;
-        const held = window.startupLighting ?? window.holdPipelines;
+        const held = window.startupLighting ?? (kitVariant && window.holdPipelines);
         if (kind === "async" && held) {
           return Promise.all([result, held]).then(([pipeline]) => pipeline);
         }
@@ -433,8 +441,8 @@ async function graphicsSettings(touch) {
         };
       });
     }
-    await page.evaluate((hold) => {
-      window.resetPipelines?.();
+    await page.evaluate(({ hold, samples }) => {
+      window.resetPipelines?.(samples);
       if (hold) window.holdPipelines = new Promise((resolve) => { window.releasePipelines = resolve; });
       let last = performance.now();
       window.switchGap = 0;
@@ -445,9 +453,14 @@ async function graphicsSettings(touch) {
         window.switchFrame = requestAnimationFrame(frame);
       };
       frame();
-    }, cancel);
+    }, { hold: cancel, samples: scale === 1 ? 4 : 1 });
     await press("Settings");
     state = await until((s) => s.screen === "Settings", "Settings opens");
+    if (!webgl) {
+      await page.waitForFunction(() => window.alternateLit > 0);
+      check(await page.evaluate(() => !window.shooterMenu.graphicsPending && window.effects.bloom === 0),
+        "Settings starts alternate lighting before selection and leaves effects alone");
+    }
     await press(name);
     if (cancel) {
       const current = name === "Standard" ? "Potato" : "Standard";
@@ -491,6 +504,8 @@ async function graphicsSettings(touch) {
       check(preparedSky && skies === draws && potatoSkies === 0,
         "WebGL prepares the sky while Potato keeps drawing without it", trace);
     }
+    if (!webgl) check(await page.evaluate(() => window.syncTonemaps === 0),
+      "the first frames use a prepared tone mapper");
     if (!webgl && name === "Standard") {
       const { particles, shaded, live, late, bloom, waits } = trace.effects;
       check(bloom > 0 && (!cancel || waits >= 2), "Standard schedules its effects after queue progress", trace);

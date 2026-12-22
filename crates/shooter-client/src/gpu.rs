@@ -414,6 +414,22 @@ impl Gpu {
         }
     }
 
+    /// Submit the Settings frame first. While the player chooses a preset, the
+    /// browser can compile the other sample count without changing live targets.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn prime_settings(&mut self) {
+        if let Output::Device(gpu) = &mut self.output
+            && matches!(gpu.alternate, GraphicsWarmup::Cold)
+        {
+            let alternate = if self.graphics.full_resolution() {
+                Graphics::Potato
+            } else {
+                Graphics::Standard
+            };
+            gpu.alternate = gpu.start_preparing(alternate, &self.world);
+        }
+    }
+
     /// Returns true while the requested quality is still being prepared. Keep drawing the
     /// current viewport in full until the new pipelines are ready. Choosing the current
     /// setting again cancels the switch without discarding any background work.
@@ -651,6 +667,16 @@ impl Device {
         ready
     }
 
+    fn start_preparing(&self, graphics: Graphics, world: &World) -> GraphicsWarmup {
+        let requests = lighting_requests(Warmup::of(&world.world), world);
+        let preview = self.prepare_graphics(graphics, requests);
+        if graphics.full_resolution() {
+            GraphicsWarmup::PrepareBloom(Box::new(preview), self.queue_progress())
+        } else {
+            GraphicsWarmup::Queued
+        }
+    }
+
     fn preparing(&mut self, graphics: Graphics, world: &World) -> bool {
         use GraphicsWarmup::*;
         if let PrepareBloom(_, ready) | PrepareOcclusion(_, ready) = &self.alternate
@@ -660,10 +686,8 @@ impl Device {
         }
         match std::mem::replace(&mut self.alternate, Queued) {
             Cold => {
-                let requests = lighting_requests(Warmup::of(&world.world), world);
-                let preview = self.prepare_graphics(graphics, requests);
+                self.alternate = self.start_preparing(graphics, world);
                 if graphics.full_resolution() {
-                    self.alternate = PrepareBloom(Box::new(preview), self.queue_progress());
                     return true;
                 }
             }
@@ -716,11 +740,9 @@ impl Device {
         let mut preview = Viewport::new(&self.renderer, 1, 1);
         preview.set_msaa(&self.renderer, samples(graphics));
         self.warm_pipelines(&preview, requests, true);
-        if graphics.full_resolution() {
-            // The live scene selects its tone mapper after viewport creation.
-            // Warm both scaled and full-size variants of that mapper too.
-            self.warm_pipelines(&self.viewport, [Warmup::default()], true);
-        }
+        // A preview uses the engine default. Warm both scales of the live
+        // camera's tone mapper so switching to Potato needs no first-draw compile.
+        self.warm_pipelines(&self.viewport, [Warmup::default()], true);
         preview
     }
 
