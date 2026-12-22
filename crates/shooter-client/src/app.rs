@@ -1818,6 +1818,9 @@ impl App {
             if std::mem::take(&mut self.prime_after_menu) {
                 gpu.prime_menu_graphics();
             }
+            if self.menu.screen == crate::menu::Screen::Settings {
+                gpu.prime_settings();
+            }
             self.publish(self.menu.readout());
         }
     }
