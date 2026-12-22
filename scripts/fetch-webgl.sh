@@ -14,8 +14,8 @@ fetch_archive() {
   fi
 }
 
-fetch_archive "$cache/engine.tar.gz" 0c4d0ea179417e978e5aac2fc6d549ec8c929bf4670660318770ba736c2e7aa0 \
-  https://codeload.github.com/moritzbrantner/render-engine/tar.gz/a5ad5d9018bee6499956857fe417e94434a7968b
+fetch_archive "$cache/engine.tar.gz" 2616a406f7e4d6246f1eabe85fe1e636a6ab3f8f71bb08a44d3fa149236db6fc \
+  https://codeload.github.com/moritzbrantner/render-engine/tar.gz/1f5bd55e4ccab4bb7390e403eba2b3e292189129
 fetch_archive "$cache/three.tar.gz" ff540832ded0cfe919764d24a3d88f3e2a05f23303f876423e4f893841e90728 \
   https://registry.npmjs.org/three/-/three-0.187.0.tgz
 
