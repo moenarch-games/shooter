@@ -410,7 +410,7 @@ impl World {
     }
 
     pub fn set_instance(&mut self, id: InstanceId, instance: Instance) {
-        self.set_instance_visible(id, instance, true);
+        self.set_instance_visible(id, instance, true, Vec3::ONE);
     }
 
     /// Keep the latest client pose even when no render pass needs this copy.
@@ -419,8 +419,13 @@ impl World {
         id: InstanceId,
         instance: Instance,
         visible: bool,
+        tint: Vec3,
     ) {
-        let converted = visible.then(|| self.engine_instance(instance));
+        let converted = visible.then(|| {
+            let mut placed = self.engine_instance(instance);
+            placed.appearance.tint = tint;
+            placed
+        });
         let slot = self
             .instances
             .get_mut(id.0)
@@ -438,12 +443,14 @@ impl World {
     }
 
     #[cfg(test)]
-    pub(crate) fn casts_shadow(&self, id: InstanceId) -> bool {
-        let (engine_id, _) = self.instances.get(id.0).unwrap();
+    pub(crate) fn rendered_instance(&self, id: InstanceId) -> engine::Instance {
         self.world
-            .instance(engine_id.expect("visible"))
-            .shadow
-            .casts
+            .instance(self.instances.get(id.0).unwrap().0.expect("visible"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn casts_shadow(&self, id: InstanceId) -> bool {
+        self.rendered_instance(id).shadow.casts
     }
 
     /// The instance as last added or set.

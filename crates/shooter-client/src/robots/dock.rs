@@ -70,6 +70,14 @@ impl Meshes {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct Placement {
+    pub installing: Option<(PartId, u8)>,
+    pub ghost: Option<PartId>,
+    pub view: Option<super::detail::View>,
+    pub tint: Vec3,
+}
+
 pub(super) struct Dock {
     seat: InstanceId,
     moving: Option<[InstanceId; 2]>,
@@ -131,11 +139,15 @@ impl Dock {
         &mut self,
         world: &mut World,
         pose: &[PosedPart],
-        installing: Option<(PartId, u8)>,
         meshes: &Meshes,
-        view: Option<super::detail::View>,
-        ghost: Option<PartId>,
+        placement: Placement,
     ) {
+        let Placement {
+            installing,
+            ghost,
+            view,
+            tint,
+        } = placement;
         let child = &pose[self.child];
         let remaining = installing
             .filter(|(part, _)| *part == self.part)
@@ -153,7 +165,9 @@ impl Dock {
             }
             placed.mesh = meshes.locked;
             placed.world_from_local = if hidden { super::draw::HIDDEN } else { shoe };
-            meshes.bounds.place(world, self.seat, placed, view);
+            meshes
+                .bounds
+                .place_tinted(world, self.seat, placed, view, tint);
             return;
         }
         let [_, (foot, _), (ring, _)] = meshes.pieces;
@@ -178,7 +192,7 @@ impl Dock {
             } else {
                 transform
             };
-            bounds.place(world, instance, placed, view);
+            bounds.place_tinted(world, instance, placed, view, tint);
         }
     }
 }
@@ -218,14 +232,24 @@ mod tests {
             800.,
             Some(0),
         ));
+        let placement = Placement {
+            installing: None,
+            view: camera,
+            ghost: None,
+            tint: Vec3::new(0.5, 0.9, 0.2),
+        };
         dock.update(
             &mut world,
             &pose,
-            Some((dock.part, INSTALL_TICKS)),
             &meshes,
-            camera,
-            None,
+            Placement {
+                installing: Some((dock.part, INSTALL_TICKS)),
+                ..placement
+            },
         );
+        for id in dock.instances() {
+            assert_eq!(world.rendered_instance(id).appearance.tint, placement.tint);
+        }
         let [shoe, ring] = dock.moving.unwrap();
         assert_ne!(
             world.instance(dock.seat).world_from_local,
@@ -236,18 +260,18 @@ mod tests {
             world.instance(ring).world_from_local
         );
         let locked = world.instance(shoe).world_from_local;
-        dock.update(&mut world, &pose, None, &meshes, camera, None);
+        dock.update(&mut world, &pose, &meshes, placement);
         assert_eq!(dock.instances().count(), 1);
         assert_eq!(world.instance(dock.seat).mesh, meshes.locked);
         assert_eq!(world.instance(dock.seat).world_from_local, locked);
         // A body can be close with the socket on the far side, and vice versa.
         // Move only the socket, keeping the camera and body fixed.
         pose[dock.child].world_from_local = Mat4::from_translation(-Vec3::Z * 0.8);
-        dock.update(&mut world, &pose, None, &meshes, camera, None);
+        dock.update(&mut world, &pose, &meshes, placement);
         assert_eq!(dock.instances().count(), 3);
         pose[dock.child].world_from_local = Mat4::IDENTITY;
         pose[dock.child].detached = true;
-        dock.update(&mut world, &pose, None, &meshes, camera, None);
+        dock.update(&mut world, &pose, &meshes, placement);
         assert_eq!(
             world.instance(dock.seat).world_from_local,
             super::super::draw::HIDDEN

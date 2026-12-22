@@ -145,10 +145,21 @@ impl Bounds {
     }
 
     pub fn place(self, world: &mut World, id: InstanceId, instance: Instance, view: Option<View>) {
+        self.place_tinted(world, id, instance, view, Vec3::ONE);
+    }
+
+    pub fn place_tinted(
+        self,
+        world: &mut World,
+        id: InstanceId,
+        instance: Instance,
+        view: Option<View>,
+        tint: Vec3,
+    ) {
         // A joint can move a skinned part beyond its rest bounds.
         let visible = instance.skin.is_some()
             || view.is_none_or(|camera| self.visible(instance.world_from_local, camera));
-        world.set_instance_visible(id, instance, visible);
+        world.set_instance_visible(id, instance, visible, tint);
     }
 }
 

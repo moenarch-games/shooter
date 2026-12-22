@@ -740,6 +740,14 @@ Installation, highlights and Workshop views always use the detailed pieces.
 Check the collar during the salvage animation when changing this path.
 Only combine pieces whose transforms coincide in the resting pose.
 
+The rigid connectors share one material across fighters. Each instance
+carries the fighter's paint and hit flash, including the moving pieces during
+installation. This also keeps WebGL 2 from switching the same material between
+instanced connectors and skinned legs on every frame. Reuse this path for
+opaque rigid pieces that differ only by a colour multiplier. Keep separate
+materials for different textures or emissive effects. Compare draw counts,
+buffer writes and the colours of two fighters when only one takes a hit.
+
 WebGL 2 groups copies of a mesh for drawing. One visible gun can keep a
 whole batch in view. In Potato matches, before sending updates to JavaScript,
 the client tests each rigid part's transformed bounds against the sides of
