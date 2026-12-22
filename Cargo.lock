@@ -2531,7 +2531,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine.git?rev=ad5ae3f752d2dc96d2a4f8fd053360e1f10fd361#ad5ae3f752d2dc96d2a4f8fd053360e1f10fd361"
+source = "git+https://github.com/moritzbrantner/render-engine.git?rev=538d72dfed329249063035f07effff3bccaf1b2f#538d72dfed329249063035f07effff3bccaf1b2f"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",

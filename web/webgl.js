@@ -141,10 +141,10 @@ function prepareStandard(state, shadows, sky) {
   lighting.sky = sky;
   try {
     // Potato already uploads the scene. Allow roughly a third of a 60 Hz
-    // frame for programs and sky filtering. The sky can yield between mip
-    // levels while Potato keeps drawing without it.
+    // frame for programs, sky filtering and shadow caster buffers. Yield between
+    // mip levels and cascades while Potato keeps drawing without them.
     state.preparation ??= lighting.prepareSteps(
-      renderer, scene, camera, null, undefined, undefined, { upload: false, warmSky: true },
+      renderer, scene, camera, null, undefined, undefined, { upload: false, warmSky: true, warmSun: true },
     );
     if (state.preparation.step(6)) {
       state.standard = "ready";

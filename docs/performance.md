@@ -84,10 +84,13 @@ simulation stay the same. Check the first shot and
 the moving camera for missing shadows or flicker as well as measuring FPS.
 
 On the first WebGL switch from Potato to a sky, the game keeps drawing
-Potato while the engine filters the sky lighting in steps. The first
-Standard draw should reuse that environment. Check both the longest frame
-and the time to apply the setting, since the extra steps can delay the switch.
-The graphics menu test counts completed filters across the first draw.
+Potato while the engine filters the sky lighting and prepares shadow casters
+one cascade at a time. Drawing casters to a one-pixel target prepares buffers
+and bindings for objects outside the main view. The first Standard draw reuses
+the environment and draws fresh shadow maps. Check its `glBufferBytes`, the
+longest frame and the time to apply the setting. The extra draws can delay
+the switch and a single cascade can exceed the 6 ms budget. The graphics
+menu test counts completed filters and the four offscreen Standard views.
 
 Lighting preparation uses the material combinations registered through
 `World::add_material` and `World::set_material`. The current kits use double-sided
