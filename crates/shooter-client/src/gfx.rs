@@ -255,6 +255,18 @@ impl World {
         self.add_mesh_with_shadows(mesh, engine::ShadowCasting::NONE)
     }
 
+    /// Update a fixed mesh without resending its indices, UVs and other static attributes.
+    pub(crate) fn set_mesh_positions_normals(
+        &mut self,
+        mesh: MeshId,
+        positions: &[Vec3],
+        normals: &[Vec3],
+    ) {
+        let &(id, _) = self.meshes.get(mesh.0).expect("updating a removed mesh");
+        self.world
+            .set_mesh_positions_normals(id, positions, normals);
+    }
+
     fn add_mesh_with_shadows(&mut self, mesh: &MeshData, shadow: engine::ShadowCasting) -> MeshId {
         let id = self.world.add_mesh(mesh);
         MeshId(self.meshes.insert((id, shadow)))
@@ -295,7 +307,7 @@ impl World {
         #[cfg(target_arch = "wasm32")]
         if self.world.is_mirrored() {
             let changes = self.world.mirror_changes(&[]);
-            crate::gpu::webgl::upload(&changes.commands, &changes.data)
+            crate::gpu::webgl::upload(&changes.commands, &changes.data.contiguous())
                 .map_err(crate::gpu::webgl::error)?;
             self.pending_upload_bytes += changes.commands.len() + changes.data.len();
         }

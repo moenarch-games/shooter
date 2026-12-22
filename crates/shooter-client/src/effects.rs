@@ -441,7 +441,6 @@ impl Effects {
     ) {
         self.shots.clear();
         for (at, event) in events.iter().enumerate() {
-            self.decals.hit(world, event);
             match *event {
                 // The blade has no muzzle: its swing is drawn by the actors.
                 Event::Fired {
