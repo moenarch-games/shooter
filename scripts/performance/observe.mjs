@@ -51,6 +51,47 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   const frames = [];
   const timings = [];
   if (gpuTiming) window.shooterTraceGpu = (json) => timings.push(JSON.parse(json));
+  // The draw happens before WASM publishes the frame's start time. Associate
+  // the query at that callback, then collect results on later draws or drains.
+  let timerGl;
+  let timerExt;
+  let submittedTimer;
+  const queries = [];
+  function collectWebGL(final = false) {
+    if (!queries.length) return;
+    const gl = timerGl;
+    let ready = 0;
+    while (ready < queries.length && gl.getQueryParameter(queries[ready].query, gl.QUERY_RESULT_AVAILABLE)) ready++;
+    // Reading the disjoint flag clears it. Drop every query spanning the event.
+    const disjoint = gl.getParameter(timerExt.GPU_DISJOINT_EXT);
+    const count = final || disjoint ? queries.length : ready;
+    for (let i = 0; i < count; i++) {
+      const { query, startMs } = queries[i];
+      if (!disjoint && i < ready) {
+        const ns = gl.getQueryParameter(query, gl.QUERY_RESULT);
+        if (Number.isFinite(ns) && ns >= 0) timings.push({ startMs, gpuMs: ns / 1e6 });
+      }
+      gl.deleteQuery(query);
+    }
+    queries.splice(0, count);
+  }
+  function beginWebGL(gl) {
+    if (timerGl !== gl) {
+      collectWebGL(true);
+      timerGl = gl;
+      timerExt = gl.getExtension("EXT_disjoint_timer_query_webgl2");
+    }
+    if (!timerExt) return;
+    collectWebGL();
+    if (queries.length >= 4 || submittedTimer) return;
+    const query = gl.createQuery();
+    if (!query) return;
+    gl.beginQuery(timerExt.TIME_ELAPSED_EXT, query);
+    return () => {
+      gl.endQuery(timerExt.TIME_ELAPSED_EXT);
+      submittedTimer = query;
+    };
+  }
   const longTasks = [];
   if (PerformanceObserver.supportedEntryTypes.includes("longtask")) {
     new PerformanceObserver((list) => {
@@ -179,6 +220,11 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
       last.inputToPresetMs = performance.now() - selection.time;
       selection = undefined;
     }
+    if (submittedTimer) {
+      if (frame.ok && frame.rendered) queries.push({ query: submittedTimer, startMs: frame.startMs });
+      else timerGl.deleteQuery(submittedTimer);
+      submittedTimer = undefined;
+    }
     // Sample once after the frame's final submission. Bound outstanding callbacks
     // even if the driver stops processing work. Never wait in the drawing path.
     if (submittedQueue && (gpuTiming || frame.rendered) && pendingCompletions < 4) {
@@ -198,6 +244,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   };
   window.shooterTrace = {
     importsByName, workers, practice,
+    beginWebGL: gpuTiming ? beginWebGL : undefined,
     get adapter() { return adapterInfo; },
     get gpuReady() { return gpuReady; },
     mirrorBatch(bytes) {
@@ -237,6 +284,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
       return firstStartMs == null ? 0 : last.startMs - firstStartMs;
     },
     drain(final) {
+      collectWebGL(final);
       // Keep the open frame until its end timestamp is known.
       return { elapsedMs: this.elapsedMs, frames: frames.splice(0, final ? frames.length : Math.max(0, frames.length - 1)),
         timings: timings.splice(0), longTasks: longTasks.splice(0) };
