@@ -89,6 +89,12 @@ includes the last observed frame count. A frame callback records submission,
 so the runner still checks GPU completion separately. The nightly 120-frame
 run and other scripted scenarios share `waitForSoftwareProfile`.
 
+For live SwiftShader WebGPU checks, `waitForSoftwareFrames` counts only new
+draws after the requested action, once both kits are loaded. Each draw must
+advance within two minutes. Menu screenshots use this condition in place of
+waiting for 30 animation callbacks. Explicit graphics test sample counts and
+hardware timings stay unchanged.
+
 Keep launch flags in `scripts/performance/browser.mjs` and the Linux profiler's
 `profiles/web-client.yaml` in sync. Headless SwiftShader WebGPU keeps compositing enabled without a native Vulkan surface.
 Queue completion verifies work on the device. It cannot confirm what appeared

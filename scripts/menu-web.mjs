@@ -41,7 +41,8 @@ import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
-import { graphicsArgs } from "./performance/browser.mjs";
+import { confirmSwiftShader, graphicsArgs, waitForSoftwareFrames } from "./performance/browser.mjs";
+import { observe } from "./performance/observe.mjs";
 
 const root = path.resolve("web/dist");
 const types = {
@@ -87,9 +88,11 @@ await mkdir(out, { recursive: true });
 
 // SHOOTER_MENU_SWIFTSHADER=1 uses the profile lane's software backend. Its screenshots
 // can have a blank canvas, so the checks read the game's published state.
+const software = !!process.env.SHOOTER_MENU_SWIFTSHADER;
+const softwareWebGpu = software && process.env.SHOOTER_MENU_RENDERER !== "webgl2";
 const browser = await chromium.launch({
   args: [
-    ...graphicsArgs(process.env.SHOOTER_MENU_RENDERER, !!process.env.SHOOTER_MENU_SWIFTSHADER),
+    ...graphicsArgs(process.env.SHOOTER_MENU_RENDERER, software),
     // A local private-match host's self-signed certificate (shooter#157), for fetch and WebTransport.
     ...(process.env.SHOOTER_MENU_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.SHOOTER_MENU_SPKI}`] : []),
   ],
@@ -97,6 +100,7 @@ const browser = await chromium.launch({
 const server = await serve();
 const { port } = server.address();
 const logs = [];
+let softwareError;
 // SHOOTER_MENU_PUBLIC=1: Play Online against the deployed public host (shooter#156). The menu
 // page is then this build served as if from the Pages origin (each request under `pages` answered
 // from the local server), the one browser origin the public host admits.
@@ -117,8 +121,12 @@ async function open(options) {
     });
   }
   const opened = await context.newPage();
+  if (softwareWebGpu) await opened.addInitScript(observe, { swiftshader: true });
   opened.on("console", (message) => logs.push(message.text()));
-  opened.on("pageerror", (error) => logs.push(`page error: ${error.message}`));
+  opened.on("pageerror", (error) => {
+    logs.push(`page error: ${error.message}`);
+    if (softwareWebGpu) softwareError ??= error;
+  });
   opened.on("request", (request) => {
     const url = request.url();
     // With SHOOTER_MENU_PUBLIC=1 Play Online asks the deployed public host.
@@ -135,6 +143,7 @@ let page = await open({ viewport: { width: 1280, height: 720 } });
 
 let shots = 0;
 function check(condition, what, state) {
+  if (softwareError) throw softwareError;
   if (!condition) {
     throw new Error(`${what}\n${state ? JSON.stringify({ ...state, targets: undefined }) : ""}`);
   }
@@ -146,10 +155,10 @@ const builder = () => page.evaluate(() => Reflect.get(window, "shooterBuilder") 
 
 /** The readout once `ready(state)` holds. */
 async function until(ready, what, source = read) {
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + (softwareWebGpu ? 120_000 : 20_000);
   let state = await source();
   while (!(state && ready(state))) {
-    if (Date.now() > deadline) check(false, `timed out: ${what}`, state);
+    if (softwareError || Date.now() > deadline) check(false, `timed out: ${what}`, state);
     await page.waitForTimeout(50);
     state = await source();
   }
@@ -157,7 +166,7 @@ async function until(ready, what, source = read) {
   return state;
 }
 
-async function shoot(name, timeout = 30_000) {
+async function shoot(name, timeout = softwareWebGpu ? 120_000 : 30_000) {
   shots += 1;
   const file = path.join(out, `browser-${String(shots).padStart(2, "0")}-${name}.png`);
   await page.screenshot({ path: file, timeout });
@@ -176,15 +185,23 @@ async function click(state, name, touch = false) {
   await page.mouse.up();
 }
 
-const settle = (frames = 30) =>
-  page.evaluate(
+// Explicit counts exercise the graphics checks. For ordinary screenshots a
+// new draw with the kits loaded is a stronger signal than 30 animation callbacks.
+async function settle(frames) {
+  if (softwareWebGpu && frames === undefined) {
+    await waitForSoftwareFrames(page, 1);
+    await confirmSwiftShader(page);
+    return;
+  }
+  await page.evaluate(
     (count) =>
       new Promise((done) => {
         const step = (left) => (left <= 0 ? done() : requestAnimationFrame(() => step(left - 1)));
         step(count);
       }),
-    frames,
+    frames ?? 30,
   );
+}
 
 /** Holds `key` down until the match readout says `ready`, then lets go. */
 async function holding(key, ready, what) {
@@ -415,7 +432,7 @@ async function graphicsSettings(touch) {
   await press("Back");
   state = await until((s) => s.screen === "Main", "return to main");
   await page.setViewportSize(touch ? { width: 812, height: 375 } : { width: 1152, height: 648 });
-  await settle();
+  await settle(30);
   await dimensions(2 / 3);
   state = await read();
   await press("Practice");
@@ -974,6 +991,7 @@ try {
   }
   await controlsInMatch();
   }
+  if (softwareError) throw softwareError;
 } catch (error) {
   console.error(String(error.message ?? error));
   console.error(logs.slice(-30).join("\n"));

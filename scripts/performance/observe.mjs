@@ -143,6 +143,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   let input;
   let selection;
   let index = 0;
+  let readyFrames = 0;
   let last;
   for (const event of ["pointerdown", "keydown", "touchstart"]) {
     addEventListener(event, (e) => {
@@ -152,6 +153,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   }
   window.shooterTraceFrame = (json) => {
     const frame = JSON.parse(json);
+    if (frame.ok && frame.assetsReady && frame.rendered) readyFrames++;
     firstStartMs ??= frame.startMs;
     if (last) last.intervalMs = frame.startMs - last.startMs;
     const inputToSubmitMs = input == null || !frame.rendered ? null : performance.now() - input;
@@ -213,6 +215,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     get fired() { return frames.some((row) => row.index >= phaseStart && row.shots); },
     get ready() { return last?.assetsReady; },
     get count() { return index; },
+    get readyFrames() { return readyFrames; },
     phase(name) {
       phase = name;
       selection = name.startsWith("switch-") ? { target: name.slice(7) } : undefined;

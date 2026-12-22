@@ -1,4 +1,4 @@
-import { waitForSoftwareProfile } from "./browser.mjs";
+import { waitForSoftwareFrames, waitForSoftwareProfile } from "./browser.mjs";
 
 // The live journeys use real input and the real accumulator. Scripted runs
 // use exactly one tick per frame so a suspect tick can be played again.
@@ -35,6 +35,7 @@ export async function play(page, origin, options, drain, host) {
   };
   const phase = (name) => page.evaluate((name) => window.shooterTrace.phase(name), name);
   const frames = async (count) => {
+    if (swiftshader && renderer === "webgpu") return waitForSoftwareFrames(page, count);
     const target = await page.evaluate((n) => window.shooterTrace.count + n, count);
     await until((target) => window.shooterTrace.count >= target, target);
   };

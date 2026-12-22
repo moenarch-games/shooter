@@ -96,7 +96,8 @@ jobs:
       # VK_KHR_xcb_surface even with Chromium's SwiftShader adapter.
       apt_packages: libvulkan1 mesa-vulkan-drivers
       cache_cargo: true
-      timeout_minutes: 75
+      # Allow the menu and hosted journey to present real software frames.
+      timeout_minutes: 150
       pre_validate_command: |
         version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)"
         name="wasm-bindgen-${version}-x86_64-unknown-linux-musl"

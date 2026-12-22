@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { confirmSwiftShader, graphicsArgs, waitForSoftwareProfile } from "./browser.mjs";
+import { confirmSwiftShader, graphicsArgs, waitForSoftwareFrames, waitForSoftwareProfile } from "./browser.mjs";
 
 test("the Linux profiler and live runner use the same SwiftShader presentation path", () => {
   const scenario = readFileSync(new URL("../../profiles/web-client.yaml", import.meta.url), "utf8");
@@ -76,4 +76,15 @@ test("software progress cannot renew the overall deadline", async () => {
   const times = [0, 0, 5_399_000, 5_400_000];
   await assert.rejects(waitForSoftwareProfile(page, 120, () => times.shift()), /2 of 120.*deadline/);
   assert.deepEqual(page.calls.map((call) => call.timeout), [240_000, 1000]);
+});
+
+test("software frame waits require fresh draws and allow a multi-frame wait to make progress", async () => {
+  const at = (readyFrames) => ({ shooterTrace: { readyFrames } });
+  const page = profilePage([at(5), at(8)]);
+  page.evaluate = async () => 4;
+  await waitForSoftwareFrames(page, 4);
+  assert.deepEqual(page.calls.map((call) => call.previous), [4, 5]);
+  const stale = profilePage([at(4)]);
+  stale.evaluate = page.evaluate;
+  await assert.rejects(waitForSoftwareFrames(stale, 1), /no progress/);
 });

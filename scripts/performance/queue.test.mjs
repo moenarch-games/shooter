@@ -87,3 +87,18 @@ test("device loss is reported even when the queue accepts game submissions", asy
   assert.deepEqual(errors, ["WebGPU device lost (unknown) swap chain failed"]);
   assert.equal(window.shooterTrace.gpuReady, false);
 });
+
+test("software screenshot waits count only successful draws with both kits ready", () => {
+  const { window } = browser(false, true);
+  const frame = (row) => window.shooterTraceFrame(JSON.stringify({
+    ok: true, rendered: true, assetsReady: true, ...row,
+  }));
+  frame({ ok: false });
+  frame({ rendered: false });
+  frame({ assetsReady: false });
+  assert.equal(window.shooterTrace.readyFrames, 0);
+  frame();
+  window.shooterTrace.drain(true);
+  frame();
+  assert.equal(window.shooterTrace.readyFrames, 2);
+});

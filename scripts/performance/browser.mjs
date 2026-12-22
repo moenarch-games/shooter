@@ -25,6 +25,24 @@ export async function confirmSwiftShader(page) {
   await ready.dispose();
 }
 
+// Only count successful frames drawn after the caller observed the new state.
+// A long sequence can exceed the timeout while each frame still makes progress.
+export async function waitForSoftwareFrames(page, count) {
+  let previous = await page.evaluate(() => window.shooterTrace.readyFrames);
+  const target = previous + count;
+  while (previous < target) {
+    const handle = await page.waitForFunction((previous) => {
+      const current = window.shooterTrace.readyFrames;
+      return current > previous && current;
+    }, previous, { polling: 100, timeout: 120_000 });
+    try {
+      previous = await handle.jsonValue();
+    } finally {
+      await handle.dispose();
+    }
+  }
+}
+
 // SwiftShader can spend tens of seconds processing one Standard frame. Only
 // progress at the WASM frame boundary renews the stall timeout. The published
 // game result remains mandatory, with a separate cap for the entire run.
