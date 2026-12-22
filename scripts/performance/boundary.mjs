@@ -67,12 +67,19 @@ export function installBoundary(origin) {
   };
   // Attribute copies involving mapped WebGPU ranges without retaining them.
   const mapped = new WeakMap();
+  function copies(label) {
+    return frame.mappedCopies[label] ??= { ranges: 0, mappedBytes: 0, fullWrites: 0, intoWasm: 0, fromWasm: 0 };
+  }
   const gpu = window.GPUBuffer?.prototype;
   if (gpu?.getMappedRange) {
     const range = gpu.getMappedRange;
     gpu.getMappedRange = function (...args) {
       const buffer = range.apply(this, args);
-      mapped.set(buffer, this.label || "(unlabelled)");
+      const label = this.label || "(unlabelled)";
+      mapped.set(buffer, { label, filled: false });
+      const copy = copies(label);
+      copy.ranges++;
+      copy.mappedBytes += buffer.byteLength;
       return buffer;
     };
   }
@@ -85,10 +92,15 @@ export function installBoundary(origin) {
     const result = set.call(this, input, ...args);
     frame[into ? "u8SetIntoWasmMs" : "u8SetFromWasmMs"] += performance.now() - start;
     bytes(into ? "u8SetIntoWasmBytes" : "u8SetFromWasmBytes", input.length);
-    const label = mapped.get(into ? input.buffer : this.buffer);
-    if (label) {
-      const copy = frame.mappedCopies[label] ??= { intoWasm: 0, fromWasm: 0 };
+    const range = mapped.get(into ? input.buffer : this.buffer);
+    if (range) {
+      const copy = copies(range.label);
       copy[into ? "intoWasm" : "fromWasm"] += input.length;
+      // Count distinct mappings. Writing one twice cannot cover a missed range.
+      if (!into && !range.filled && input.length === this.buffer.byteLength) {
+        range.filled = true;
+        copy.fullWrites++;
+      }
     }
     return result;
   };
@@ -152,4 +164,32 @@ export function summarizeBindings(rows) {
     }
   }
   return Object.fromEntries([...totals].sort((a, b) => b[1].selfMs - a[1].selfMs));
+}
+
+export function summarizeMappedCopies(rows) {
+  const totals = new Map();
+  for (const row of rows) {
+    for (const [label, copy] of Object.entries(row.mappedCopies)) {
+      const total = totals.get(label) ?? { ranges: 0, mappedBytes: 0, fullWrites: 0, intoWasm: 0, fromWasm: 0 };
+      for (const field of Object.keys(total)) {
+        const value = copy[field];
+        if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Invalid ${label} ${field} in frame ${row.index}`);
+        total[field] += value;
+      }
+      totals.set(label, total);
+    }
+  }
+  return Object.fromEntries(totals);
+}
+
+// render-engine fills these write-only WebGPU mappings synchronously from WASM.
+// Other mappings (including timestamp readbacks) can legitimately flow either way.
+export const stagingLabel = "staged buffer writes";
+
+export function verifyStaging(copies) {
+  const staging = copies[stagingLabel];
+  if (!staging?.mappedBytes || !staging.ranges || staging.intoWasm !== 0 ||
+      staging.ranges !== staging.fullWrites || staging.mappedBytes !== staging.fromWasm) {
+    throw new Error(`Expected one full upload and no reads per range for ${stagingLabel}, observed ${JSON.stringify(staging)}`);
+  }
 }

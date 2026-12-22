@@ -274,7 +274,10 @@ done
    into that memory with `Uint8Array.set`. The `u8SetFromWasm` fields measure
    the reverse direction. Both count destination bytes. Each frame's
    `mappedCopies` groups the subset involving WebGPU mapped ranges by buffer
-   label and direction (`intoWasm`, `fromWasm`). `importJsonMs` measures
+   label and direction (`intoWasm`, `fromWasm`). Phase and run summaries total
+   these bytes alongside the number of mapped ranges (`ranges`), their total size
+   (`mappedBytes`) and how many received a full write (`fullWrites`). The probe records
+   each mapping and write in the phase where it happens. `importJsonMs` measures
    `JSON.parse` inside JS imports, excluding the observer's frame parser.
    These operations can overlap the binding times. Bytes outside a binding
    appear only in the frame totals. Shared views, direct stores and other
@@ -286,6 +289,24 @@ done
    increase memory use. Recheck a proposed fix without the probe before claiming
    a frame-time improvement. New journeys registered in `journeys.mjs` use the
    same observer and validation.
+
+### Verify WebGPU staging uploads
+
+After `scripts/build-web.sh --pages`, check the first uploads and the ones made
+as robots move and fire. The nightly Profile workflow runs the startup check
+with SwiftShader. The same option works for any WebGPU journey.
+
+```sh
+heavy --gpu node scripts/performance/run.mjs --phone --graphics potato --verify-staging startup battle
+```
+
+`--verify-staging` enables `--boundary` and checks render-engine's
+`staged buffer writes` mappings across the entire run. At least one nonempty
+mapping must appear. Each range must receive a full write from WASM, total
+writes must match the mapped byte count and no bytes may be copied back into
+WASM. GPU timestamp readbacks use other labels and remain valid. The check
+relies on the label and `Uint8Array.set` path used by render-engine #622.
+Use `--boundary` alone to inspect a failing build or a new upload path.
 
 ### Check kit validation at startup
 

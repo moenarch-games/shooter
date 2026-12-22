@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { installBoundary, summarizeBindings } from "./boundary.mjs";
+import { installBoundary, summarizeBindings, summarizeMappedCopies, verifyStaging } from "./boundary.mjs";
 import { observe } from "./observe.mjs";
 import { analyze } from "./metrics.mjs";
 
@@ -88,7 +88,10 @@ test("real WASM calls back into JS and memory growth keeps the byte counters on 
   assert.equal(all.decodedUtf8Bytes.max, 3);
   assert.equal(all.u8SetIntoWasmBytes.max, 3);
   assert.equal(all.u8SetFromWasmBytes.max, 3);
-  assert.deepEqual({ ...rows[0].mappedCopies.staging }, { intoWasm: 3, fromWasm: 3 });
+  assert.deepEqual({ ...rows[0].mappedCopies.staging },
+    { ranges: 1, mappedBytes: 16, fullWrites: 0, intoWasm: 3, fromWasm: 3 });
+  assert.deepEqual(all.mappedCopies, phases.startup.mappedCopies);
+  assert.deepEqual(all.mappedCopies.staging, { ...rows[0].mappedCopies.staging });
   assert.equal(rows[1].mappedCopies.staging, undefined);
   assert.equal(rows[0].bindings["import env.draw"].decodedUtf8Bytes, undefined);
   assert.equal(rows[1].bindings["import env.draw"].decodedUtf8Bytes, 3);
@@ -114,4 +117,38 @@ test("only parsing inside an import is timed, excluding the observer's own frame
   assert.equal(frame.importJsonMs, 3);
   assert.equal(frame.jsImportMs, 8);
   assert.equal(trace.finishFrame().importJsonMs, 0);
+});
+
+test("the WebGPU staging check requires one complete write per fresh mapping and no reads back", () => {
+  const { shooterBoundary: trace, run } = page();
+  run(`
+    const instance = { exports: { memory: new WebAssembly.Memory({initial:1}) } };
+    window.shooterBoundary.observeExports(instance);
+    const bytes = new Uint8Array(instance.exports.memory.buffer, 0, 16);
+    const range = (label = "staged buffer writes") => {
+      const buffer = new window.GPUBuffer();
+      buffer.label = label;
+      return new Uint8Array(buffer.getMappedRange());
+    };
+  `);
+  const capture = (code) => {
+    run(code);
+    return trace.finishFrame();
+  };
+  const upload = capture('range().set(bytes)');
+  const other = capture('bytes.set(range("readback"))');
+  const copies = summarizeMappedCopies([upload, other, upload]);
+  assert.deepEqual(copies["staged buffer writes"],
+    { ranges: 2, mappedBytes: 32, fullWrites: 2, intoWasm: 0, fromWasm: 32 });
+  assert.equal(copies.readback.intoWasm, 16);
+  verifyStaging(copies);
+  for (const code of [
+    'range("unrelated").set(bytes)',
+    '{ const a = range(); bytes.set(a); a.set(bytes); }',
+    'range().set(bytes.subarray(0, 8))',
+    '{ const a = range(); range(); a.set(bytes); a.set(bytes); }',
+    '{ const a = range(); a.set(bytes.subarray(0, 8)); a.set(bytes.subarray(0, 8)); }',
+  ]) {
+    assert.throws(() => verifyStaging(summarizeMappedCopies([capture(code)])), /staged buffer writes/);
+  }
 });
