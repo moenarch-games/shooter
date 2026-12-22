@@ -3,12 +3,12 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { observe } from "./observe.mjs";
 
-function browser(gpuTiming, swiftshader = false, countImports = false) {
+function browser(gpuTiming, swiftshader = false, countImports = false, firstQueue = false) {
   const pending = [];
   class GPUQueue {
     submit() {}
     onSubmittedWorkDone() {
-      return new Promise((resolve) => pending.push(resolve));
+      return new Promise((resolve, reject) => pending.push(Object.assign(resolve, { reject })));
     }
   }
   let now = 0;
@@ -25,8 +25,8 @@ function browser(gpuTiming, swiftshader = false, countImports = false) {
   }
   const window = { GPUQueue, GPUAdapter, GPUDevice, GPURenderPassEncoder };
   // Playwright injects the serialized observer before the game's first submission.
-  runInNewContext(`(${observe})({ gpuTiming, swiftshader, countImports })`, {
-    window, gpuTiming, swiftshader, countImports, Worker: class {},
+  runInNewContext(`(${observe})({ gpuTiming, swiftshader, countImports, firstQueue })`, {
+    window, gpuTiming, swiftshader, countImports, firstQueue, Worker: class {},
     addEventListener() {}, document: { addEventListener() {} }, performance: { now: () => now },
     PerformanceObserver: { supportedEntryTypes: [] },
   });
@@ -76,6 +76,43 @@ test("GPU completion samples are bounded, once per frame and can arrive after a 
   assert.equal(late.timings.length, 1);
   assert.equal(late.timings[0].startMs, 0);
   assert.equal(late.timings[0].queueCompletionMs, 197);
+});
+
+test("startup keeps one late callback without extending the recorded journey", async () => {
+  const { window, draw, pending, setTime } = browser(false, false, false, true);
+  const trace = window.shooterTrace;
+  draw(100);
+  draw(116);
+  draw(132);
+  trace.stop();
+  draw(148);
+  assert.equal(pending.length, 1);
+  assert.equal(trace.gpuReady, false);
+  setTime(1100);
+  pending.shift()();
+  await Promise.resolve();
+  const { frames, timings } = trace.drain(true);
+  assert.equal(trace.gpuReady, true);
+  assert.equal(frames.length, 3);
+  assert.equal(timings.length, 1);
+  assert.equal(timings[0].startMs, 100);
+  assert.equal(timings[0].queueCompletedAtMs, 1100);
+  assert.equal(timings[0].queueCompletionMs, 997);
+});
+
+test("a later completion cannot replace a rejected first submission", async () => {
+  const { window, draw, pending } = browser(true);
+  const errors = [];
+  window.reportError = error => errors.push(error.message);
+  draw(0);
+  draw(16);
+  pending[1]();
+  await Promise.resolve();
+  assert.equal(window.shooterTrace.gpuReady, false);
+  pending[0].reject(new Error("lost"));
+  await Promise.resolve();
+  assert.deepEqual(errors, ["First WebGPU queue completion failed"]);
+  assert.equal(window.shooterTrace.gpuReady, false);
 });
 
 test("ordinary observations do not request GPU completion callbacks", () => {

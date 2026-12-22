@@ -235,3 +235,22 @@ test("the WebGPU staging check requires one complete write per fresh mapping and
     assert.throws(() => verifyStaging(summarizeMappedCopies([capture(code)])), /staged buffer writes/);
   }
 });
+
+test("import totals end with the last recorded WASM frame while the GPU drains", async () => {
+  const { run, shooterTrace, shooterTraceFrame } = page(false);
+  await run(`(async () => {
+    const { instance } = await WebAssembly.instantiate(${drawModule}, { env: { draw() {} } });
+    window.step = instance.exports.step;
+  })()`);
+  for (const startMs of [0, 16]) {
+    run("window.step()");
+    shooterTraceFrame(JSON.stringify({ startMs, rendered: true, ok: true }));
+  }
+  run("window.step()");
+  shooterTrace.stop();
+  run("window.step()");
+  shooterTraceFrame(JSON.stringify({ startMs: 32, rendered: true, ok: true }));
+  const { frames } = shooterTrace.drain(true);
+  assert.equal(frames.length, 2);
+  assert.equal(shooterTrace.importsByName.draw, frames[0].wasmImports + frames[1].wasmImports);
+});

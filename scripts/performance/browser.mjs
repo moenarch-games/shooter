@@ -20,6 +20,10 @@ export async function confirmSwiftShader(page) {
   if (!adapter || !/swiftshader/i.test([adapter.vendor, adapter.architecture, adapter.description].join(" "))) {
     throw new Error(`Expected SwiftShader WebGPU, got ${JSON.stringify(adapter)}`);
   }
+  await waitForFirstQueue(page);
+}
+
+export async function waitForFirstQueue(page) {
   const ready = await page.waitForFunction(() => window.shooterTrace.gpuReady, null,
     { polling: 100, timeout: 120000 });
   await ready.dispose();
