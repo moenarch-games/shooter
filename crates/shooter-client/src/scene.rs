@@ -900,7 +900,7 @@ impl Actors {
             let (body_at, gun_at, gun_material) = match view {
                 Some(view) => {
                     let look = (view.health, view.glow);
-                    if instances.shown != Some(look) {
+                    if !view.robot && instances.shown != Some(look) {
                         world.set_material(
                             instances.material,
                             &fighter_material(view.health, view.glow),
@@ -1350,5 +1350,38 @@ mod tests {
         let scene = frame(Vec3::ZERO, Vec3::NEG_Z, Vec::new(), &Lighting::GREYBOX);
         assert!(scene.fog.is_none());
         assert!(scene.sky.is_none());
+    }
+
+    #[test]
+    fn hidden_fallback_retains_its_last_visible_paint_until_needed() {
+        use super::{Actors, FighterView, Weapon, World};
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut actors = Actors::new(&mut world);
+        let mut fighter = FighterView {
+            center: Some(Vec3::Y),
+            eye_above_center: 1.0,
+            forward: Vec3::Z,
+            health: 1.0,
+            glow: 0.0,
+            held: Weapon::EnergyRifle,
+            hook: None,
+            swing: None,
+            slot: 0,
+            robot: false,
+            grapple_from: None,
+        };
+        actors.update(&mut world, &[fighter], &[], &[], &[], None);
+        world.world.mirror_changes(&[]);
+        fighter.glow = 1.0;
+        for (robot, expected) in [(true, 0), (false, 1), (false, 0)] {
+            fighter.robot = robot;
+            actors.update(&mut world, &[fighter], &[], &[], &[], None);
+            let changes = world.world.mirror_changes(&[]);
+            let commands: Vec<serde_json::Value> = serde_json::from_str(&changes.commands).unwrap();
+            assert_eq!(
+                commands.iter().filter(|c| c["op"] == "material").count(),
+                expected
+            );
+        }
     }
 }
