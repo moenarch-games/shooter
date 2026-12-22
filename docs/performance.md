@@ -93,7 +93,12 @@ update the graphics journey's expectations for the kit that uses it.
 On a full-resolution WebGPU menu start, the first frame goes to the GPU
 before the browser prepares Potato's single-sample lighting and particle
 shaders. This gives the selected preset priority while still preparing for
-the first switch. Saved Potato and direct matches skip that extra work.
+the first switch. A saved Potato menu prepares the atmosphere early because
+Standard and Balanced can both use it. A direct Potato match skips atmosphere
+compilation in the builder and during play. Leaving the match prepares the sky
+on the first menu draw. The graphics test opens a direct match on the Proving
+Cell, checks that no sky pipeline is built, then leaves and switches to Standard
+using the pipeline the menu prepared.
 
 On WebGPU, startup and kit loads request render pipelines in the background.
 A draw uses the completed pipeline or builds it immediately if still pending.

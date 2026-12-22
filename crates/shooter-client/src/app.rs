@@ -1542,7 +1542,13 @@ impl App {
         self.effects = Some(Effects::new(&mut gpu.world));
         #[cfg(target_arch = "wasm32")]
         {
-            self.prime_after_menu = self.in_menu();
+            // Start the synchronous atmosphere work early on a saved Potato
+            // menu. Direct matches only need it if the player leaves for Settings.
+            if self.in_menu() && !self.menu.prefs.graphics.full_resolution() {
+                gpu.prime_menu_graphics();
+            } else {
+                self.prime_after_menu = true;
+            }
         }
         #[cfg(not(target_arch = "wasm32"))]
         if self.in_menu() {
