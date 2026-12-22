@@ -167,6 +167,8 @@ pub struct World {
     /// Resource payloads already sent before the frame's draw.
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_upload_bytes: usize,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_mesh_batches: usize,
     meshes: Slab<(engine::MeshId, engine::ShadowCasting)>,
     textures: Slab<engine::TextureId>,
     materials: Slab<engine::MaterialId>,
@@ -232,6 +234,8 @@ impl World {
             world,
             #[cfg(target_arch = "wasm32")]
             pending_upload_bytes: 0,
+            #[cfg(target_arch = "wasm32")]
+            pending_mesh_batches: 0,
             meshes: Slab::default(),
             textures: Slab::default(),
             materials: Slab::default(),
@@ -271,16 +275,31 @@ impl World {
         images
             .map(|image| {
                 let id = self.add_texture(&image);
-                #[cfg(target_arch = "wasm32")]
-                if self.world.is_mirrored() {
-                    let changes = self.world.mirror_changes(&[]);
-                    crate::gpu::webgl::upload(&changes.commands, &changes.data)
-                        .map_err(crate::gpu::webgl::error)?;
-                    self.pending_upload_bytes += changes.commands.len() + changes.data.len();
-                }
+                self.flush_uploads()?;
                 Ok(id)
             })
             .collect()
+    }
+
+    /// Bound the mirror's temporary Wasm buffer between groups of large assets.
+    pub(crate) fn flush_meshes(&mut self) -> Result<(), String> {
+        self.flush_uploads()?;
+        #[cfg(target_arch = "wasm32")]
+        if self.world.is_mirrored() {
+            self.pending_mesh_batches += 1;
+        }
+        Ok(())
+    }
+
+    fn flush_uploads(&mut self) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        if self.world.is_mirrored() {
+            let changes = self.world.mirror_changes(&[]);
+            crate::gpu::webgl::upload(&changes.commands, &changes.data)
+                .map_err(crate::gpu::webgl::error)?;
+            self.pending_upload_bytes += changes.commands.len() + changes.data.len();
+        }
+        Ok(())
     }
 
     pub fn add_texture(&mut self, texture: &TextureData) -> TextureId {

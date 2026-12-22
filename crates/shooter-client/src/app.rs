@@ -2922,6 +2922,30 @@ impl App {
                 ..*view
             })
             .collect();
+        let pivot = center * METRES_PER_UNIT;
+        let view = if let Some(orbit) = &orbit {
+            camera::View {
+                offset: orbit.eye - pivot,
+                forward: orbit.forward,
+                fov: orbit.fov,
+            }
+        } else {
+            let aim = reticle
+                .as_ref()
+                .map_or(forward, |mark| (mark.at - camera).normalize_or(forward));
+            let end = self.follow.combat_view(camera - pivot, aim, self.precision);
+            sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
+        };
+        self.handoff.record(view);
+        #[allow(clippy::cast_precision_loss)]
+        let detail = self.gpu.as_ref().map(|gpu| {
+            robots::detail::View::new(
+                pivot,
+                view,
+                gpu.size().1 as f32 * self.menu.prefs.graphics.render_scale(),
+                local,
+            )
+        });
         let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
         let drawn = match (&mut self.gpu, &mut self.robots) {
             (Some(gpu), Some(robots)) => robots.update_with_ghost(
@@ -2932,6 +2956,7 @@ impl App {
                 local
                     .zip(vitals.as_ref())
                     .map(|(slot, v)| (slot, v, self.controls.keymap().paired())),
+                detail,
             ),
             _ => Ok(Vec::new()),
         };
@@ -3051,21 +3076,6 @@ impl App {
         let lighting = self
             .drawn
             .map_or(scene::Lighting::GREYBOX, scene::Lighting::of);
-        let pivot = center * METRES_PER_UNIT;
-        let view = if let Some(orbit) = &orbit {
-            camera::View {
-                offset: orbit.eye - pivot,
-                forward: orbit.forward,
-                fov: orbit.fov,
-            }
-        } else {
-            let aim = reticle
-                .as_ref()
-                .map_or(forward, |mark| (mark.at - camera).normalize_or(forward));
-            let end = self.follow.combat_view(camera - pivot, aim, self.precision);
-            sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
-        };
-        self.handoff.record(view);
         let mut scene = scene::frame(pivot + view.offset, view.forward, point_lights, &lighting);
         scene.camera.fov_y = view.fov;
         // The drawn HUD: the held weapon (as predicted), the carried ones, chassis and energy.

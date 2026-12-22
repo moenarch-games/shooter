@@ -8,6 +8,8 @@
 //! sideways steps in place, as its simulated legs do (shooter#54).
 
 pub(crate) mod cycle;
+mod cycle_data;
+pub(crate) mod detail;
 mod dock;
 pub mod draw;
 pub mod frames;

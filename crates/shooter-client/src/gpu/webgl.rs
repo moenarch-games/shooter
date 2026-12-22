@@ -182,7 +182,9 @@ pub(super) fn render(
     let patch = &items[prefix..items.len() - suffix];
     let description = render_engine::mirror::scene_json(scene);
     let uploads = std::mem::take(&mut world.pending_upload_bytes);
+    let mesh_batches = std::mem::take(&mut world.pending_mesh_batches);
     if let Some(trace) = trace {
+        trace.frame.mesh_batches = mesh_batches;
         trace.frame.mirror_bytes = Some(
             uploads
                 + changes.commands.len()
