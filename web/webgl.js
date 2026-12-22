@@ -110,26 +110,28 @@ export function upload(commands, data) {
 }
 
 // Keep drawing Potato until the first request for Standard has linked the
-// shadow programs. Cancelling leaves the work available to the next request.
-export function shadows_pending() {
-  lane.shadows ??= "requested";
-  return lane.shadows !== "ready";
+// shadow and sky programs. Cancelling leaves the work available to the next request.
+export function standard_pending() {
+  lane.standard ??= "requested";
+  return lane.standard !== "ready";
 }
 
-function prepareShadows(state, shadows) {
+function prepareStandard(state, shadows, sky) {
   const { lighting, renderer, scene, camera } = state;
   // Compile after submitting the current frame. The active drawing buffer
   // size keeps the live targets intact and shader programs survive a resize.
   const current = lighting.sun;
-  lighting.sun = { ...current, shadows };
-  state.shadows = "pending";
+  if (shadows) lighting.sun = { ...current, shadows };
+  lighting.sky = sky;
+  state.standard = "pending";
   lighting.prepare(renderer, scene, camera)
-    .catch((error) => console.warn("Preparing shadows failed, compiling on draw", error))
-    .finally(() => { state.shadows = "ready"; });
+    .catch((error) => console.warn("Preparing Standard failed, compiling on draw", error))
+    .finally(() => { state.standard = "ready"; });
   lighting.sun = current;
+  lighting.sky = null;
 }
 
-export function draw(commands, data, sceneJson, items, [width, height], scale, shadows, steps, dt) {
+export function draw(commands, data, sceneJson, items, [width, height], scale, standard, steps, dt) {
   const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, paintHud } = lane;
   // Only the 3D canvas is upscaled by CSS. Keep HUD and hit regions at native size.
@@ -146,7 +148,12 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
   world.sceneCamera(camera, frame, width / height);
   frame.pointLights = lane.lightSlots(camera, frame.pointLights);
   const sunShadows = frame.sun?.shadows;
-  if (!shadows && frame.sun) frame.sun.shadows = null;
+  const sky = frame.sky;
+  if (!standard) {
+    // Use the map's clear colour and haze as on native and WebGPU.
+    if (frame.sun) frame.sun.shadows = null;
+    frame.sky = null;
+  }
   world.applyScene(lighting, frame);
   if (lane.grade) lighting.colorGrading = lane.grade;
   lighting.debandDither = true;
@@ -154,10 +161,10 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
     for (const emitter of lane.emitters) emitter.step(dt);
   }
   lighting.render(renderer, scene, camera, null, sceneWidth, sceneHeight);
-  if (shadows && sunShadows) lane.shadows = "ready";
-  if (lane.shadows === "requested") {
-    if (sunShadows) prepareShadows(lane, sunShadows);
-    else lane.shadows = "ready";
+  if (standard && (sunShadows || sky)) lane.standard = "ready";
+  if (lane.standard === "requested") {
+    if (sunShadows || sky) prepareStandard(lane, sunShadows, sky);
+    else lane.standard = "ready";
   }
   paintHud(items, width, height);
   if (lane.profiling) performance.measure("shooter-webgl-draw", { start });

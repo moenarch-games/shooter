@@ -338,9 +338,12 @@ async function graphicsSettings(touch) {
         const { Lighting } = await import("./packages/three-lighting/dist/index.js");
         const prepare = Lighting.prototype.prepare;
         const render = Lighting.prototype.render;
-        const trace = window.shadowTrace = { requests: 0, programs: 0, draws: 0, links: 0 };
+        const trace = window.standardTrace = {
+          requests: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false, potatoSkies: 0,
+        };
         Lighting.prototype.prepare = async function (...args) {
           trace.requests++;
+          trace.preparedSky = Boolean(this.sky);
           const programs = await prepare.apply(this, args);
           trace.programs += programs;
           await window.holdPipelines;
@@ -351,9 +354,11 @@ async function graphicsSettings(touch) {
           const result = render.call(this, renderer, ...args);
           if (this.sun?.shadows) {
             trace.draws++;
+            if (this.sky) trace.skies++;
             trace.links += renderer.info.programs.length - before;
-          } else if (window.shooterMenu?.graphicsPending) {
-            window.drewWhilePending = true;
+          } else {
+            if (this.sky) trace.potatoSkies++;
+            if (window.shooterMenu?.graphicsPending) window.drewWhilePending = true;
           }
           return result;
         };
@@ -383,7 +388,7 @@ async function graphicsSettings(touch) {
       await until((s) => s.graphics === current && !s.graphicsPending, "input cancels the pending switch");
       if (webgl) {
         await dimensions(2 / 3);
-        check(await page.evaluate(() => window.shadowTrace.draws === 0), "no shadows before Standard is ready");
+        check(await page.evaluate(() => window.standardTrace.draws === 0), "no shadows before Standard is ready");
       } else {
         check(await page.evaluate(() => window.depthSizes.every(({ size }) => size[0] === 1)),
           "frames keep submitting without replacing the live targets");
@@ -402,13 +407,15 @@ async function graphicsSettings(touch) {
     await settle(10);
     const trace = await page.evaluate(() => {
       cancelAnimationFrame(window.switchFrame);
-      return { maxGapMs: Math.round(window.switchGap), lit: window.lit, effects: window.effects, shadows: window.shadowTrace };
+      return { maxGapMs: Math.round(window.switchGap), lit: window.lit, effects: window.effects, standard: window.standardTrace };
     });
     console.log(`First switch to ${name}`, trace);
     if (webgl && name === "Standard") {
-      const { requests, programs, draws, links } = trace.shadows;
+      const { requests, programs, draws, links, skies, preparedSky, potatoSkies } = trace.standard;
       check(requests === 1 && programs > 0 && draws > 0 && links === 0,
-        "WebGL links the shadow programs once before the first full draw", trace);
+        "WebGL links the Standard programs once before the first full draw", trace);
+      check(preparedSky && skies === draws && potatoSkies === 0,
+        "WebGL prepares the sky while Potato keeps drawing without it", trace);
     }
     if (!webgl && name === "Standard") {
       const { particles, shaded, live, late, bloom, waits } = trace.effects;
@@ -478,6 +485,10 @@ async function graphicsSettings(touch) {
   }
   await settle(70);
   console.log(`avg FPS ${(await read()).averageFps.toFixed(1)}`);
+  if (webgl) {
+    check(await page.evaluate(() => window.standardTrace.potatoSkies === 0),
+      "WebGL draws no atmospheric sky after returning to Potato and joining a match");
+  }
   await shoot("potato-match");
   check(!errors.length, "no browser exceptions", { errors });
   await page.context().close();
