@@ -1,10 +1,35 @@
 // The engine's mirror owns scene resources and rendering. Load it and its peer
 // only after WebGPU fails or when a capture explicitly requests WebGL 2.
 let lane;
+let remote;
 
 export async function start(canvas) {
+  if (new URLSearchParams(location.search).get("renderWorker") === "1") {
+    try {
+      const { startWorker } = await import("./render-queue.js");
+      remote = await startWorker(canvas);
+      canvas.dataset.renderer = "webgl2";
+      return true;
+    } catch (error) {
+      console.warn("WebGL worker unavailable, drawing on the page", error);
+    }
+  }
+  const hud = document.createElement("canvas");
+  hud.style.pointerEvents = "none";
+  hud.setAttribute("aria-hidden", "true");
+  await Promise.all([initialize(canvas, hud), document.fonts.load('600 18px "Barlow Semi Condensed"')]);
+  canvas.dataset.renderer = "webgl2";
+  canvas.after(hud);
+  return false;
+}
+
+export function render_busy(drain) {
+  return remote?.busy(drain) ?? false;
+}
+
+export async function initialize(canvas, hud) {
   const [three, engine, world, particles] = await Promise.all([
-    import("three"),
+    import("./three/build/three.module.js"),
     import("./packages/three-lighting/dist/index.js"),
     import("./packages/three-lighting/dist/world-mirror.js"),
     import("./packages/three-lighting/dist/particles.js"),
@@ -13,18 +38,10 @@ export async function start(canvas) {
   if (!renderer.extensions.has("EXT_color_buffer_float")) {
     throw new Error("render-engine requires WebGL 2 with floating-point render targets");
   }
-  const [luts] = await Promise.all([
-    engine.loadToneMappingLuts(),
-    document.fonts.load('600 18px "Barlow Semi Condensed"'),
-  ]);
+  const luts = await engine.loadToneMappingLuts();
   const mirror = new world.WorldMirror();
   const scene = new three.Scene();
   scene.add(mirror.root);
-  const hud = document.createElement("canvas");
-  hud.style.pointerEvents = "none";
-  hud.setAttribute("aria-hidden", "true");
-  canvas.dataset.renderer = "webgl2";
-  canvas.after(hud);
   lane = {
     three, engine, world, particles, renderer, luts, mirror, scene,
     paintHud: hudPainter(hud.getContext("2d"), mirror), previews: new WeakMap(),
@@ -36,6 +53,7 @@ export async function start(canvas) {
 }
 
 export function grade(temperature, saturation, highlights) {
+  if (remote) return remote.grade(temperature, saturation, highlights);
   lane.grade = {
     global: { temperature },
     shadows: { saturation }, midtones: { saturation },
@@ -44,12 +62,14 @@ export function grade(temperature, saturation, highlights) {
 }
 
 export function add_emitter(description) {
+  if (remote) return remote.emitter(description);
   const emitter = new lane.particles.ParticleEmitter(JSON.parse(description));
   lane.scene.add(emitter);
   return lane.emitters.push(emitter) - 1;
 }
 
 export function burst(id, count, transform) {
+  if (remote) return remote.burst(id, count, transform);
   lane.emitters[id].burst(count, new lane.three.Matrix4().fromArray(transform));
 }
 
@@ -99,13 +119,15 @@ export function skinBounds(three) {
 // A kit can send resource changes before the first draw. Both paths use
 // exactly the same ordered mirror and the same resource identifiers.
 export function upload(commands, data) {
+  if (remote) return remote.upload(commands, data);
   const applied = lane.mirror.apply({ commands, data });
-  window.shooterTrace?.mirrorBatch?.(data.byteLength, applied);
+  globalThis.shooterTrace?.mirrorBatch?.(data.byteLength, applied);
 }
 
 // Keep drawing Potato until the first request for Standard has linked the
 // shadow and sky programs. Cancelling leaves the work available to the next request.
 export function standard_pending() {
+  if (remote) return remote.standardPending();
   lane.standard ??= "requested";
   return lane.standard !== "ready";
 }
@@ -137,10 +159,12 @@ function prepareStandard(state, shadows, sky) {
   }
 }
 
-export function draw(commands, data, sceneJson, items, [width, height], scale, fullResolution, steps, dt) {
+export function draw(commands, data, sceneJson, items, size, scale, fullResolution, steps, dt) {
+  if (remote) return remote.draw(commands, data, sceneJson, items, size, scale, fullResolution, steps, dt);
+  const [width, height] = size;
   const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, paintHud } = lane;
-  const mark = window.shooterTrace?.webglDraw?.();
+  const mark = globalThis.shooterTrace?.webglDraw?.();
   // Only the 3D canvas is upscaled by CSS. Keep HUD and hit regions at native size.
   const sceneWidth = Math.max(1, Math.round(width * scale));
   const sceneHeight = Math.max(1, Math.round(height * scale));
@@ -172,7 +196,7 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, f
     for (const emitter of lane.emitters) emitter.step(dt);
   }
   mark?.("particlesMs");
-  const endTiming = window.shooterTrace?.beginWebGL?.(renderer.getContext());
+  const endTiming = globalThis.shooterTrace?.beginWebGL?.(renderer.getContext());
   try {
     lighting.render(renderer, scene, camera, null, sceneWidth, sceneHeight);
   } finally {
@@ -199,7 +223,7 @@ function srgb(value) {
 function preview(texture) {
   if (!lane.previews.has(texture)) {
     const { width, height, data } = texture.image;
-    const image = document.createElement("canvas");
+    const image = typeof document === "undefined" ? new OffscreenCanvas(width, height) : document.createElement("canvas");
     image.width = width;
     image.height = height;
     image.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
@@ -265,4 +289,42 @@ function paintItems(ctx, mirror, items) {
     }
   }
   return reusable;
+}
+
+// Worker acknowledgements follow the actual draw. A performance run counts
+// every Three.js pass on the context that actually submitted the frame.
+export function standardReady() {
+  return lane.standard === "ready";
+}
+
+export function measureRenderer() {
+  const { renderer } = lane;
+  const gl = renderer.getContext();
+  const ext = gl.getExtension("WEBGL_debug_renderer_info");
+  const adapter = gl.getParameter(ext?.UNMASKED_RENDERER_WEBGL ?? gl.RENDERER);
+  renderer.info.autoReset = false;
+  const linkProgram = gl.linkProgram.bind(gl);
+  let links = 0;
+  gl.linkProgram = (program) => {
+    links++;
+    return linkProgram(program);
+  };
+  let batches = 0;
+  let largest = 0;
+  globalThis.shooterTrace = {
+    mirrorBatch(bytes) {
+      batches++;
+      largest = Math.max(largest, bytes);
+    },
+  };
+  return {
+    adapter,
+    finish() {
+      const stats = { glDraws: renderer.info.render.calls, glPrograms: links, mirrorBatches: batches, mirrorBatchBytes: largest };
+      links = 0;
+      renderer.info.reset();
+      largest = batches = 0;
+      return stats;
+    },
+  };
 }

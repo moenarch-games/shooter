@@ -10,6 +10,7 @@ on:
       - "web/**"
       - "scripts/build-web.sh"
       - "scripts/fetch-webgl.sh"
+      - "scripts/stage-webgl.mjs"
       - "scripts/fetch-robot-kit.sh"
       - "assets/**"
       - "Cargo.toml"

@@ -215,6 +215,12 @@ New skinned parts use the same path. After building, `node --test web/webgl.test
 the shipped adapter against the bundled Three.js, including moving joints, offscreen shadow
 casters, camera turns and lights near the screen edge.
 
+To try rendering off the browser's main thread, open
+`?renderer=webgl2&renderWorker=1`. This experimental option runs the 3D scene
+and HUD on a dedicated worker. It can reduce main-thread work during combat
+but add latency when joining. Browsers that cannot start it draw on the page.
+See [how to measure worker submissions](docs/performance.md#webgl-render-worker).
+
 Use `?renderer=webgl2` to test the fallback, or set `SHOOTER_CAPTURE_RENDERER=webgl2` for
 `scripts/capture-web.mjs`. The build stages the packages locally using `scripts/fetch-webgl.sh`.
 When updating render-engine, pin the corresponding `dist/three-lighting` commit and archive

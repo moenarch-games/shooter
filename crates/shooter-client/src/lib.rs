@@ -730,8 +730,8 @@ pub(crate) mod web {
             now
         }
 
-        /// Ends the frame begun at `started`; true once all frames are done.
-        pub fn end(&mut self, started: f64) -> bool {
+        /// Ends the frame begun at `started`.
+        pub fn end(&mut self, started: f64) {
             self.work.push(now() - started);
             if let Some(performance) = performance() {
                 let _ = performance.measure_with_start_mark(FRAME_MEASURE, FRAME_MARK);
@@ -744,6 +744,9 @@ pub(crate) mod web {
                     (now() - self.first.unwrap_or(started)) / 1_000.0
                 ));
             }
+        }
+
+        pub fn complete(&self) -> bool {
             self.work.len() >= self.frames as usize
         }
 

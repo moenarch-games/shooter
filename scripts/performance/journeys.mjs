@@ -25,6 +25,7 @@ export async function play(page, origin, options, drain, host) {
   const journey = journeys[scenario];
   const query = new URLSearchParams({ renderer });
   if (phone) query.set("touch", "1");
+  if (options.renderWorker) query.set("renderWorker", "1");
   if (journey.live) query.set("loadout", "warden");
   if (!journey.live) {
     query.set("frames", journey.frames);

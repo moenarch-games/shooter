@@ -56,7 +56,9 @@ enum GraphicsWarmup {
 enum Output {
     Device(Box<Device>),
     #[cfg(target_arch = "wasm32")]
-    WebGl,
+    WebGl {
+        worker: bool,
+    },
 }
 
 pub struct Gpu {
@@ -260,7 +262,11 @@ impl Gpu {
     async fn webgl(window: &Window, graphics: Graphics) -> Result<Self, String> {
         use winit::platform::web::WindowExtWebSys;
         let canvas = window.canvas().ok_or("Missing game canvas")?;
-        webgl::start(canvas.into()).await.map_err(webgl::error)?;
+        let worker = webgl::start(canvas.into())
+            .await
+            .map_err(webgl::error)?
+            .as_bool()
+            .unwrap_or(false);
         let size = window.inner_size();
         let mut mirror = render_engine::world::World::mirrored();
         // Batch matching parts across the arena. Splitting at cell boundaries multiplies
@@ -270,7 +276,7 @@ impl Gpu {
         crate::log("render-engine on WebGL 2");
         Ok(Self {
             graphics,
-            output: Output::WebGl,
+            output: Output::WebGl { worker },
             size: (size.width.max(1), size.height.max(1)),
             world,
         })
@@ -344,6 +350,13 @@ impl Gpu {
         self.size
     }
 
+    /// Keep a slow WebGL worker from queuing unbounded world changes. Captures
+    /// drain the last submission too, before announcing the final picture.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn render_busy(&self, drain: bool) -> bool {
+        matches!(self.output, Output::WebGl { worker: true }) && webgl::render_busy(drain)
+    }
+
     /// An offscreen target keeps its size.
     #[cfg_attr(target_arch = "wasm32", allow(irrefutable_let_patterns))]
     pub fn resize(&mut self, width: u32, height: u32) {
@@ -363,7 +376,7 @@ impl Gpu {
                     .resize(&gpu.renderer, config.width, config.height);
             }
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl => self.size = (width, height),
+            Output::WebGl { .. } => self.size = (width, height),
         }
     }
 
@@ -383,7 +396,7 @@ impl Gpu {
                     );
                 }
                 #[cfg(target_arch = "wasm32")]
-                Output::WebGl => {}
+                Output::WebGl { .. } => {}
             }
         }
     }
@@ -406,7 +419,7 @@ impl Gpu {
                 configure_graphics(&gpu.renderer, &mut gpu.viewport, graphics);
             }
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl => {
+            Output::WebGl { .. } => {
                 if graphics.full_resolution() && webgl::standard_pending() {
                     return true;
                 }
@@ -433,7 +446,7 @@ impl Gpu {
                     }))
             }
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl => {}
+            Output::WebGl { .. } => {}
         }
     }
 
@@ -441,7 +454,7 @@ impl Gpu {
         match &mut self.output {
             Output::Device(gpu) => gpu.viewport.set_color_grading(grade.grading()),
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl => webgl::grade(
+            Output::WebGl { .. } => webgl::grade(
                 grade.temperature,
                 grade.saturation,
                 crate::scene::Grade::SKY_SATURATION,
@@ -470,7 +483,7 @@ impl Gpu {
                     .sum()
             }
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl => 0,
+            Output::WebGl { .. } => 0,
         }
     }
 
@@ -504,7 +517,7 @@ impl Gpu {
                 .settings()
                 .apply(scene);
             #[cfg(target_arch = "wasm32")]
-            if matches!(self.output, Output::WebGl) {
+            if matches!(self.output, Output::WebGl { .. }) {
                 scene.shadow_maps = maps;
             }
         }
@@ -527,7 +540,7 @@ impl Gpu {
                 )
             }
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl => webgl::render(
+            Output::WebGl { .. } => webgl::render(
                 &mut self.world,
                 scene,
                 ui,

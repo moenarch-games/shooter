@@ -63,7 +63,7 @@ function summarize(rows, graphics, boundary, renderer) {
   const target = budgets[graphics];
   const metrics = {};
   for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
-    "renderMs", "prepareMs", "inputToSubmitMs", "inputToPresetMs", "gpuMs", "queueCompletionMs", "ticks", "draws", "passes", "instanceUploads",
+    "workerMs", "workerTransferBytes", "workerIntervalMs", "dispatchToSubmitMs", "renderMs", "prepareMs", "inputToSubmitMs", "inputToPresetMs", "gpuMs", "queueCompletionMs", "ticks", "draws", "passes", "instanceUploads",
     "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
     "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
     "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
@@ -99,7 +99,9 @@ function summarize(rows, graphics, boundary, renderer) {
   metrics.gpuPasses = Object.fromEntries([...passes].map(([label, times]) => [label, stats(times)]));
   const intervals = metrics.intervalMs;
   const averageFps = intervals?.mean > 0 ? 1000 / intervals.mean : null;
+  const worker = metrics.workerIntervalMs;
   return { frames: rows.length, averageFps, ...metrics,
+    ...(worker?.mean > 0 && { workerFps: 1000 / worker.mean }),
     overBudget: rows.filter((row) => row.intervalMs > 1000 / target.fps).length,
     stallsOver100Ms: rows.filter((row) => row.intervalMs > 100).length,
     catchUpFrames: rows.filter((row) => row.ticks > 1).length,
@@ -107,7 +109,7 @@ function summarize(rows, graphics, boundary, renderer) {
     totalTicks: rows.reduce((total, row) => total + row.ticks, 0) };
 }
 
-export function analyze(rows, { renderer, graphics, initialGraphics = graphics, countImports, boundary, scenario }, workers = []) {
+export function analyze(rows, { renderer, renderWorker, graphics, initialGraphics = graphics, countImports, boundary, scenario }, workers = []) {
   if (rows.length < 2) throw new Error("Missing frame observations");
   for (const [index, row] of rows.entries()) {
     if (!row.ok || !row.rendered || row.index !== index || !Number.isFinite(row.workMs) ||
@@ -120,6 +122,10 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
     }
     if (renderer === "native" && !(row.draws > 0)) throw new Error(`Missing native draw in frame ${index}`);
     if (renderer === "webgl2" && !(row.glDraws > 0)) throw new Error(`No WebGL draw in frame ${index}`);
+    if (renderWorker && (!Number.isSafeInteger(row.workerTransferBytes) || row.workerTransferBytes < 0 ||
+        !Number.isFinite(row.workerMs) || row.workerMs < 0 ||
+        !Number.isFinite(row.dispatchToSubmitMs) || row.dispatchToSubmitMs < 0 ||
+        (index && (!Number.isFinite(row.workerIntervalMs) || row.workerIntervalMs < 0)))) throw new Error(`Missing render worker submission in frame ${index}`);
     if (countImports && !(row.wasmImports > 0)) throw new Error(`Missing WASM import calls in frame ${index}`);
   }
   if (renderer === "webgl2") {

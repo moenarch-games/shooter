@@ -28,4 +28,5 @@ tar -xzf "$cache/three.tar.gz" --strip-components=1 -C "$dest/three" \
   package/LICENSE package/build/three.module.js package/build/three.core.js \
   package/examples/jsm/postprocessing/Pass.js package/examples/jsm/libs/ktx-parse.module.js \
   package/examples/jsm/libs/zstddec.module.js
-cp web/webgl.js "$dest/"
+cp web/webgl.js web/render-worker.js web/render-queue.js "$dest/"
+(cd "$dest" && node ../../scripts/stage-webgl.mjs)
