@@ -7,6 +7,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { confirmSwiftShader, graphicsArgs } from "./browser.mjs";
+import { installBoundary } from "./boundary.mjs";
 import { endurance } from "./endurance.mjs";
 import { android } from "./android.mjs";
 import { journeys, play } from "./journeys.mjs";
@@ -22,7 +23,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   android: { type: "boolean" }, phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
   cpu: { type: "string", default: "1" }, repeats: { type: "string", default: "1" },
   delay: { type: "string", default: "0" }, seconds: { type: "string", default: "900" },
-  "cpu-profile": { type: "boolean" }, "verify-textures": { type: "boolean" },
+  boundary: { type: "boolean" }, "cpu-profile": { type: "boolean" }, "verify-textures": { type: "boolean" },
   baseline: { type: "string" }, out: { type: "string", default: "target/performance" },
 } });
 const { renderer, graphics, out, baseline } = values;
@@ -66,7 +67,7 @@ if (binary === "chromium" && process.platform === "linux" && !(swiftshader && re
   args.push("--disable-gpu-compositing");
 }
 const softwareCompositing = args.includes("--disable-gpu-compositing");
-const countImports = !!values.details;
+const countImports = !!values.details || !!values.boundary;
 const viewport = physical ? null : phone ? { width: 844, height: 390 } : { width: 1280, height: 720 };
 await mkdir(out, { recursive: true });
 const server = await serve(root);
@@ -110,6 +111,7 @@ async function sample(options, repeat) {
       const session = await page.context().newCDPSession(page);
       await session.send("Emulation.setCPUThrottlingRate", { rate: cpu });
     }
+    if (options.boundary) await page.addInitScript(installBoundary, origin);
     await page.addInitScript(observe, { ...options, origin, graphics: options.initialGraphics ?? graphics });
     const drain = async (final) => {
       const chunk = await page.evaluate((final) => window.shooterTrace.drain(final), final);
@@ -204,7 +206,7 @@ try {
       ...(scenario === "soak" && { seconds }), ...(scenario === "hosted" && { delay }),
       ...(scenario === "switch-match" && { initialGraphics: graphics === "potato" ? "standard" : "potato" }),
       graphics, renderer, phone, ...(physical && { physical }), viewport, cpu, swiftshader, countImports,
-      cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
+      ...(values.boundary && { boundary: true }), cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
       gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
     const report = { version: 1, artifact, source, workload, runs: [] };
     for (let i = 0; i < repeats; i++) {
@@ -225,6 +227,11 @@ try {
       for (const [phase, s] of Object.entries(run.summary.phases)) {
         const applied = s.inputToPresetMs ? `, applied in ${s.inputToPresetMs.max.toFixed(1)} ms` : "";
         console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}${applied}`);
+        if (s.bindings) {
+          const top = Object.entries(s.bindings).filter(([key]) => key.startsWith("import ")).slice(0, 3);
+          console.log(`  ${s.wasmImports.mean.toFixed(1)} imports and ${s.wasmExports.mean.toFixed(1)} exports/frame, JS ${s.jsImportMs.mean.toFixed(2)} ms/frame, WASM ${s.wasmExportMs.mean.toFixed(2)} ms/frame`,
+            top.map(([key, value]) => `${key} ${value.selfMs.toFixed(1)} ms total`));
+        }
       }
       console.log("Advisory budget misses", run.summary.misses);
     }

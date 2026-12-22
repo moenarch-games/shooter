@@ -1,0 +1,117 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { runInNewContext } from "node:vm";
+import { installBoundary, summarizeBindings } from "./boundary.mjs";
+import { observe } from "./observe.mjs";
+import { analyze } from "./metrics.mjs";
+
+function page() {
+  let now = 0;
+  class GPUBuffer {
+    label = "staging";
+    getMappedRange() { return new ArrayBuffer(16); }
+  }
+  const context = { window: { GPUQueue: class { submit() {} }, GPUBuffer }, Worker: class {}, performance: { now: () => now },
+    TextDecoder: class extends globalThis.TextDecoder {}, addEventListener() {},
+    document: { addEventListener() {} }, PerformanceObserver: { supportedEntryTypes: [] } };
+  runInNewContext(`(${installBoundary})(); (${observe})({ countImports: true, boundary: true })`, context);
+  return { ...context.window, advance(ms) { now += ms; }, run(source) { return runInNewContext(source, context); } };
+}
+
+test("time belongs to the innermost binding, including reentry, throws and a frame split", () => {
+  const { shooterBoundary: trace, advance } = page();
+  const fail = trace.wrap("export", "callback", () => { advance(4); throw Error("callback"); });
+  const call = trace.wrap("import", "draw", function (n) {
+    advance(2);
+    assert.throws(fail, /callback/);
+    const first = trace.finishFrame();
+    advance(3);
+    return [first, this.factor * n];
+  });
+  const draw = trace.wrap("export", "frame", () => {
+    advance(5);
+    const result = call.call({ factor: 7 }, 6);
+    advance(1);
+    return result;
+  });
+  const [a, value] = draw();
+  const b = trace.finishFrame();
+  assert.equal(value, 42);
+  assert.deepEqual([a.jsImportMs, a.wasmExportMs, a.wasmExports], [2, 9, 2]);
+  assert.deepEqual([b.jsImportMs, b.wasmExportMs, b.wasmExports], [3, 1, 0]);
+  assert.equal(b.bindings["import draw"].calls, 0);
+  assert.equal(b.bindings["export frame"].selfMs, 1);
+});
+
+test("real WASM calls back into JS and memory growth keeps the byte counters on the right buffer", async () => {
+  const { run, shooterTrace, shooterTraceFrame } = page();
+  // (import "env" "draw" (func)) (memory (export "memory") 1) (func (export "step") call 0)
+  await run(`(async () => {
+    const bytes = Uint8Array.of(
+      0,97,115,109,1,0,0,0, 1,4,1,96,0,0, 2,12,1,3,101,110,118,4,100,114,97,119,0,0,
+      3,2,1,0, 5,3,1,0,1, 7,17,2,6,109,101,109,111,114,121,2,0,4,115,116,101,112,0,1,
+      10,6,1,4,0,16,0,11);
+    let shared;
+    const imports = { env: { draw() {
+      if (shared) {
+        shared.set(Uint8Array.of(49, 50, 51));
+        JSON.parse(new TextDecoder().decode(shared));
+      }
+    } } };
+    const { instance } = await WebAssembly.instantiate(bytes, imports);
+    const api = instance.exports;
+    api.step();
+    api.memory.grow(1);
+    const local = new Uint8Array(new window.GPUBuffer().getMappedRange(), 4, 3);
+    local.set([65, 66, 67]);
+    shared = new Uint8Array(api.memory.buffer, 5, 3);
+    shared.set(local);
+    local.set(shared);
+    shared.set(shared);
+    new TextDecoder().decode(local);
+    new TextDecoder().decode(shared);
+    window.step = api.step;
+  })()`);
+  const draw = (startMs) => {
+    run("new window.GPUQueue().submit()");
+    shooterTraceFrame(JSON.stringify({ startMs, ticks: 1, draws: 1,
+      rendered: true, ok: true, workMs: 1 }));
+  };
+  draw(0);
+  run("window.step()");
+  draw(16);
+  const rows = shooterTrace.drain(true).frames;
+  const options = { renderer: "webgpu", graphics: "standard", countImports: true, boundary: true };
+  const { all, phases } = analyze(Array.from(rows), options);
+  assert.equal(all.bindings["import env.draw"].calls, 2);
+  assert.equal(phases.startup.bindings["export step"].calls, 2);
+  assert.equal(all.decodedUtf8Bytes.max, 3);
+  assert.equal(all.u8SetIntoWasmBytes.max, 3);
+  assert.equal(all.u8SetFromWasmBytes.max, 3);
+  assert.deepEqual({ ...rows[0].mappedCopies.staging }, { intoWasm: 3, fromWasm: 3 });
+  assert.equal(rows[1].mappedCopies.staging, undefined);
+  assert.equal(rows[0].bindings["import env.draw"].decodedUtf8Bytes, undefined);
+  assert.equal(rows[1].bindings["import env.draw"].decodedUtf8Bytes, 3);
+  assert.equal(all.bindings["import env.draw"].u8SetIntoWasmBytes, 3);
+  assert.equal(all.u8SetIntoWasmBytes.mean, 3);
+  assert.throws(() => analyze([rows[0], { ...rows[1], utf8Ms: undefined }], options), /utf8Ms/);
+  assert.throws(() => summarizeBindings([{ ...rows[0], wasmImports: 3 }]), /inconsistent/);
+  assert.throws(() => summarizeBindings([{ ...rows[0], wasmExportMs: -1 }]), /inconsistent/);
+  assert.throws(() => analyze(rows.map((row) => ({ ...row, wasmExports: 0, wasmExportMs: 0,
+    bindings: { "import env.draw": row.bindings["import env.draw"] } })), options), /export calls/);
+});
+
+test("only parsing inside an import is timed, excluding the observer's own frame JSON", () => {
+  const { shooterBoundary: trace, run, advance } = page();
+  const parse = run(`(advance) => JSON.parse('42', (key, value) => { advance(3); return value; })`);
+  assert.equal(parse(advance), 42);
+  const draw = trace.wrap("import", "draw", () => {
+    parse(advance);
+    trace.parseFrame("0", () => advance(5));
+  });
+  draw();
+  const frame = trace.finishFrame();
+  assert.equal(frame.importJsonMs, 3);
+  assert.equal(frame.jsImportMs, 8);
+  assert.equal(trace.finishFrame().importJsonMs, 0);
+});

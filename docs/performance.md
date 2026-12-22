@@ -211,6 +211,57 @@ local decoder after sampling. It also checks the worker's practice reply after
 sampling. `--no-workers` forces the recovery path. Keep these
 correctness runs separate from timing baselines.
 
+### Investigate the WASM and JavaScript boundary
+
+Use the same Pages build for both sides of each experiment. First reproduce the
+stall without probes. Add `--details` to count imports, then `--boundary` to
+break down both directions by binding. Keep separate output directories.
+The following example covers steady work on the same ticks and a real graphics
+change through the first shot. Repeat with `webgpu` and with the other preset.
+
+```sh
+renderer=webgl2
+for probe in details boundary; do
+  for journey in idle switch-match; do
+    heavy --gpu node scripts/performance/run.mjs --phone --renderer "$renderer" \
+      --graphics potato --"$probe" --out "target/$probe" "$journey"
+  done
+done
+```
+
+1. Compare the same scripted ticks for shots, draws, submissions and bytes.
+   Live runs can process different numbers of ticks. Check `summary.phases`
+   for startup, switch, join, first fire and combat separately. Use the
+   `worstFrame` index to inspect `frames[index].bindings` and adjacent frames.
+2. In each phase, `bindings` lists full import and export names in descending
+   total synchronous `selfMs`. Compare `calls` and bytes as well. A frequent
+   getter and a single WebGL draw call can have very different costs.
+   Generated suffixes may change between builds. Keep overloads distinct.
+3. `wasmImports` counts calls into JS and `wasmExports` counts calls back into
+   WASM. `jsImportMs` and `wasmExportMs` assign elapsed time to the innermost
+   binding. Nested callbacks pause the caller. A call crossing a frame boundary
+   counts once on entry, with time split across the frames. A promise ends the
+   synchronous call when returned. These timings include the callee's work,
+   scheduling delays and instrumentation. They cannot isolate the cost of the
+   language transition itself.
+4. `decodedUtf8Bytes` and `utf8Ms` measure UTF-8 decoding from WASM memory.
+   `u8SetIntoWasmBytes` and `u8SetIntoWasmMs` measure typed arrays copied
+   into that memory with `Uint8Array.set`. The `u8SetFromWasm` fields measure
+   the reverse direction. Both count destination bytes. Each frame's
+   `mappedCopies` groups the subset involving WebGPU mapped ranges by buffer
+   label and direction (`intoWasm`, `fromWasm`). `importJsonMs` measures
+   `JSON.parse` inside JS imports, excluding the observer's frame parser.
+   These operations can overlap the binding times. Bytes outside a binding
+   appear only in the frame totals. Shared views, direct stores and other
+   copy mechanisms can escape these probes. Keep renderer payloads
+   (`mirrorBytes`, `writeBufferBytes`) and worker transfers separate.
+5. The probe observes the main page's asynchronous WASM instantiation.
+   Worker internals, GPU execution and time waiting for promises need their own
+   measurements. Prefer short journeys because the per-frame binding tables
+   increase memory use. Recheck a proposed fix without the probe before claiming
+   a frame-time improvement. New journeys registered in `journeys.mjs` use the
+   same observer and validation.
+
 ### Check kit validation at startup
 
 Run `heavy --gpu node scripts/performance/kit-validation.mjs` after the Pages build.
