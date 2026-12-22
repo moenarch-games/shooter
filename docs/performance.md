@@ -413,6 +413,16 @@ affects how often this works. Rebuild with `--pages` and repeat without
 `--cpu-profile` for timing. Compare total `decisionsMs` divided by total `ticks`
 in the scripted phase, alongside `tickMs` and frame intervals.
 
+Check the callers of `QueryTree::visit_segment` before changing collision
+queries. For example, `Reticle::aimed` shares the five camera clearance rays
+and the centre ray across the frame's guns through `aim::aim_for_muzzles`.
+Each working gun still checks its own barrel and firing line. The held gun
+reuses that result for its mark. With two guns and one held, expect ten ray
+requests. Recheck both the held marker and the individual marks with
+`assembly-works:106:rail::twin-rail` and `proving-cell:89:pod::rocket-pod`
+in `scripts/capture-web.mjs`. Shots with different spread, views of the
+other fighters or eye positions need separate targets.
+
 For diagnosis add `--details` to count imported WASM calls on the main thread,
 `--gpu-timing` for WebGPU or WebGL 2, or `--cpu-profile` for a Chromium
 CPU profile. These options add overhead. WebGPU times sum render-engine's pass timestamp
