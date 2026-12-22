@@ -1166,7 +1166,7 @@ fn join<T>(ours: &mut Vec<T>, theirs: Vec<T>, counts: (usize, usize)) {
 }
 
 /// `more` appended to `data` (static meshes; an attribute one of them lacks is dropped).
-fn append(data: &mut MeshData, more: MeshData) {
+pub(super) fn append(data: &mut MeshData, more: MeshData) {
     let base = u32::try_from(data.positions.len()).unwrap_or(u32::MAX);
     let counts = (data.positions.len(), more.positions.len());
     join(&mut data.uvs, more.uvs, counts);

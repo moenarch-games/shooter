@@ -31,10 +31,17 @@ impl View {
     }
 
     pub(super) fn small(self, center: Vec3, was_distant: bool) -> bool {
-        // Keep the high-detail model until a metre covers under 60 pixels.
-        // Leave a band so a small camera bob cannot switch meshes every frame.
+        self.below(center, if was_distant { 80. } else { 60. })
+    }
+
+    pub(super) fn small_docks(self, center: Vec3, was_small: bool) -> bool {
+        // The largest connector measures 20 cm, including on the local fighter.
+        self.below(center, if was_small { 190. } else { 150. })
+    }
+
+    // Leave a band so a small camera bob cannot switch meshes every frame.
+    fn below(self, center: Vec3, pixels_per_metre: f32) -> bool {
         let depth = (center - self.eye).dot(self.forward);
-        let pixels_per_metre = if was_distant { 80. } else { 60. };
         depth > 2. && depth * pixels_per_metre > self.focal_pixels
     }
 }
@@ -112,7 +119,7 @@ mod tests {
             }
             let mesh = compact(&key, &full).unwrap();
             let budget = if key.starts_with("dock.") {
-                500
+                240
             } else if key.starts_with("robot.chassis.") {
                 3300
             } else {
@@ -161,6 +168,12 @@ mod tests {
         assert!(!wide.distant(0, between, false));
         assert!(!wide.distant(0, Vec3::Z * 4., true));
         assert!(!wide.distant(1, far, true));
+        // At three metres a 0.2 m connector occupies only 27 pixels.
+        assert!(wide.small_docks(Vec3::Z * 3., false));
+        assert!(!wide.small_docks(Vec3::Z * 2.5, false));
+        assert!(wide.small_docks(Vec3::Z * 2.5, true));
+        assert!(!wide.small_docks(Vec3::Z * 2., true));
+        assert!(!camera(0.6).small_docks(Vec3::Z * 3., true));
         assert!(!camera(0.6).distant(0, far, true));
     }
 }
