@@ -76,17 +76,22 @@ On WebGPU, `switch-match` fails if the first firing sequence creates a synchrono
 pipeline. Register new particle emitters before the menu warm-up so the renderer
 can select their variants.
 
-On WebGL 2 the same journey requires zero program links during `first-fire`
-on both the page and the render worker. Check `glPrograms` on each frame,
-including the impact after the shot. After the first frame, `prepareFire` in
-`web/webgl.js` prepares tinted instances for untextured flashes and beams
-and textured scorch marks. Add a representative material to `fireScene` if
-a new effect needs another shader variant. Check `presetMs` in the WebGL
-stage trace during startup and menu idle to see what the preparation costs.
+On WebGL 2 the same journey requires zero program links during `join` and
+`first-fire` on both the page and the render worker. Check `glPrograms` on
+each frame. Within `join`, frames with a null `tick` include opening Practice
+and selecting Drydock. The wider camera can reveal skinned parts and glowing
+instances that the initial menu camera culled.
 
-The client uses `add_shadowless_mesh` for these light and surface effects
-on all renderers. They still receive lighting. Even an opaque tracer or
-scorch texel no longer casts a shadow. Ordinary meshes keep their shadows.
+After the first frame, `prepareMatch` in `web/webgl.js` prepares those colour
+shaders along with the variants for flashes, beams and textured scorch marks.
+To cover a new variant, add a representative mesh and material to `matchScene`.
+Match skinning, instance tint and texture slots. Preparation never draws
+these meshes or uploads their textures. Check `presetMs` in the WebGL stage
+trace during startup and menu idle to see what the preparation costs.
+
+The client uses `add_shadowless_mesh` for flashes, beams and scorch marks on
+all renderers. They still receive lighting. Even an opaque tracer or scorch
+texel no longer casts a shadow. Ordinary meshes keep their shadows.
 
 Use `--graphics balanced` to test the full-resolution shadow budget. Balanced
 uses render-engine's Low shadow settings on the same scene as Standard. It

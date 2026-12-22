@@ -125,23 +125,32 @@ export function upload(commands, data) {
   lane.counters?.mirrorBatch(data.byteLength, applied);
 }
 
-// Beams and muzzle flashes blend without a texture. Scorch marks blend with one.
-// Match the mirror's tinted instances without drawing or uploading a placeholder.
-function fireScene({ three, engine }) {
+// Match the mirror's shader variants without drawing or uploading a placeholder.
+// The menu camera can cull both the glowing instances and skinned kit parts
+// until Practice moves the camera or changes the arena.
+function matchScene({ three, engine }) {
   const scene = new three.Scene();
   const geometry = new three.PlaneGeometry();
-  for (const baseColorTexture of [null, new three.Texture()]) {
-    const material = new engine.LitMaterial({ alphaMode: "blend", baseColorTexture });
-    const mesh = new three.InstancedMesh(geometry, material, 1);
+  const texture = new three.Texture();
+  for (const options of [
+    { alphaMode: "blend" }, // Beams and muzzle flashes
+    { alphaMode: "blend", baseColorTexture: texture }, // Scorch marks
+    { emissiveTexture: texture },
+  ]) {
+    const mesh = new three.InstancedMesh(geometry, new engine.LitMaterial(options), 1);
     mesh.setColorAt(0, new three.Color());
     scene.add(mesh);
   }
+  const kit = new engine.LitMaterial({
+    baseColorTexture: texture, normalMapTexture: texture,
+    emissiveTexture: texture, metallicRoughnessTexture: texture, doubleSided: true,
+  });
+  scene.add(new three.SkinnedMesh(geometry, kit));
   return scene;
 }
 
-// These effects never cast shadows. Compile their colour passes once at the
-// current drawing size, independently of the sky and cascade configuration.
-export function prepareFire(state) {
+// Compile the colour passes once. The active preset prepares its own shadows.
+export function prepareMatch(state) {
   const { lighting, renderer, camera } = state;
   const { sun, sky } = lighting;
   const gl = renderer.getContext();
@@ -149,27 +158,27 @@ export function prepareFire(state) {
     // The first capability query can wait on the opening draw. Without
     // parallel linking, reading program status can also block on queued work.
     // Poll each fence once per draw and let the game continue in the meantime.
-    if (state.fireFence) {
-      if (gl.clientWaitSync(state.fireFence, 0, 0) === gl.TIMEOUT_EXPIRED) return;
-      gl.deleteSync(state.fireFence);
-      state.fireFence = null;
+    if (state.matchFence) {
+      if (gl.clientWaitSync(state.matchFence, 0, 0) === gl.TIMEOUT_EXPIRED) return;
+      gl.deleteSync(state.matchFence);
+      state.matchFence = null;
     }
     lighting.sun = lighting.sky = null;
-    state.fireJob ??= lighting.prepareSteps(
-      renderer, fireScene(state), camera, null, undefined, undefined, { upload: false },
+    state.matchJob ??= lighting.prepareSteps(
+      renderer, matchScene(state), camera, null, undefined, undefined, { upload: false },
     );
-    const compiling = state.fireJob.phase === "programs";
-    state.fireReady = state.fireJob.step(0.5);
-    if (compiling && state.fireJob.phase === "links" && !renderer.extensions.has("KHR_parallel_shader_compile")) {
-      state.fireFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    const compiling = state.matchJob.phase === "programs";
+    state.matchReady = state.matchJob.step(0.5);
+    if (compiling && state.matchJob.phase === "links" && !renderer.extensions.has("KHR_parallel_shader_compile")) {
+      state.matchFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     }
   } catch (error) {
-    console.warn("Preparing weapon effects failed, compiling on draw", error);
-    state.fireReady = true;
+    console.warn("Preparing match materials failed, compiling on draw", error);
+    state.matchReady = true;
   } finally {
     lighting.sun = sun;
     lighting.sky = sky;
-    if (state.fireReady) state.fireJob = null;
+    if (state.matchReady) state.matchJob = null;
   }
 }
 
@@ -260,9 +269,9 @@ export function draw(commands, data, sceneJson, items, size, scale, fullResoluti
     else lane.standard = "ready";
   } else if (firstFrame) {
     const gl = renderer.getContext();
-    lane.fireFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-  } else if (!lane.fireReady) {
-    prepareFire(lane);
+    lane.matchFence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  } else if (!lane.matchReady) {
+    prepareMatch(lane);
   }
   mark?.("presetMs");
   paintHud(items, width, height, prefix, suffix);

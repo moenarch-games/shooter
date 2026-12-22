@@ -142,8 +142,11 @@ test("switch-match applies the current budget and requires a shot after the swit
   }));
   const gl = { ...workload, renderer: "webgl2" };
   assert.equal(analyze(glRows, gl).phases["first-fire"].glPrograms.max, 0);
-  glRows[3].glPrograms = 1;
-  assert.throws(() => analyze(glRows, gl), /program links/);
+  for (const i of [2, 3]) {
+    glRows[i].glPrograms = 1;
+    assert.throws(() => analyze(glRows, gl), /program links/);
+    glRows[i].glPrograms = 0;
+  }
   const report = analyze(rows, workload);
   assert.equal(report.phases["menu-idle"].overBudget, 0);
   assert.equal(report.phases.combat.overBudget, 1);
