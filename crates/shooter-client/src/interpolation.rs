@@ -5,6 +5,7 @@
 //! the clock's tick as their view tick, so the host rewinds to what the player saw.
 
 use crate::robots::Frames;
+use crate::robots::frames::SnapshotPose;
 use crate::scene::METRES_PER_UNIT;
 use render_engine::glam::Vec3;
 use shooter_sim::Snapshot;
@@ -20,12 +21,25 @@ const EASE: f32 = 0.05;
 /// ...but jumps when it is further off than this (joining, a stall, a long gap).
 const SNAP_TICKS: f32 = 8.0;
 
+struct FighterPose {
+    /// Fighter centre in simulation units. The robot pose uses metres.
+    center: [f32; 3],
+    robot: Option<SnapshotPose>,
+}
+
 struct Frame {
     tick: u32,
-    /// Each slot's centre (units) while alive.
-    centers: Vec<Option<[f32; 3]>>,
-    /// Each living slot's mechanical robot's bodies (metres).
-    robots: Vec<Option<Frames>>,
+    fighters: Vec<Option<FighterPose>>,
+}
+
+impl Frame {
+    fn fighter(&self, slot: u8) -> Option<&FighterPose> {
+        self.fighters.get(usize::from(slot))?.as_ref()
+    }
+
+    fn robot(&self, slot: u8) -> Option<&SnapshotPose> {
+        self.fighter(slot)?.robot.as_ref()
+    }
 }
 
 pub struct Interpolation {
@@ -54,26 +68,35 @@ impl Interpolation {
 
     /// Buffers a snapshot (older or repeated ticks are ignored).
     pub fn push(&mut self, snapshot: &Snapshot) {
-        if self
-            .frames
-            .back()
-            .is_some_and(|frame| frame.tick >= snapshot.tick)
-        {
+        let previous = self.frames.back();
+        if previous.is_some_and(|frame| frame.tick >= snapshot.tick) {
             return;
         }
-        let mut centers = vec![None; usize::from(u8::MAX)];
-        let mut robots = vec![None; usize::from(u8::MAX)];
-        for fighter in snapshot.fighters.iter().filter(|fighter| fighter.alive) {
-            let slot = usize::from(fighter.slot);
-            centers[slot] = Some(fighter.position);
-            robots[slot] = fighter.robot.as_ref().and_then(|robot| {
-                Frames::of_state(robot, Vec3::from(fighter.position) * METRES_PER_UNIT)
+        let living = snapshot.fighters.iter().filter(|fighter| fighter.alive);
+        let slots = living
+            .clone()
+            .map(|fighter| usize::from(fighter.slot) + 1)
+            .max()
+            .unwrap_or_default();
+        let mut fighters = Vec::with_capacity(slots);
+        fighters.resize_with(slots, || None);
+        for fighter in living {
+            let slot = fighter.slot;
+            let robot = fighter.robot.as_ref().and_then(|state| {
+                SnapshotPose::new(
+                    state,
+                    Vec3::from(fighter.position) * METRES_PER_UNIT,
+                    previous.and_then(|frame| frame.robot(slot)),
+                )
+            });
+            fighters[usize::from(slot)] = Some(FighterPose {
+                center: fighter.position,
+                robot,
             });
         }
         self.frames.push_back(Frame {
             tick: snapshot.tick,
-            centers,
-            robots,
+            fighters,
         });
         while self.frames.len() > FRAMES {
             self.frames.pop_front();
@@ -109,33 +132,31 @@ impl Interpolation {
     /// is dead or absent there.
     #[must_use]
     pub fn center(&self, slot: u8, blend: f32) -> Option<[f32; 3]> {
-        let slot = usize::from(slot);
         let (before, next, t) = self.around(blend)?;
         let Some(before) = before else {
-            return next.centers[slot];
+            return Some(next.fighter(slot)?.center);
         };
-        let from = before.centers[slot]?;
-        let Some(to) = next.centers[slot] else {
+        let from = before.fighter(slot)?.center;
+        let Some(to) = next.fighter(slot) else {
             // Died between the two: drawn where it was until the snapshot that saw it gone.
             return Some(from);
         };
-        Some([0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * t))
+        Some([0, 1, 2].map(|axis| from[axis] + (to.center[axis] - from[axis]) * t))
     }
 
     /// Where `slot`'s mechanical robot's bodies are drawn `blend` (0..1) of a tick after the
     /// clock, between the same two snapshots as its centre ([`Self::center`]).
     #[must_use]
     pub fn frames(&self, slot: u8, blend: f32) -> Option<Frames> {
-        let slot = usize::from(slot);
         let (before, next, t) = self.around(blend)?;
         let Some(before) = before else {
-            return next.robots[slot].clone();
+            return Some(next.robot(slot)?.frames.clone());
         };
-        let from = before.robots[slot].as_ref()?;
-        let Some(to) = next.robots[slot].as_ref() else {
+        let from = &before.robot(slot)?.frames;
+        let Some(to) = next.robot(slot) else {
             return Some(from.clone());
         };
-        Some(from.blend(to, t))
+        Some(from.blend(&to.frames, t))
     }
 
     /// The buffered snapshots around `blend` of a tick after the clock (the one before, unless
@@ -202,6 +223,87 @@ mod tests {
             last = Some(clock);
         }
         (stray, off)
+    }
+
+    #[test]
+    fn only_unchanged_robots_share_body_frames_and_motion_is_always_fresh() {
+        use shooter_sim::mechanics::fixtures;
+        use shooter_sim::robot::{STANDARD, parts::LEG};
+        use std::sync::Arc;
+
+        let mut session = Session::with_rules(Arena::greybox(), Rules::practice(1)).unwrap();
+        let mut interpolation = Interpolation::new(1.0);
+        let mut record = |session: &mut Session| {
+            session.step().unwrap();
+            let snapshot = session.snapshot();
+            interpolation.push(&snapshot);
+            let fighter = &snapshot.fighters[0];
+            let pose = interpolation.frames.back().unwrap().robot(0).unwrap();
+            let expected = Frames::of_state(
+                fighter.robot.as_ref().unwrap(),
+                Vec3::from(fighter.position) * METRES_PER_UNIT,
+            )
+            .unwrap();
+            assert_eq!(pose.frames, expected);
+            Arc::clone(&pose.origins)
+        };
+
+        session.rebuild(0, fixtures::car()).unwrap();
+        let car = record(&mut session);
+        assert!(Arc::ptr_eq(&car, &record(&mut session)));
+        session.rebuild(0, STANDARD).unwrap();
+        let walker = record(&mut session);
+        assert!(!Arc::ptr_eq(&walker, &car));
+        let leg = STANDARD
+            .parts()
+            .iter()
+            .find(|part| part.kind == LEG.id)
+            .unwrap();
+        session.damage_part(0, leg.id, 10_000);
+        let damaged = record(&mut session);
+        assert!(damaged.len() < walker.len());
+        assert!(Arc::ptr_eq(&damaged, &record(&mut session)));
+    }
+
+    #[test]
+    fn inconsistent_motion_does_not_replay_a_cached_pose() {
+        let session = Session::with_rules(Arena::greybox(), Rules::practice(1)).unwrap();
+        let mut snapshot = session.snapshot();
+        let mut interpolation = Interpolation::new(1.0);
+        interpolation.push(&snapshot);
+        snapshot.tick += 1;
+        snapshot.fighters[0].robot.as_mut().unwrap().bodies.pop();
+        interpolation.push(&snapshot);
+        let frame = interpolation.frames.back().unwrap();
+        assert!(frame.fighter(0).is_some());
+        assert!(frame.robot(0).is_none());
+    }
+
+    #[test]
+    fn a_sparse_slot_disappears_even_when_the_next_frame_is_empty() {
+        let session = Session::with_rules(Arena::greybox(), Rules::practice(1)).unwrap();
+        let mut snapshot = session.snapshot();
+        snapshot.fighters.truncate(1);
+        snapshot.fighters[0].slot = 42;
+        let mut interpolation = Interpolation::new(1.0);
+        interpolation.push(&snapshot);
+        interpolation.advance();
+        assert_eq!(interpolation.frames.back().unwrap().fighters.len(), 43);
+        assert!(interpolation.center(0, 0.0).is_none());
+        assert!(interpolation.frames(43, 0.0).is_none());
+
+        snapshot.fighters[0].alive = false;
+        snapshot.tick += 1;
+        interpolation.push(&snapshot);
+        interpolation.advance();
+        assert!(interpolation.frames.back().unwrap().fighters.is_empty());
+        assert!(interpolation.center(42, 0.5).is_some());
+        assert!(interpolation.frames(42, 0.5).is_some());
+        snapshot.tick += 1;
+        interpolation.push(&snapshot);
+        interpolation.advance();
+        assert!(interpolation.center(42, 0.5).is_none());
+        assert!(interpolation.frames(42, 0.5).is_none());
     }
 
     /// A bot match's snapshots delivered in jittery bunches (0-3 a tick, one a tick on average)

@@ -296,6 +296,14 @@ output directories for different diagnostic flags to preserve the same scenario 
    measure input and bot decisions and the two physics world steps in practice. Hosted
    server CPU time is unavailable. Render CPU time includes preparation, submission and
    the WebGL JS call. These nested timings overlap. Avoid summing them.
+
+   Snapshot interpolation is part of client tick work. Compare `tickMs` per
+   simulated tick in `battle` and inspect catch-up frames in `switch-match`.
+   Each live slot reuses its prepared body frames and part mapping from the
+   previous snapshot while its build and lost parts match. Motion still comes
+   from every snapshot. If another input starts affecting the mechanical layout,
+   include it in the reuse check in `SnapshotPose::new` and compare against
+   `Frames::of_state` in the interpolation tests.
 4. Check draws, passes, instance writes, new pipelines and allocations of GPU resources.
    `mirrorBytes` counts the bytes sent to WebGL including kit uploads, serialized
    scene data, UI and world changes. `mirrorBatches` counts calls to the world mirror.
