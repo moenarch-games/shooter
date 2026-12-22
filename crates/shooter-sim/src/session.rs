@@ -1405,6 +1405,7 @@ impl Session {
     /// person is in the builder waits until Ready (D2.i70.11).
     fn spawn_everyone(&mut self) -> Result<(), PhysicsError> {
         let points = self.arena.spawn_points();
+        let mut robots = Vec::with_capacity(self.fighters.len());
         for slot in 0..self.fighters.len() {
             let fighter = &mut self.fighters[slot];
             if fighter.pilot == Pilot::Open {
@@ -1414,7 +1415,11 @@ impl Session {
                 fighter.respawn_at = Some(self.tick);
                 continue;
             }
-            self.spawn(slot, points[slot % points.len()])?;
+            robots.push(self.prepare_spawn(slot, points[slot % points.len()])?);
+        }
+        self.mechanics.start_round(robots)?;
+        for slot in 0..self.fighters.len() {
+            self.refresh(slot)?;
         }
         Ok(())
     }
@@ -1423,10 +1428,13 @@ impl Session {
     /// (units) facing `yaw`, in place of any robot it had.
     fn spawn_robot(&mut self, slot: usize, feet: [f32; 3], yaw: u16) -> Result<(), PhysicsError> {
         let id = u8::try_from(slot).unwrap_or(u8::MAX);
-        self.mechanics.despawn(id)?;
         let build = self.fighters[slot].build;
-        self.mechanics
-            .spawn_at(id, build, feet, mechanics::facing(yaw))?;
+        self.mechanics.place(RobotState::at_spawn(
+            id,
+            build,
+            feet,
+            mechanics::facing(yaw),
+        )?)?;
         self.refresh(slot)
     }
 
@@ -2045,7 +2053,7 @@ impl Session {
         self.settle_robot_statics(changed)
     }
 
-    fn spawn(&mut self, slot: usize, at: Spawn) -> Result<(), PhysicsError> {
+    fn prepare_spawn(&mut self, slot: usize, at: Spawn) -> Result<RobotState, PhysicsError> {
         let fighter = &mut self.fighters[slot];
         fighter.motion = Motion::default();
         fighter.build = fighter.configured;
@@ -2069,12 +2077,17 @@ impl Session {
             slot: fighter.slot,
             yaw: at.yaw,
         });
-        // What its last life left lying about retires with it (shooter#75).
-        self.mechanics
-            .clear_debris(u8::try_from(slot).unwrap_or(u8::MAX))?;
         #[allow(clippy::cast_precision_loss)]
         let feet = [at.feet.x, at.feet.y, at.feet.z].map(|axis| axis as f32);
-        self.spawn_robot(slot, feet, at.yaw)
+        RobotState::at_spawn(fighter.slot, fighter.build, feet, mechanics::facing(at.yaw))
+    }
+
+    fn spawn(&mut self, slot: usize, at: Spawn) -> Result<(), PhysicsError> {
+        let robot = self.prepare_spawn(slot, at)?;
+        // What its last life left lying about retires with it (shooter#75).
+        self.mechanics.clear_debris(robot.slot)?;
+        self.mechanics.place(robot)?;
+        self.refresh(slot)
     }
 
     /// Puts `slot`'s living fighter's robot standing at rest at `feet` (units), facing its yaw:
@@ -3253,7 +3266,6 @@ impl Session {
     /// A fresh round: scores cleared, everyone back at their spawn point, no rockets.
     fn restart(&mut self) -> Result<(), PhysicsError> {
         for fighter in &mut self.fighters {
-            self.mechanics.despawn(fighter.slot)?;
             fighter.stance = None;
             fighter.respawn_at = None;
             fighter.frags = 0;
