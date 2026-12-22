@@ -69,12 +69,11 @@ impl Beams {
     }
 
     fn layered(world: &mut World, shape: MeshData, colors: [(Vec3, f32, f32); 2]) -> Self {
-        let mesh = world.add_mesh(&shape);
+        let mesh = world.add_shadowless_mesh(&shape);
         let layers = colors.map(|(color, alpha, radius)| {
             let material = world.add_material(&StandardMaterial {
                 base_color: Vec3::ZERO.extend(alpha),
                 alpha_mode: AlphaMode::Blend,
-                blend_shadow_alpha_cutoff: 1.,
                 emissive: color,
                 ..Default::default()
             });
@@ -190,6 +189,9 @@ mod tests {
         beams.trace(&mut world, end, from);
         beams.finish_tick(&mut world);
         assert_eq!(beams.active, [first]);
+        for id in first {
+            assert!(!world.casts_shadow(id));
+        }
         let frame = world.instance(first[0]).world_from_local;
         assert!(frame.transform_point3(Vec3::Z).distance(from) < 1e-5);
         beams.finish_tick(&mut world);

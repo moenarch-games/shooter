@@ -70,6 +70,18 @@ On WebGPU, `switch-match` fails if the first firing sequence creates a synchrono
 pipeline. Register new particle emitters before the menu warm-up so the renderer
 can select their variants.
 
+On WebGL 2 the same journey requires zero program links during `first-fire`
+on both the page and the render worker. Check `glPrograms` on each frame,
+including the impact after the shot. After the first frame, `prepareFire` in
+`web/webgl.js` prepares tinted instances for untextured flashes and beams
+and textured scorch marks. Add a representative material to `fireScene` if
+a new effect needs another shader variant. Check `presetMs` in the WebGL
+stage trace during startup and menu idle to see what the preparation costs.
+
+The client uses `add_shadowless_mesh` for these light and surface effects
+on all renderers. They still receive lighting. Even an opaque tracer or
+scorch texel no longer casts a shadow. Ordinary meshes keep their shadows.
+
 Use `--graphics balanced` to test the full-resolution shadow budget. Balanced
 uses render-engine's Low shadow settings on the same scene as Standard. It
 keeps the sun's range, uses two cascades, refreshes the far one every other
