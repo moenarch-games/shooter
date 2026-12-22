@@ -13,8 +13,9 @@ use crate::scene::METRES_PER_UNIT;
 use render_engine::glam::{Mat4, Quat, Vec3};
 use shooter_sim::Assembly;
 use shooter_sim::mechanics::{BodyKey, Layout, Mechanics, RobotState};
-use shooter_sim::physics::articulated::{Motion, Pose, origin_of};
+use shooter_sim::physics::articulated::{BodyFrame, Motion, Pose, origin_of};
 use shooter_sim::robot::PartId;
+use std::sync::Arc;
 
 /// The bodies of one connected part.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +50,49 @@ fn frame(pose: Pose) -> (Vec3, Quat) {
         Vec3::from(pose.position) * METRES_PER_UNIT,
         Quat::from_array(pose.orientation).normalize(),
     )
+}
+
+/// A buffered snapshot keeps the transforms from principal to authored frames
+/// so the next snapshot can reuse them while the same parts are connected.
+pub(crate) struct SnapshotPose {
+    pub frames: Frames,
+    pub origins: Arc<[BodyFrame]>,
+}
+
+impl SnapshotPose {
+    pub fn new(state: &RobotState, center: Vec3, previous: Option<&Self>) -> Option<Self> {
+        let (origins, parts) = if let Some(pose) = previous
+            .filter(|pose| pose.frames.build == state.build && pose.frames.lost == state.lost)
+        {
+            (Arc::clone(&pose.origins), pose.frames.parts.clone())
+        } else {
+            let layout = state.layout();
+            let origins = layout
+                .bodies
+                .iter()
+                .map(|body| BodyFrame::new(&body.children))
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            (origins.into(), Frames::part_bodies(&layout))
+        };
+        if state.bodies.len() != origins.len() {
+            return None;
+        }
+        let bodies = origins
+            .iter()
+            .zip(&state.bodies)
+            .map(|(body, motion)| frame(body.origin(motion)))
+            .collect();
+        let frames = Frames {
+            build: state.build,
+            installing: None,
+            lost: state.lost,
+            center,
+            bodies,
+            parts,
+        };
+        Some(Self { frames, origins })
+    }
 }
 
 impl Frames {
@@ -122,6 +166,17 @@ impl Frames {
             .zip(bodies)
             .map(|(plan, motion)| origin_of(&plan.children, motion).ok().map(frame))
             .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            build,
+            installing: None,
+            lost,
+            center,
+            bodies,
+            parts: Self::part_bodies(layout),
+        })
+    }
+
+    fn part_bodies(layout: &Layout) -> Vec<PartBodies> {
         let mut parts: Vec<PartBodies> = Vec::new();
         for segment in &layout.segments {
             match parts.last_mut() {
@@ -160,14 +215,7 @@ impl Frames {
                 }
             }
         }
-        Some(Self {
-            build,
-            installing: None,
-            lost,
-            center,
-            bodies,
-            parts,
-        })
+        parts
     }
 
     /// A robot's exact state (a snapshot's), its fighter's centre at `center` (metres).
