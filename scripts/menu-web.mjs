@@ -330,24 +330,33 @@ async function graphicsSettings(touch) {
   // Include opening Settings in the trace so moving the stall one click earlier fails too.
   async function firstSwitch(name, scale) {
     await settle(30);
-    // Hold real compilation promises for each direction that compiles on demand,
+    // Hold real preparation work for each direction that compiles on demand,
     // even on a machine whose pipeline cache is hot.
     const cancel = touch && (!webgl || name === "Standard");
     if (webgl && name === "Standard") {
       await page.evaluate(async () => {
         const { Lighting } = await import("./packages/three-lighting/dist/index.js");
-        const prepare = Lighting.prototype.prepare;
+        const prepare = Lighting.prototype.prepareSteps;
         const render = Lighting.prototype.render;
         const trace = window.standardTrace = {
-          requests: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false, potatoSkies: 0,
+          requests: 0, steps: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false, potatoSkies: 0,
         };
-        Lighting.prototype.prepare = async function (...args) {
+        Lighting.prototype.prepareSteps = function (...args) {
           trace.requests++;
-          trace.preparedSky = Boolean(this.sky);
-          const programs = await prepare.apply(this, args);
-          trace.programs += programs;
-          await window.holdPipelines;
-          return programs;
+          const job = prepare.apply(this, args);
+          const step = job.step.bind(job);
+          // Hold a real, partially completed preparation across cancellation.
+          let released = !window.holdPipelines;
+          window.holdPipelines?.then(() => { released = true; });
+          job.step = (budget) => {
+            if (!released && trace.steps) return false;
+            trace.preparedSky ||= Boolean(this.sky);
+            const done = step(budget);
+            trace.programs = job.work.programs;
+            trace.steps = job.work.steps;
+            return released && done;
+          };
+          return job;
         };
         Lighting.prototype.render = function (renderer, ...args) {
           const before = renderer.info.programs.length;
@@ -411,8 +420,8 @@ async function graphicsSettings(touch) {
     });
     console.log(`First switch to ${name}`, trace);
     if (webgl && name === "Standard") {
-      const { requests, programs, draws, links, skies, preparedSky, potatoSkies } = trace.standard;
-      check(requests === 1 && programs > 0 && draws > 0 && links === 0,
+      const { requests, steps, programs, draws, links, skies, preparedSky, potatoSkies } = trace.standard;
+      check(requests === 1 && steps > 0 && programs > 0 && draws > 0 && links === 0,
         "WebGL links the Standard programs once before the first full draw", trace);
       check(preparedSky && skies === draws && potatoSkies === 0,
         "WebGL prepares the sky while Potato keeps drawing without it", trace);

@@ -117,12 +117,24 @@ function prepareStandard(state, shadows, sky) {
   const current = lighting.sun;
   if (shadows) lighting.sun = { ...current, shadows };
   lighting.sky = sky;
-  state.standard = "pending";
-  lighting.prepare(renderer, scene, camera)
-    .catch((error) => console.warn("Preparing Standard failed, compiling on draw", error))
-    .finally(() => { state.standard = "ready"; });
-  lighting.sun = current;
-  lighting.sky = null;
+  try {
+    // Potato already uploads the scene. Allow roughly a third of a 60 Hz
+    // frame for Standard programs, yielding between indivisible driver calls.
+    state.preparation ??= lighting.prepareSteps(
+      renderer, scene, camera, null, undefined, undefined, { upload: false },
+    );
+    if (state.preparation.step(6)) {
+      state.standard = "ready";
+      state.preparation = null;
+    }
+  } catch (error) {
+    console.warn("Preparing Standard failed, compiling on draw", error);
+    state.standard = "ready";
+    state.preparation = null;
+  } finally {
+    lighting.sun = current;
+    lighting.sky = null;
+  }
 }
 
 export function draw(commands, data, sceneJson, items, [width, height], scale, standard, steps, dt) {
