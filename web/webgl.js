@@ -19,6 +19,7 @@ export async function start(canvas) {
   hud.setAttribute("aria-hidden", "true");
   await Promise.all([initialize(canvas, hud), document.fonts.load('600 18px "Barlow Semi Condensed"')]);
   canvas.dataset.renderer = "webgl2";
+  if (window.shooterTrace) lane.counters = webglCounters(window.shooterTrace.traceWebGL);
   canvas.after(hud);
   return false;
 }
@@ -121,7 +122,7 @@ export function skinBounds(three) {
 export function upload(commands, data) {
   if (remote) return remote.upload(commands, data);
   const applied = lane.mirror.apply({ commands, data });
-  globalThis.shooterTrace?.mirrorBatch?.(data.byteLength, applied);
+  lane.counters?.mirrorBatch(data.byteLength, applied);
 }
 
 // Keep drawing Potato until the first request for Standard has linked the
@@ -165,7 +166,7 @@ export function draw(commands, data, sceneJson, items, size, scale, fullResoluti
   const [width, height] = size;
   const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, paintHud } = lane;
-  const mark = globalThis.shooterTrace?.webglDraw?.();
+  const mark = lane.counters?.webglDraw?.();
   // Only the 3D canvas is upscaled by CSS. Keep HUD and hit regions at native size.
   const sceneWidth = Math.max(1, Math.round(width * scale));
   const sceneHeight = Math.max(1, Math.round(height * scale));
@@ -212,6 +213,7 @@ export function draw(commands, data, sceneJson, items, size, scale, fullResoluti
   mark?.("presetMs");
   paintHud(items, width, height, prefix, suffix);
   mark?.("hudMs");
+  globalThis.shooterTrace?.webglFrame?.(lane.counters.finish());
   if (lane.profiling) performance.measure("shooter-webgl-draw", { start });
 }
 
@@ -299,13 +301,49 @@ function paintItems(ctx, mirror, items) {
   return reusable;
 }
 
+// Accumulate every mirror batch up to and including the draw, even when
+// textures arrive as separate worker messages. Only boundary runs read clocks.
+export function webglCounters(details, now = () => performance.now()) {
+  const fresh = () => ({ mirrorBatches: 0, mirrorBatchBytes: 0,
+    ...(details && { webgl: { commands: 0, rows: 0, batches: 0, drops: 0, uploadBytes: 0, mirrorMs: 0 } }) });
+  let frame = fresh();
+  return {
+    mirrorBatch(bytes, applied) {
+      frame.mirrorBatches++;
+      frame.mirrorBatchBytes = Math.max(frame.mirrorBatchBytes, bytes);
+      if (details) {
+        const gl = frame.webgl;
+        gl.commands += applied.commands;
+        gl.rows += applied.rows;
+        gl.batches += applied.batches;
+        gl.drops += applied.drops;
+        gl.uploadBytes += applied.uploadBytes;
+        gl.mirrorMs += applied.ms;
+      }
+    },
+    webglDraw: details ? () => {
+      let start = now();
+      return (stage) => {
+        const end = now();
+        if (stage) frame.webgl[stage] = end - start;
+        start = end;
+      };
+    } : undefined,
+    finish() {
+      const completed = frame;
+      frame = fresh();
+      return completed;
+    },
+  };
+}
+
 // Worker acknowledgements follow the actual draw. A performance run counts
 // every Three.js pass on the context that actually submitted the frame.
 export function standardReady() {
   return lane.standard === "ready";
 }
 
-export function measureRenderer() {
+export function measureRenderer(traceWebGL) {
   const { renderer } = lane;
   const gl = renderer.getContext();
   const ext = gl.getExtension("WEBGL_debug_renderer_info");
@@ -317,21 +355,13 @@ export function measureRenderer() {
     links++;
     return linkProgram(program);
   };
-  let batches = 0;
-  let largest = 0;
-  globalThis.shooterTrace = {
-    mirrorBatch(bytes) {
-      batches++;
-      largest = Math.max(largest, bytes);
-    },
-  };
+  lane.counters = webglCounters(traceWebGL);
   return {
     adapter,
     finish() {
-      const stats = { glDraws: renderer.info.render.calls, glPrograms: links, mirrorBatches: batches, mirrorBatchBytes: largest };
+      const stats = { glDraws: renderer.info.render.calls, glPrograms: links, ...lane.counters.finish() };
       links = 0;
       renderer.info.reset();
-      largest = batches = 0;
       return stats;
     },
   };

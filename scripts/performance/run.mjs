@@ -29,8 +29,8 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
 } });
 const { renderer, graphics, out, baseline } = values;
 const renderWorker = !!values["render-worker"];
-if (renderWorker && (renderer !== "webgl2" || values["no-workers"] || values["boundary"] || values["gpu-timing"])) {
-  throw new Error("--render-worker requires WebGL 2 with workers and page-only boundary and GPU timing probes disabled");
+if (renderWorker && (renderer !== "webgl2" || values["no-workers"] || values["gpu-timing"])) {
+  throw new Error("--render-worker requires WebGL 2 with workers enabled and --gpu-timing disabled");
 }
 const repeats = Number(values.repeats);
 const cpu = Number(values.cpu);
