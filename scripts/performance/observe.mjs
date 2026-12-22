@@ -236,15 +236,19 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
   let phaseStart = 0;
   let firstStartMs;
   let input;
-  let selection;
+  let action;
   let index = 0;
   let readyFrames = 0;
   let last;
   for (const event of ["pointerdown", "keydown", "touchstart"]) {
     addEventListener(event, (e) => {
       input ??= e.timeStamp;
-      if (selection) selection.time ??= e.timeStamp;
+      if (action) action.time ??= e.timeStamp;
     }, { capture: true, passive: true });
+  }
+  function recordInput(stats, end, inputTime, result) {
+    if (inputTime != null) stats.inputToSubmitMs = end - inputTime;
+    if (result) stats[result.metric] = end - result.time;
   }
   const queued = [];
   let stopped = false;
@@ -255,22 +259,21 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     if (frame.ok && frame.assetsReady && frame.rendered) readyFrames++;
     firstStartMs ??= frame.startMs;
     if (last) last.intervalMs = frame.startMs - last.startMs;
-    const inputTime = input;
-    const inputToSubmitMs = input == null || !frame.rendered ? null : performance.now() - input;
-    if (inputToSubmitMs != null) input = undefined;
-    last = { index: index++, phase, ...frame, ...work, inputToSubmitMs,
+    const end = performance.now();
+    const inputTime = frame.rendered ? input : undefined;
+    if (inputTime != null) input = undefined;
+    last = { index: index++, phase, ...frame, ...work, inputToSubmitMs: null,
       wasmMemoryBytes: memory?.buffer.byteLength ?? null,
       // Chromium's sampled JS heap is distinct from WASM linear memory.
       jsHeapBytes: performance.memory?.usedJSHeapSize ?? null };
-    // The menu publishes the requested preset and pending flag after drawing.
-    // The first submission after input can still be using the original preset.
-    let presetTime;
-    if (selection?.time != null && frame.rendered && window.shooterMenu?.graphics === selection.target &&
-        window.shooterMenu.graphicsPending === false) {
-      presetTime = selection.time;
-      last.inputToPresetMs = performance.now() - selection.time;
-      selection = undefined;
+    // An intervening draw can acknowledge the press before the game acts on it.
+    // Carry the matching frame's input with it until submission on either renderer.
+    let result;
+    if (action?.time != null && frame.rendered && action.applied(frame)) {
+      result = { metric: action.metric, time: action.time };
+      action = undefined;
     }
+    if (!renderWorker) recordInput(last, end, inputTime, result);
     if (submittedTimer) {
       if (frame.ok && frame.rendered) queries.push({ query: submittedTimer, startMs: frame.startMs });
       else timerGl.deleteQuery(submittedTimer);
@@ -299,7 +302,7 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
       if (!document.querySelector("canvas[data-render-worker]")) throw new Error("Requested render worker unavailable");
       // The callback marks dispatch. The worker reports when it has really
       // submitted this frame, including after a trace chunk was collected.
-      queued.push({ startMs: frame.startMs, inputTime, presetTime });
+      queued.push({ startMs: frame.startMs, inputTime, result });
       if (queued.length > 2) throw new Error("WebGL worker backlog");
       last.buffers = last.textures = last.glBufferBytes = null;
     }
@@ -312,11 +315,12 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     get idle() { return !queued.length; },
     rendered({ worker }) {
       if (!queued.length && stopped) return;
-      const { startMs, inputTime, presetTime } = queued.shift();
+      const { startMs, inputTime, result } = queued.shift();
       const { submitted, ...stats } = worker;
       const end = submitted - performance.timeOrigin;
-      if (inputTime != null) stats.inputToSubmitMs = end - inputTime;
-      if (presetTime != null) stats.inputToPresetMs = end - presetTime;
+      recordInput(stats, end, inputTime, result);
+      // Time origins have limited precision. Clamp sub-millisecond rounding.
+      stats.workerDeliveryMs = Math.max(0, stats.dispatchToSubmitMs - stats.workerMs);
       if (previousSubmission != null) stats.workerIntervalMs = end - previousSubmission;
       previousSubmission = end;
       timings.push({ ...stats, startMs });
@@ -368,9 +372,17 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     get ready() { return last?.assetsReady; },
     get count() { return index; },
     get readyFrames() { return readyFrames; },
+    expectInput(metric, applied) {
+      if (action) throw new Error("Unfinished input timing " + action.metric);
+      action = { metric, applied };
+    },
     phase(name) {
+      if (action) throw new Error("Unfinished input timing " + action.metric);
       phase = name;
-      selection = name.startsWith("switch-") ? { target: name.slice(7) } : undefined;
+      if (name.startsWith("switch-")) {
+        this.expectInput("inputToPresetMs", () => window.shooterMenu?.graphics === name.slice(7) &&
+          window.shooterMenu.graphicsPending === false);
+      }
       phaseStart = index;
       firstStartMs = undefined;
     },

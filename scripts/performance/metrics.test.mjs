@@ -199,3 +199,26 @@ test("interactive stalls show up even when combat meets its budget", () => {
   const rows = [150, 277, 120, 16, 16, 100].map((interval, i) => ({ ...frame(interval, i), phase: phases[i] }));
   assert.deepEqual(analyze(rows, options).misses, ["join > 100 ms", "first-fire > 100 ms"]);
 });
+
+test("compare the slowest Start and Fire responses across both match cycles", () => {
+  const workload = { ...options, cycles: 2 };
+  const rows = [0, 3].flatMap(i => [
+    { ...frame(16, i), phase: "join", tick: 0, inputToMatchMs: 40 },
+    { ...frame(16, i + 1), phase: "first-fire", shots: 1, inputToShotMs: 30 },
+    frame(16, i + 2),
+  ]);
+  const report = () => ({ environment: { controlledId: "desktop-1" }, workload, artifact: "abc", version: 1,
+    runs: Array.from({ length: 3 }, () => ({ summary: analyze(rows, workload) })) });
+  const base = report();
+  rows[0].inputToMatchMs = 80;
+  rows[4].inputToShotMs = 60;
+  assert.deepEqual(compare(base, report()).changes.filter(c => c.regression).map(c => c.metric),
+    ["inputToShotMs", "inputToMatchMs"]);
+  delete rows[0].inputToMatchMs;
+  assert.throws(report, /inputToMatchMs/);
+  rows[0].inputToMatchMs = -1;
+  assert.throws(report, /inputToMatchMs/);
+  rows[0].inputToMatchMs = 40;
+  rows[4].shots = 0;
+  assert.throws(report, /inputToShotMs/);
+});
