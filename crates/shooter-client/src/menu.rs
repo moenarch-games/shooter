@@ -807,15 +807,15 @@ impl Menu {
                     Target::Faster,
                 ));
                 targets.push((rows.control(2, 340.0), Target::Controls));
-                let row = rows.control(3, 340.0);
-                let width = (row.width - 8.0) / 2.0;
-                for (offset, graphics) in
-                    [(0.0, Graphics::Standard), (width + 8.0, Graphics::Potato)]
-                {
+                let row = rows.control(3, 380.0);
+                let width = (row.width - 16.0) / 3.0;
+                let mut x = row.x;
+                for graphics in [Graphics::Standard, Graphics::Balanced, Graphics::Potato] {
                     targets.push((
-                        Rect::new(row.x + offset, row.y, width, row.height),
+                        Rect::new(x, row.y, width, row.height),
                         Target::Graphics(graphics),
                     ));
+                    x += width + 8.0;
                 }
                 targets.push((rows.control(4, 340.0), Target::Advanced));
                 if self.advanced {
@@ -1983,7 +1983,21 @@ fn entry(painter: &mut Painter, rect: Rect, title: &str, detail: &str, lit: bool
     }
 }
 
-/// A button: `strong` filled orange.
+// A portrait screen can leave less room than a full-size preset label.
+// Use the largest half-pixel cell that fits, as Painter::text will snap it.
+fn button_text(painter: &Painter, rect: Rect, label: &str) -> (f32, f32) {
+    let cell = painter.snap_cell(if rect.height >= 48.0 { 3.0 } else { 2.4 });
+    let width = text_width(label, cell);
+    let room = rect.width - 8.0;
+    if width <= room || width == 0.0 {
+        return (cell, width);
+    }
+    let half_pixels = 2.0 * painter.scale;
+    let fitted = (cell * half_pixels * room / width).floor().max(1.0) / half_pixels;
+    (fitted, text_width(label, fitted))
+}
+
+/// A button with an orange fill when selected.
 pub(crate) fn button(painter: &mut Painter, rect: Rect, label: &str, lit: bool, strong: bool) {
     let fill = match (strong, lit) {
         (true, true) => srgb(ORANGE, 1.0),
@@ -2002,12 +2016,11 @@ pub(crate) fn button(painter: &mut Painter, rect: Rect, label: &str, lit: bool, 
             srgb(STEEL, 1.0),
         );
     }
-    let cell = if rect.height >= 48.0 { 3.0 } else { 2.4 };
-    let width = text_width(label, painter.snap_cell(cell));
+    let (cell, width) = button_text(painter, rect, label);
     let colour = if strong { GRAPHITE } else { PALE };
     painter.text(
         rect.x + (rect.width - width) / 2.0,
-        rect.y + (rect.height - 7.0 * painter.snap_cell(cell)) / 2.0,
+        rect.y + (rect.height - 7.0 * cell) / 2.0,
         cell,
         label,
         srgb(colour, 1.0),
@@ -2070,7 +2083,7 @@ mod tests {
         assert_eq!(menu.target(), Some(target));
         assert_eq!(menu.mouse(true), None);
         let choice = menu.mouse(false);
-        menu.frame(1280, 720, None, None);
+        menu.frame(menu.size.0, menu.size.1, None, None);
         choice
     }
 
@@ -2355,17 +2368,30 @@ mod tests {
     #[test]
     fn graphics_survive_restart_and_fit_phone_and_desktop_settings() {
         let store = Rc::new(MemoryPrefs::default());
-        for (width, height) in [(390, 844), (844, 390), (1280, 720)] {
+        for (width, height) in [(390, 844), (360, 800), (844, 390), (1280, 720)] {
             let mut menu = Menu::new(store.clone());
             menu.frame(width, height, None, None);
             click(&mut menu, Target::Settings);
             assert_eq!(menu.prefs.graphics, Graphics::Standard);
+            click(&mut menu, Target::Graphics(Graphics::Balanced));
+            assert_eq!(Menu::new(store.clone()).prefs.graphics, Graphics::Balanced);
             click(&mut menu, Target::Graphics(Graphics::Potato));
             assert_eq!(Menu::new(store.clone()).prefs.graphics, Graphics::Potato);
             click(&mut menu, Target::Graphics(Graphics::Standard));
             assert_eq!(Prefs::load(store.as_ref()).graphics, Graphics::Standard);
             click(&mut menu, Target::Advanced);
             for (rect, target) in menu.targets() {
+                if let Target::Graphics(graphics) = target {
+                    let painter = Painter {
+                        quads: Vec::new(),
+                        scale: menu.scale(),
+                    };
+                    let (_, width) = button_text(&painter, rect, graphics.name());
+                    assert!(
+                        width + 8.0 <= rect.width,
+                        "{graphics:?} needs {width} in {rect:?}"
+                    );
+                }
                 assert!(
                     rect.x + rect.width <= menu.width() && rect.y + rect.height <= 720.0,
                     "{target:?}"

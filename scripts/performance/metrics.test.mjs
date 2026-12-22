@@ -140,6 +140,10 @@ test("switch-match applies the current budget and requires a shot after the swit
   assert.equal(report.phases["menu-idle"].overBudget, 0);
   assert.equal(report.phases.combat.overBudget, 1);
   assert.equal(report.all.overBudget, 2);
+  const balanced = analyze(rows.map((r) => r.phase === "switch-Standard" ?
+    { ...r, phase: "switch-Balanced" } : r), { ...workload, graphics: "balanced" });
+  assert.equal(balanced.phases.combat.overBudget, 1);
+  assert.equal(balanced.phases["switch-Balanced"].inputToPresetMs.max, 420);
   assert.ok(!report.misses.some((entry) => entry.includes("menu-idle")));
   assert.throws(() => analyze(rows.map((r) => ({ ...r, shots: 0 })), workload), /shot/);
   assert.throws(() => analyze(rows.map((r) => r.phase === "first-fire" ?

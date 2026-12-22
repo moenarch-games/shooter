@@ -11,7 +11,7 @@ import { installBoundary, stagingLabel, verifyStaging } from "./boundary.mjs";
 import { endurance } from "./endurance.mjs";
 import { android } from "./android.mjs";
 import { journeys, play } from "./journeys.mjs";
-import { analyze, compare } from "./metrics.mjs";
+import { budgets, analyze, compare } from "./metrics.mjs";
 import { connect } from "./latency.mjs";
 import { observe } from "./observe.mjs";
 import { serve } from "./serve.mjs";
@@ -41,13 +41,13 @@ const scenarios = positionals.length ? positionals : ["menu", "match"];
 if (physical && (values.phone || values.swiftshader || cpu !== 1 || scenarios.includes("hosted") || scenarios.includes("input"))) {
   throw new Error("--android uses the phone's own GPU, touch, CPU and offline journeys");
 }
-if (!["webgpu", "webgl2"].includes(renderer) || !["standard", "potato"].includes(graphics) ||
+if (!["webgpu", "webgl2"].includes(renderer) || !Object.hasOwn(budgets, graphics) ||
     !Number.isInteger(repeats) || repeats < 1 || repeats > 15 || !(cpu >= 1 && cpu <= 20) ||
     !(delay >= 0 && delay <= 500) || (delay && !scenarios.includes("hosted")) ||
     !Number.isInteger(seconds) || seconds < 1 || seconds > 3600 ||
     (values["no-workers"] && values["verify-textures"]) || (values.phone && scenarios.includes("input")) ||
     scenarios.some((name) => !Object.hasOwn(journeys, name))) {
-  throw new Error(`Expected webgpu/webgl2, standard/potato, 1–15 repeats, CPU 1–20 and scenarios ${Object.keys(journeys)}`);
+  throw new Error(`Expected webgpu/webgl2, standard/balanced/potato, 1–15 repeats, CPU 1–20 and scenarios ${Object.keys(journeys)}`);
 }
 if (baseline && path.resolve(baseline) === path.resolve(out)) throw new Error("Use a separate baseline directory");
 const root = path.resolve("web/dist");

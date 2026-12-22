@@ -2,7 +2,7 @@
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
 export function observe({ origin, renderer, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
   if (origin && location.origin !== origin) return;
-  if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
+  if (graphics && graphics !== "standard") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
   const checks = [];
   const practice = {};

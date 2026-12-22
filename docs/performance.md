@@ -28,7 +28,7 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 | `startup` | Load both kits and observe at least three rendered frames |
 | `menu` | Load, idle, open Settings, change quality both ways, enter the Workshop and edit a build |
 | `match` | Two 12-slot Drydock practice matches, capture input, fire, fight, leave and rejoin |
-| `switch-match` | Start on the opposite preset, switch to `--graphics`, enter Drydock, fire and fight in the same tab |
+| `switch-match` | Start on Potato for Standard or Balanced, or on Standard for Potato, switch to `--graphics`, enter Drydock, fire and fight in the same tab |
 | `input` | Two locked mouse packets representing 2,048 samples, consumed once as a net movement through WASM |
 | `hosted` | Join a loopback WebTransport host through Settings, shoot and leave. Supply `SHOOTER_MENU_CONNECT` and `SHOOTER_MENU_CERTHASH` as in [menu-web-host.sh](../scripts/menu-web-host.sh). `--delay 35` adds 35 ms each way over UDP |
 | `soak` | One live 15-minute match. Use a dedicated machine for the full run. `--seconds 12` exercises collection and draining in a short run |
@@ -57,6 +57,15 @@ can include a frame drawn with the previous setting during preparation. Neither
 measurement includes display scanout. On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
 pipeline. Register new particle emitters before the menu warm-up so the renderer
 can select their variants.
+
+Use `--graphics balanced` to test the full-resolution shadow budget. Balanced
+uses render-engine's Low shadow settings on the same scene as Standard. It
+keeps the sun's range, uses two cascades, refreshes the far one every other
+frame when possible, filters with hardware PCF and skips small shadow casters.
+Native and WebGPU replace the four 2048² layers with two 1024² layers. WebGL
+keeps the lighting system's original 2048² map size through switches. The
+scene targets, HUD and simulation stay the same. Check the first shot and
+the moving camera for missing shadows or flicker as well as measuring FPS.
 
 Lighting preparation uses the material combinations registered through
 `World::add_material` and `World::set_material`. The current kits use double-sided
@@ -115,7 +124,7 @@ them on the next browser frame even if capture fails. This keeps the software
 queue from filling up during readback. The hold is absent from timed journeys
 and hardware runs. The functional SwiftShader menu and hosted checks use the
 saved Potato preset. The explicit graphics journey still starts at the default
-and checks both presets, and the 120-frame browser profile still uses Standard.
+and checks all three presets, and the 120-frame browser profile still uses Standard.
 
 Keep launch flags in `scripts/performance/browser.mjs` and the Linux profiler's
 `profiles/web-client.yaml` in sync. Headless SwiftShader WebGPU keeps compositing enabled without a native Vulkan surface.
@@ -257,7 +266,7 @@ Use the same Pages build for both sides of each experiment. First reproduce the
 stall without probes. Add `--details` to count imports, then `--boundary` to
 break down both directions by binding. Keep separate output directories.
 The following example covers steady work on the same ticks and a real graphics
-change through the first shot. Repeat with `webgpu` and with the other preset.
+change through the first shot. Repeat with `webgpu` and with the other presets.
 
 ```sh
 renderer=webgl2
@@ -385,7 +394,7 @@ frames to distinguish creating a buffer from writing to an existing one.
 
 | Starting target | Average FPS | p99 interval | Longest frame during a switch to this setting |
 | --- | ---: | ---: | ---: |
-| Standard | 60 | 25 ms | 33 ms |
+| Standard or Balanced | 60 | 25 ms | 33 ms |
 | Potato | 30 | 50 ms | 50 ms |
 
 These targets are advisory. The average warning allows 1% jitter. The runner flags
@@ -424,8 +433,8 @@ heavy --gpu env SHOOTER_TRACE=1 SHOOTER_TRACE_GPU=1 target/release/shooter-clien
 node scripts/performance/native.mjs --frames 600 target/native.log target/native.json
 ```
 
-Omit both `--frames` arguments for live native play. Label a Potato session with
-`--graphics potato` on the parser. Offscreen runs wait for the GPU. Compare each mode
+Omit both `--frames` arguments for live native play. Label live sessions on the parser with
+`--graphics balanced` or `--graphics potato` when using those presets. Offscreen runs wait for the GPU. Compare each mode
 to its own baseline. The browser and native profilers also save `trace.json` next
 to their existing summaries.
 

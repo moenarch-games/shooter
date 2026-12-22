@@ -4,6 +4,7 @@ import { summarizeBindings, summarizeMappedCopies } from "./boundary.mjs";
 // Initial player-facing targets. Wall-clock observations are advisory even on CI.
 export const budgets = {
   standard: { fps: 60, p99Ms: 25, switchMs: 33 },
+  balanced: { fps: 60, p99Ms: 25, switchMs: 33 },
   potato: { fps: 30, p99Ms: 50, switchMs: 50 },
 };
 

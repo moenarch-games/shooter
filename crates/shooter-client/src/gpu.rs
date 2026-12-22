@@ -107,9 +107,10 @@ fn engine(
     let world = World::engine(render_engine::world::World::new(&renderer));
     // A saved Potato preference should never allocate a full-size multisampled
     // scene just to discard it before the first frame.
-    let mut viewport = match graphics {
-        Graphics::Standard => Viewport::new(&renderer, width, height),
-        Graphics::Potato => Viewport::new(&renderer, 1, 1),
+    let mut viewport = if graphics.full_resolution() {
+        Viewport::new(&renderer, width, height)
+    } else {
+        Viewport::new(&renderer, 1, 1)
     };
     configure_graphics(&renderer, &mut viewport, graphics);
     viewport.resize(&renderer, width, height);
@@ -135,9 +136,10 @@ const AMBIENT_OCCLUSION: AmbientOcclusion = AmbientOcclusion {
 };
 
 fn samples(graphics: Graphics) -> Msaa {
-    match graphics {
-        Graphics::Potato => Msaa::Off,
-        Graphics::Standard => Msaa::Sample4,
+    if graphics.full_resolution() {
+        Msaa::Sample4
+    } else {
+        Msaa::Off
     }
 }
 
@@ -152,7 +154,7 @@ fn configure_graphics(renderer: &Renderer, viewport: &mut Viewport, graphics: Gr
         viewport.set_msaa(renderer, samples(graphics));
     }
     viewport.set_render_scale(renderer, graphics.render_scale());
-    if graphics == Graphics::Standard {
+    if graphics.full_resolution() {
         viewport.set_msaa(renderer, samples(graphics));
         viewport.set_bloom(renderer, Some(BLOOM));
         if let Err(error) = viewport.set_ambient_occlusion(renderer, Some(AMBIENT_OCCLUSION)) {
@@ -365,11 +367,11 @@ impl Gpu {
         }
     }
 
-    /// Prime single-sample lighting and particle shaders during Standard menu loading.
+    /// Prime single-sample lighting and particle shaders during full-resolution menu loading.
     /// Even with async pipelines, creating these modules can stall the browser's GPU
     /// queue. Leave saved Potato starts and direct matches free of extra work.
     pub(crate) fn prime_menu_graphics(&self) {
-        if self.graphics == Graphics::Standard {
+        if self.graphics.full_resolution() {
             match &self.output {
                 Output::Device(gpu) => {
                     gpu.prepare_graphics(
@@ -390,7 +392,10 @@ impl Gpu {
     /// current viewport in full until the new pipelines are ready. Choosing the current
     /// setting again cancels the switch without discarding any background work.
     pub(crate) fn set_graphics(&mut self, graphics: Graphics) -> bool {
-        if self.graphics == graphics {
+        // Standard and Balanced use the same targets, pipelines and screen effects.
+        // Switching between them only changes the next scene's shadow settings.
+        if self.graphics.full_resolution() == graphics.full_resolution() {
+            self.graphics = graphics;
             return false;
         }
         match &mut self.output {
@@ -402,7 +407,7 @@ impl Gpu {
             }
             #[cfg(target_arch = "wasm32")]
             Output::WebGl => {
-                if graphics == Graphics::Standard && webgl::standard_pending() {
+                if graphics.full_resolution() && webgl::standard_pending() {
                     return true;
                 }
             }
@@ -490,6 +495,19 @@ impl Gpu {
         mut trace: Option<&mut crate::trace::Trace>,
     ) -> Result<(), String> {
         let start = trace.as_ref().map(|_| web_time::Instant::now());
+        if self.graphics == Graphics::Balanced {
+            // The WebGL mirror creates its lighting once. Keep its map sizes
+            // across switches, even when the first frame uses Balanced.
+            #[cfg(target_arch = "wasm32")]
+            let maps = scene.shadow_maps;
+            render_engine::quality::QualityProfile::Low
+                .settings()
+                .apply(scene);
+            #[cfg(target_arch = "wasm32")]
+            if matches!(self.output, Output::WebGl) {
+                scene.shadow_maps = maps;
+            }
+        }
         let result = match &mut self.output {
             Output::Device(gpu) => {
                 if self.graphics == Graphics::Potato {
@@ -616,7 +634,7 @@ impl Device {
             Cold => {
                 let requests = lighting_requests(Warmup::of(&world.world), world);
                 let preview = self.prepare_graphics(graphics, requests);
-                if graphics == Graphics::Standard {
+                if graphics.full_resolution() {
                     self.alternate = PrepareBloom(Box::new(preview), self.queue_progress());
                     return true;
                 }
@@ -658,7 +676,7 @@ impl Device {
         for request in requests {
             self.renderer.warm_up(&preview, &request);
         }
-        if graphics == Graphics::Standard {
+        if graphics.full_resolution() {
             // The live scene selects its tone mapper after viewport creation.
             // Warm both scaled and full-size variants of that mapper too.
             self.renderer.warm_up(&self.viewport, &Warmup::default());
@@ -787,12 +805,30 @@ fn graphics_preparation_survives_cancellation_and_new_kits() -> Result<(), Strin
         }
         assert_eq!(gpu.graphics, graphics);
         let Output::Device(device) = &gpu.output;
-        let atmosphere = graphics == Graphics::Standard && device.renderer.capabilities().sky;
+        let atmosphere = graphics.full_resolution() && device.renderer.capabilities().sky;
         for lighting in [scene::Lighting::DRYDOCK, scene::Lighting::PROVING_CELL] {
             let mut view = scene::frame(Vec3::Y, Vec3::NEG_Z, vec![], &lighting);
             let hazy = view.fog.is_some();
             gpu.render(&mut view, &[], 0)?;
             assert_eq!(view.sky.is_some(), atmosphere);
+            let shadows = view.sun.unwrap().shadows;
+            match graphics {
+                Graphics::Standard => {
+                    assert_eq!(view.shadow_maps.directional, 2048);
+                    assert_eq!(shadows.unwrap().num_cascades, 4);
+                }
+                Graphics::Balanced => {
+                    assert_eq!(view.shadow_maps.directional, 1024);
+                    let budget = shadows.unwrap();
+                    assert_eq!(budget.num_cascades, 2);
+                    assert_eq!(budget.cascade_update_intervals[..2], [1, 2]);
+                    assert_eq!(
+                        view.camera.shadow_filter,
+                        render_engine::scene::ShadowFilter::Hardware2x2
+                    );
+                }
+                Graphics::Potato => assert!(shadows.is_none()),
+            }
             assert_eq!(view.fog.is_some(), hazy && !atmosphere);
             assert_eq!(view.clear_color, lighting.clear_color);
         }
@@ -809,6 +845,12 @@ fn graphics_preparation_survives_cancellation_and_new_kits() -> Result<(), Strin
     gpu.warm_up();
     assert!(gpu.set_graphics(Graphics::Standard));
     assert_eq!(gpu.graphics, Graphics::Potato);
+    switch(&mut gpu, Graphics::Balanced)?;
+    assert!(!gpu.set_graphics(Graphics::Standard));
+    switch(&mut gpu, Graphics::Standard)?;
+    assert!(!gpu.set_graphics(Graphics::Balanced));
+    switch(&mut gpu, Graphics::Balanced)?;
+    switch(&mut gpu, Graphics::Potato)?;
     switch(&mut gpu, Graphics::Standard)?;
     let Output::Device(device) = &gpu.output;
     assert_eq!(device.viewport.bloom(), Some(BLOOM));

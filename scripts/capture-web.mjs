@@ -26,6 +26,7 @@ import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
+import { budgets } from "./performance/metrics.mjs";
 import { graphicsArgs } from "./performance/browser.mjs";
 
 const RESULT_TIMEOUT_MS = 300_000;
@@ -76,7 +77,7 @@ const args = graphicsArgs(process.env.SHOOTER_CAPTURE_RENDERER, !!process.env.SH
 // WebGPU developer features keep them unquantized.
 if (process.env.SHOOTER_CAPTURE_GPU_TIMING) args.push("--enable-webgpu-developer-features");
 const graphics = process.env.SHOOTER_CAPTURE_GRAPHICS ?? "standard";
-if (!["standard", "potato"].includes(graphics)) throw new Error("Expected standard or potato");
+if (!Object.hasOwn(budgets, graphics)) throw new Error("Expected standard, balanced or potato");
 const rate = Number(process.env.SHOOTER_CAPTURE_CPU_RATE ?? 1);
 if (!Number.isFinite(rate) || rate < 1) throw new Error("Expected CPU slowdown >= 1");
 const browser = await chromium.launch({ args });
@@ -95,7 +96,7 @@ try {
       await cdp.send("Emulation.setCPUThrottlingRate", { rate });
     }
     await page.addInitScript((graphics) => {
-      if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
+      if (graphics !== "standard") localStorage.setItem("shooter.graphics", graphics);
       if (!window.GPUQueue) return;
       const submit = GPUQueue.prototype.submit;
       GPUQueue.prototype.submit = function (buffers) {
