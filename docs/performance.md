@@ -190,6 +190,19 @@ and skip frames while full. Unsupported or late measurements are absent. WebGL h
 local decoder after sampling. `--no-workers` forces the recovery path. Keep these
 correctness runs separate from timing baselines.
 
+### Check kit validation at startup
+
+Run `heavy --gpu node scripts/performance/kit-validation.mjs` after the Pages build.
+The client uses Web Crypto for each archive and selected files of at least 32 KiB.
+Smaller files and manifests use the local SHA-256 implementation. Both paths use
+the same pinned hashes. The browser check covers a missing API, rejected calls,
+mismatched archive and file digests, and a damaged arena download. Add a new
+kit's directory prefix to the test's `kits` list when adding a release archive.
+
+Use `--cpu 4 --phone --graphics potato startup` on each renderer for separate
+timing runs. Compare navigation to `assetsReadyMs` and the duration of long tasks
+up to that point. The integrity checks can run before frame collection starts.
+
 ## Decide whether a change helped
 
 | Starting target | Average FPS | p99 interval | Longest frame during a switch to this setting |
