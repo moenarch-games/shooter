@@ -160,8 +160,8 @@ function prepareStandard(state, shadows, sky) {
   }
 }
 
-export function draw(commands, data, sceneJson, items, size, scale, fullResolution, steps, dt) {
-  if (remote) return remote.draw(commands, data, sceneJson, items, size, scale, fullResolution, steps, dt);
+export function draw(commands, data, sceneJson, items, size, scale, fullResolution, steps, dt, prefix, suffix) {
+  if (remote) return remote.draw(commands, data, sceneJson, items, size, scale, fullResolution, steps, dt, prefix, suffix);
   const [width, height] = size;
   const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, paintHud } = lane;
@@ -210,7 +210,7 @@ export function draw(commands, data, sceneJson, items, size, scale, fullResoluti
     else lane.standard = "ready";
   }
   mark?.("presetMs");
-  paintHud(items, width, height);
+  paintHud(items, width, height, prefix, suffix);
   mark?.("hudMs");
   if (lane.profiling) performance.measure("shooter-webgl-draw", { start });
 }
@@ -233,27 +233,34 @@ function preview(texture) {
   return lane.previews.get(texture);
 }
 
-// The 2D canvas keeps its pixels while the 3D view moves. Keep a private
-// copy of the last commands because the next WASM call can reuse the view.
+// Keep packed floats independently of the borrowed WASM view. A patch
+// replaces the middle, retaining prefix and suffix lengths in floats.
 export function hudPainter(ctx, mirror) {
   const { canvas } = ctx;
-  let previous = new Float32Array();
-  let length = -1;
-  canvas.addEventListener("contextrestored", () => { length = -1; });
-  return (items, width, height) => {
+  let items = new Float32Array();
+  let length = 0;
+  let reusable = false;
+  canvas.addEventListener("contextrestored", () => { reusable = false; });
+  return (patch, width, height, prefix = 0, suffix = 0) => {
+    const next = prefix + patch.length + suffix;
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
       canvas.height = height;
-    } else if (length === items.length) {
+    } else if (reusable && length === next) {
       let i = 0;
-      while (i < length && previous[i] === items[i]) i++;
-      if (i === length) return;
+      while (i < patch.length && items[prefix + i] === patch[i]) i++;
+      if (i === patch.length) return;
     }
-    length = -1;
-    if (!paintItems(ctx, mirror, items)) return;
-    if (previous.length < items.length) previous = new Float32Array(items.length);
-    previous.set(items);
-    length = items.length;
+    if (items.length < next) {
+      const larger = new Float32Array(next);
+      larger.set(items);
+      items = larger;
+    }
+    if (suffix && length !== next) items.copyWithin(next - suffix, length - suffix, length);
+    items.set(patch, prefix);
+    length = next;
+    reusable = false;
+    reusable = paintItems(ctx, mirror, items.subarray(0, length));
   };
 }
 

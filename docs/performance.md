@@ -281,6 +281,16 @@ output directories for different diagnostic flags to preserve the same scenario 
    linear memory capacity and the JS heap is a browser sample. Neither is a count of
    live Rust allocations. Compare their trends over repeated cycles.
 
+   On WebGL, the HUD sends the changed span of its packed floats plus two
+   counts for the unchanged prefix and suffix. Both counts are in floats,
+   so an edit can start within a glyph or rectangle. A shorter list can
+   remove commands with an empty span. The page and render worker retain
+   their own copy for resize, context restoration and preview texture changes.
+   Keep the encoder in `gpu/webgl.rs` and the painter in `web/webgl.js` in sync.
+   Compare `mirrorBytes` and, with `--render-worker`, `workerTransferBytes`
+   in `switch-match` during menu idle and combat. Also check a scripted
+   `burst`, where edits near both ends can still send most of the list.
+
    On WebGPU, run `--details idle burst` or `--boundary idle battle`.
    `particleDraws` counts indirect commands using render-engine's
    `particle counters` buffer, including commands that find no live particles.

@@ -58,6 +58,7 @@ enum Output {
     #[cfg(target_arch = "wasm32")]
     WebGl {
         worker: bool,
+        hud: webgl::Hud,
     },
 }
 
@@ -276,7 +277,10 @@ impl Gpu {
         crate::log("render-engine on WebGL 2");
         Ok(Self {
             graphics,
-            output: Output::WebGl { worker },
+            output: Output::WebGl {
+                worker,
+                hud: webgl::Hud::default(),
+            },
             size: (size.width.max(1), size.height.max(1)),
             world,
         })
@@ -354,7 +358,7 @@ impl Gpu {
     /// drain the last submission too, before announcing the final picture.
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn render_busy(&self, drain: bool) -> bool {
-        matches!(self.output, Output::WebGl { worker: true }) && webgl::render_busy(drain)
+        matches!(self.output, Output::WebGl { worker: true, .. }) && webgl::render_busy(drain)
     }
 
     /// An offscreen target keeps its size.
@@ -550,7 +554,8 @@ impl Gpu {
                 )
             }
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl { .. } => webgl::render(
+            Output::WebGl { hud, .. } => webgl::render(
+                hud,
                 &mut self.world,
                 scene,
                 ui,

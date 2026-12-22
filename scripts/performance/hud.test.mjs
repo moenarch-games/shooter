@@ -55,9 +55,33 @@ test("a preview can become available without changing its texture handle", () =>
   image[0] = 3;
   draw(glyph(), 100, 50);
   draw(image, 100, 50);
-  draw(image, 100, 50);
+  draw(new Float32Array(), 100, 50, image.length, 0);
   draw(glyph(), 100, 50);
   assert.deepEqual(calls.filter(([kind]) => kind !== "clear"), [
     ["text", "A"], ["texture", 2], ["texture", 2], ["text", "A"],
   ]);
+});
+
+test("HUD retains both sides of an edit through insertions, removals and a resize", () => {
+  const { calls, canvas, draw } = fixture();
+  const letter = (tag) => Float32Array.of(-tag, ...glyph().subarray(1));
+  const empty = new Float32Array();
+  const paint = (patch, prefix, suffix, width = 100) => {
+    calls.length = 0;
+    draw(patch, width, 50, prefix, suffix);
+    return calls.filter(([kind]) => kind === "text").map(([, text]) => text).join("");
+  };
+  const initial = Float32Array.of(...letter(65), ...letter(67));
+  assert.equal(paint(initial, 0, 0), "AC");
+  initial.fill(0); // WASM is free to reuse the whole slice.
+  assert.equal(paint(letter(66), 10, 10), "ABC");
+  assert.equal(paint(Float32Array.of(-68), 10, 19), "ADC");
+  assert.equal(paint(empty, 10, 10), "AC");
+  assert.equal(paint(empty, 20, 0), "");
+  assert.equal(calls.length, 0);
+  assert.equal(paint(empty, 20, 0, 200), "AC");
+  canvas.dispatchEvent(new Event("contextrestored"));
+  assert.equal(paint(empty, 20, 0, 200), "AC");
+  assert.equal(paint(empty, 0, 0, 200), "");
+  assert.deepEqual(calls, [["clear", 0, 0, 200, 50]]);
 });
