@@ -7,6 +7,27 @@ export const budgets = {
   potato: { fps: 30, p99Ms: 50, switchMs: 50 },
 };
 
+function summarizeBufferTransfers(rows) {
+  const totals = new Map();
+  for (const row of rows) {
+    let written = 0;
+    for (const [label, transfer] of Object.entries(row.bufferTransfers ?? {})) {
+      const total = totals.get(label) ?? { writes: 0, writeBytes: 0, fromWasm: 0, copies: 0, copyBytes: 0 };
+      for (const field of Object.keys(total)) {
+        const value = transfer[field];
+        if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Invalid ${label} ${field} in frame ${row.index}`);
+        total[field] += value;
+      }
+      if (transfer.fromWasm > transfer.writeBytes || (!transfer.writes && transfer.writeBytes) ||
+          (!transfer.copies && transfer.copyBytes)) throw new Error(`Inconsistent ${label} transfers in frame ${row.index}`);
+      written += transfer.writeBytes;
+      totals.set(label, total);
+    }
+    if (written !== row.writeBufferBytes) throw new Error(`Inconsistent writeBufferBytes in frame ${row.index}`);
+  }
+  return Object.fromEntries([...totals].sort((a, b) => b[1].writeBytes - a[1].writeBytes));
+}
+
 export function stats(values) {
   const sorted = values.filter(Number.isFinite).sort((a, b) => a - b);
   if (!sorted.length) return null;
@@ -26,6 +47,7 @@ function summarize(rows, graphics, boundary, renderer) {
     metrics[field] = stats(rows.map((row) => row[field]));
   }
   if (boundary) {
+    metrics.bufferTransfers = summarizeBufferTransfers(rows);
     metrics.bindings = summarizeBindings(rows);
     metrics.mappedCopies = summarizeMappedCopies(rows);
     for (const field of ["wasmExports", "jsImportMs", "wasmExportMs", "decodedUtf8Bytes", "u8SetIntoWasmBytes", "u8SetFromWasmBytes",

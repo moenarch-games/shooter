@@ -8,7 +8,8 @@ export function installBoundary(origin) {
   function reset() {
     frame = { wasmExports: 0, jsImportMs: 0, wasmExportMs: 0, decodedUtf8Bytes: 0,
       u8SetIntoWasmBytes: 0, u8SetFromWasmBytes: 0, utf8Ms: 0, u8SetIntoWasmMs: 0, u8SetFromWasmMs: 0,
-      importJsonMs: 0, bindings: Object.create(null), mappedCopies: Object.create(null) };
+      importJsonMs: 0, bindings: Object.create(null), mappedCopies: Object.create(null),
+      bufferTransfers: Object.create(null) };
   }
   reset();
 
@@ -105,6 +106,11 @@ export function installBoundary(origin) {
     return result;
   };
 
+  function destination(buffer) {
+    return frame.bufferTransfers[buffer.label || "(unlabelled)"] ??=
+      { writes: 0, writeBytes: 0, fromWasm: 0, copies: 0, copyBytes: 0 };
+  }
+
   const parse = JSON.parse;
   JSON.parse = function (...args) {
     if (active?.time !== "jsImportMs") return parse(...args);
@@ -116,6 +122,17 @@ export function installBoundary(origin) {
 
   window.shooterBoundary = {
     parseFrame: parse,
+    copyBuffer(buffer, size) {
+      const transfer = destination(buffer);
+      transfer.copies++;
+      transfer.copyBytes += size;
+    },
+    writeBuffer(buffer, data, size) {
+      const transfer = destination(buffer);
+      transfer.writes++;
+      transfer.writeBytes += size;
+      if (inWasm(data)) transfer.fromWasm += size;
+    },
     wrap,
     observeExports(instance) {
       const exports = { ...instance.exports };

@@ -322,6 +322,27 @@ Use `--cpu 4 --phone --graphics potato startup` on each renderer for separate
 timing runs. Compare navigation to `assetsReadyMs` and the duration of long tasks
 up to that point. The integrity checks can run before frame collection starts.
 
+### Find WebGPU uploads by destination
+
+With `--boundary`, each frame and phase has a `bufferTransfers` table keyed by
+the destination buffer label. Buffers with the same label share a row. Empty
+labels appear under `(unlabelled)`. For example, inspect combat after startup
+in the scripted battle with the Potato preset and phone viewport.
+
+```sh
+heavy --gpu node scripts/performance/run.mjs --phone --renderer webgpu \
+  --graphics potato --boundary --out target/boundary battle
+jq '.runs[].summary.phases.scripted.bufferTransfers' target/boundary/battle-webgpu-potato-phone.json
+```
+
+Compare `writes` and `writeBytes` for direct queue writes. The `fromWasm`
+subset uses the current WASM memory as the source, including views after memory
+growth. The runner checks the destination totals against each frame's
+`writeBufferBytes`. For staged work, follow `mappedCopies` and then look at
+`copies` and `copyBytes` for encoded GPU buffer copies. A single upload can feed
+several copies. Adding those bytes to the upload would count data twice.
+These counters exclude texture writes and do not read buffer contents.
+
 ## Decide whether a change helped
 
 | Starting target | Average FPS | p99 interval | Longest frame during a switch to this setting |
