@@ -233,6 +233,7 @@ try {
       ...(scenario === "soak" && { seconds }), ...(scenario === "hosted" && { delay }),
       ...(scenario === "switch-match" && { initialGraphics: graphics === "potato" ? "standard" : "potato" }),
       graphics, renderer, phone, ...(physical && { physical }), viewport, cpu, swiftshader, countImports,
+      ...(countImports && journeys[scenario].frames && { geometry: renderer === "webgpu" ? "lit" : "webgl" }),
       ...(renderWorker && { renderWorker }), ...(boundary && { boundary }), ...(values["verify-staging"] && { verifyStaging: true }),
       cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
       gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
@@ -260,6 +261,9 @@ try {
         const applied = [["applied", s.inputToPresetMs], ["match", s.inputToMatchMs], ["shot", s.inputToShotMs]]
           .map(([label, sample]) => sample ? `, ${label} in ${sample.max.toFixed(1)} ms` : "").join("");
         console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}${applied}`);
+        if (s.triangles) {
+          console.log(`  ${workload.geometry} triangles/frame mean ${s.triangles.mean.toFixed(0)}, max ${s.triangles.max}`);
+        }
         if (s.workerFps) {
           console.log(`  worker ${s.workerFps.toFixed(1)} fps, dispatch to submission p99 ${s.dispatchToSubmitMs.p99.toFixed(1)} ms, reply p99 ${s.workerReplyMs.p99.toFixed(1)} ms`);
         }

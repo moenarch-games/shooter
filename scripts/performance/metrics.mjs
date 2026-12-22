@@ -67,7 +67,7 @@ function summarize(rows, graphics, boundary, renderer) {
     "inputToSubmitMs", "inputToPresetMs", "inputToMatchMs", "inputToShotMs", "gpuMs", "queueCompletionMs",
     "ticks", "draws", "passes", "instanceUploads", "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
     "shots", "mirrorBytes", "mirrorBatches", "meshBatches", "mirrorBatchBytes",
-    "glDraws", "glBufferBytes", "glPrograms", "workerUploadMs", "workerMaxTransferBytes",
+    "triangles", "glDraws", "glBufferBytes", "glPrograms", "workerUploadMs", "workerMaxTransferBytes",
     "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
     metrics[field] = stats(rows.map((row) => row[field]));
   }
@@ -185,6 +185,22 @@ export function analyze(rows, workload, workers = []) {
     if (!switching && name !== "startup" && summary.stallsOver100Ms) misses.push(`${name} > 100 ms`);
     if (steady && summary.averageFps && summary.averageFps < target.fps * 0.99) {
       misses.push(`${name} below ${target.fps} FPS`);
+    }
+  }
+  if (workload.geometry) {
+    const scripted = phases.scripted;
+    const triangles = scripted?.triangles;
+    if (!triangles || triangles.samples !== scripted.frames ||
+        groups.get("scripted").some(row => !row.assetsReady || !Number.isSafeInteger(row.triangles) || row.triangles <= 0)) {
+      throw new Error("Missing assets or invalid scripted triangle counts");
+    }
+    // Only the fixed emulated viewport has reproducible LOD and culling.
+    // WebGL includes all passes, WebGPU only the lit triangle lists.
+    if (graphics === "potato" && workload.phone && !workload.physical && ["burst", "battle"].includes(scenario)) {
+      const limit = renderer === "webgpu" ? 550_000 : 820_000;
+      if (triangles.mean > limit) {
+        throw new Error(`${scenario} ${renderer} mean ${triangles.mean.toFixed(1)} triangles/frame exceeds ${limit}`);
+      }
     }
   }
   if (renderer === "webgpu" && countImports && ["idle", "burst", "battle"].includes(scenario)) {

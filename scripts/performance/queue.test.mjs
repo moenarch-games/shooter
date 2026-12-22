@@ -3,7 +3,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { observe } from "./observe.mjs";
 
-function browser(gpuTiming, swiftshader = false, countImports = false, firstQueue = false) {
+function browser(gpuTiming, swiftshader = false, countImports = false, firstQueue = false, geometry) {
   const pending = [];
   class GPUQueue {
     submit() {}
@@ -20,13 +20,20 @@ function browser(gpuTiming, swiftshader = false, countImports = false, firstQueu
   class GPUDevice {
     createBuffer(descriptor) { return descriptor; }
   }
+  class GPUCommandEncoder {
+    beginRenderPass() { return new GPURenderPassEncoder(); }
+  }
   class GPURenderPassEncoder {
+    draw() {}
+    drawIndexed() {}
+    drawIndexedIndirect() {}
+    executeBundles() {}
     drawIndirect(buffer, offset) { this.last = [buffer, offset]; }
   }
-  const window = { GPUQueue, GPUAdapter, GPUDevice, GPURenderPassEncoder };
+  const window = { GPUQueue, GPUAdapter, GPUDevice, GPURenderPassEncoder, GPUCommandEncoder };
   // Playwright injects the serialized observer before the game's first submission.
-  runInNewContext(`(${observe})({ gpuTiming, swiftshader, countImports, firstQueue })`, {
-    window, gpuTiming, swiftshader, countImports, firstQueue, Worker: class {},
+  runInNewContext(`(${observe})({ gpuTiming, swiftshader, countImports, firstQueue, geometry })`, {
+    window, gpuTiming, swiftshader, countImports, firstQueue, geometry, Worker: class {},
     addEventListener() {}, document: { addEventListener() {} }, performance: { now: () => now },
     PerformanceObserver: { supportedEntryTypes: [] },
   });
@@ -39,6 +46,24 @@ function browser(gpuTiming, swiftshader = false, countImports = false, firstQueu
   }
   return { window, pending, draw, loseDevice(reason) { lose(reason); }, setTime(t) { now = t; } };
 }
+
+test("lit triangles count direct instances and exclude other passes even with interleaved encoders", () => {
+  const { window, draw } = browser(false, false, false, false, "lit");
+  const lit = new window.GPUCommandEncoder().beginRenderPass({ label: "lit" });
+  const shadow = new window.GPUCommandEncoder().beginRenderPass({ label: "shadow" });
+  lit.draw(9);
+  shadow.drawIndexed(900);
+  shadow.drawIndirect({}, 0);
+  lit.drawIndexed(12, 3, 5, 12, 1);
+  lit.draw(15, 0);
+  draw(0);
+  new window.GPUCommandEncoder().beginRenderPass({ label: "lit" }).draw(12, 2);
+  draw(16);
+  assert.deepEqual(Array.from(window.shooterTrace.drain(true).frames, row => row.triangles), [15, 8]);
+  for (const method of ["drawIndirect", "drawIndexedIndirect", "executeBundles"]) {
+    assert.throws(() => lit[method]([], 0), /Cannot count lit triangles/);
+  }
+});
 
 test("detailed WebGPU traces distinguish missing counters, inactive emitters and indirect draws", () => {
   for (const detailed of [false, true]) {

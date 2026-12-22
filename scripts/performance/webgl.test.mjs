@@ -5,10 +5,16 @@ import { webglCounters } from "../../web/webgl.js";
 import { observe } from "./observe.mjs";
 import { analyze } from "./metrics.mjs";
 
-function browser(boundary, renderWorker = false) {
+function browser(boundary, renderWorker = false, geometry) {
   let now = 0;
   const events = {};
-  class WebGL2RenderingContext { drawArrays() {} }
+  class WebGL2RenderingContext {
+    TRIANGLES = 4;
+    drawArrays() {}
+    drawElements() {}
+    drawArraysInstanced() {}
+    drawElementsInstanced() {}
+  }
   const window = { WebGL2RenderingContext, shooterBoundary: {
     parseFrame: JSON.parse,
     finishFrame: () => ({ wasmExports: 1, wasmExportMs: 1, jsImportMs: 12, decodedUtf8Bytes: 0,
@@ -17,16 +23,31 @@ function browser(boundary, renderWorker = false) {
         "export step": { calls: 1, selfMs: 1 }, "import draw": { calls: 1, selfMs: 12 },
       }, mappedCopies: {} }),
   } };
-  runInNewContext(`(${observe})({ boundary, renderWorker, renderer: "webgl2" })`, { window, boundary, renderWorker, Worker: class {},
+  runInNewContext(`(${observe})({ boundary, renderWorker, geometry, renderer: "webgl2" })`, { window, boundary, renderWorker, geometry, Worker: class {},
     addEventListener(name, fn) { events[name] = fn; }, document: { addEventListener() {}, querySelector: () => renderWorker }, performance: { now: () => now, timeOrigin: 100 },
     PerformanceObserver: { supportedEntryTypes: [] } });
-  return { trace: window.shooterTrace, now: () => now, advance(ms) { now += ms; },
+  return { gl: new WebGL2RenderingContext(), trace: window.shooterTrace, now: () => now, advance(ms) { now += ms; },
     press() { events.pointerdown({ timeStamp: now }); }, submit(fields = {}) {
-    new WebGL2RenderingContext().drawArrays();
+    new WebGL2RenderingContext().drawArrays(0, 0, 1);
     window.shooterTraceFrame(JSON.stringify({ startMs: now, ticks: 1, draws: 1, mirrorBytes: 80,
       rendered: true, ok: true, workMs: 13, ...fields }));
   } };
 }
+
+test("WebGL triangles use the right count and instance arguments for each draw", () => {
+  const { gl, trace, submit } = browser(false, false, "webgl");
+  gl.drawArrays(gl.TRIANGLES, 12, 9);
+  gl.drawElements(gl.TRIANGLES, 6, 5123, 0);
+  gl.drawArraysInstanced(gl.TRIANGLES, 15, 3, 4);
+  gl.drawElementsInstanced(gl.TRIANGLES, 6, 5123, 0, 5);
+  gl.drawArrays(1, 0, 30);
+  submit();
+  submit();
+  const [first, second] = trace.drain(true).frames;
+  assert.equal(first.triangles, 19);
+  assert.equal(first.glDraws, 6);
+  assert.equal(second.triangles, 0);
+});
 
 test("WebGL counts every mirror upload and splits the draw across the WASM frame", () => {
   const { trace, now, advance, submit } = browser(true);
@@ -73,6 +94,7 @@ test("ordinary WebGL runs do not time the draw stages", () => {
   const [row] = trace.drain(true).frames;
   assert.equal(row.mirrorBatchBytes, 12);
   assert.equal(row.webgl, undefined);
+  assert.equal(row.triangles, undefined);
 });
 
 test("worker draw stages stay with the dispatch across phases and a drain", () => {
@@ -116,7 +138,7 @@ test("worker draw stages stay with the dispatch across phases and a drain", () =
 });
 
 test("join delayed worker submissions to the right WASM frames across drains", () => {
-  const { trace, advance, submit } = browser(false, true);
+  const { trace, advance, submit } = browser(false, true, "webgl");
   submit();
   advance(15);
   submit();
@@ -127,7 +149,7 @@ test("join delayed worker submissions to the right WASM frames across drains", (
   submit();
   const ack = (submitted, batches) => trace.rendered({ worker: {
     submitted, workerMs: 8, workerTransferBytes: batches * 64, workerMaxTransferBytes: 64,
-    workerUploadMs: batches - 1, dispatchToSubmitMs: 10, glDraws: 5, mirrorBatches: batches, mirrorBatchBytes: 60,
+    workerUploadMs: batches - 1, dispatchToSubmitMs: 10, glDraws: 5, triangles: batches * 40, mirrorBatches: batches, mirrorBatchBytes: 60,
   } });
   advance(85); // The page can be busy after both draws have been submitted.
   ack(110, 2);
@@ -138,6 +160,7 @@ test("join delayed worker submissions to the right WASM frames across drains", (
   assert.equal(rows.length, 2);
   for (const timing of late.timings) Object.assign(rows.find(r => r.startMs === timing.startMs), timing);
   const run = () => analyze(rows, { renderer: "webgl2", graphics: "standard", renderWorker: true });
+  assert.deepEqual(rows.map(row => row.triangles), [80, 40]);
   assert.equal(run().all.workerFps, 50);
   assert.equal(run().all.averageFps, 1000 / 15);
   assert.equal(run().all.workerMaxTransferBytes.max, 64);
