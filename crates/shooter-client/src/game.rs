@@ -22,9 +22,20 @@ pub const PRACTICE_SEED: u64 = 1;
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(js_name = preparePractice)]
 pub fn prepare_practice() -> Result<(), String> {
-    Game::bot_match(MapId::Greybox, 2, Handling::default(), Mode::Deathmatch)
-        .tick(Intent::default())
-        .map(|_| ())
+    let mut game = Game::bot_match(MapId::Greybox, 2, Handling::default(), Mode::Deathmatch);
+    game.tick(Intent::default())?;
+    // The lone bot scans on a later tick. Exercise the camera overlap query
+    // here so the first fight need not compile it on the page.
+    if let Game::Practice { session, .. } = game
+        && let [player, bot] = session.fighters.as_slice()
+    {
+        std::hint::black_box(shooter_sim::aim::at(
+            Some(&session.world),
+            bot.eye(),
+            player.eye(),
+        ));
+    }
+    Ok(())
 }
 
 /// What one local tick produced.

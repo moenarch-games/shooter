@@ -294,8 +294,10 @@ output directories for different diagnostic flags to preserve the same scenario 
    to 200 ms for already dispatched decoding before the first upload. Remote
    downloads continue independently. Worker failures use the original validated files.
 6. On the first texture queue drain, the menu and direct practice reuse that worker
-   for one tick with a bot on the greybox map. This lets browsers that share compiled
-   code between WASM instances prepare the first physics and bot calls. No state
+   for one tick with a bot on the greybox map and one aim calculation from the
+   bot to the player. The bot scans for targets on a later tick, so the first tick
+   alone misses the camera query. Browsers that share compiled code between WASM
+   instances can prepare the first physics, bot and aiming calls this way. No state
    passes to the real match. The worker terminates when idle. The game never waits
    for that tick or repeats it on the main thread. Direct connections and invitations
    skip it. Compare the first frame with nonzero ticks in `join` with the second
