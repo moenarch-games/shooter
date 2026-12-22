@@ -78,7 +78,9 @@ jobs:
         else
           scripts/profile.sh target/profile web
         fi
-        node scripts/performance/run.mjs --swiftshader --details --verify-textures --out target/profile/live menu input match
+        # Warm Standard while drawing Potato. The return switch can use the
+        # pipelines compiled at startup. The 120-frame profile stays Standard.
+        node scripts/performance/run.mjs --swiftshader --graphics potato --details --verify-textures --out target/profile/live menu input match
         node scripts/performance/run.mjs --swiftshader --renderer webgl2 --graphics potato --phone --details --out target/profile/live startup
       artifact_paths: target/profile
       upload_artifacts_on: always
