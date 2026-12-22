@@ -3,7 +3,7 @@
 // animation frame, as the native `--frames`) and waits for the frame times the page sets on
 // `window.shooterProfile`. They go to $SHOOTER_WEB_PROFILE_OUT when it is set (the profiler
 // keeps the trace, not the journey's output). See docs/foundation-data.md.
-import { confirmSwiftShader } from "./performance/browser.mjs";
+import { confirmSwiftShader, waitForSoftwareProfile } from "./performance/browser.mjs";
 import { observe } from "./performance/observe.mjs";
 import { analyze } from "./performance/metrics.mjs";
 import { serve } from "./performance/serve.mjs";
@@ -11,7 +11,6 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const FRAMES = 120;
-const RESULT_TIMEOUT_MS = 240_000;
 const root = path.resolve("web/dist");
 export async function run({ page }) {
   await readFile(path.join(root, "shooter_client_bg.wasm")).catch(() => {
@@ -42,10 +41,7 @@ export async function run({ page }) {
     let result;
     try {
       await Promise.race([failure, page.goto(`http://127.0.0.1:${port}/?frames=${FRAMES}`, { waitUntil: "load" })]);
-      const handle = await Promise.race([failure, page.waitForFunction(() => window.shooterProfile, null, {
-        timeout: RESULT_TIMEOUT_MS, polling: 500,
-      })]);
-      result = await handle.jsonValue();
+      result = await Promise.race([failure, waitForSoftwareProfile(page, FRAMES)]);
       if (!result.error) await Promise.race([failure, confirmSwiftShader(page)]);
     } catch (error) {
       result = { error: String(error.message ?? error).split("\n")[0] };

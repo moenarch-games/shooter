@@ -83,6 +83,12 @@ while JavaScript keeps submitting work. The software WebGPU checks require a
 SwiftShader device and a completed queue submission from a rendered frame.
 They fail on device loss. The live runner saves the partial trace.
 
+Scripted SwiftShader WebGPU runs wait up to four minutes for the next WASM
+frame or the game's final result, with a 90-minute overall limit. The error
+includes the last observed frame count. A frame callback records submission,
+so the runner still checks GPU completion separately. The nightly 120-frame
+run and other scripted scenarios share `waitForSoftwareProfile`.
+
 Keep launch flags in `scripts/performance/browser.mjs` and the Linux profiler's
 `profiles/web-client.yaml` in sync. Headless SwiftShader WebGPU keeps compositing enabled without a native Vulkan surface.
 Queue completion verifies work on the device. It cannot confirm what appeared

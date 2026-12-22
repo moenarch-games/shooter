@@ -55,6 +55,8 @@ jobs:
       packages: read
     uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
     with:
+      # Include the 95-minute software profile and the live checks that follow.
+      timeout_minutes: 150
       # Node runs runtime-profiler's Playwright driver; Bun installs Playwright (package.json).
       node_version: "24"
       # ANGLE probes the system Vulkan loader for VK_KHR_surface and

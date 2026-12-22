@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { confirmSwiftShader, graphicsArgs } from "./browser.mjs";
+import { runInNewContext } from "node:vm";
+import { confirmSwiftShader, graphicsArgs, waitForSoftwareProfile } from "./browser.mjs";
 
 test("the Linux profiler and live runner use the same SwiftShader presentation path", () => {
   const scenario = readFileSync(new URL("../../profiles/web-client.yaml", import.meta.url), "utf8");
@@ -38,4 +39,41 @@ test("the software profiler rejects missing or hardware devices before waiting f
     waitForFunction: async () => { throw new Error("queue stalled"); },
   };
   await assert.rejects(confirmSwiftShader(stalled), /queue stalled/);
+});
+
+function profilePage(samples) {
+  const calls = [];
+  return {
+    calls,
+    async waitForFunction(test, previous, { timeout }) {
+      calls.push({ previous, timeout });
+      // Exercise the serialized predicate with a window like the page's.
+      const window = samples.shift();
+      const value = runInNewContext(`(${test})(previous)`, { window, previous });
+      if (!value) throw new Error("no progress");
+      return { async jsonValue() { return value; }, async dispose() {} };
+    },
+  };
+}
+
+test("software profiles wait for the game's result even after the last frame callback", async () => {
+  const page = profilePage([{ shooterTrace: { count: 2 } }, { shooterTrace: { count: 120 } },
+    { shooterProfile: { frames: 120 } }]);
+  assert.equal((await waitForSoftwareProfile(page, 120)).frames, 120);
+  assert.deepEqual(page.calls.map((call) => call.previous), [0, 2, 120]);
+  assert.ok(page.calls.every((call) => call.timeout === 240_000));
+});
+
+test("a stopped software profile identifies the last frame and propagates game errors", async () => {
+  const frame = { shooterTrace: { count: 5 } };
+  await assert.rejects(waitForSoftwareProfile(profilePage([frame, frame]), 120), /5 of 120.*no progress/);
+  const error = profilePage([{ shooterProfile: { error: "lost device" } }]);
+  assert.equal((await waitForSoftwareProfile(error, 120)).error, "lost device");
+});
+
+test("software progress cannot renew the overall deadline", async () => {
+  const page = profilePage([{ shooterTrace: { count: 1 } }, { shooterTrace: { count: 2 } }]);
+  const times = [0, 0, 5_399_000, 5_400_000];
+  await assert.rejects(waitForSoftwareProfile(page, 120, () => times.shift()), /2 of 120.*deadline/);
+  assert.deepEqual(page.calls.map((call) => call.timeout), [240_000, 1000]);
 });

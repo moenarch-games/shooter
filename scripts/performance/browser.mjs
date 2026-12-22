@@ -24,3 +24,30 @@ export async function confirmSwiftShader(page) {
     { polling: 100, timeout: 120000 });
   await ready.dispose();
 }
+
+// SwiftShader can spend tens of seconds processing one Standard frame. Only
+// progress at the WASM frame boundary renews the stall timeout. The published
+// game result remains mandatory, with a separate cap for the entire run.
+export async function waitForSoftwareProfile(page, frames, now = () => performance.now()) {
+  const deadline = now() + 90 * 60_000;
+  let previous = 0;
+  try {
+    for (;;) {
+      const remaining = deadline - now();
+      if (remaining <= 0) throw new Error("overall deadline exceeded");
+      const handle = await page.waitForFunction((previous) => {
+        const count = window.shooterTrace?.count;
+        return window.shooterProfile ?? (count > previous && count);
+      }, previous, { polling: 500, timeout: Math.min(240_000, remaining) });
+      try {
+        const value = await handle.jsonValue();
+        if (typeof value !== "number") return value;
+        previous = value;
+      } finally {
+        await handle.dispose();
+      }
+    }
+  } catch (error) {
+    throw new Error(`Software profile at frame ${previous} of ${frames}: ${error.message}`, { cause: error });
+  }
+}

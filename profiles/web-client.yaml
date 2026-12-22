@@ -28,6 +28,7 @@ target:
 run:
   warmup_iterations: 0
   measurement_iterations: 1
-  timeout_seconds: 300
+  # The 90-minute journey plus queue verification and trace collection.
+  timeout_seconds: 5700
 collectors:
   - browser-chromium
