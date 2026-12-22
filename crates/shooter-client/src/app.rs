@@ -2939,12 +2939,18 @@ impl App {
         self.handoff.record(view);
         #[allow(clippy::cast_precision_loss)]
         let detail = self.gpu.as_ref().map(|gpu| {
-            robots::detail::View::new(
+            let (width, height) = gpu.size();
+            let detail = robots::detail::View::new(
                 pivot,
                 view,
-                gpu.size().1 as f32 * self.menu.prefs.graphics.render_scale(),
+                height as f32 * gpu.graphics().render_scale(),
                 local,
-            )
+            );
+            if gpu.world.world.is_mirrored() && gpu.graphics() == crate::prefs::Graphics::Potato {
+                detail.with_culling(width as f32 / height as f32)
+            } else {
+                detail
+            }
         });
         let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
         let drawn = match (&mut self.gpu, &mut self.robots) {
