@@ -38,8 +38,9 @@ pub(super) fn motion(remaining: u8) -> Motion {
 }
 
 pub(super) struct Meshes {
-    pieces: [MeshId; 3],
+    pieces: [(MeshId, super::detail::Bounds); 3],
     pub locked: MeshId,
+    bounds: super::detail::Bounds,
 }
 
 impl Meshes {
@@ -55,7 +56,7 @@ impl Meshes {
             let reduced = super::detail::compact(key, &mesh)
                 .ok_or_else(|| format!("missing reduced {key}"))?;
             super::kit::append(&mut locked, reduced);
-            Ok::<_, String>(world.add_mesh(&mesh))
+            Ok::<_, String>((world.add_mesh(&mesh), super::detail::Bounds::new(&mesh)))
         };
         Ok(Self {
             pieces: [
@@ -64,6 +65,7 @@ impl Meshes {
                 piece("dock.lock")?,
             ],
             locked: world.add_mesh(&locked),
+            bounds: super::detail::Bounds::new(&locked),
         })
     }
 }
@@ -151,10 +153,10 @@ impl Dock {
             }
             placed.mesh = meshes.locked;
             placed.world_from_local = if hidden { super::draw::HIDDEN } else { shoe };
-            world.set_instance(self.seat, placed);
+            meshes.bounds.place(world, self.seat, placed, view);
             return;
         }
-        let [_, foot, ring] = meshes.pieces;
+        let [_, (foot, _), (ring, _)] = meshes.pieces;
         self.moving.get_or_insert_with(|| {
             [foot, ring].map(|mesh| world.add_instance(Instance { mesh, ..placed }))
         });
@@ -165,7 +167,7 @@ impl Dock {
                 Quat::from_rotation_z(lock.twist),
                 Vec3::Z * lock.extension,
             );
-        for ((instance, transform), mesh) in self
+        for ((instance, transform), (mesh, bounds)) in self
             .instances()
             .zip([seat, shoe, collar])
             .zip(meshes.pieces)
@@ -176,7 +178,7 @@ impl Dock {
             } else {
                 transform
             };
-            world.set_instance(instance, placed);
+            bounds.place(world, instance, placed, view);
         }
     }
 }

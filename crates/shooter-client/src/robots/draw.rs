@@ -853,6 +853,7 @@ impl Robots {
                         &sample,
                         super::cycle::Placement {
                             distant: robot.distant && !posed_part.detached,
+                            view: detail,
                             frame,
                             deck,
                             hook: memory
@@ -878,7 +879,8 @@ impl Robots {
                 if let (Some(skin), Some(palette)) = (skin, &posed_part.palette) {
                     world.set_skin(*skin, palette);
                 }
-                world.set_instance(
+                self.meshes[entry].bounds.place(
+                    world,
                     *instance,
                     Instance {
                         mesh,
@@ -886,6 +888,7 @@ impl Robots {
                         world_from_local: posed_part.world_from_local,
                         skin: *skin,
                     },
+                    detail,
                 );
             }
             for ((instance, world_from_local), attachment) in
@@ -895,7 +898,9 @@ impl Robots {
                 placed.material =
                     material_for(robot.model.parts[attachment.part].id, attachment.entry);
                 placed.world_from_local = *world_from_local;
-                world.set_instance(*instance, placed);
+                self.meshes[attachment.entry]
+                    .bounds
+                    .place(world, *instance, placed, detail);
             }
             for &(host, shell) in &robot.shells {
                 let host = world.instance(host);
@@ -1030,6 +1035,51 @@ mod tests {
             720.,
             Some(0),
         )
+    }
+
+    #[test]
+    fn offscreen_guns_and_connectors_stop_sending_rows_until_the_camera_turns_back() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let mut view = standing(LOADOUTS[0].1);
+        let mut draw = |camera, x, hook| {
+            view.state.center.x = x;
+            view.state.hook = hook;
+            robots
+                .update_with_ghost(&mut world, &[view], 0.5, None, None, Some(camera))
+                .unwrap();
+            let updates = world.world.mirror_changes(&[]);
+            (updates.work.rows, world.world.mirror_batches())
+        };
+        let camera = distant_camera().with_culling(1.);
+        let (_, shown) = draw(camera, 0., None);
+        let (moving, _) = draw(camera, 1., None);
+        let (_, hidden) = draw(camera, 60., None);
+        let (away, _) = draw(camera, 61., None);
+        assert!(away * 2 < moving, "{away} offscreen rows of {moving}");
+        assert!(hidden < shown);
+        // A flying magnet can be visible even when the launcher is not.
+        draw(camera, 61., Some(Vec3::ZERO)); // Launch starts at the offscreen muzzle.
+        assert!(draw(camera, 61., Some(Vec3::ZERO)).1 > hidden);
+        draw(camera, 61., None); // Start retracting.
+        assert_eq!(draw(camera, 0., None).1, shown);
+        assert_eq!(draw(camera, 60., None).1, hidden);
+        // Behind the camera the dock uses three full-size pieces. All
+        // three must stay out of the mirror just like the locked mesh.
+        let reversed = detail::View::new(
+            Vec3::ZERO,
+            crate::camera::View {
+                offset: -Vec3::Z * 30.,
+                forward: -Vec3::Z,
+                fov: 1.,
+            },
+            720.,
+            Some(0),
+        )
+        .with_culling(1.);
+        assert_eq!(draw(reversed, 0., None).1, hidden);
+        // Restore offscreen casters when switching to a preset with shadows.
+        assert_eq!(draw(distant_camera(), 60., None).1, shown);
     }
 
     #[test]

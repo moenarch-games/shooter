@@ -354,6 +354,10 @@ impl Gpu {
         self.size
     }
 
+    pub(crate) fn graphics(&self) -> Graphics {
+        self.graphics
+    }
+
     /// Keep a slow WebGL worker from queuing unbounded world changes. Captures
     /// drain the last submission too, before announcing the final picture.
     #[cfg(target_arch = "wasm32")]

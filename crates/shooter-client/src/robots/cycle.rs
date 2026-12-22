@@ -251,6 +251,7 @@ pub(super) struct Mounted {
 }
 pub(super) struct Placement {
     pub distant: bool,
+    pub view: Option<super::detail::View>,
     pub frame: Mat4,
     pub deck: Option<Mat4>,
     pub hook: Option<Vec3>,
@@ -284,6 +285,7 @@ impl Mounted {
             },
             Placement {
                 distant,
+                view: None,
                 frame,
                 deck: None,
                 hook: None,
@@ -344,7 +346,7 @@ impl Mounted {
             if let Some(material) = placement.highlight {
                 instance.material = material;
             }
-            world.set_instance(id, instance);
+            levels.bounds.place(world, id, instance, placement.view);
         }
     }
 }

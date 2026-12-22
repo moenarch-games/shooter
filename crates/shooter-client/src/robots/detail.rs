@@ -2,9 +2,12 @@
 //! reuse the same skin, pose and material when an instance changes mesh.
 use crate::{
     camera,
-    gfx::{MeshId, World},
+    gfx::{Instance, InstanceId, MeshId, World},
 };
-use render_engine::{glam::Vec3, mesh::MeshData};
+use render_engine::{
+    glam::{Mat4, Vec3},
+    mesh::MeshData,
+};
 
 include!(concat!(env!("OUT_DIR"), "/castings.rs"));
 
@@ -13,17 +16,40 @@ pub(crate) struct View {
     eye: Vec3,
     forward: Vec3,
     focal_pixels: f32,
+    slope: f32,
+    sides: Option<[Vec3; 4]>,
     local: Option<u8>,
 }
 
 impl View {
     pub(crate) fn new(pivot: Vec3, camera: camera::View, height: f32, local: Option<u8>) -> Self {
+        let slope = (camera.fov * 0.5).tan();
         Self {
             eye: pivot + camera.offset,
+            slope,
+            sides: None,
             forward: camera.forward,
-            focal_pixels: height * 0.5 / (camera.fov * 0.5).tan(),
+            focal_pixels: height * 0.5 / slope,
             local,
         }
+    }
+
+    /// Only for a single camera without shadows. Offscreen parts still
+    /// matter to the other presets' sun views.
+    pub(crate) fn with_culling(mut self, aspect: f32) -> Self {
+        let (forward, right, up) = camera::basis(self.forward);
+        let y = self.slope;
+        let x = y * aspect;
+        self.sides = Some(
+            [
+                forward * x + right,
+                forward * x - right,
+                forward * y + up,
+                forward * y - up,
+            ]
+            .map(Vec3::normalize),
+        );
+        self
     }
 
     pub(super) fn distant(self, slot: u8, center: Vec3, was_distant: bool) -> bool {
@@ -47,9 +73,54 @@ impl View {
     }
 }
 
+/// A rigid part's local bounds. The compact mesh only removes vertices.
+#[derive(Clone, Copy)]
+pub(super) struct Bounds {
+    center: Vec3,
+    half: Vec3,
+}
+
+impl Bounds {
+    pub fn new(mesh: &MeshData) -> Self {
+        let mut min = mesh.positions.first().copied().unwrap_or_default();
+        let mut max = min;
+        for &p in &mesh.positions {
+            min = min.min(p);
+            max = max.max(p);
+        }
+        Self {
+            center: (min + max) * 0.5,
+            half: (max - min) * 0.5,
+        }
+    }
+
+    fn visible(self, transform: Mat4, camera: View) -> bool {
+        let Some(sides) = camera.sides else {
+            return true;
+        };
+
+        let center = transform.transform_point3(self.center) - camera.eye;
+        let half = transform.x_axis.truncate().abs() * self.half.x
+            + transform.y_axis.truncate().abs() * self.half.y
+            + transform.z_axis.truncate().abs() * self.half.z;
+        // A little slack at each plane for rounding and camera bob.
+        sides
+            .iter()
+            .all(|n| n.dot(center) + n.abs().dot(half) >= -0.05)
+    }
+
+    pub fn place(self, world: &mut World, id: InstanceId, instance: Instance, view: Option<View>) {
+        // A joint can move a skinned part beyond its rest bounds.
+        let visible = instance.skin.is_some()
+            || view.is_none_or(|camera| self.visible(instance.world_from_local, camera));
+        world.set_instance_visible(id, instance, visible);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Levels {
     pub full: MeshId,
+    pub bounds: Bounds,
     distant: MeshId,
 }
 
@@ -57,7 +128,11 @@ impl Levels {
     pub fn upload(world: &mut World, key: &str, data: &MeshData) -> Self {
         let full = world.add_mesh(data);
         let distant = compact(key, data).map_or(full, |mesh| world.add_mesh(&mesh));
-        Self { full, distant }
+        Self {
+            full,
+            distant,
+            bounds: Bounds::new(data),
+        }
     }
 
     pub fn select(self, distant: bool) -> MeshId {
@@ -145,6 +220,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn rigid_bounds_keep_parts_crossing_the_edge_after_rotation_and_zoom() {
+        let view = |fov| {
+            View::new(
+                Vec3::new(1., 0., 0.),
+                camera::View {
+                    offset: Vec3::ZERO,
+                    forward: Vec3::Z,
+                    fov,
+                },
+                800.,
+                None,
+            )
+            .with_culling(2.)
+        };
+        let wide = view(std::f32::consts::FRAC_PI_2);
+        let bounds = Bounds {
+            center: Vec3::ZERO,
+            half: Vec3::new(0.1, 2., 0.1),
+        };
+        let beyond = Mat4::from_translation(Vec3::new(22., 0., 10.));
+        assert!(!bounds.visible(beyond, wide));
+        let rotated = beyond * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        assert!(bounds.visible(rotated, wide));
+        assert!(!bounds.visible(rotated, view(0.8)));
+        assert!(!bounds.visible(Mat4::from_translation(-Vec3::Z), wide));
+        assert!(bounds.visible(Mat4::from_translation(Vec3::new(0., 11., 10.)), wide));
     }
 
     #[test]

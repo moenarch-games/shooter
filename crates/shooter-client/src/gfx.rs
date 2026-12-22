@@ -27,7 +27,7 @@ pub struct EmitterId(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SkinId(u32);
 
-/// A retained instance in a [`World`], drawn every frame until removed.
+/// A retained client instance, including while outside the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstanceId(u32);
 
@@ -177,7 +177,7 @@ pub struct World {
     emitters: Slab<engine::EmitterId>,
     skins: Slab<engine::SkinId>,
     /// The client's instance beside render-engine's, for [`World::instance`].
-    instances: Slab<(engine::InstanceId, Instance)>,
+    instances: Slab<(Option<engine::InstanceId>, Instance)>,
 }
 
 impl World {
@@ -406,24 +406,44 @@ impl World {
 
     pub fn add_instance(&mut self, instance: Instance) -> InstanceId {
         let id = self.world.add_instance(self.engine_instance(instance));
-        InstanceId(self.instances.insert((id, instance)))
+        InstanceId(self.instances.insert((Some(id), instance)))
     }
 
     pub fn set_instance(&mut self, id: InstanceId, instance: Instance) {
-        let converted = self.engine_instance(instance);
+        self.set_instance_visible(id, instance, true);
+    }
+
+    /// Keep the latest client pose even when no render pass needs this copy.
+    pub(crate) fn set_instance_visible(
+        &mut self,
+        id: InstanceId,
+        instance: Instance,
+        visible: bool,
+    ) {
+        let converted = visible.then(|| self.engine_instance(instance));
         let slot = self
             .instances
             .get_mut(id.0)
             .expect("set_instance on a removed instance");
         slot.1 = instance;
-        let engine_id = slot.0;
-        self.world.set_instance(engine_id, converted);
+        match (slot.0, converted) {
+            (Some(key), Some(pose)) => self.world.set_instance(key, pose),
+            (None, Some(pose)) => slot.0 = Some(self.world.add_instance(pose)),
+            (Some(key), None) => {
+                self.world.remove_instance(key);
+                slot.0 = None;
+            }
+            (None, None) => {}
+        }
     }
 
     #[cfg(test)]
     pub(crate) fn casts_shadow(&self, id: InstanceId) -> bool {
         let (engine_id, _) = self.instances.get(id.0).unwrap();
-        self.world.instance(*engine_id).shadow.casts
+        self.world
+            .instance(engine_id.expect("visible"))
+            .shadow
+            .casts
     }
 
     /// The instance as last added or set.
@@ -436,7 +456,7 @@ impl World {
     }
 
     pub fn remove_instance(&mut self, id: InstanceId) {
-        if let Some((engine_id, _)) = self.instances.remove(id.0) {
+        if let Some((Some(engine_id), _)) = self.instances.remove(id.0) {
             self.world.remove_instance(engine_id);
         }
     }

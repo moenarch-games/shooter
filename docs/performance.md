@@ -740,6 +740,19 @@ Installation, highlights and Workshop views always use the detailed pieces.
 Check the collar during the salvage animation when changing this path.
 Only combine pieces whose transforms coincide in the resting pose.
 
+WebGL 2 groups copies of a mesh for drawing. One visible gun can keep a
+whole batch in view. In Potato matches, before sending updates to JavaScript,
+the client tests each rigid part's transformed bounds against the sides of
+the camera view. It keeps the latest pose in Rust and restores the instance
+when it comes back into view. Test each moving piece independently, including
+the grapple magnet. Only use this for meshes whose vertices stay within the
+original bounds. Skinned parts can bend beyond them. Balanced and Standard
+keep offscreen casters for shadows.
+
+Compare `mirrorBytes` and triangles in the same `--details` run. Check a camera
+turn and the `swing` scene for missing pieces. Removing and restoring instances
+can change batch updates, so compare frame times separately without probes.
+
 Station stock and dropped weapons use the same thresholds at their own
 positions. Floor contact always comes from the full model. The weapon in
 reach switches back to full detail for its pickup outline. During a grapple
