@@ -25,7 +25,7 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 
 | Journey | Work measured |
 | --- | --- |
-| `startup` | Load both kits and observe at least three rendered frames |
+| `startup` | Load both kits, observe at least three rendered frames and check the first WebGPU queue completion |
 | `menu` | Load, idle, open Settings, change quality both ways, enter the Workshop and edit a build |
 | `match` | Two 12-slot Drydock practice matches, capture input, fire, fight, leave and rejoin |
 | `switch-match` | Start on Potato for Standard or Balanced, or on Standard for Potato, switch to `--graphics`, enter Drydock, fire and fight in the same tab |
@@ -296,8 +296,15 @@ output directories for different diagnostic flags to preserve the same scenario 
 For diagnosis add `--details` to count imported WASM calls on the main thread,
 `--gpu-timing` for WebGPU or WebGL 2, or `--cpu-profile` for a Chromium
 CPU profile. These options add overhead. WebGPU times sum render-engine's pass timestamp
-pairs. With `--gpu-timing`, browser WebGPU also records `queueCompletionMs` from the
-end of the frame submission until JavaScript receives the queue completion callback.
+pairs. WebGPU `startup` requests one completion callback by default. Adding
+`--gpu-timing` samples the queue throughout any WebGPU journey. The runner
+stops recording frames before waiting for a late first callback. It reports
+`firstQueueCompletionMs` from navigation to that callback, including on devices
+without timestamp queries. Compare it with `firstFrameMs` to see how far CPU
+submission leads queue completion.
+
+Each sampled frame records the callback time as `queueCompletedAtMs` and
+the delay from the end of submission as `queueCompletionMs`.
 It includes earlier queued work and callback scheduling. A long delay alongside
 short pass times can point to a backlog or a busy main thread. It cannot tell when
 the display presented a frame. On WebGL 2, `gpuMs` measures elapsed GPU time around
@@ -490,8 +497,9 @@ The comparison requires at least three repeats on each side and matching environ
 workloads and phases. It compares median per-run p99 intervals, using maxima for startup
 and switches. For startup it also compares navigation to the first submitted
 frame (`firstFrameMs`) and to the first submission with both kits ready
-(`assetsReadyMs`). These catch work before frame intervals begin, including the
-WASM download. Missing or out-of-order milestones make the comparison
+(`assetsReadyMs`). WebGPU `startup` and WebGPU runs with `--gpu-timing` also
+compare `firstQueueCompletionMs`. A prompt submission can still leave the first
+frame waiting behind shader compilation. Missing or out-of-order milestones make the comparison
 `incomparable`. Switches also compare the median time to apply the preset. An
 increase must exceed both 2 ms and 10% to flag a regression. Inspect the raw frames
 around each stall. A missing or incompatible baseline is `incomparable`.

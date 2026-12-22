@@ -1,6 +1,6 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ origin, renderer, renderWorker, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
+export function observe({ origin, renderer, renderWorker, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader, firstQueue }) {
   if (origin && location.origin !== origin) return;
   if (graphics && graphics !== "standard") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
@@ -51,7 +51,8 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     glDraws: 0, glBufferBytes: 0, glPrograms: 0, wasmImports: countImports ? 0 : null,
   });
   let work = counters();
-  const importsByName = {};
+  const importsByName = Object.create(null);
+  let frameImports = Object.create(null);
   const frames = [];
   const timings = [];
   if (gpuTiming) window.shooterTraceGpu = (json) => timings.push(JSON.parse(json));
@@ -96,9 +97,11 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
       submittedTimer = query;
     };
   }
+  let stopped = false;
   const longTasks = [];
   if (PerformanceObserver.supportedEntryTypes.includes("longtask")) {
     new PerformanceObserver((list) => {
+      if (stopped) return;
       for (const { startTime, duration } of list.getEntries()) longTasks.push({ startTime, duration });
     }).observe({ type: "longtask", buffered: true });
   }
@@ -117,7 +120,7 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
             const call = boundary ? window.shooterBoundary.wrap("import", key + "." + name, fn) : fn;
             namespace[name] = function (...args) {
               work.wasmImports++;
-              importsByName[name] = (importsByName[name] ?? 0) + 1;
+              frameImports[name] = (frameImports[name] ?? 0) + 1;
               return call.apply(this, args);
             };
           }
@@ -188,7 +191,7 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
   });
   let submittedQueue;
   let pendingCompletions = 0;
-  let verifyCompletion = swiftshader;
+  let verifyCompletion = swiftshader || firstQueue || gpuTiming;
   let gpuReady = false;
   hook(window.GPUQueue?.prototype, "submit", function () {
     work.submits++;
@@ -251,7 +254,6 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     if (result) stats[result.metric] = end - result.time;
   }
   const queued = [];
-  let stopped = false;
   let previousSubmission;
   window.shooterTraceFrame = (json) => {
     if (stopped) return;
@@ -281,16 +283,23 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     }
     // Sample once after the frame's final submission. Bound outstanding callbacks
     // even if the driver stops processing work. Never wait in the drawing path.
-    if (submittedQueue && (gpuTiming || frame.rendered) && pendingCompletions < 4) {
+    if (submittedQueue && frame.rendered && pendingCompletions < 4) {
       const start = performance.now();
       const { startMs } = frame;
-      if (frame.rendered) verifyCompletion = false;
+      const first = verifyCompletion;
+      verifyCompletion = false;
       pendingCompletions++;
       submittedQueue.onSubmittedWorkDone().then(() => {
         pendingCompletions--;
-        if (frame.rendered) gpuReady = true;
-        if (gpuTiming) timings.push({ startMs, queueCompletionMs: performance.now() - start });
-      }, () => { pendingCompletions--; }); // Device loss is reported separately.
+        if (first) gpuReady = true;
+        if (gpuTiming || firstQueue) {
+          const queueCompletedAtMs = performance.now();
+          timings.push({ startMs, queueCompletedAtMs, queueCompletionMs: queueCompletedAtMs - start });
+        }
+      }, error => {
+        pendingCompletions--;
+        if (first) window.reportError(new Error("First WebGPU queue completion failed", { cause: error }));
+      });
     }
     submittedQueue = undefined;
     if (particleDraws != null) {
@@ -305,6 +314,12 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
       queued.push({ startMs: frame.startMs, inputTime, result });
       if (queued.length > 2) throw new Error("WebGL worker backlog");
       last.buffers = last.textures = last.glBufferBytes = null;
+    }
+    // The game can keep calling JS while we wait for a queue callback.
+    // Only include imports belonging to the recorded WASM frames.
+    if (countImports) {
+      for (const name in frameImports) importsByName[name] = (importsByName[name] ?? 0) + frameImports[name];
+      frameImports = Object.create(null);
     }
     frames.push(last);
     work = counters();

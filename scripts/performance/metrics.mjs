@@ -110,7 +110,13 @@ function summarize(rows, graphics, boundary, renderer) {
     totalTicks: rows.reduce((total, row) => total + row.ticks, 0) };
 }
 
-export function analyze(rows, { renderer, renderWorker, graphics, initialGraphics = graphics, countImports, boundary, scenario, cycles }, workers = []) {
+// Short startup runs can finish collecting frames before the first queue callback.
+export function measuresFirstQueue({ renderer, scenario, gpuTiming }) {
+  return renderer === "webgpu" && (scenario === "startup" || !!gpuTiming);
+}
+
+export function analyze(rows, workload, workers = []) {
+  const { renderer, renderWorker, graphics, initialGraphics = graphics, countImports, boundary, scenario, cycles } = workload;
   if (rows.length < 2) throw new Error("Missing frame observations");
   for (const [index, row] of rows.entries()) {
     if (!row.ok || !row.rendered || row.index !== index || !Number.isFinite(row.workMs) ||
@@ -219,7 +225,12 @@ export function analyze(rows, { renderer, renderWorker, graphics, initialGraphic
   const all = summarize(rows, graphics, boundary, renderer);
   if (boundary && !all.wasmExports?.max) throw new Error("Missing WASM export calls");
   all.overBudget = Object.values(phases).reduce((sum, phase) => sum + phase.overBudget, 0);
-  return { firstFrameMs: submit(rows[0]), assetsReadyMs: submit(rows.find((r) => r.assetsReady)),
+  const firstFrameMs = submit(rows[0]);
+  const firstQueueCompletionMs = rows[0].queueCompletedAtMs;
+  if (measuresFirstQueue(workload) && (!Number.isFinite(firstQueueCompletionMs) ||
+      !(firstQueueCompletionMs >= firstFrameMs) || !Number.isFinite(rows[0].queueCompletionMs) ||
+      rows[0].queueCompletionMs < 0)) throw new Error("Missing or invalid first WebGPU queue completion");
+  return { firstFrameMs, firstQueueCompletionMs, assetsReadyMs: submit(rows.find((r) => r.assetsReady)),
     all, phases, worst, misses };
 }
 
@@ -259,7 +270,9 @@ export function compare(base, candidate) {
     // Kit fetch, decoding and compilation may all precede the first interval.
     if (phase === "startup" &&
         (!measure(phase, "firstFrameMs", (s) => s.firstFrameMs) ||
-         !measure(phase, "assetsReadyMs", (s) => s.assetsReadyMs >= s.firstFrameMs ? s.assetsReadyMs : null))) {
+         !measure(phase, "assetsReadyMs", (s) => s.assetsReadyMs >= s.firstFrameMs ? s.assetsReadyMs : null) ||
+         (measuresFirstQueue(candidate.workload) && !measure(phase, "firstQueueCompletionMs",
+           s => s.firstQueueCompletionMs >= s.firstFrameMs ? s.firstQueueCompletionMs : null)))) {
       return { status: "incomparable" };
     }
     const switching = phase.startsWith("switch-");

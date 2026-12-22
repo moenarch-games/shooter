@@ -172,10 +172,11 @@ test("smooth switch frames cannot hide a slower response to a graphics selection
 
 test("startup compares navigation to the first submission and the first complete view independently", () => {
   const workload = { ...options, scenario: "startup" };
-  const report = (start, ready) => ({ environment: { controlledId: "desktop-1" }, workload, artifact: "abc", version: 1,
+  const report = (start, ready, delay = 50) => ({ environment: { controlledId: "desktop-1" }, workload, artifact: "abc", version: 1,
     runs: [start, start + 1000, start].map((time) => ({ summary: analyze(
       [16, 16, undefined].map((interval, i) => ({
         ...frame(interval, i), phase: "startup", startMs: time + i * 16, assetsReady: i >= ready,
+        ...(i === 0 && { queueCompletionMs: delay, queueCompletedAtMs: time + 2 + delay }),
       })), workload) })) });
   const base = report(100, 0);
   const later = compare(base, report(300, 0));
@@ -183,11 +184,16 @@ test("startup compares navigation to the first submission and the first complete
   assert.deepEqual(later.changes.filter((change) => change.regression), [
     { phase: "startup", metric: "firstFrameMs", before: 102, after: 302, regression: true },
     { phase: "startup", metric: "assetsReadyMs", before: 102, after: 302, regression: true },
+    { phase: "startup", metric: "firstQueueCompletionMs", before: 152, after: 352, regression: true },
   ]);
   const delayedKit = compare(base, report(100, 2));
   assert.deepEqual(delayedKit.changes.filter((change) => change.regression),
     [{ phase: "startup", metric: "assetsReadyMs", before: 102, after: 134, regression: true }]);
-  for (const change of [{ firstFrameMs: null }, { firstFrameMs: -10 }, { assetsReadyMs: 90 }, { assetsReadyMs: NaN }]) {
+  const busyQueue = compare(base, report(100, 0, 900));
+  assert.deepEqual(busyQueue.changes.filter(change => change.regression),
+    [{ phase: "startup", metric: "firstQueueCompletionMs", before: 152, after: 1002, regression: true }]);
+  for (const change of [{ firstFrameMs: null }, { firstFrameMs: -10 }, { assetsReadyMs: 90 }, { assetsReadyMs: NaN },
+    { firstQueueCompletionMs: undefined }, { firstQueueCompletionMs: 100 }]) {
     const invalid = report(100, 0);
     Object.assign(invalid.runs[1].summary, change);
     assert.equal(compare(base, invalid).status, "incomparable");
@@ -221,4 +227,16 @@ test("compare the slowest Start and Fire responses across both match cycles", ()
   rows[0].inputToMatchMs = 40;
   rows[4].shots = 0;
   assert.throws(report, /inputToShotMs/);
+});
+
+test("WebGPU startup and timed matches require the first frame's own queue completion", () => {
+  const rows = [16, 16, undefined].map((interval, i) => ({
+    ...frame(interval, i), startMs: 100 + i * 16, queueCompletedAtMs: 200 + i * 16, queueCompletionMs: 98,
+  }));
+  for (const workload of [{ ...options, scenario: "startup" }, { ...options, gpuTiming: true }]) {
+    assert.equal(analyze(rows, workload).firstQueueCompletionMs, 200);
+    for (const change of [{ queueCompletedAtMs: undefined }, { queueCompletedAtMs: 100 }, { queueCompletionMs: -1 }]) {
+      assert.throws(() => analyze([{ ...rows[0], ...change }, ...rows.slice(1)], workload), /first WebGPU queue/);
+    }
+  }
 });

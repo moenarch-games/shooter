@@ -6,12 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
-import { confirmSwiftShader, graphicsArgs } from "./browser.mjs";
+import { confirmSwiftShader, graphicsArgs, waitForFirstQueue } from "./browser.mjs";
 import { installBoundary, stagingLabel, verifyStaging } from "./boundary.mjs";
 import { endurance } from "./endurance.mjs";
 import { android } from "./android.mjs";
 import { journeys, play } from "./journeys.mjs";
-import { budgets, analyze, compare } from "./metrics.mjs";
+import { budgets, analyze, compare, measuresFirstQueue } from "./metrics.mjs";
 import { connect } from "./latency.mjs";
 import { observe } from "./observe.mjs";
 import { serve } from "./serve.mjs";
@@ -119,7 +119,8 @@ async function sample(options, repeat) {
       await session.send("Emulation.setCPUThrottlingRate", { rate: cpu });
     }
     if (options.boundary) await page.addInitScript(installBoundary, origin);
-    await page.addInitScript(observe, { ...options, origin, graphics: options.initialGraphics ?? graphics });
+    const firstQueue = measuresFirstQueue(options);
+    await page.addInitScript(observe, { ...options, origin, firstQueue, graphics: options.initialGraphics ?? graphics });
     const drain = async (final) => {
       const chunk = await page.evaluate((final) => window.shooterTrace.drain(final), final);
       frames.push(...chunk.frames);
@@ -133,14 +134,18 @@ async function sample(options, repeat) {
     // Keep the partial trace on page errors, even when the game stops producing frames.
     const failure = new Promise((_, reject) => page.once("pageerror", reject));
     const result = await Promise.race([failure, play(page, origin, options, drain, connection?.url)]);
-    if (renderWorker) {
-      await page.evaluate(() => window.shooterTrace.stop());
-      await page.waitForFunction(() => window.shooterTrace.idle, null, { timeout: 30000 });
+    // Freeze the sample before waiting. A slow GPU must not add menu frames
+    // to the journey, and its first callback must reach the final drain.
+    if (renderWorker || firstQueue || (swiftshader && renderer === "webgpu")) {
+      const adapter = await page.evaluate(() => {
+        window.shooterTrace.stop();
+        return window.shooterTrace.adapter;
+      });
+      if (renderWorker) await page.waitForFunction(() => window.shooterTrace.idle, null, { timeout: 30000 });
+      else if (swiftshader) await Promise.race([failure, confirmSwiftShader(page)]);
+      else if (adapter) await Promise.race([failure, waitForFirstQueue(page)]);
     }
     await drain(true);
-    if (swiftshader && renderer === "webgpu") {
-      await Promise.race([failure, confirmSwiftShader(page)]);
-    }
     if (options.verifyTextures) {
       // Only after sampling, check that the worker also finished its final WASM job.
       const ready = await Promise.race([failure, page.waitForFunction(
@@ -179,6 +184,8 @@ async function sample(options, repeat) {
     const verifiedTextures = options.verifyTextures ? await page.evaluate(() => window.shooterTrace.verify()) : null;
     if (options.verifyTextures && !verifiedTextures) throw new Error("No textures verified");
     for (const row of frames) Object.assign(row, timings.get(row.startMs));
+    if (countImports && Object.values(info.importsByName).reduce((sum, n) => sum + n, 0) !==
+        frames.reduce((sum, frame) => sum + frame.wasmImports, 0)) throw new Error("Inconsistent WASM import totals");
     const summary = analyze(frames, options, info.workers);
     if (options.verifyStaging) verifyStaging(summary.all.mappedCopies);
     if (options.seconds) summary.endurance = endurance(frames, options.seconds);
@@ -238,8 +245,9 @@ try {
       }
       report.environment = environment;
       report.runs.push(run);
-      const { firstFrameMs, assetsReadyMs } = run.summary;
-      console.log(`${scenario} first frame in ${firstFrameMs.toFixed(1)} ms, kits ready in ${assetsReadyMs.toFixed(1)} ms`);
+      const { firstFrameMs, assetsReadyMs, firstQueueCompletionMs } = run.summary;
+      const queue = firstQueueCompletionMs == null ? "" : `, first queue completion in ${firstQueueCompletionMs.toFixed(1)} ms`;
+      console.log(`${scenario} first frame in ${firstFrameMs.toFixed(1)} ms, kits ready in ${assetsReadyMs.toFixed(1)} ms${queue}`);
       for (const [phase, s] of Object.entries(run.summary.phases)) {
         const applied = [["applied", s.inputToPresetMs], ["match", s.inputToMatchMs], ["shot", s.inputToShotMs]]
           .map(([label, sample]) => sample ? `, ${label} in ${sample.max.toFixed(1)} ms` : "").join("");
