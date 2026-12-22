@@ -533,6 +533,22 @@ pub fn aimed<'a>(
     scenery: impl Fn(BodyId) -> bool + Copy,
     fighters: impl IntoIterator<Item = (usize, &'a Hitboxes)>,
 ) -> Shot {
+    let aim = aim_for_muzzles(world, eye, yaw, pitch, owner, scenery, fighters);
+    aim(muzzle)
+}
+
+/// Pick the camera target once for all guns sharing the same eye, aim and
+/// view of the fighters. Each barrel still checks its own cover and cone.
+/// Resolve a fresh aim for a shot with different spread or a different view.
+pub fn aim_for_muzzles<'a>(
+    world: &World,
+    eye: [f32; 3],
+    yaw: u16,
+    pitch: i16,
+    owner: BodyId,
+    scenery: impl Fn(BodyId) -> bool + Copy,
+    fighters: impl IntoIterator<Item = (usize, &'a Hitboxes)>,
+) -> impl Fn(Option<Muzzle>) -> Shot {
     let direction = weapons::aim(yaw, pitch);
     let forward = unit(direction);
     let camera = camera(world, eye, direction);
@@ -546,46 +562,48 @@ pub fn aimed<'a>(
         scenery,
         fighters,
     );
-    let Some(muzzle) = muzzle else {
-        return Shot {
+    move |muzzle| {
+        let Some(muzzle) = muzzle else {
+            return Shot {
+                target,
+                from: eye,
+                yaw,
+                pitch,
+                reach: Reach::Target,
+            };
+        };
+        // A muzzle in a wall fires from the wall's near face.
+        let barrel = sub(muzzle.at, muzzle.mount);
+        let from = world
+            .cast_ray(muzzle.mount, barrel, |body| body != owner && scenery(body))
+            .map_or(muzzle.at, |hit| {
+                let back = 1.0 / length(barrel).max(1.0);
+                add(muzzle.mount, scale(barrel, (hit.fraction - back).max(0.0)))
+            });
+        let toward = sub(target.end, from);
+        let ((yaw, pitch), reach) = match muzzle.axis {
+            // A gun converges on the target only within its cone about its mount; past it the shot
+            // flies along the mount (Atlas D2.i123.8).
+            Some(axis) => {
+                if converges(axis, toward) {
+                    (angles(toward).unwrap_or((yaw, pitch)), Reach::Target)
+                } else {
+                    (angles(axis).unwrap_or((yaw, pitch)), Reach::Mount)
+                }
+            }
+            // The grapple's hook turns freely toward a target ahead, else along the aim.
+            None if dot(toward, forward) > 1.0 => {
+                (angles(toward).unwrap_or((yaw, pitch)), Reach::Target)
+            }
+            None => ((yaw, pitch), Reach::Target),
+        };
+        Shot {
             target,
-            from: eye,
+            from,
             yaw,
             pitch,
-            reach: Reach::Target,
-        };
-    };
-    // A muzzle in a wall fires from the wall's near face.
-    let barrel = sub(muzzle.at, muzzle.mount);
-    let from = world
-        .cast_ray(muzzle.mount, barrel, |body| body != owner && scenery(body))
-        .map_or(muzzle.at, |hit| {
-            let back = 1.0 / length(barrel).max(1.0);
-            add(muzzle.mount, scale(barrel, (hit.fraction - back).max(0.0)))
-        });
-    let toward = sub(target.end, from);
-    let ((yaw, pitch), reach) = match muzzle.axis {
-        // A gun converges on the target only within its cone about its mount; past it the shot
-        // flies along the mount (Atlas D2.i123.8).
-        Some(axis) => {
-            if converges(axis, toward) {
-                (angles(toward).unwrap_or((yaw, pitch)), Reach::Target)
-            } else {
-                (angles(axis).unwrap_or((yaw, pitch)), Reach::Mount)
-            }
+            reach,
         }
-        // The grapple's hook turns freely toward a target ahead, else along the aim.
-        None if dot(toward, forward) > 1.0 => {
-            (angles(toward).unwrap_or((yaw, pitch)), Reach::Target)
-        }
-        None => ((yaw, pitch), Reach::Target),
-    };
-    Shot {
-        target,
-        from,
-        yaw,
-        pitch,
-        reach,
     }
 }
 
@@ -776,6 +794,48 @@ mod tests {
 
     fn close(a: [f32; 3], b: [f32; 3]) -> bool {
         length(sub(a, b)) < 1e-3
+    }
+
+    #[test]
+    fn one_camera_hit_serves_every_barrel_but_cover_stops_only_the_near_one() {
+        use crate::physics::{RigidBody, Vec3i};
+        let mut world = World::new(Vec3i::ZERO);
+        let wall = BodyId(1);
+        for (id, center, half) in [
+            (wall, Vec3i::new(0, 200, 1_000), Vec3i::new(500, 300, 10)),
+            (BodyId(2), Vec3i::new(50, 100, 25), Vec3i::new(5, 5, 5)),
+        ] {
+            world.add_body(RigidBody::fixed(id, center, half)).unwrap();
+        }
+        let camera_hits = std::cell::Cell::new(0);
+        let accept = |body| {
+            if body == wall {
+                camera_hits.set(camera_hits.get() + 1);
+            }
+            true
+        };
+        let aim = aim_for_muzzles(
+            &world,
+            [0., 165., 0.],
+            0,
+            0,
+            BodyId(FIRST_PLAYER_BODY),
+            accept,
+            [],
+        );
+        let gun = |x| {
+            Some(Muzzle {
+                mount: [x, 100., 0.],
+                at: [x, 100., 40.],
+                axis: Some([0., 0., 1.]),
+            })
+        };
+        let left = aim(gun(50.));
+        let right = aim(gun(-50.));
+        assert_eq!(camera_hits.get(), 1);
+        assert_eq!(left.target, right.target);
+        assert!(close(left.from, [50., 100., 19.]));
+        assert_eq!(right.from, [-50., 100., 40.]);
     }
 
     #[test]

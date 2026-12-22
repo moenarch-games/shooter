@@ -396,10 +396,11 @@ impl Reticle {
         use shooter_sim::session::{body_of, slot_of};
         use shooter_sim::weapons::Delivery;
         let owner = body_of(aiming.fighter.map_or(0, |fighter| fighter.slot));
+        let parts = aiming.fighter.map(shooter_sim::Fighter::hitboxes);
         // A copy's muzzle on the predicted robot, moved with the drawn eye.
         let muzzle_of = |instance: shooter_sim::Instance| {
             let fighter = aiming.fighter?;
-            let muzzle = fighter.muzzle(instance)?;
+            let muzzle = aim::muzzle(&fighter.build, parts.as_ref()?, fighter.copy(instance)?)?;
             let at = fighter.eye();
             let shift =
                 |point: [f32; 3]| [0, 1, 2].map(|axis| point[axis] - at[axis] + aiming.eye[axis]);
@@ -410,18 +411,17 @@ impl Reticle {
             })
         };
         let others = || aiming.others.iter().map(|(slot, parts)| (*slot, parts));
-        // A shot from `muzzle` now and its own ray: where it would land.
-        let shoot = |muzzle: Option<aim::Muzzle>| {
-            let shot = aim::aimed(
-                aiming.world,
-                aiming.eye,
-                muzzle,
-                aiming.yaw,
-                aiming.pitch,
-                owner,
-                |body| slot_of(body).is_none(),
-                others(),
-            );
+        let aim_gun = aim::aim_for_muzzles(
+            aiming.world,
+            aiming.eye,
+            aiming.yaw,
+            aiming.pitch,
+            owner,
+            |body| slot_of(body).is_none(),
+            others(),
+        );
+        let shoot = |muzzle| {
+            let shot = aim_gun(muzzle);
             let actual = aim::sight(
                 aiming.world,
                 shot.from,
@@ -439,15 +439,22 @@ impl Reticle {
         };
         let (shot, actual) = shoot(muzzle);
         let mut reticle = Self::of(aiming.camera, aiming.forward, &shot, &actual);
-        let guns = aiming
-            .fighter
-            .map(shooter_sim::Fighter::instances)
-            .unwrap_or_default();
-        for gun in guns.into_iter().filter(|gun| gun.weapon.gun()) {
-            if let Some(muzzle) = muzzle_of(gun) {
-                let (shot, actual) = shoot(Some(muzzle));
-                reticle = reticle.with_gun(aiming.camera, aiming.forward, &shot, &actual);
-            }
+        let Some(fighter) = aiming.fighter else {
+            return reticle;
+        };
+        for gun in fighter
+            .parts
+            .instances(&fighter.build)
+            .filter(|gun| gun.weapon.gun())
+        {
+            let (shot, actual) = if gun == aiming.held && muzzle.is_some() {
+                (shot, actual)
+            } else if let Some(at) = muzzle_of(gun) {
+                shoot(Some(at))
+            } else {
+                continue;
+            };
+            reticle = reticle.with_gun(aiming.camera, aiming.forward, &shot, &actual);
         }
         reticle
     }
@@ -916,6 +923,72 @@ mod tests {
         // The gun's own mark says the same: blocked, on the pillar.
         let marked = reticle.with_gun(camera, forward, &shot, &actual);
         assert_eq!(marked.guns, [(blocked, Mark::Blocked)]);
+    }
+
+    #[test]
+    fn the_reticle_matches_individual_shots_with_the_last_copy_held() {
+        use shooter_sim::{MapId, Rules, Session, robot};
+        let mut game = Session::on_map(MapId::Drydock, Rules::solo()).unwrap();
+        for build in [robot::TWIN_RAIL, robot::ROCKET_POD] {
+            game.rebuild(0, build).unwrap();
+            let me = game.local();
+            let guns: Vec<_> = me
+                .instances()
+                .into_iter()
+                .filter(|gun| gun.weapon.gun())
+                .collect();
+            let held = *guns.last().unwrap();
+            let mut eye = me.eye();
+            eye[0] += 12.5;
+            let (yaw, pitch) = (4000, 7500);
+            let forward = Vec3::from(aim::unit(shooter_sim::weapons::aim(yaw, pitch)));
+            let camera = desired(metres(eye), forward);
+            let view = Aiming {
+                world: &game.world,
+                fighter: Some(me),
+                eye,
+                held,
+                yaw,
+                pitch,
+                others: &[],
+                camera,
+                forward,
+            };
+            let single = |gun| {
+                let mut muzzle = me.muzzle(gun).unwrap();
+                for at in [&mut muzzle.mount, &mut muzzle.at] {
+                    *at = [0, 1, 2].map(|i| at[i] - me.eye()[i] + eye[i]);
+                }
+                let shot = aimed(
+                    view.world,
+                    eye,
+                    Some(muzzle),
+                    yaw,
+                    pitch,
+                    OWNER,
+                    |_| true,
+                    [],
+                );
+                let actual = sight(
+                    view.world,
+                    shot.from,
+                    shot.direction(),
+                    RETICLE_RANGE_UNITS,
+                    OWNER,
+                    |_| true,
+                    [],
+                );
+                (shot, actual)
+            };
+            let (shot, actual) = single(held);
+            let mut expected = Reticle::of(camera, forward, &shot, &actual);
+            for gun in guns {
+                let (shot, actual) = single(gun);
+                expected = expected.with_gun(camera, forward, &shot, &actual);
+            }
+            assert_ne!(expected.guns.first(), expected.guns.last());
+            assert_eq!(Reticle::aimed(&view), expected);
+        }
     }
 
     /// Precision aim eases the field of view in by its zoom and back out, slows the mouse by the
