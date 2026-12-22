@@ -7,7 +7,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
 import { confirmSwiftShader, graphicsArgs } from "./browser.mjs";
-import { installBoundary } from "./boundary.mjs";
+import { installBoundary, stagingLabel, verifyStaging } from "./boundary.mjs";
 import { endurance } from "./endurance.mjs";
 import { android } from "./android.mjs";
 import { journeys, play } from "./journeys.mjs";
@@ -23,6 +23,7 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   android: { type: "boolean" }, phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
   cpu: { type: "string", default: "1" }, repeats: { type: "string", default: "1" },
   delay: { type: "string", default: "0" }, seconds: { type: "string", default: "900" },
+  "verify-staging": { type: "boolean" },
   boundary: { type: "boolean" }, "cpu-profile": { type: "boolean" }, "verify-textures": { type: "boolean" },
   baseline: { type: "string" }, out: { type: "string", default: "target/performance" },
 } });
@@ -35,6 +36,7 @@ const physical = !!values.android;
 const binary = values.browser ?? "headless-shell";
 if (physical && values.browser) throw new Error("--android uses the phone's installed Chrome");
 if (!["headless-shell", "chromium"].includes(binary)) throw new Error("Expected --browser headless-shell or chromium");
+if (values["verify-staging"] && renderer !== "webgpu") throw new Error("--verify-staging requires WebGPU");
 const scenarios = positionals.length ? positionals : ["menu", "match"];
 if (physical && (values.phone || values.swiftshader || cpu !== 1 || scenarios.includes("hosted") || scenarios.includes("input"))) {
   throw new Error("--android uses the phone's own GPU, touch, CPU and offline journeys");
@@ -67,7 +69,8 @@ if (binary === "chromium" && process.platform === "linux" && !(swiftshader && re
   args.push("--disable-gpu-compositing");
 }
 const softwareCompositing = args.includes("--disable-gpu-compositing");
-const countImports = !!values.details || !!values.boundary;
+const boundary = !!values.boundary || !!values["verify-staging"];
+const countImports = !!values.details || boundary;
 const viewport = physical ? null : phone ? { width: 844, height: 390 } : { width: 1280, height: 720 };
 await mkdir(out, { recursive: true });
 const server = await serve(root);
@@ -166,6 +169,7 @@ async function sample(options, repeat) {
     if (options.verifyTextures && !verifiedTextures) throw new Error("No textures verified");
     for (const row of frames) Object.assign(row, timings.get(row.startMs));
     const summary = analyze(frames, options, info.workers);
+    if (options.verifyStaging) verifyStaging(summary.all.mappedCopies);
     if (options.seconds) summary.endurance = endurance(frames, options.seconds);
     return { screen: info.screen, verifiedTextures, practice: info.practice, workers: info.workers,
       adapter: info.adapter, importsByName: info.importsByName, summary, frames, longTasks,
@@ -206,7 +210,8 @@ try {
       ...(scenario === "soak" && { seconds }), ...(scenario === "hosted" && { delay }),
       ...(scenario === "switch-match" && { initialGraphics: graphics === "potato" ? "standard" : "potato" }),
       graphics, renderer, phone, ...(physical && { physical }), viewport, cpu, swiftshader, countImports,
-      ...(values.boundary && { boundary: true }), cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
+      ...(boundary && { boundary }), ...(values["verify-staging"] && { verifyStaging: true }),
+      cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
       gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
     const report = { version: 1, artifact, source, workload, runs: [] };
     for (let i = 0; i < repeats; i++) {
@@ -228,6 +233,8 @@ try {
         const applied = s.inputToPresetMs ? `, applied in ${s.inputToPresetMs.max.toFixed(1)} ms` : "";
         console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}${applied}`);
         if (s.bindings) {
+          const staging = s.mappedCopies[stagingLabel];
+          if (staging) console.log(`  staging: ${staging.ranges} ranges, ${staging.intoWasm} bytes into WASM, ${staging.fromWasm} bytes out`);
           const top = Object.entries(s.bindings).filter(([key]) => key.startsWith("import ")).slice(0, 3);
           console.log(`  ${s.wasmImports.mean.toFixed(1)} imports and ${s.wasmExports.mean.toFixed(1)} exports/frame, JS ${s.jsImportMs.mean.toFixed(2)} ms/frame, WASM ${s.wasmExportMs.mean.toFixed(2)} ms/frame`,
             top.map(([key, value]) => `${key} ${value.selfMs.toFixed(1)} ms total`));

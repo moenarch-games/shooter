@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
-import { summarizeBindings } from "./boundary.mjs";
+import { summarizeBindings, summarizeMappedCopies } from "./boundary.mjs";
 
 // Initial player-facing targets. Wall-clock observations are advisory even on CI.
 export const budgets = {
@@ -27,6 +27,7 @@ function summarize(rows, graphics, boundary) {
   }
   if (boundary) {
     metrics.bindings = summarizeBindings(rows);
+    metrics.mappedCopies = summarizeMappedCopies(rows);
     for (const field of ["wasmExports", "jsImportMs", "wasmExportMs", "decodedUtf8Bytes", "u8SetIntoWasmBytes", "u8SetFromWasmBytes",
       "utf8Ms", "u8SetIntoWasmMs", "u8SetFromWasmMs", "importJsonMs"]) {
       if (rows.some((row) => !Number.isFinite(row[field]) || row[field] < 0)) throw new Error(`Invalid ${field}`);
