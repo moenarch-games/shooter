@@ -670,9 +670,9 @@ These counts include triangles the GPU clips or hides behind other surfaces.
 
 After 60 startup frames every scripted frame needs loaded kits and a
 positive count. For Potato on the emulated phone the Drydock `burst` and
-`battle` means must stay within 550,000 on WebGPU and 820,000 on WebGL 2.
-These limits leave room above the observed opening means of 514,390 and
-800,151. Other viewport sizes, presets and physical phones can select
+`battle` means must stay within 500,000 on WebGPU and 780,000 on WebGL 2.
+These limits leave room above the observed opening means of 470,134 and
+755,895. Other viewport sizes, presets and physical phones can select
 different levels of detail. Measure a new scripted journey on both backends
 before adding it to the budget in `scripts/performance/metrics.mjs`.
 
@@ -693,12 +693,14 @@ change at the transition.
 
 Each dock has a seat, shoe and locking collar. When seated they move as
 one, so the client combines the three reduced pieces into one mesh at load.
-The largest piece is 20 cm across. Below 150 pixels per metre at the robot
-centre and beyond two metres, even local docks use one instance each. At
-190 pixels per metre, within two metres, during installation or on inspection,
-the renderer restores the three independent pieces. Check the collar during
-the salvage animation when changing this path. Only combine pieces whose
-transforms coincide in the resting pose.
+The largest piece is 20 cm across. Measure depth at each seated connector,
+including on the local robot. This lets a small connector use one instance
+even inside the two-metre cutoff for body panels. Below 250 pixels per metre
+(about 50 pixels across) the connector switches to the compact mesh. At 300
+pixels per metre (about 60 pixels across) it returns to three detailed pieces.
+Installation, highlights and Workshop views always use the detailed pieces.
+Check the collar during the salvage animation when changing this path.
+Only combine pieces whose transforms coincide in the resting pose.
 
 Station stock and dropped weapons use the same thresholds at their own
 positions. Floor contact always comes from the full model. The weapon in
