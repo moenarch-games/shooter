@@ -136,3 +136,33 @@ test("smooth switch frames cannot hide a slower response to a graphics selection
   assert.throws(() => summarize(-1), /selection/);
   assert.throws(() => analyze([{ ...request, inputToPresetMs: 8 }, applied], workload), /selection/);
 });
+
+test("startup compares navigation to the first submission and the first complete view independently", () => {
+  const workload = { ...options, scenario: "startup" };
+  const report = (start, ready) => ({ environment: { controlledId: "desktop-1" }, workload, artifact: "abc", version: 1,
+    runs: [start, start + 1000, start].map((time) => ({ summary: analyze(
+      [16, 16, undefined].map((interval, i) => ({
+        ...frame(interval, i), phase: "startup", startMs: time + i * 16, assetsReady: i >= ready,
+      })), workload) })) });
+  const base = report(100, 0);
+  const later = compare(base, report(300, 0));
+  assert.equal(later.status, "regression");
+  assert.deepEqual(later.changes.filter((change) => change.regression), [
+    { phase: "startup", metric: "firstFrameMs", before: 102, after: 302, regression: true },
+    { phase: "startup", metric: "assetsReadyMs", before: 102, after: 302, regression: true },
+  ]);
+  const delayedKit = compare(base, report(100, 2));
+  assert.deepEqual(delayedKit.changes.filter((change) => change.regression),
+    [{ phase: "startup", metric: "assetsReadyMs", before: 102, after: 134, regression: true }]);
+  for (const change of [{ firstFrameMs: null }, { firstFrameMs: -10 }, { assetsReadyMs: 90 }, { assetsReadyMs: NaN }]) {
+    const invalid = report(100, 0);
+    Object.assign(invalid.runs[1].summary, change);
+    assert.equal(compare(base, invalid).status, "incomparable");
+  }
+});
+
+test("interactive stalls show up even when combat meets its budget", () => {
+  const phases = ["startup", "join", "first-fire", "combat", "combat", "leave"];
+  const rows = [150, 277, 120, 16, 16, 100].map((interval, i) => ({ ...frame(interval, i), phase: phases[i] }));
+  assert.deepEqual(analyze(rows, options).misses, ["join > 100 ms", "first-fire > 100 ms"]);
+});
