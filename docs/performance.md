@@ -40,7 +40,7 @@ with `--browser chromium` and a separate output directory. This uses full Chromi
 in headless mode. The default `--browser headless-shell` can generate extra pointer
 events while recentering. Compare the raw frame intervals, pointer packets and game
 work around capture. Both binaries ship with `playwright install chromium` and can
-have identical version numbers. On Linux the full browser uses software compositing
+have identical version numbers. On Linux the full browser uses software compositing outside SwiftShader WebGPU
 to avoid losing the first adapter during headless display setup. Check the recorded
 adapter for the GPU that actually drew the game. Comparisons require matching
 browser binaries and compositing settings.
@@ -73,10 +73,43 @@ A scripted run cannot measure how input and catch-up interact during a live stal
 
 `--phone` uses landscape touch emulation with a 2× pixel ratio. `--cpu 4` requests
 Chromium CPU throttling. Both leave the host GPU in place. `--swiftshader` selects
-software rendering and shortens live runs for functional checks. Chromium can lose
-the WebGPU device when creating the swap chain on Linux. A JavaScript submission
-can still succeed after that. The live runner rejects device loss and saves the
-partial trace. Rerun on a hardware adapter before interpreting the timings.
+software rendering and shortens live runs for functional checks.
+
+The live runner and scripted profiler record the adapter that created the game's
+device. On Linux, Chromium needs Vulkan with SwiftShader for both WebGPU and
+ANGLE. Install `libvulkan1` and `mesa-vulkan-drivers` on Ubuntu so ANGLE can
+find the Vulkan surface extensions. Using the software adapter alone can lose the device on the first frame
+while JavaScript keeps submitting work. The software WebGPU checks require a
+SwiftShader device and a completed queue submission from a rendered frame.
+They fail on device loss. The live runner saves the partial trace.
+
+Scripted SwiftShader WebGPU runs wait up to four minutes for the next WASM
+frame or the game's final result, with a 90-minute overall limit. The error
+includes the last observed frame count. A frame callback records submission,
+so the runner still checks GPU completion separately. The nightly 120-frame
+run and other scripted scenarios share `waitForSoftwareProfile`.
+
+For live SwiftShader WebGPU checks, `waitForSoftwareFrames` counts only new
+draws after the requested action, once both kits are loaded. Each draw must
+advance within two minutes. A graphics change can require many such draws
+as the browser compiles pipelines. The check still requires the selected
+preset to finish within 20 minutes. To rerun the interactive browser checks
+without repeating a completed 120-frame profile, dispatch the Profile workflow
+with the `live` lane. The nightly run includes both.
+
+Menu screenshots use a fresh draw in place of
+waiting for 30 animation callbacks. During each software screenshot the menu
+driver holds animation callbacks until the compositor finishes. It releases
+them on the next browser frame even if capture fails. This keeps the software
+queue from filling up during readback. The hold is absent from timed journeys
+and hardware runs. The functional SwiftShader menu and hosted checks use the
+saved Potato preset. The explicit graphics journey still starts at the default
+and checks both presets, and the 120-frame browser profile still uses Standard.
+
+Keep launch flags in `scripts/performance/browser.mjs` and the Linux profiler's
+`profiles/web-client.yaml` in sync. Headless SwiftShader WebGPU keeps compositing enabled without a native Vulkan surface.
+Queue completion verifies work on the device. It cannot confirm what appeared
+on screen. Use hardware for visual evidence and frame timing comparisons.
 
 ### Test Android Chrome over USB
 

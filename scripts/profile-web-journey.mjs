@@ -3,6 +3,7 @@
 // animation frame, as the native `--frames`) and waits for the frame times the page sets on
 // `window.shooterProfile`. They go to $SHOOTER_WEB_PROFILE_OUT when it is set (the profiler
 // keeps the trace, not the journey's output). See docs/foundation-data.md.
+import { confirmSwiftShader, waitForSoftwareProfile } from "./performance/browser.mjs";
 import { observe } from "./performance/observe.mjs";
 import { analyze } from "./performance/metrics.mjs";
 import { serve } from "./performance/serve.mjs";
@@ -10,13 +11,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const FRAMES = 120;
-const RESULT_TIMEOUT_MS = 240_000;
 const root = path.resolve("web/dist");
 export async function run({ page }) {
   await readFile(path.join(root, "shooter_client_bg.wasm")).catch(() => {
     throw new Error("web/dist has no wasm build: run scripts/build-web.sh first");
   });
-  const options = { graphics: "standard", renderer: "webgpu", scenario: "profile" };
+  const options = { graphics: "standard", renderer: "webgpu", scenario: "profile", swiftshader: true };
   await page.addInitScript(observe, options);
   // SwiftShader intermittently refuses mapped-at-creation buffers. Reject the
   // renderer's immutable uploads even on lucky runs, including material and sky.
@@ -37,20 +37,16 @@ export async function run({ page }) {
     const { port } = server.address();
     const logs = [];
     page.on("console", (message) => logs.push(message.text()));
-    await page.goto(`http://127.0.0.1:${port}/?frames=${FRAMES}`, { waitUntil: "load" });
-    const adapter = await page.evaluate(async () => {
-      const found = await navigator.gpu?.requestAdapter();
-      if (!found) return null;
-      const { vendor, architecture, device, description } = found.info;
-      return { vendor, architecture, device, description };
-    });
-    const result = await page
-      .waitForFunction(() => Reflect.get(window, "shooterProfile"), null, {
-        timeout: RESULT_TIMEOUT_MS,
-        polling: 500,
-      })
-      .then((handle) => handle.jsonValue())
-      .catch((error) => ({ error: String(error.message ?? error).split("\n")[0] }));
+    const failure = new Promise((_, reject) => page.once("pageerror", reject));
+    let result;
+    try {
+      await Promise.race([failure, page.goto(`http://127.0.0.1:${port}/?frames=${FRAMES}`, { waitUntil: "load" })]);
+      result = await Promise.race([failure, waitForSoftwareProfile(page, FRAMES)]);
+      if (!result.error) await Promise.race([failure, confirmSwiftShader(page)]);
+    } catch (error) {
+      result = { error: String(error.message ?? error).split("\n")[0] };
+    }
+    const adapter = await page.evaluate(() => window.shooterTrace?.adapter ?? null).catch(() => null);
     if (process.env.SHOOTER_WEB_PROFILE_OUT && !result.error) {
       const trace = await page.evaluate(() => window.shooterTrace.drain(true));
       for (const row of trace.frames.slice(60)) row.phase = "scripted";

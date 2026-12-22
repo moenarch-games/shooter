@@ -15,15 +15,20 @@ target:
     - PLAYWRIGHT_BROWSERS_PATH
     - XDG_CACHE_HOME
     - SHOOTER_WEB_PROFILE_OUT
-  # Only the WebGPU adapter is SwiftShader: with ANGLE on SwiftShader too
-  # (--use-angle=swiftshader) the GPU process died on a hosted runner.
+  # Match scripts/performance/browser.mjs on Linux so the software adapter
+  # and Chromium's compositor can share the WebGPU swap chain.
   browser_args:
     - --enable-unsafe-webgpu
-    - --use-webgpu-adapter=swiftshader
     - --disable-gpu-watchdog
+    - --use-webgpu-adapter=swiftshader
+    - --enable-features=Vulkan
+    - --use-angle=vulkan
+    - --use-vulkan=swiftshader
+    - --disable-vulkan-surface
 run:
   warmup_iterations: 0
   measurement_iterations: 1
-  timeout_seconds: 300
+  # The 90-minute journey plus queue verification and trace collection.
+  timeout_seconds: 5700
 collectors:
   - browser-chromium

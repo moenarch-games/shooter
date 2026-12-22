@@ -1,3 +1,5 @@
+import { waitForSoftwareFrames, waitForSoftwarePreset, waitForSoftwareProfile } from "./browser.mjs";
+
 // The live journeys use real input and the real accumulator. Scripted runs
 // use exactly one tick per frame so a suspect tick can be played again.
 export const journeys = {
@@ -33,6 +35,7 @@ export async function play(page, origin, options, drain, host) {
   };
   const phase = (name) => page.evaluate((name) => window.shooterTrace.phase(name), name);
   const frames = async (count) => {
+    if (swiftshader && renderer === "webgpu") return waitForSoftwareFrames(page, count);
     const target = await page.evaluate((n) => window.shooterTrace.count + n, count);
     await until((target) => window.shooterTrace.count >= target, target);
   };
@@ -67,8 +70,13 @@ export async function play(page, origin, options, drain, host) {
     });
   }
   if (!journey.live) {
-    await until(() => window.shooterProfile);
-    const result = await page.evaluate(() => window.shooterProfile);
+    let result;
+    if (swiftshader && renderer === "webgpu") {
+      result = await waitForSoftwareProfile(page, journey.frames);
+    } else {
+      await until(() => window.shooterProfile);
+      result = await page.evaluate(() => window.shooterProfile);
+    }
     if (result.error || result.frames !== journey.frames || result.map !== journey.map) {
       throw new Error(JSON.stringify(result));
     }
@@ -93,7 +101,8 @@ export async function play(page, origin, options, drain, host) {
     for (const name of choices) {
       await phase(`switch-${name}`);
       await press(name);
-      await until((name) => window.shooterMenu.graphics === name && !window.shooterMenu.graphicsPending, name);
+      if (swiftshader && renderer === "webgpu") await waitForSoftwarePreset(page, name);
+      else await until((name) => window.shooterMenu.graphics === name && !window.shooterMenu.graphicsPending, name);
       await frames(5);
     }
     await phase(scenario === "menu" ? "workshop-open" : "back");

@@ -33,5 +33,5 @@ kill -0 "$host"
 export SHOOTER_MENU_CONNECT="https://localhost:$port/shooter/matches/works" SHOOTER_MENU_CERTHASH="$hash"
 node scripts/menu-web.mjs "$out" 2>&1 | tee "$out/menu-web.log"
 if [[ "${SHOOTER_MENU_SWIFTSHADER:-}" == 1 ]]; then
-  node scripts/performance/run.mjs --swiftshader --delay 35 --out "$out/performance" hosted
+  node scripts/performance/run.mjs --swiftshader --graphics potato --delay 35 --out "$out/performance" hosted
 fi
