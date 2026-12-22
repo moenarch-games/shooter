@@ -80,6 +80,19 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
       return original.apply(this, args);
     };
   };
+  // A lost device can still accept submissions. Fail on the loss itself,
+  // before the next allocation raises a misleading size error in WASM.
+  const adapter = window.GPUAdapter?.prototype;
+  if (adapter) {
+    const request = adapter.requestDevice;
+    adapter.requestDevice = async function (...args) {
+      const device = await request.apply(this, args);
+      device.lost.then(({ reason, message }) => {
+        window.reportError(new Error(`WebGPU device lost (${reason}) ${message}`));
+      });
+      return device;
+    };
+  }
   const gpu = window.GPUDevice?.prototype;
   for (const [method, key] of Object.entries({
     createBuffer: "buffers", createTexture: "textures",

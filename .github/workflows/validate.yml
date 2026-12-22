@@ -33,7 +33,7 @@ jobs:
       # The merge queue only re-checks format, Clippy and the wasm build (owner, 2026-12-07): the
       # pull request already ran the tests, the native build and the cross-build hashes on its
       # branch, and main's push run repeats them after the merge.
-      test_command: ${{ github.event_name != 'merge_group' && 'node --test scripts/performance/*.test.mjs && scripts/fetch-robot-kit.sh && cargo test --workspace --all-features --locked' || '' }}
+      test_command: ${{ github.event_name != 'merge_group' && 'node --test scripts/*.test.mjs scripts/performance/*.test.mjs && scripts/fetch-robot-kit.sh && cargo test --workspace --all-features --locked' || '' }}
       # Native and wasm32 must simulate the same match bit for bit (shooter#120): 30 s of the
       # scripted match on every map, compared tick by tick.
       build_command: ${{ github.event_name != 'merge_group' && 'cargo build --workspace --locked && scripts/cross-build-hashes.sh all 1800' || '' }}

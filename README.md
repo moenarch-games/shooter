@@ -212,7 +212,10 @@ casters, camera turns and lights near the screen edge.
 Use `?renderer=webgl2` to test the fallback, or set `SHOOTER_CAPTURE_RENDERER=webgl2` for
 `scripts/capture-web.mjs`. The build stages the packages locally using `scripts/fetch-webgl.sh`.
 When updating render-engine, pin the corresponding `dist/three-lighting` commit and archive
-checksum there. The build checks its `SOURCE_SHA` against the Rust dependency.
+checksum there. The build checks its `SOURCE_SHA` against Cargo's locked Rust dependency.
+When the upstream package stays unchanged through a Rust-only update, the build accepts
+an ancestor only if the package, build inputs, LUTs and Rust mirror sources still match.
+This check uses the Git history in Cargo's checkout.
 
 **Measuring frame rate.** After `scripts/build-web.sh --pages`, run the same scripted match
 in both modes. Omit `SHOOTER_CAPTURE_RENDERER` for the default browser renderer. Set
@@ -235,7 +238,10 @@ The script checks that each WASM frame contains a WebGPU submission or WebGL dra
 checks switch modes, reload, resize and start a match on desktop and an emulated touch phone.
 They report the longest animation frame interval from opening Settings through each first
 switch. The checks hold compilation open to verify that drawing continues and a touch can
-cancel the switch. WebGPU prepares lighting pipelines in both directions. WebGL prepares
+cancel the switch. WebGPU prepares lighting and the active particle variants in both
+directions. Starting from a saved Potato setting, it prepares bloom and ambient occlusion
+on separate frames in a tiny viewport. The check catches synchronous pipeline creation
+when the full-size targets take over. WebGL prepares
 sun shadows on the first request for Standard from a saved Potato start. The next frame
 still draws at Potato resolution while the browser links the programs.
 

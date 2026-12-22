@@ -107,7 +107,9 @@ async function sample(options, repeat) {
       longTasks.push(...chunk.longTasks);
       return chunk.elapsedMs;
     };
-    const result = await play(page, origin, options, drain, connection?.url);
+    // Keep the partial trace on page errors, even when the game stops producing frames.
+    const failure = new Promise((_, reject) => page.once("pageerror", reject));
+    const result = await Promise.race([failure, play(page, origin, options, drain, connection?.url)]);
     await drain(true);
     const info = await page.evaluate(async () => {
       const gl = document.querySelector("canvas[data-renderer=webgl2]")?.getContext("webgl2");

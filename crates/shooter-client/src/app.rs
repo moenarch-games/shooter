@@ -1527,10 +1527,10 @@ impl App {
 
     /// The GPU is up: the effects and actors go into its world (and the arena, once known).
     fn attach(&mut self, mut gpu: Gpu) {
+        self.effects = Some(Effects::new(&mut gpu.world));
         if self.in_menu() {
             gpu.prime_menu_graphics();
         }
-        self.effects = Some(Effects::new(&mut gpu.world));
         // A new world has no ring yet.
         self.zone_marker = None;
         self.actors = Some(Actors::new(&mut gpu.world));

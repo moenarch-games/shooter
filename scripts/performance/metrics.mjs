@@ -97,6 +97,9 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
     if (!shot || !rows.some((row) => row.phase.startsWith("switch-") && row.index < shot.index)) {
       throw new Error("Missing first shot after graphics switch");
     }
+    if (renderer === "webgpu" && phases["first-fire"].pipelines?.max !== 0) {
+      throw new Error("Expected no synchronous WebGPU pipeline creation during first fire");
+    }
   }
   if (scenario === "input") {
     const moves = rows.filter((row) => row.phase === "pointer-burst" && row.lockedMotion);

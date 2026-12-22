@@ -39,6 +39,9 @@ Use `switch-match` to check whether a faster switch moved work to match entry or
 the first shot. Compare pipeline creation and frame intervals in the switch, `join`,
 `first-fire` and `combat` phases. The menu uses the starting preset's budget until
 the switch begins. The switch and subsequent play use the destination budget.
+On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
+pipeline. Register new particle emitters before the menu warm-up so the renderer
+can select their variants.
 
 Live play uses the normal accumulator. After a hitch, check the following frame for
 catch-up ticks and the eight-tick cap. Scripted runs advance exactly one 60 Hz tick per
@@ -47,7 +50,10 @@ A scripted run cannot measure how input and catch-up interact during a live stal
 
 `--phone` uses landscape touch emulation with a 2× pixel ratio. `--cpu 4` requests
 Chromium CPU throttling. Both leave the host GPU in place. `--swiftshader` selects
-software rendering and shortens live runs for functional checks.
+software rendering and shortens live runs for functional checks. Chromium can lose
+the WebGPU device when creating the swap chain on Linux. A JavaScript submission
+can still succeed after that. The live runner rejects device loss and saves the
+partial trace. Rerun on a hardware adapter before interpreting the timings.
 
 ### Test Android Chrome over USB
 
