@@ -66,7 +66,7 @@ function summarize(rows, graphics, boundary, renderer) {
     "workerMs", "workerTransferBytes", "workerIntervalMs", "dispatchToSubmitMs", "workerDeliveryMs", "workerReplyMs", "renderMs", "prepareMs",
     "inputToSubmitMs", "inputToPresetMs", "inputToMatchMs", "inputToShotMs", "gpuMs", "queueCompletionMs",
     "ticks", "draws", "passes", "instanceUploads", "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
-    "shots", "mirrorBytes", "mirrorBatches", "meshBatches", "mirrorBatchBytes",
+    "shots", "mirrorBytes", "mirrorBatches", "meshBatches", "mirrorBatchBytes", "importedTextures", "importedTextureBytes",
     "triangles", "glDraws", "glBufferBytes", "glPrograms", "workerUploadMs", "workerMaxTransferBytes",
     "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
     metrics[field] = stats(rows.map((row) => row[field]));
@@ -154,6 +154,24 @@ export function analyze(rows, workload, workers = []) {
           meshes >= row.mirrorBatches) throw new Error("Invalid WebGL mirror batches");
       return sum + row.mirrorBatches - meshes - 1;
     }, 0);
+    // Two atlas maps need CPU weathering. All other decoded levels can go
+    // directly to the renderer, whether on the page or in a worker.
+    const decoded = workers.reduce((sum, worker) => sum + worker.rgbaBytes, 0);
+    if (decoded > 0) {
+      let imported = 0, bytes = 0;
+      for (const row of rows) {
+        const { importedTextures: count, importedTextureBytes: size } = row;
+        if (!Number.isSafeInteger(count) || count < 0 || count > row.mirrorBatches - (row.meshBatches ?? 0) - 1 ||
+            !Number.isSafeInteger(size) || size < 0 || (count === 0) !== (size === 0)) {
+          throw new Error("Invalid WebGL direct texture counters");
+        }
+        imported += count;
+        bytes += size;
+      }
+      if (imported < textures - 2 || bytes > decoded) {
+        throw new Error(`Invalid WebGL direct texture uploads (${imported}/${textures}, ${bytes}/${decoded} bytes)`);
+      }
+    }
     if (!(uploads > 0) || (textures && uploads !== textures) ||
         rows.some((row) => !(row.mirrorBatches >= 1 && row.mirrorBatchBytes <= row.mirrorBytes)) ||
         !rows.some((row) => row.mirrorBatches > 1 && row.mirrorBatchBytes > 0)) {

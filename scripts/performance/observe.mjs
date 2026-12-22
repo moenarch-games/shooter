@@ -33,7 +33,9 @@ export function observe({ origin, holdAfter, renderer, renderWorker, graphics, c
           return;
         }
         const { record, inputs } = pending.shift();
-        if (inputs) checks.push({ inputs, data });
+        // The render worker takes ownership of decoded levels. Save a copy
+        // only in the explicit byte-for-byte verification run.
+        if (inputs) checks.push({ inputs, data: renderWorker ? structuredClone(data) : data });
         record.endMs = performance.now();
         record.textures = data.length;
         record.rgbaBytes = data.flatMap(([, , ...levels]) => levels)

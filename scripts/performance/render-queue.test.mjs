@@ -88,3 +88,22 @@ test("texture transfers preserve preceding edits and only draws occupy the frame
   queue.complete({ ready: false });
   assert.equal(queue.busy(true), false);
 });
+
+test("owned mip levels transfer without a frame slot or a staging copy", () => {
+  const messages = [];
+  const queue = renderQueue({
+    postMessage(message, transfer) {
+      messages.push(structuredClone(message, { transfer }));
+    },
+  }, true);
+  const levels = [new Uint8Array(16).fill(5), new Uint8Array(4).fill(7)];
+  queue.grade(1, 2, 3);
+  queue.importTexture(42, 2, 2, true, levels);
+  assert.deepEqual(levels.map(level => level.byteLength), [0, 0]);
+  assert.equal(queue.busy(true), false);
+  assert.equal(messages[0].bytes, 20);
+  assert.deepEqual(messages[0].calls, [
+    ["grade", [1, 2, 3]],
+    ["import_texture", [42, 2, 2, true, [new Uint8Array(16).fill(5), new Uint8Array(4).fill(7)]]],
+  ]);
+});

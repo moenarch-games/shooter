@@ -1,9 +1,8 @@
 //! Move Basis transcoding off the browser event loop. Texture dimensions and mip
 //! order come from the same decoder on both paths. Only the scene knows sRGB.
 use super::{kit, load::Files};
+use crate::gfx::TextureUpload;
 use js_sys::{Array, Uint8Array};
-use render_engine::material::{Sampler, TextureData};
-use render_engine::wgpu;
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
@@ -26,7 +25,7 @@ pub fn texture(bytes: &[u8]) -> Result<Array, JsValue> {
     Ok(result)
 }
 
-pub async fn prepare(files: &Files) -> HashMap<String, TextureData> {
+pub async fn prepare(files: &Files) -> HashMap<String, TextureUpload> {
     // load::fetch verified each complete archive before exposing its contents.
     let mut paths = Vec::new();
     let inputs = Array::new();
@@ -43,30 +42,46 @@ pub async fn prepare(files: &Files) -> HashMap<String, TextureData> {
         crate::log("texture worker unavailable, decoding locally");
         return HashMap::new();
     };
+    let Some(images) = result
+        .dyn_ref::<Array>()
+        .filter(|v| v.length() as usize == paths.len())
+    else {
+        return HashMap::new();
+    };
     paths
         .into_iter()
-        .zip(Array::from(&result).iter())
+        .zip(images.iter())
         .filter_map(|(path, value)| Some((path, unpack(&value)?)))
         .collect()
 }
 
-fn unpack(value: &JsValue) -> Option<TextureData> {
+// Keep the worker's owned arrays outside linear memory until the consumer is
+// known. A malformed reply leaves the original pinned file for local decode.
+fn unpack(value: &JsValue) -> Option<TextureUpload> {
     let parts = value.dyn_ref::<Array>()?;
-    let width = parts.get(0).as_f64()? as u32;
-    let height = parts.get(1).as_f64()? as u32;
-    let levels = parts
-        .iter()
-        .skip(2)
-        .map(|v| Some(v.dyn_ref::<Uint8Array>()?.to_vec()))
-        .collect::<Option<Vec<_>>>()?;
-    if width == 0 || height == 0 || levels.is_empty() {
+    let dimension = |i| {
+        let n = parts.get(i).as_f64()?;
+        (n > 0. && n <= f64::from(u32::MAX) && n.fract() == 0.).then_some(n as u32)
+    };
+    let width = dimension(0)?;
+    let height = dimension(1)?;
+    let levels = parts.slice(2, parts.length());
+    if levels.length() == 0 || levels.length() > width.max(height).ilog2() + 1 {
         return None;
     }
-    Some(TextureData {
+    for (i, level) in levels.iter().enumerate() {
+        let len = (width >> i)
+            .max(1)
+            .checked_mul((height >> i).max(1))?
+            .checked_mul(4)?;
+        if level.dyn_ref::<Uint8Array>()?.length() != len {
+            return None;
+        }
+    }
+    Some(TextureUpload::Worker {
         width,
         height,
-        levels,
-        format: wgpu::TextureFormat::Rgba8Unorm,
-        sampler: Sampler::default(),
+        levels: levels.unchecked_into(),
+        srgb: false,
     })
 }

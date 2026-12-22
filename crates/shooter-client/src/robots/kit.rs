@@ -27,6 +27,7 @@
 //! mount rails and the adapter (#933), the fuel tank, the generator, the engine and the combustion
 //! chassis (#934) have their own models.
 
+use crate::gfx::TextureUpload;
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::material::{Sampler, TextureData};
 use render_engine::mesh::MeshData;
@@ -925,7 +926,7 @@ pub struct KitEntry {
 pub struct KitData {
     pub entries: Vec<KitEntry>,
     pub materials: Vec<KitMaterial>,
-    pub textures: Vec<TextureData>,
+    pub textures: Vec<TextureUpload>,
 }
 
 impl KitData {
@@ -1024,14 +1025,14 @@ pub fn decode(plans: &[Plan], files: &HashMap<String, Vec<u8>>) -> Result<KitDat
 pub(super) fn decode_prepared(
     plans: &[Plan],
     files: &HashMap<String, Vec<u8>>,
-    mut prepared: HashMap<String, TextureData>,
+    mut prepared: HashMap<String, TextureUpload>,
     digests: HashMap<String, String>,
 ) -> Result<KitData, String> {
     if plans.iter().any(|plan| plan.bundle != Bundle::Arena) {
         complete(plans)?;
     }
     let files = checked(plans, files, digests)?;
-    let mut textures: Vec<TextureData> = Vec::new();
+    let mut textures: Vec<TextureUpload> = Vec::new();
     let mut texture_ids: HashMap<(String, bool), usize> = HashMap::new();
     let mut materials: Vec<KitMaterial> = Vec::new();
     let mut entries = Vec::new();
@@ -1183,9 +1184,9 @@ pub(super) fn append(data: &mut MeshData, more: MeshData) {
 fn scene(
     entry: &EntryRef,
     files: &HashMap<String, &[u8]>,
-    textures: &mut Vec<TextureData>,
+    textures: &mut Vec<TextureUpload>,
     texture_ids: &mut HashMap<(String, bool), usize>,
-    prepared: &mut HashMap<String, TextureData>,
+    prepared: &mut HashMap<String, TextureUpload>,
     materials: &mut Vec<KitMaterial>,
     parts: bool,
 ) -> Result<KitEntry, String> {
@@ -1231,11 +1232,11 @@ fn scene(
             .ok_or_else(|| fail(&format!("{file} is not among its resources")))?;
         let image = if let Some(mut image) = prepared.remove(&file) {
             if srgb {
-                image.format = wgpu::TextureFormat::Rgba8UnormSrgb;
+                image.set_srgb();
             }
             image
         } else {
-            decode_texture(bytes, srgb, SKIPPED_MIPS)?
+            TextureUpload::Local(decode_texture(bytes, srgb, SKIPPED_MIPS)?)
         };
         textures.push(image);
         texture_ids.insert((file, srgb), textures.len() - 1);

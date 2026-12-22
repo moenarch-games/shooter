@@ -386,3 +386,18 @@ test("a controlled timing verdict also requires the same scripted fight", () => 
   candidate.runs[2].frames[1].shots--;
   assert.equal(compare(base, candidate).status, "incomparable");
 });
+
+test("only the two weathered atlas maps need Wasm after worker decoding", () => {
+  const webgl = { ...options, renderer: "webgl2" };
+  const rows = [16, undefined].map((ms, i) => ({
+    ...frame(ms, i), glDraws: 3, mirrorBatches: i ? 5 : 13, mirrorBytes: 100, mirrorBatchBytes: 10,
+    importedTextures: i ? 2 : 12, importedTextureBytes: i ? 20 : 60,
+  }));
+  const analyzeKits = () => analyze(rows, webgl, [{ textures: 12, rgbaBytes: 60 }, { textures: 4, rgbaBytes: 40 }]);
+  assert.equal(analyzeKits().all.importedTextureBytes.max, 60);
+  rows[1].importedTextures--;
+  assert.throws(analyzeKits, /direct texture/);
+  rows[1].importedTextures++;
+  rows[0].importedTextureBytes = 90;
+  assert.throws(analyzeKits, /direct texture/);
+});
