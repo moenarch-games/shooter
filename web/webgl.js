@@ -74,6 +74,16 @@ export function burst(id, count, transform) {
   lane.emitters[id].burst(count, new lane.three.Matrix4().fromArray(transform));
 }
 
+export function stepEmitters(emitters, steps, dt, firstFrame) {
+  // Hidden emitters still advance their seeds and consume queued bursts.
+  for (let tick = 0; tick < steps; tick++) {
+    for (const emitter of emitters) emitter.step(dt);
+  }
+  // Warm every shader once. An empty depth-fading emitter would otherwise
+  // force separate opaque and blended passes even on a quiet Potato frame.
+  for (const emitter of emitters) emitter.visible = firstFrame || emitter.aliveCount > 0;
+}
+
 // Keep lights whose range touches the view, in draw order. Drydock reaches
 // nine visible lights on its first firefight. Reserve enough to cover that
 // burst with the shaders linked at startup, then grow in steps for larger fights.
@@ -252,9 +262,7 @@ export function draw(commands, data, sceneJson, items, size, scale, fullResoluti
   if (lane.grade) lighting.colorGrading = lane.grade;
   lighting.debandDither = true;
   mark?.("sceneMs");
-  for (let tick = 0; tick < steps; tick++) {
-    for (const emitter of lane.emitters) emitter.step(dt);
-  }
+  stepEmitters(lane.emitters, steps, dt, firstFrame);
   mark?.("particlesMs");
   const endTiming = globalThis.shooterTrace?.beginWebGL?.(renderer.getContext());
   try {
@@ -276,7 +284,7 @@ export function draw(commands, data, sceneJson, items, size, scale, fullResoluti
   mark?.("presetMs");
   paintHud(items, width, height, prefix, suffix);
   mark?.("hudMs");
-  globalThis.shooterTrace?.webglFrame?.(lane.counters.finish());
+  globalThis.shooterTrace?.webglFrame?.(lane.counters.finish(lane.lighting.frameWork));
   if (lane.profiling) performance.measure("shooter-webgl-draw", { start });
 }
 
@@ -420,7 +428,14 @@ export function webglCounters(details, now = () => performance.now()) {
         start = end;
       };
     } : undefined,
-    finish() {
+    finish(frameWork) {
+      if (details && frameWork) {
+        let count = 0;
+        for (const { pass } of frameWork.passes) {
+          if (pass === "main" || pass.startsWith("main ")) count++;
+        }
+        frame.webgl.mainPasses = count;
+      }
       const completed = frame;
       frame = fresh();
       return completed;
@@ -451,7 +466,7 @@ export function measureRenderer(traceWebGL) {
     adapter,
     finish() {
       const { calls, triangles } = renderer.info.render;
-      const stats = { glDraws: calls, triangles, glPrograms: links, ...lane.counters.finish() };
+      const stats = { glDraws: calls, triangles, glPrograms: links, ...lane.counters.finish(lane.lighting.frameWork) };
       links = 0;
       renderer.info.reset();
       return stats;

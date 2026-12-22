@@ -64,7 +64,8 @@ test("WebGL counts every mirror upload and splits the draw across the WASM frame
       advance(stage === "lightingMs" ? 4 : 0.5);
       mark(stage);
     }
-    trace.webglFrame(counters.finish());
+    const passes = i ? ["main"] : ["sun shadow", "main opaque", "main blended"];
+    trace.webglFrame(counters.finish({ passes: passes.map(pass => ({ pass })) }));
     submit();
     trace.phase("live");
   }
@@ -77,6 +78,9 @@ test("WebGL counts every mirror upload and splits the draw across the WASM frame
   assert.equal(phases.live.webgl.uploadBytes.max, 0);
   assert.equal(all.webgl.mirrorMs.mean, 2.5);
   assert.equal(all.webgl.lightingMs.mean, 4);
+  assert.equal(phases.startup.webgl.mainPasses.max, 2);
+  assert.equal(phases.live.webgl.mainPasses.max, 1);
+  assert.equal(all.webgl.mainPasses.mean, 1.5);
   assert.equal(all.webgl.boundsMs.mean, 0.5);
   assert.equal(all.webgl.rows.max, 2);
   assert.equal(all.webgl.drops.max, 1);
@@ -118,7 +122,7 @@ test("worker draw stages stay with the dispatch across phases and a drain", () =
       if (stage === "lightingMs") advance(ms);
       mark(stage);
     }
-    const stats = counters.finish();
+    const stats = counters.finish({ passes: [{ pass: "main" }] });
     trace.rendered({ worker: { ...stats, submitted: 100 + now(), workerMs: ms + 2, glDraws: 1,
       workerTransferBytes: stats.mirrorBatches === 2 ? 40 : 8, workerMaxTransferBytes: stats.mirrorBatchBytes,
       workerUploadMs: stats.mirrorBatches - 1, dispatchToSubmitMs: ms + 3 } });
@@ -131,6 +135,7 @@ test("worker draw stages stay with the dispatch across phases and a drain", () =
   assert.equal(phases.startup.webgl.lightingMs.mean, 3);
   assert.equal(phases.startup.webgl.mirrorMs.mean, 2);
   assert.equal(phases.join.webgl.lightingMs.mean, 5);
+  assert.equal(phases.join.webgl.mainPasses.mean, 1);
   assert.equal(phases.join.webgl.mirrorMs.mean, 1);
   assert.equal(phases.join.jsImportMs.mean, 12);
   delete rows[1].webgl;
