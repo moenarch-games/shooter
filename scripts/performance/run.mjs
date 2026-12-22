@@ -122,7 +122,12 @@ async function sample(options, repeat) {
     const firstQueue = measuresFirstQueue(options);
     await page.addInitScript(observe, { ...options, origin, firstQueue, graphics: options.initialGraphics ?? graphics });
     const drain = async (final) => {
-      const chunk = await page.evaluate((final) => window.shooterTrace.drain(final), final);
+      const chunk = await page.evaluate((final) => {
+        // Keep the frame list and the import totals read later in sync even
+        // on a live page with no worker or queue completion to wait for.
+        if (final) window.shooterTrace.stop();
+        return window.shooterTrace.drain(final);
+      }, final);
       frames.push(...chunk.frames);
       // Pass timestamps and queue completions can arrive in different chunks.
       for (const timing of chunk.timings) {
