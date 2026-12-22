@@ -1,6 +1,6 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ origin, renderer, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
+export function observe({ origin, renderer, renderWorker, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
   if (origin && location.origin !== origin) return;
   if (graphics && graphics !== "standard") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
@@ -246,11 +246,16 @@ export function observe({ origin, renderer, graphics, countImports, boundary, no
       if (selection) selection.time ??= e.timeStamp;
     }, { capture: true, passive: true });
   }
+  const queued = [];
+  let stopped = false;
+  let previousSubmission;
   window.shooterTraceFrame = (json) => {
+    if (stopped) return;
     const frame = boundary ? window.shooterBoundary.parseFrame(json) : JSON.parse(json);
     if (frame.ok && frame.assetsReady && frame.rendered) readyFrames++;
     firstStartMs ??= frame.startMs;
     if (last) last.intervalMs = frame.startMs - last.startMs;
+    const inputTime = input;
     const inputToSubmitMs = input == null || !frame.rendered ? null : performance.now() - input;
     if (inputToSubmitMs != null) input = undefined;
     last = { index: index++, phase, ...frame, ...work, inputToSubmitMs,
@@ -259,8 +264,10 @@ export function observe({ origin, renderer, graphics, countImports, boundary, no
       jsHeapBytes: performance.memory?.usedJSHeapSize ?? null };
     // The menu publishes the requested preset and pending flag after drawing.
     // The first submission after input can still be using the original preset.
+    let presetTime;
     if (selection?.time != null && frame.rendered && window.shooterMenu?.graphics === selection.target &&
         window.shooterMenu.graphicsPending === false) {
+      presetTime = selection.time;
       last.inputToPresetMs = performance.now() - selection.time;
       selection = undefined;
     }
@@ -288,11 +295,32 @@ export function observe({ origin, renderer, graphics, countImports, boundary, no
       particleDraws = 0;
     }
     if (boundary) Object.assign(last, window.shooterBoundary.finishFrame());
+    if (renderWorker) {
+      if (!document.querySelector("canvas[data-render-worker]")) throw new Error("Requested render worker unavailable");
+      // The callback marks dispatch. The worker reports when it has really
+      // submitted this frame, including after a trace chunk was collected.
+      queued.push({ startMs: frame.startMs, inputTime, presetTime });
+      if (queued.length > 2) throw new Error("WebGL worker backlog");
+      last.buffers = last.textures = last.glBufferBytes = null;
+    }
     frames.push(last);
     work = counters();
   };
   window.shooterTrace = {
     importsByName, workers, practice,
+    stop() { stopped = true; },
+    get idle() { return !queued.length; },
+    rendered({ worker }) {
+      if (!queued.length && stopped) return;
+      const { startMs, inputTime, presetTime } = queued.shift();
+      const { submitted, ...stats } = worker;
+      const end = submitted - performance.timeOrigin;
+      if (inputTime != null) stats.inputToSubmitMs = end - inputTime;
+      if (presetTime != null) stats.inputToPresetMs = end - presetTime;
+      if (previousSubmission != null) stats.workerIntervalMs = end - previousSubmission;
+      previousSubmission = end;
+      timings.push({ ...stats, startMs });
+    },
     beginWebGL: gpuTiming ? beginWebGL : undefined,
     get adapter() { return adapterInfo; },
     get gpuReady() { return gpuReady; },

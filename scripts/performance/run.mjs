@@ -18,7 +18,7 @@ import { serve } from "./serve.mjs";
 
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   renderer: { type: "string", default: "webgpu" }, graphics: { type: "string", default: "standard" },
-  "gpu-timing": { type: "boolean" }, "no-workers": { type: "boolean" },
+  "render-worker": { type: "boolean" }, "gpu-timing": { type: "boolean" }, "no-workers": { type: "boolean" },
   browser: { type: "string" },
   android: { type: "boolean" }, phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
   cpu: { type: "string", default: "1" }, repeats: { type: "string", default: "1" },
@@ -28,6 +28,10 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   baseline: { type: "string" }, out: { type: "string", default: "target/performance" },
 } });
 const { renderer, graphics, out, baseline } = values;
+const renderWorker = !!values["render-worker"];
+if (renderWorker && (renderer !== "webgl2" || values["no-workers"] || values["boundary"] || values["gpu-timing"])) {
+  throw new Error("--render-worker requires WebGL 2 with workers and page-only boundary and GPU timing probes disabled");
+}
 const repeats = Number(values.repeats);
 const cpu = Number(values.cpu);
 const delay = Number(values.delay);
@@ -129,6 +133,10 @@ async function sample(options, repeat) {
     // Keep the partial trace on page errors, even when the game stops producing frames.
     const failure = new Promise((_, reject) => page.once("pageerror", reject));
     const result = await Promise.race([failure, play(page, origin, options, drain, connection?.url)]);
+    if (renderWorker) {
+      await page.evaluate(() => window.shooterTrace.stop());
+      await page.waitForFunction(() => window.shooterTrace.idle, null, { timeout: 30000 });
+    }
     await drain(true);
     if (swiftshader && renderer === "webgpu") {
       await Promise.race([failure, confirmSwiftShader(page)]);
@@ -141,7 +149,9 @@ async function sample(options, repeat) {
       await ready.dispose();
     }
     const info = await page.evaluate(() => {
-      const gl = document.querySelector("canvas[data-renderer=webgl2]")?.getContext("webgl2");
+      const canvas = document.querySelector("canvas[data-renderer=webgl2]");
+      const workerAdapter = canvas?.dataset.workerAdapter;
+      const gl = workerAdapter ? null : canvas?.getContext("webgl2");
       const ext = gl?.getExtension("WEBGL_debug_renderer_info");
       const gpu = window.shooterTrace.adapter;
       const resources = performance.getEntriesByType("resource").map((entry) => ({
@@ -150,10 +160,11 @@ async function sample(options, repeat) {
       return { screen: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
         threads: navigator.hardwareConcurrency }, practice: window.shooterTrace.practice,
         workers: window.shooterTrace.workers, importsByName: window.shooterTrace.importsByName,
-        renderer: gl ? "webgl2" : "webgpu", resources,
-        adapter: gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) :
-          [gpu?.vendor, gpu?.architecture, gpu?.description].join(" ").trim() };
+        renderer: gl || workerAdapter ? "webgl2" : "webgpu", resources, workerAdapter,
+        adapter: workerAdapter || (gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) :
+          [gpu?.vendor, gpu?.architecture, gpu?.description].join(" ").trim()) };
     });
+    if (renderWorker && !info.workerAdapter) throw new Error("Requested render worker unavailable");
     if (info.renderer !== renderer || errors.length || logs.some((s) => /box placeholders|drawn as boxes|panicked/.test(s))) {
       throw new Error(`Expected ${renderer}, got ${info.renderer}: ${errors.join(", ")}`);
     }
@@ -210,7 +221,7 @@ try {
       ...(scenario === "soak" && { seconds }), ...(scenario === "hosted" && { delay }),
       ...(scenario === "switch-match" && { initialGraphics: graphics === "potato" ? "standard" : "potato" }),
       graphics, renderer, phone, ...(physical && { physical }), viewport, cpu, swiftshader, countImports,
-      ...(boundary && { boundary }), ...(values["verify-staging"] && { verifyStaging: true }),
+      ...(renderWorker && { renderWorker }), ...(boundary && { boundary }), ...(values["verify-staging"] && { verifyStaging: true }),
       cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
       gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
     const report = { version: 1, artifact, source, workload, runs: [] };
@@ -232,6 +243,9 @@ try {
       for (const [phase, s] of Object.entries(run.summary.phases)) {
         const applied = s.inputToPresetMs ? `, applied in ${s.inputToPresetMs.max.toFixed(1)} ms` : "";
         console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}${applied}`);
+        if (s.workerFps) {
+          console.log(`  worker ${s.workerFps.toFixed(1)} fps, dispatch to submission p99 ${s.dispatchToSubmitMs.p99.toFixed(1)} ms`);
+        }
         if (s.webgl) {
           const stages = Object.entries(s.webgl).filter(([key]) => key.endsWith("Ms"));
           console.log("  WebGL ms/frame", stages.map(([key, stat]) => `${key.slice(0, -2)} ${stat.mean.toFixed(2)}`).join(", "));

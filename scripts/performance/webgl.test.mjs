@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 import { observe } from "./observe.mjs";
 import { analyze } from "./metrics.mjs";
 
-function browser(boundary) {
+function browser(boundary, renderWorker = false) {
   let now = 0;
   class WebGL2RenderingContext { drawArrays() {} }
   const window = { WebGL2RenderingContext, shooterBoundary: {
@@ -15,8 +15,8 @@ function browser(boundary) {
         "export step": { calls: 1, selfMs: 1 }, "import draw": { calls: 1, selfMs: 12 },
       }, mappedCopies: {} }),
   } };
-  runInNewContext(`(${observe})({ boundary, renderer: "webgl2" })`, { window, boundary, Worker: class {},
-    addEventListener() {}, document: { addEventListener() {} }, performance: { now: () => now },
+  runInNewContext(`(${observe})({ boundary, renderWorker, renderer: "webgl2" })`, { window, boundary, renderWorker, Worker: class {},
+    addEventListener() {}, document: { addEventListener() {}, querySelector: () => renderWorker }, performance: { now: () => now, timeOrigin: 100 },
     PerformanceObserver: { supportedEntryTypes: [] } });
   return { trace: window.shooterTrace, advance(ms) { now += ms; }, submit() {
     new WebGL2RenderingContext().drawArrays();
@@ -66,4 +66,31 @@ test("ordinary WebGL runs do not time the draw stages", () => {
   const [row] = trace.drain(true).frames;
   assert.equal(row.mirrorBatchBytes, 12);
   assert.equal(row.webgl, undefined);
+});
+
+test("join delayed worker submissions to the right WASM frames across drains", () => {
+  const { trace, advance, submit } = browser(false, true);
+  submit();
+  advance(15);
+  submit();
+  const early = trace.drain(false);
+  assert.equal(early.frames.length, 1);
+  assert.equal(trace.idle, false);
+  trace.stop();
+  submit();
+  const ack = (submitted, batches) => trace.rendered({ worker: {
+    submitted, workerMs: 8, workerTransferBytes: 32, dispatchToSubmitMs: 10, glDraws: 5, mirrorBatches: batches, mirrorBatchBytes: 60,
+  } });
+  ack(110, 2);
+  ack(130, 1);
+  assert.equal(trace.idle, true);
+  const late = trace.drain(true);
+  const rows = [...early.frames, ...late.frames];
+  assert.equal(rows.length, 2);
+  for (const timing of late.timings) Object.assign(rows.find(r => r.startMs === timing.startMs), timing);
+  const run = () => analyze(rows, { renderer: "webgl2", graphics: "standard", renderWorker: true });
+  assert.equal(run().all.workerFps, 50);
+  assert.equal(run().all.averageFps, 1000 / 15);
+  delete rows[1].workerMs;
+  assert.throws(run, /Missing render worker/);
 });

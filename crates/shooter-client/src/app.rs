@@ -1110,17 +1110,24 @@ impl App {
             // Not drawing yet: the timed frames start once the GPU is up.
             return true;
         }
-        let Some(started) = self.profile.as_mut().map(crate::web::Profile::begin) else {
-            return false;
-        };
-        if !self.advance(Instant::now(), 1.0 / f32::from(TICK_HZ)) {
-            crate::fail("the scripted match failed");
-            return false;
-        }
         let Some(profile) = &mut self.profile else {
             return false;
         };
-        if profile.end(started) {
+        if !profile.complete() {
+            let started = profile.begin();
+            if !self.advance(Instant::now(), 1.0 / f32::from(TICK_HZ)) {
+                crate::fail("the scripted match failed");
+                return false;
+            }
+            let Some(profile) = &mut self.profile else {
+                return false;
+            };
+            profile.end(started);
+        }
+        if let Some(profile) = &self.profile
+            && profile.complete()
+            && !self.gpu.as_ref().is_some_and(|gpu| gpu.render_busy(true))
+        {
             // The cover broken by then (shooter#60), for captures to say what they show.
             let broken: Vec<u16> =
                 self.game
@@ -3586,6 +3593,16 @@ impl ApplicationHandler<GpuReady> for App {
                     self.open_rebuild();
                 } else {
                     self.controls.key_up(code);
+                }
+            }
+            // Wait before taking any inputs or draining mirror deltas. The next
+            // live frame includes the elapsed time in ordinary fixed-step catch-up.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::RedrawRequested
+                if self.gpu.as_ref().is_some_and(|gpu| gpu.render_busy(false)) =>
+            {
+                if let Some(window) = &self.window {
+                    window.request_redraw();
                 }
             }
             #[cfg(target_arch = "wasm32")]

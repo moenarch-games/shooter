@@ -11,7 +11,8 @@ use wasm_bindgen::prelude::*;
 #[wasm_bindgen(raw_module = "./webgl.js")]
 extern "C" {
     #[wasm_bindgen(catch)]
-    pub async fn start(canvas: JsValue) -> Result<(), JsValue>;
+    pub async fn start(canvas: JsValue) -> Result<JsValue, JsValue>;
+    pub fn render_busy(drain: bool) -> bool;
     pub fn standard_pending() -> bool;
     pub fn grade(temperature: f32, saturation: f32, highlights: f32);
     fn add_emitter(description: &str) -> u32;

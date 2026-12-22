@@ -156,6 +156,50 @@ worst interval, ending WASM capacity and median JS heap. A frame crossing a minu
 boundary belongs to the minute when it started. The runner checks elapsed time on
 the game page and fails if frames stop advancing. Check device temperature separately.
 
+## WebGL render worker
+
+Use `?renderer=webgl2&renderWorker=1` on Pages. The default still draws on the
+page. WebGPU, input, the fixed-step simulation and the WASM world stay where
+they are. A module worker owns the WebGL context, mirror, particles and HUD
+on two OffscreenCanvas layers over the input canvas. The build resolves the
+engine's Three.js imports to the same pinned files in both contexts because
+a worker has no page import map.
+
+Run both paths on the same build. Use separate output directories and compare
+the same phases. The workload records the worker option, so the baseline
+checker keeps these runs separate.
+
+```sh
+heavy --gpu node scripts/render-worker.mjs target/worker-images
+heavy --gpu node scripts/performance/run.mjs --renderer webgl2 --phone --repeats 3 --out target/page switch-match
+heavy --gpu node scripts/performance/run.mjs --renderer webgl2 --phone --render-worker --repeats 3 --out target/thread switch-match
+```
+
+The image check compares scripted Drydock and Assembly Works frames on the
+page, in the worker and after blocking worker creation. The performance runner
+rejects startup fallback. Use `--details` for WASM import counts. The page's
+`--boundary` and `--gpu-timing` probes cannot see worker GL calls. The worker
+records draws across all Three.js passes and counts WebGL program links.
+Page-only GL buffer and texture counters are unavailable in this mode.
+
+- `workMs` and `renderMs` cover main-thread work through dispatch. `workerMs`
+  covers the worker's calls. The two can overlap.
+- `workerTransferBytes` counts transferred typed arrays, excluding strings and
+  structured clone metadata. `dispatchToSubmitMs` includes delivery, time queued
+  and drawing. The input and preset timers end at worker submission.
+- `averageFps` measures game frame starts. `workerFps` measures the time between
+  completed worker draws. Neither measures display scanout. Check both rates,
+  join and first-fire latency. CPU throttling in Chromium can affect the page
+  and worker differently. Use unthrottled runs for the comparison.
+
+When adding a renderer operation, enqueue it before the frame that consumes it.
+The queue copies just the borrowed WASM views and transfers their owned buffers.
+It preserves call order and never drops a mirror delta. With two outstanding
+frames, the game waits before consuming input and uses normal tick catch-up on
+the next frame. Scripted captures drain the final draw. If the worker fails
+during startup the original canvas is still available. A failure during play
+requires restarting because only the worker has the accumulated scene.
+
 ## Read the report
 
 Each JSON report includes the checkout revision and dirty flag, a digest of the actual
