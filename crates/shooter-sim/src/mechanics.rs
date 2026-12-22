@@ -1805,15 +1805,16 @@ impl Mechanics {
             statics: Vec::new(),
             gravity: self.gravity,
             metered: self.metered,
-            characters: if self.characters.is_some() {
-                Some(Self::characters(&self.statics, self.gravity)?)
-            } else {
-                None
-            },
+            // Between ticks the movement world only contains the arena. Admission
+            // reads its presence to select match joints but never moves a capsule.
+            characters: self.characters.take(),
             handling: self.handling,
             debris: Vec::new(),
         };
-        fresh.admit_all(state)?;
+        if let Err(error) = fresh.admit_all(state) {
+            self.characters = fresh.characters;
+            return Err(error);
+        }
         fresh.statics = std::mem::take(&mut self.statics);
         *self = fresh;
         Ok(())
@@ -1827,12 +1828,15 @@ impl Mechanics {
     /// If the physics world refuses a static body or a robot; the world is as it was then.
     pub fn reshape(&mut self, statics: &[RigidBody]) -> Result<(), PhysicsError> {
         let state = self.state();
-        let old = std::mem::replace(&mut self.statics, statics.to_vec());
-        let rebuilt = self.rebuild(&state);
-        if rebuilt.is_err() {
-            self.statics = old;
-        }
-        rebuilt
+        let mut fresh = if self.characters.is_some() {
+            Self::restore_for_match(statics, self.gravity, &state)?
+        } else {
+            Self::restore_with(statics, self.gravity, &state)?
+        };
+        fresh.metered = self.metered;
+        fresh.handling = self.handling;
+        *self = fresh;
+        Ok(())
     }
 
     fn characters(
@@ -2345,11 +2349,7 @@ impl Mechanics {
         &self.world
     }
 
-    fn admit(
-        &mut self,
-        robot: &RobotState,
-        add: impl Fn(&mut Articulated, BodyId, &BodyPlan, usize) -> Result<(), PhysicsError>,
-    ) -> Result<usize, PhysicsError> {
+    fn admit(&mut self, robot: &RobotState) -> Result<(), PhysicsError> {
         let RobotState {
             slot,
             build,
@@ -2360,6 +2360,18 @@ impl Mechanics {
             ..
         } = *robot;
         let mut layout = robot.layout();
+        if layout.bodies.len() != robot.bodies.len() {
+            return Err(crate::physics::error(
+                "a robot's bodies do not match its build",
+            ));
+        }
+        if self
+            .robots
+            .last()
+            .is_some_and(|last| last.slot >= robot.slot)
+        {
+            return Err(crate::physics::error("robots out of slot order"));
+        }
         // Install travel stops on the actual match joints. They also constrain
         // manual bindings. Standalone mechanics measures the raw authored parts.
         if self.characters.is_some() {
@@ -2388,7 +2400,13 @@ impl Mechanics {
         }
         let base = FIRST_ROBOT_BODY + u64::from(slot) * BODIES_PER_ROBOT;
         for (index, body) in layout.bodies.iter().enumerate() {
-            add(&mut self.world, BodyId(base + index as u64), body, index)?;
+            let spec = spec(BodyId(base + index as u64), body);
+            if self.characters.is_some() {
+                self.world
+                    .restore_link(spec, robot.bodies[index], index == 0)?;
+            } else {
+                self.world.restore_body(spec, robot.bodies[index])?;
+            }
         }
         // In the match a leg's hip and knee stay within its gaits' range ([`CARRIED_HIP`],
         // [`CARRIED_KNEE`]): bumps and landings cannot fold it past what a step uses.
@@ -2445,7 +2463,7 @@ impl Mechanics {
             actuators,
             commanded,
         });
-        Ok(self.robots.len() - 1)
+        Ok(())
     }
 
     /// Spawns a robot of `build` at rest, its lowest point just above `feet` (units), turned
@@ -2510,30 +2528,8 @@ impl Mechanics {
 
     /// The robots of `state` into this world, which has none.
     fn admit_all(&mut self, state: &State) -> Result<(), PhysicsError> {
-        let character = self.characters.is_some();
         for robot in &state.robots {
-            let layout = robot.layout();
-
-            if layout.bodies.len() != robot.bodies.len() {
-                return Err(crate::physics::error(
-                    "a robot's bodies do not match its build",
-                ));
-            }
-            if self
-                .robots
-                .last()
-                .is_some_and(|last| last.slot >= robot.slot)
-            {
-                return Err(crate::physics::error("robots out of slot order"));
-            }
-            self.admit(robot, |world, id, body, index| {
-                let spec = spec(id, body);
-                if character {
-                    world.restore_link(spec, robot.bodies[index], index == 0)
-                } else {
-                    world.restore_body(spec, robot.bodies[index])
-                }
-            })?;
+            self.admit(robot)?;
         }
         if state.debris.len() > MAX_DEBRIS {
             return Err(crate::physics::error("more debris than its budget"));
@@ -2769,7 +2765,12 @@ impl Mechanics {
             }
             robot.clock = robot.clock.wrapping_add(1);
         }
-        self.move_characters()?;
+        if let Err(error) = self.move_characters() {
+            // A partial batch can leave capsules behind. Restore the arena before
+            // another step or robot change can reuse the movement world.
+            self.characters = Some(Self::characters(&self.statics, self.gravity)?);
+            return Err(error);
+        }
         self.world.step()?;
         for robot in &mut self.robots {
             for (at, actuator) in robot.layout.actuators.iter().enumerate() {
@@ -2916,6 +2917,100 @@ impl Mechanics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn robot_corrections_reuse_the_movement_world_and_match_a_fresh_restore() {
+        let statics = crate::Arena::greybox().statics();
+        let gravity = crate::session::match_gravity();
+        let mut game = Mechanics::for_match(&statics, gravity).unwrap();
+        let arena = std::ptr::from_ref(game.characters.as_deref().unwrap());
+        for slot in [1, 3] {
+            game.spawn_at(
+                slot,
+                crate::robot::STANDARD,
+                [f32::from(slot) * 200., 30., 0.],
+                facing(0),
+            )
+            .unwrap();
+        }
+        for _ in 0..10 {
+            game.step(&[]).unwrap();
+        }
+        let state = game.state();
+        let mut invalid = state.robots[1].clone();
+        invalid.bodies.pop();
+        assert!(game.place(invalid).is_err());
+        assert_eq!(game.state(), state);
+        assert_eq!(
+            std::ptr::from_ref(game.characters.as_deref().unwrap()),
+            arena
+        );
+
+        let mut fresh = Mechanics::restore_for_match(&statics, gravity, &state).unwrap();
+        for tick in 0..60 {
+            if tick % 5 == 0 {
+                let snapshot = fresh.state();
+                game.place(snapshot.robots[1].clone()).unwrap();
+                fresh = Mechanics::restore_for_match(&statics, gravity, &snapshot).unwrap();
+            }
+            game.step(&[]).unwrap();
+            fresh.step(&[]).unwrap();
+            assert_eq!(game.state(), fresh.state(), "tick {tick}");
+        }
+        assert_eq!(
+            std::ptr::from_ref(game.characters.as_deref().unwrap()),
+            arena
+        );
+    }
+
+    #[test]
+    fn failed_movement_does_not_leave_capsules_in_the_reused_world() {
+        // The second capsule collides with an existing static ID after the first was added.
+        let floor = RigidBody::floor(crate::session::body_of(1), 0);
+        let mut game = Mechanics::for_match(&[floor], crate::session::match_gravity()).unwrap();
+        for slot in [0, 1] {
+            game.spawn_at(
+                slot,
+                crate::robot::STANDARD,
+                [f32::from(slot) * 200., 30., 0.],
+                facing(0),
+            )
+            .unwrap();
+        }
+        assert!(game.step(&[]).is_err());
+        game.despawn(1).unwrap();
+        game.step(&[]).unwrap();
+    }
+
+    #[test]
+    fn changed_scenery_replaces_both_worlds_only_after_validation() {
+        let gravity = crate::session::match_gravity();
+        let floor = RigidBody::floor(BodyId(1), 0);
+        let mut game = Mechanics::for_match(std::slice::from_ref(&floor), gravity).unwrap();
+        game.set_handling(Handling::ARCADE);
+        game.spawn_at(0, crate::robot::STEER_CAR, [0., 0., 0.], facing(0))
+            .unwrap();
+        let state = game.state();
+        assert!(game.reshape(&[floor.clone(), floor.clone()]).is_err());
+        assert_eq!(game.statics(), &[floor]);
+        assert!(game.characters.as_ref().unwrap().body(BodyId(1)).is_some());
+        assert_eq!(game.state(), state);
+
+        let changed = [RigidBody::floor(BodyId(2), -100)];
+        game.reshape(&changed).unwrap();
+        assert_eq!(game.handling, Handling::ARCADE);
+        assert!(!game.metered);
+        let movement = game.characters.as_ref().unwrap();
+        assert!(movement.body(BodyId(1)).is_none());
+        assert_eq!(movement.body(BodyId(2)), Some(&changed[0]));
+        let mut fresh = Mechanics::restore_for_match(&changed, gravity, &state).unwrap();
+        fresh.set_handling(Handling::ARCADE);
+        for _ in 0..45 {
+            game.step(&[]).unwrap();
+            fresh.step(&[]).unwrap();
+            assert_eq!(game.state(), fresh.state());
+        }
+    }
 
     #[test]
     fn round_spawn_matches_individual_spawns_and_keeps_waiting_slots_debris() {
