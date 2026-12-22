@@ -102,3 +102,105 @@ test("software screenshot waits count only successful draws with both kits ready
   frame();
   assert.equal(window.shooterTrace.readyFrames, 2);
 });
+
+function webgl(enabled = true, supported = true) {
+  const { window } = browser(enabled);
+  const trace = window.shooterTrace;
+  const pending = new Set();
+  const ext = { TIME_ELAPSED_EXT: 1, GPU_DISJOINT_EXT: 2 };
+  let disjoint = false;
+  let active;
+  const gl = {
+    QUERY_RESULT_AVAILABLE: 3, QUERY_RESULT: 4,
+    getExtension(name) {
+      assert.equal(name, "EXT_disjoint_timer_query_webgl2");
+      return supported ? ext : null;
+    },
+    createQuery() {
+      const query = {};
+      pending.add(query);
+      return query;
+    },
+    beginQuery(type, query) {
+      assert.equal(type, ext.TIME_ELAPSED_EXT);
+      assert.equal(active, undefined);
+      active = query;
+    },
+    endQuery(type) {
+      assert.equal(type, ext.TIME_ELAPSED_EXT);
+      assert.ok(active);
+      active = undefined;
+    },
+    getParameter(key) {
+      assert.equal(key, ext.GPU_DISJOINT_EXT);
+      const lost = disjoint;
+      disjoint = false;
+      return lost;
+    },
+    getQueryParameter(query, key) {
+      if (key === this.QUERY_RESULT_AVAILABLE) return query.ns != null;
+      assert.equal(key, this.QUERY_RESULT);
+      assert.ok(query.ns != null, "never request an unfinished result");
+      return query.ns;
+    },
+    deleteQuery(query) { assert.ok(pending.delete(query)); },
+  };
+  function render(startMs, rendered = true) {
+    const end = trace.beginWebGL?.(gl);
+    end?.();
+    window.shooterTraceFrame(JSON.stringify({ startMs, rendered, ok: true }));
+  }
+  return { trace, render, pending, invalidate() { disjoint = true; } };
+}
+
+test("WebGL GPU timers stay bounded and late results keep the original frame", () => {
+  const { trace, render, pending } = webgl();
+  for (let i = 0; i < 10; i++) render(i * 16);
+  assert.equal(pending.size, 4);
+  assert.equal(trace.drain(false).timings.length, 0);
+  const [first, second] = pending;
+  first.ns = 2_500_000;
+  second.ns = 800_000;
+  render(160);
+  assert.equal(pending.size, 3);
+  assert.deepEqual(Array.from(trace.drain(false).timings, t => [t.startMs, t.gpuMs]), [[0, 2.5], [16, 0.8]]);
+  trace.drain(true);
+  assert.equal(pending.size, 0);
+});
+
+test("disjoint WebGL timers discard the whole outstanding batch and recover", () => {
+  const { trace, render, pending, invalidate } = webgl();
+  render(0);
+  render(16);
+  for (const q of pending) q.ns = 99_000_000;
+  invalidate();
+  render(32);
+  assert.equal(trace.drain(false).timings.length, 0);
+  assert.equal(pending.size, 1);
+  for (const q of pending) q.ns = 300_000;
+  render(48);
+  assert.deepEqual(Array.from(trace.drain(true).timings, t => [t.startMs, t.gpuMs]), [[32, 0.3]]);
+});
+
+test("unsupported and disabled WebGL timings leave no samples", () => {
+  for (const { trace, render, pending } of [webgl(false), webgl(true, false)]) {
+    render(0);
+    assert.equal(pending.size, 0);
+    assert.equal(trace.drain(true).timings.length, 0);
+  }
+});
+
+test("failed draws and invalid GPU samples cannot be attributed to a later frame", () => {
+  const { trace, render, pending } = webgl();
+  render(0, false);
+  assert.equal(pending.size, 0);
+  render(16);
+  render(32);
+  render(48);
+  const [negative, invalid, valid] = pending;
+  negative.ns = -1;
+  invalid.ns = NaN;
+  valid.ns = 2_000_000;
+  assert.deepEqual(Array.from(trace.drain(true).timings, t => [t.startMs, t.gpuMs]), [[48, 2]]);
+  assert.equal(pending.size, 0);
+});

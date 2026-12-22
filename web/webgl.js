@@ -160,7 +160,12 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
   for (let tick = 0; tick < steps; tick++) {
     for (const emitter of lane.emitters) emitter.step(dt);
   }
-  lighting.render(renderer, scene, camera, null, sceneWidth, sceneHeight);
+  const endTiming = window.shooterTrace?.beginWebGL?.(renderer.getContext());
+  try {
+    lighting.render(renderer, scene, camera, null, sceneWidth, sceneHeight);
+  } finally {
+    endTiming?.();
+  }
   if (standard && (sunShadows || sky)) lane.standard = "ready";
   if (lane.standard === "requested") {
     if (sunShadows || sky) prepareStandard(lane, sunShadows, sky);
