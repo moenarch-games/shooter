@@ -374,10 +374,10 @@ impl Gpu {
                 Output::Device(gpu) => {
                     gpu.prepare_graphics(
                         Graphics::Potato,
-                        &Warmup {
+                        [Warmup {
                             particles: Warmup::of(&self.world.world).particles,
                             ..Warmup::default()
-                        },
+                        }],
                     );
                 }
                 #[cfg(target_arch = "wasm32")]
@@ -395,7 +395,7 @@ impl Gpu {
         }
         match &mut self.output {
             Output::Device(gpu) => {
-                if gpu.preparing(graphics, &self.world.world) {
+                if gpu.preparing(graphics, &self.world) {
                     return true;
                 }
                 configure_graphics(&gpu.renderer, &mut gpu.viewport, graphics);
@@ -460,7 +460,9 @@ impl Gpu {
                     sky: gpu.renderer.capabilities().sky,
                     ..Warmup::of(&self.world.world)
                 };
-                gpu.renderer.warm_up(&gpu.viewport, &warmup)
+                lighting_requests(warmup, &self.world)
+                    .map(|request| gpu.renderer.warm_up(&gpu.viewport, &request))
+                    .sum()
             }
             #[cfg(target_arch = "wasm32")]
             Output::WebGl => 0,
@@ -576,6 +578,22 @@ impl Gpu {
     }
 }
 
+// Warmup crosses every enabled face and alpha mode. The kits use double-sided
+// surfaces, while beams, decals and the placement ghost blend on one side.
+// Keep every mesh variant (including skinning) in both requests. The renderer
+// deduplicates shared pipelines, including those still compiling.
+fn lighting_requests(mut all: Warmup, world: &World) -> impl Iterator<Item = Warmup> {
+    let separate = all.double_sided && all.blended && !world.has_double_sided_blend;
+    let single_sided = separate.then_some(Warmup {
+        double_sided: false,
+        ..all
+    });
+    if separate {
+        all.blended = false;
+    }
+    std::iter::once(all).chain(single_sided)
+}
+
 impl Device {
     // Give the GPU time to finish submitted work between shader families.
     // The menu keeps drawing and accepting input while the callback is pending.
@@ -587,7 +605,7 @@ impl Device {
         ready
     }
 
-    fn preparing(&mut self, graphics: Graphics, world: &render_engine::world::World) -> bool {
+    fn preparing(&mut self, graphics: Graphics, world: &World) -> bool {
         use GraphicsWarmup::*;
         if let PrepareBloom(_, ready) | PrepareOcclusion(_, ready) = &self.alternate
             && !ready.load(Ordering::Relaxed)
@@ -596,7 +614,8 @@ impl Device {
         }
         match std::mem::replace(&mut self.alternate, Queued) {
             Cold => {
-                let preview = self.prepare_graphics(graphics, &Warmup::of(world));
+                let requests = lighting_requests(Warmup::of(&world.world), world);
+                let preview = self.prepare_graphics(graphics, requests);
                 if graphics == Graphics::Standard {
                     self.alternate = PrepareBloom(Box::new(preview), self.queue_progress());
                     return true;
@@ -624,7 +643,11 @@ impl Device {
         self.renderer.pipelines_compiling() != 0
     }
 
-    fn prepare_graphics(&self, graphics: Graphics, warmup: &Warmup) -> Viewport {
+    fn prepare_graphics(
+        &self,
+        graphics: Graphics,
+        requests: impl IntoIterator<Item = Warmup>,
+    ) -> Viewport {
         // Only the sample count selects the scene pipelines. Avoid allocating
         // a second full-size set of targets or changing the live viewport.
         let mut preview = Viewport::new(&self.renderer, 1, 1);
@@ -632,7 +655,9 @@ impl Device {
         // Native pipeline workers or WebGPU createRenderPipelineAsync. Limit
         // async mode to warm-up: enabling it for draws can omit visible parts.
         self.renderer.set_async_pipelines(true);
-        self.renderer.warm_up(&preview, warmup);
+        for request in requests {
+            self.renderer.warm_up(&preview, &request);
+        }
         if graphics == Graphics::Standard {
             // The live scene selects its tone mapper after viewport creation.
             // Warm both scaled and full-size variants of that mapper too.
@@ -789,4 +814,49 @@ fn graphics_preparation_survives_cancellation_and_new_kits() -> Result<(), Strin
     assert_eq!(device.viewport.bloom(), Some(BLOOM));
     assert_eq!(device.viewport.render_scale(), 1.);
     Ok(())
+}
+
+#[test]
+fn lighting_covers_separate_and_combined_materials() {
+    use crate::gfx::{AlphaMode, StandardMaterial};
+    let mut world = World::engine(render_engine::world::World::mirrored());
+    let surface = StandardMaterial {
+        double_sided: true,
+        ..StandardMaterial::default()
+    };
+    let ghost = StandardMaterial {
+        alpha_mode: AlphaMode::Blend,
+        ..StandardMaterial::default()
+    };
+    let combined = StandardMaterial {
+        double_sided: true,
+        ..ghost
+    };
+    world.add_material(&surface);
+    let id = world.add_material(&ghost);
+    let all = Warmup {
+        skinned: true,
+        double_sided: true,
+        blended: true,
+        ..Warmup::default()
+    };
+    let requests = lighting_requests(all, &world).collect::<Vec<_>>();
+    assert_eq!(
+        requests,
+        [
+            Warmup {
+                blended: false,
+                ..all
+            },
+            Warmup {
+                double_sided: false,
+                ..all
+            },
+        ]
+    );
+    world.set_material(id, &combined);
+    assert!(lighting_requests(all, &world).eq([all]));
+    let mut other = World::engine(render_engine::world::World::mirrored());
+    other.add_material(&combined);
+    assert!(lighting_requests(all, &other).eq([all]));
 }
