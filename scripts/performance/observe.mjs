@@ -5,6 +5,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
   const checks = [];
+  const practice = {};
   window.Worker = class extends Worker {
     constructor(url, options) {
       if (!String(url).endsWith("/texture-worker.js")) {
@@ -16,12 +17,21 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
       const pending = [];
       const send = this.postMessage.bind(this);
       this.postMessage = (data, buffers) => {
+        if (data.preparePractice) {
+          practice.startMs = performance.now();
+          send({ ...data, measure: true }, buffers);
+          return;
+        }
         const record = { startMs: performance.now(), inputBytes: buffers.reduce((sum, b) => sum + b.byteLength, 0) };
         workers.push(record);
         pending.push({ record, inputs: verifyTextures ? structuredClone(data.inputs) : null });
         send(data, buffers);
       };
       this.addEventListener("message", ({ data }) => {
+        if (data.practiceReady) {
+          Object.assign(practice, data, { endMs: performance.now() });
+          return;
+        }
         const { record, inputs } = pending.shift();
         if (inputs) checks.push({ inputs, data });
         record.endMs = performance.now();
@@ -187,7 +197,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     work = counters();
   };
   window.shooterTrace = {
-    importsByName, workers,
+    importsByName, workers, practice,
     get adapter() { return adapterInfo; },
     get gpuReady() { return gpuReady; },
     mirrorBatch(bytes) {

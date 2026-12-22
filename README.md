@@ -254,8 +254,10 @@ still draws at Potato resolution while the browser links the programs.
 [Performance testing](docs/performance.md) covers live matches, scripted scenes, native GPU
 timing, browser workers, the JavaScript/WASM boundary, Android Chrome over USB and
 sustained frame and memory measurements.
-The browser decodes Basis textures in a worker using the same compiled module. If the worker
-is unavailable, the client uses the local decoder. The simulation still runs at 60 Hz.
+The browser decodes Basis textures in a worker using the same compiled module. When its
+texture queue first drains, the worker runs one isolated practice tick to prepare bot and
+physics code. Direct connections and invitations skip this step. If workers are unavailable,
+the client decodes locally and skips preparation. The live simulation still runs at 60 Hz.
 
 **Maps.** Every match is played on a map from one catalog in the simulation
 (`shooter_sim::maps`), which both clients and the host share: a stable ID, its arena

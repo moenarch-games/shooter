@@ -166,10 +166,20 @@ output directories for different diagnostic flags to preserve the same scenario 
 5. `inputToSubmitMs` starts with a key, button or touch press and ends at the next
    observed frame submission. It is a responsiveness proxy. For firing, the runner
    also waits for a local shot. Worker records include input and decoded byte counts.
-   The worker shares the compiled WASM module and owns its memory. It processes both
-   kit requests in order, transferring buffers and terminating when idle. GPU setup
-   allows up to 200 ms for already dispatched decoding before the first upload. Remote
+   The worker shares the compiled WASM module and owns its memory. It processes
+   kit requests in order and transfers the decoded buffers. GPU setup allows up
+   to 200 ms for already dispatched decoding before the first upload. Remote
    downloads continue independently. Worker failures use the original validated files.
+6. On the first texture queue drain, the menu and direct practice reuse that worker
+   for one tick with a bot on the greybox map. This lets browsers that share compiled
+   code between WASM instances prepare the first physics and bot calls. No state
+   passes to the real match. The worker terminates when idle. The game never waits
+   for that tick or repeats it on the main thread. Direct connections and invitations
+   skip it. Compare the first frame with nonzero ticks in `join` with the second
+   match. Check `ticks` as well as `physicsStepMs`, `decisionsMs` and `tickMs`.
+   Under `runs[].practice`, `workMs` measures the worker call, `startMs` and
+   `endMs` include message delivery, and `beforeBytes` and `afterBytes` measure
+   the worker's WASM memory capacity. An early trace can end before the reply.
 
 For diagnosis add `--details` to count imported WASM calls on the main thread,
 `--gpu-timing` for supported WebGPU adapters, or `--cpu-profile` for a Chromium
@@ -181,7 +191,8 @@ short pass times can point to a backlog or a busy main thread. It cannot tell wh
 the display presented a frame. Both probes allow four outstanding samples each
 and skip frames while full. Unsupported or late measurements are absent. WebGL has CPU and program-link counts only.
 `--verify-textures` retains staging data to compare every transferred mip to the
-local decoder after sampling. `--no-workers` forces the recovery path. Keep these
+local decoder after sampling. It also checks the worker's practice reply after
+sampling. `--no-workers` forces the recovery path. Keep these
 correctness runs separate from timing baselines.
 
 ## Decide whether a change helped

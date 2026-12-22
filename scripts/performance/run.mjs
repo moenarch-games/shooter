@@ -128,6 +128,13 @@ async function sample(options, repeat) {
     if (swiftshader && renderer === "webgpu") {
       await Promise.race([failure, confirmSwiftShader(page)]);
     }
+    if (options.verifyTextures) {
+      // Only after sampling, check that the worker also finished its final WASM job.
+      const ready = await Promise.race([failure, page.waitForFunction(
+        () => window.shooterTrace.practice.practiceReady, null, { polling: 50, timeout: 10000 },
+      )]);
+      await ready.dispose();
+    }
     const info = await page.evaluate(() => {
       const gl = document.querySelector("canvas[data-renderer=webgl2]")?.getContext("webgl2");
       const ext = gl?.getExtension("WEBGL_debug_renderer_info");
@@ -136,7 +143,9 @@ async function sample(options, repeat) {
         path: new URL(entry.name).pathname, duration: entry.duration, transferSize: entry.transferSize,
       }));
       return { screen: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio,
-        threads: navigator.hardwareConcurrency }, workers: window.shooterTrace.workers, importsByName: window.shooterTrace.importsByName, renderer: gl ? "webgl2" : "webgpu", resources,
+        threads: navigator.hardwareConcurrency }, practice: window.shooterTrace.practice,
+        workers: window.shooterTrace.workers, importsByName: window.shooterTrace.importsByName,
+        renderer: gl ? "webgl2" : "webgpu", resources,
         adapter: gl ? (ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) :
           [gpu?.vendor, gpu?.architecture, gpu?.description].join(" ").trim() };
     });
@@ -156,7 +165,9 @@ async function sample(options, repeat) {
     for (const row of frames) Object.assign(row, timings.get(row.startMs));
     const summary = analyze(frames, options, info.workers);
     if (options.seconds) summary.endurance = endurance(frames, options.seconds);
-    return { screen: info.screen, verifiedTextures, workers: info.workers, adapter: info.adapter, importsByName: info.importsByName, summary, frames, longTasks, resources: info.resources, result, logs };
+    return { screen: info.screen, verifiedTextures, practice: info.practice, workers: info.workers,
+      adapter: info.adapter, importsByName: info.importsByName, summary, frames, longTasks,
+      resources: info.resources, result, logs };
   } catch (error) {
     const partial = await page.evaluate(() => ({
       ...window.shooterTrace?.drain(true), importsByName: window.shooterTrace?.importsByName,
