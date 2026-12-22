@@ -114,6 +114,13 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
       misses.push(`${name} below ${target.fps} FPS`);
     }
   }
+  if (scenario === "burst") {
+    if (!(phases.scripted?.shots?.max > 0)) throw new Error("Missing shot in the Drydock burst");
+    if (renderer === "webgl2" && graphics === "potato" &&
+        (!(phases.startup?.glPrograms?.max > 0) || phases.scripted.glPrograms?.max !== 0)) {
+      throw new Error("Expected WebGL program links only at startup during the Drydock burst");
+    }
+  }
   if (scenario === "switch-match") {
     if (initialGraphics === graphics || quality !== graphics) throw new Error("Missing graphics switch");
     const shot = rows.find((row) => row.phase === "first-fire" && row.shots > 0);

@@ -33,6 +33,7 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 | `hosted` | Join a loopback WebTransport host through Settings, shoot and leave. Supply `SHOOTER_MENU_CONNECT` and `SHOOTER_MENU_CERTHASH` as in [menu-web-host.sh](../scripts/menu-web-host.sh). `--delay 35` adds 35 ms each way over UDP |
 | `soak` | One live 15-minute match. Use a dedicated machine for the full run. `--seconds 12` exercises collection and draining in a short run |
 | `idle`, `cover`, `swing` | One tick per frame on Assembly Works, standing still, firing into cover or grappling |
+| `burst` | First 90 ticks of Drydock. Requires a shot after the 60 startup frames. WebGL 2 Potato must link programs at startup and none during the firefight at tick 79 |
 | `battle`, `destruction` | Scripted practice on Drydock or Assembly Works. Destruction requires broken cover at the end |
 
 If desktop combat slows down as soon as the mouse locks, repeat the same journey
@@ -90,10 +91,10 @@ while JavaScript keeps submitting work. The software WebGPU checks require a
 SwiftShader device and a completed queue submission from a rendered frame.
 They fail on device loss. The live runner saves the partial trace.
 
-Scripted SwiftShader WebGPU runs wait up to four minutes for the next WASM
+Scripted SwiftShader runs on both renderers wait up to four minutes for the next WASM
 frame or the game's final result, with a 90-minute overall limit. The error
 includes the last observed frame count. A frame callback records submission,
-so the runner still checks GPU completion separately. The nightly 120-frame
+so the WebGPU runner still checks GPU completion separately. The nightly 120-frame
 run and other scripted scenarios share `waitForSoftwareProfile`.
 
 For live SwiftShader WebGPU checks, `waitForSoftwareFrames` counts only new

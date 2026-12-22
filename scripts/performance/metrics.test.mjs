@@ -100,6 +100,21 @@ test("WebGL applies one binary upload per kit texture plus one draw per frame", 
   assert.throws(analyzeKits, /mirror batches/);
 });
 
+test("the Drydock burst reuses the WebGL Potato programs linked at startup", () => {
+  const workload = { ...options, renderer: "webgl2", graphics: "potato", scenario: "burst" };
+  const rows = [16, 16, undefined].map((ms, i) => ({
+    ...frame(ms, i), glDraws: 3, mirrorBatches: i ? 1 : 2, mirrorBytes: 100, mirrorBatchBytes: 10,
+    phase: i ? "scripted" : "startup", glPrograms: i ? 0 : 11, shots: i === 1 ? 1 : 0,
+  }));
+  assert.equal(analyze(rows, workload).phases.scripted.glPrograms.max, 0);
+  rows[1].glPrograms = 9;
+  assert.throws(() => analyze(rows, workload), /program links/);
+  assert.equal(analyze(rows, { ...workload, scenario: "battle" }).phases.scripted.glPrograms.max, 9);
+  rows[1].glPrograms = 0;
+  rows[1].shots = 0;
+  assert.throws(() => analyze(rows, workload), /shot/);
+});
+
 test("switch-match applies the current budget and requires a shot after the switch", () => {
   const phases = ["menu-idle", "switch-Standard", "join", "first-fire", "combat", "leave"];
   const rows = [30, 20, 10, 10, 30, undefined].map((ms, index) => ({

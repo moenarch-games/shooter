@@ -11,6 +11,8 @@ export const journeys = {
   soak: { live: true, map: "drydock", cycles: 1, seconds: 900 },
   hosted: { live: true, cycles: 1 },
   idle: { map: "assembly-works", scene: "stand", frames: 180 },
+  // The ninth visible light used to force nine new program links at tick 79.
+  burst: { map: "drydock", frames: 90 },
   battle: { map: "drydock", frames: 600 },
   // Seed 1, scripted player 0 breaks assembly works cover by tick 556.
   destruction: { map: "assembly-works", frames: 660, breaksCover: true },
@@ -71,7 +73,7 @@ export async function play(page, origin, options, drain, host) {
   }
   if (!journey.live) {
     let result;
-    if (swiftshader && renderer === "webgpu") {
+    if (swiftshader) {
       result = await waitForSoftwareProfile(page, journey.frames);
     } else {
       await until(() => window.shooterProfile);

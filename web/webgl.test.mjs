@@ -12,26 +12,21 @@ test("a flash outside the view still illuminates the edge, including after a tur
   const slots = pointLightSlots(three);
   const camera = new three.PerspectiveCamera(90, 1, 0.1, 100);
   const flashes = [light([0, 0, -5]), light([6, 0, -5]), light([8, 0, -5]), light([0, 0, 4])];
-  const visible = () => slots(camera, flashes).filter((l) => l.intensity);
+  const visible = () => slots(camera, flashes, {});
   assert.deepEqual(visible(), flashes.slice(0, 2));
   camera.rotation.y = Math.PI;
   camera.updateMatrixWorld();
   assert.deepEqual(visible(), [flashes[3]]);
 });
 
-test("light slots grow in steps and preserve every live light in order", () => {
+test("shader capacity covers the first firefight and never pads or drops active lights", () => {
   const slots = pointLightSlots(three);
   const camera = new three.PerspectiveCamera();
-  for (const [count, size] of [[0, 8], [3, 8], [4, 8], [5, 8], [8, 8], [9, 16], [13, 16], [1, 8], [129, 129]]) {
+  const lighting = {};
+  for (const [count, size] of [[0, 16], [1, 16], [8, 16], [9, 16], [16, 16], [17, 32], [64, 64], [65, 128], [129, 129], [0, 16]]) {
     const lights = Array.from({ length: count }, (_, i) => light([0, 0, -i - 1]));
-    const drawn = slots(camera, lights);
-    assert.equal(drawn.length, size);
-    assert.deepEqual(drawn.slice(0, count), lights);
-    for (const extra of drawn.slice(count)) {
-      assert.equal(extra.intensity, 0);
-      assert.equal(extra.shadows, null);
-      assert.ok(extra.range > 0);
-    }
+    assert.deepEqual(slots(camera, lights, lighting), lights);
+    assert.equal(lighting.pointLightCapacity, size);
   }
 });
 
