@@ -72,6 +72,7 @@ pub struct Drawn {
 
 struct SlotRobot {
     distant: bool,
+    small_docks: bool,
     cycles: Vec<Option<super::cycle::Mounted>>,
     docks: Vec<super::dock::Dock>,
     build: Assembly,
@@ -181,7 +182,7 @@ pub struct Robots {
     laser_active: MaterialId,
     laser_hot: MaterialId,
     laser_cooling: [MaterialId; 2],
-    dock_meshes: [Levels; 3],
+    dock_meshes: super::dock::Meshes,
     kit: KitData,
     meshes: Vec<Levels>,
     shells: HashMap<String, Levels>,
@@ -332,6 +333,7 @@ impl Robots {
             kit.entries.push(folded);
         }
         super::kit::arm_seats(&mut kit)?;
+        let dock_meshes = super::dock::Meshes::upload(world, &mut panels)?;
         // Electric and combustion builds share each size's two castings.
         // Flat chassis already use the small model turned on its side.
         let mut shells: HashMap<_, _> = panels
@@ -402,8 +404,6 @@ impl Robots {
             ..StandardMaterial::default()
         });
         painted.push(true);
-        let mut dock = |key: &str| shells.remove(key).ok_or_else(|| format!("missing {key}"));
-        let dock_meshes = [dock("dock.seat")?, dock("dock.shoe")?, dock("dock.lock")?];
         Ok(Self {
             cycles: super::cycle::Library::new(world),
             rear: crate::overlay::rear::Panel::new(world),
@@ -449,7 +449,7 @@ impl Robots {
                 world.remove_instance(id);
             }
         }
-        for instance in robot.docks.into_iter().flat_map(|d| d.instances) {
+        for instance in robot.docks.iter().flat_map(super::dock::Dock::instances) {
             world.remove_instance(instance);
         }
         for (_, instance) in robot.shells {
@@ -683,6 +683,7 @@ impl Robots {
             .collect();
         SlotRobot {
             distant: false,
+            small_docks: false,
             cycles: model
                 .parts
                 .iter()
@@ -692,7 +693,7 @@ impl Robots {
                 world,
                 &build,
                 &model,
-                self.dock_meshes.map(|m| m.full),
+                self.dock_meshes.locked,
                 materials[&self.shell_material],
             ),
             build,
@@ -757,10 +758,15 @@ impl Robots {
                 continue;
             };
             let installing = view.parts.frames.and_then(|f| f.installing);
-            robot.distant = installing.is_none()
-                && view.highlight.is_none()
-                && ghost.is_none_or(|(slot, _)| slot != view.slot)
-                && camera.is_some_and(|c| c.distant(view.slot, view.state.center, robot.distant));
+            let detail = camera.filter(|_| {
+                installing.is_none()
+                    && view.highlight.is_none()
+                    && ghost.is_none_or(|(slot, _)| slot != view.slot)
+            });
+            robot.distant =
+                detail.is_some_and(|c| c.distant(view.slot, view.state.center, robot.distant));
+            robot.small_docks =
+                detail.is_some_and(|c| c.small_docks(view.state.center, robot.small_docks));
             let memory = robot
                 .memory
                 .get_or_insert_with(|| Memory::settled(&view.state));
@@ -908,13 +914,13 @@ impl Robots {
                 };
                 world.set_instance(shell, placed);
             }
-            for dock in &robot.docks {
+            for dock in &mut robot.docks {
                 dock.update(
                     world,
-                    &robot.model,
                     &posed.parts,
                     installing,
-                    self.dock_meshes.map(|m| m.select(robot.distant)),
+                    &self.dock_meshes,
+                    robot.small_docks,
                     ghost
                         .filter(|(slot, _)| *slot == view.slot)
                         .map(|(_, id)| id),
@@ -933,7 +939,7 @@ impl Robots {
             };
             let instances = robot.instances.iter().map(|(instance, _)| *instance);
             for instance in instances
-                .chain(robot.docks.iter().flat_map(|d| d.instances))
+                .chain(robot.docks.iter().flat_map(super::dock::Dock::instances))
                 .chain(
                     robot
                         .cycles
@@ -1116,7 +1122,15 @@ mod tests {
         let view = standing(LOADOUTS[0].1);
         robots.update(&mut world, &[view], 0.).unwrap();
         let robot = robots.slots[1].as_ref().unwrap();
-        let mut ids = robot.docks[0].instances.to_vec();
+        let dock_parts = |robots: &Robots, world: &World| {
+            robots.slots[1].as_ref().unwrap().docks[0]
+                .instances()
+                .map(|id| world.instance(id).mesh)
+                .collect::<Vec<_>>()
+        };
+        let pieces = dock_parts(&robots, &world);
+        assert_eq!(pieces.len(), 3);
+        let mut ids = vec![robot.docks[0].instances().next().unwrap()];
         for (part, (id, _)) in robot.model.parts.iter().zip(&robot.instances) {
             let key = &robots.kit.entries[part.entry].key;
             if key.starts_with("robot.chassis.")
@@ -1126,12 +1140,13 @@ mod tests {
                 ids.push(*id);
             }
         }
-        assert_eq!(ids.len(), 7);
+        assert_eq!(ids.len(), 5);
         let before: Vec<_> = ids.iter().map(|&id| world.instance(id)).collect();
         let camera = distant_camera();
         robots
             .update_with_ghost(&mut world, &[view], 0., None, None, Some(camera))
             .unwrap();
+        assert_eq!(dock_parts(&robots, &world), [robots.dock_meshes.locked]);
         for (&id, full) in ids.iter().zip(&before) {
             let far = world.instance(id);
             assert_ne!(far.mesh, full.mesh);
@@ -1140,6 +1155,7 @@ mod tests {
             assert_eq!(far.world_from_local, full.world_from_local);
         }
         robots.update(&mut world, &[view], 0.).unwrap();
+        assert_eq!(dock_parts(&robots, &world), pieces);
         for (&id, full) in ids.iter().zip(before) {
             assert_eq!(world.instance(id).mesh, full.mesh);
         }

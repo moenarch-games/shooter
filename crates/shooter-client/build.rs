@@ -15,13 +15,19 @@ struct Casting {
 
 impl Casting {
     fn append(&mut self, key: &str, positions: &[[f32; 3]], indices: &[u32]) {
-        // Aim for one triangle in ten, subject to the geometric error limit.
-        let target = (indices.len() / 30).max(48) * 3;
+        // A locked dock spans at most about 30 pixels when it switches.
+        // Allow its tiny bevels a larger relative error than the body panels.
+        let (ratio, error) = if key.starts_with("dock.") {
+            (30, 0.04)
+        } else {
+            (10, 0.02)
+        };
+        let target = (indices.len() / (3 * ratio)).max(48) * 3;
         let reduced = simplify_decoder(
             indices,
             positions,
             target.min(indices.len()),
-            0.02,
+            error,
             SimplifyOptions::Permissive | SimplifyOptions::Prune,
             None,
         );

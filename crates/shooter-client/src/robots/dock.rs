@@ -3,13 +3,17 @@
 use super::{model::Model, pose::PosedPart};
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, World};
 use crate::scene::METRES_PER_UNIT;
-use render_engine::glam::{Mat4, Quat, Vec3};
+use render_engine::{
+    glam::{Mat4, Quat, Vec3},
+    mesh::MeshData,
+};
 use shooter_sim::{
     Assembly,
     mechanics::sockets,
     robot::{Kind, PartId},
     salvage::INSTALL_TICKS,
 };
+use std::collections::HashMap;
 
 pub(super) struct Motion {
     pub gap: f32,
@@ -33,9 +37,42 @@ pub(super) fn motion(remaining: u8) -> Motion {
     }
 }
 
+pub(super) struct Meshes {
+    pieces: [MeshId; 3],
+    pub locked: MeshId,
+}
+
+impl Meshes {
+    pub fn upload(
+        world: &mut World,
+        panels: &mut HashMap<String, MeshData>,
+    ) -> Result<Self, String> {
+        // At motion(0) all three transforms coincide. Pack the reduced pieces
+        // once and share that mesh across all builds and both render paths.
+        let mut locked = MeshData::default();
+        let mut piece = |key| {
+            let mesh = panels.remove(key).ok_or_else(|| format!("missing {key}"))?;
+            let reduced = super::detail::compact(key, &mesh)
+                .ok_or_else(|| format!("missing reduced {key}"))?;
+            super::kit::append(&mut locked, reduced);
+            Ok::<_, String>(world.add_mesh(&mesh))
+        };
+        Ok(Self {
+            pieces: [
+                piece("dock.seat")?,
+                piece("dock.shoe")?,
+                piece("dock.lock")?,
+            ],
+            locked: world.add_mesh(&locked),
+        })
+    }
+}
+
 pub(super) struct Dock {
-    pub instances: [InstanceId; 3],
+    seat: InstanceId,
+    moving: Option<[InstanceId; 2]>,
     child: usize,
+    part: PartId,
     mesh_from_socket: Mat4,
 }
 
@@ -44,7 +81,7 @@ impl Dock {
         world: &mut World,
         build: &Assembly,
         model: &Model,
-        meshes: [MeshId; 3],
+        mesh: MeshId,
         material: MaterialId,
     ) -> Vec<Self> {
         let sites = sockets(build);
@@ -70,36 +107,56 @@ impl Dock {
                 );
                 Some(Self {
                     child,
+                    part: part.id,
                     mesh_from_socket: part.robot_from_local.inverse() * frame,
-                    instances: meshes.map(|mesh| {
-                        world.add_instance(Instance {
-                            mesh,
-                            material,
-                            world_from_local: super::draw::HIDDEN,
-                            skin: None,
-                        })
+                    seat: world.add_instance(Instance {
+                        mesh,
+                        material,
+                        world_from_local: super::draw::HIDDEN,
+                        skin: None,
                     }),
+                    moving: None,
                 })
             })
             .collect()
     }
 
+    pub fn instances(&self) -> impl Iterator<Item = InstanceId> + use<> {
+        std::iter::once(self.seat).chain(self.moving.into_iter().flatten())
+    }
+
     pub fn update(
-        &self,
+        &mut self,
         world: &mut World,
-        model: &Model,
         pose: &[PosedPart],
         installing: Option<(PartId, u8)>,
-        meshes: [MeshId; 3],
+        meshes: &Meshes,
+        small: bool,
         ghost: Option<PartId>,
     ) {
         let child = &pose[self.child];
-        let id = model.parts[self.child].id;
         let remaining = installing
-            .filter(|(part, _)| *part == id)
+            .filter(|(part, _)| *part == self.part)
             .map_or(0, |(_, ticks)| ticks);
-        let lock = motion(remaining);
         let shoe = child.world_from_local * self.mesh_from_socket;
+        let hidden = child.detached || ghost == Some(self.part);
+        let mut placed = world.instance(self.seat);
+        if small && remaining == 0 {
+            if let Some(pair) = self.moving.take() {
+                for instance in pair {
+                    world.remove_instance(instance);
+                }
+            }
+            placed.mesh = meshes.locked;
+            placed.world_from_local = if hidden { super::draw::HIDDEN } else { shoe };
+            world.set_instance(self.seat, placed);
+            return;
+        }
+        let [_, foot, ring] = meshes.pieces;
+        self.moving.get_or_insert_with(|| {
+            [foot, ring].map(|mesh| world.add_instance(Instance { mesh, ..placed }))
+        });
+        let lock = motion(remaining);
         let seat = shoe * Mat4::from_translation(-Vec3::Z * (lock.gap + lock.recess));
         let collar = seat
             * Mat4::from_rotation_translation(
@@ -107,14 +164,12 @@ impl Dock {
                 Vec3::Z * lock.extension,
             );
         for ((instance, transform), mesh) in self
-            .instances
-            .into_iter()
+            .instances()
             .zip([seat, shoe, collar])
-            .zip(meshes)
+            .zip(meshes.pieces)
         {
-            let mut placed = world.instance(instance);
             placed.mesh = mesh;
-            placed.world_from_local = if child.detached || ghost == Some(id) {
+            placed.world_from_local = if hidden {
                 super::draw::HIDDEN
             } else {
                 transform
@@ -127,6 +182,58 @@ impl Dock {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn installing_separates_the_dock_and_relocking_removes_the_extra_instances() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let kit = crate::robots::load::read().unwrap();
+        let meshes =
+            Meshes::upload(&mut world, &mut crate::robots::kit::shells(&kit).unwrap()).unwrap();
+        let build = shooter_sim::robot::LOADOUTS[0].1;
+        let model = Model::of(&build, &kit).unwrap();
+        let material = world.add_material(&crate::gfx::StandardMaterial::default());
+        let mut docks = Dock::spawn(&mut world, &build, &model, meshes.locked, material);
+        let dock = &mut docks[0];
+        let mut pose = vec![
+            PosedPart {
+                world_from_local: Mat4::IDENTITY,
+                palette: None,
+                damaged: false,
+                detached: false
+            };
+            model.parts.len()
+        ];
+        dock.update(
+            &mut world,
+            &pose,
+            Some((dock.part, INSTALL_TICKS)),
+            &meshes,
+            true,
+            None,
+        );
+        let [shoe, ring] = dock.moving.unwrap();
+        assert_ne!(
+            world.instance(dock.seat).world_from_local,
+            world.instance(shoe).world_from_local
+        );
+        assert_ne!(
+            world.instance(dock.seat).world_from_local,
+            world.instance(ring).world_from_local
+        );
+        let locked = world.instance(shoe).world_from_local;
+        dock.update(&mut world, &pose, None, &meshes, true, None);
+        assert_eq!(dock.instances().count(), 1);
+        assert_eq!(world.instance(dock.seat).mesh, meshes.locked);
+        assert_eq!(world.instance(dock.seat).world_from_local, locked);
+        pose[dock.child].detached = true;
+        dock.update(&mut world, &pose, None, &meshes, true, None);
+        assert_eq!(
+            world.instance(dock.seat).world_from_local,
+            super::super::draw::HIDDEN
+        );
+    }
+
     #[test]
     fn collar_captures_before_the_final_pull() {
         let open = motion(INSTALL_TICKS);

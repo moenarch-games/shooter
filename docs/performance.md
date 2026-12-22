@@ -652,8 +652,8 @@ Use the `battle` journey to compare the same 540 scripted frames after startup
 on WebGPU and WebGL 2. Compare GPU time where available, draw calls, Wasm
 capacity and the largest mirror batch. Splitting instances by detail can add
 draws even as the GPU processes fewer triangles. Check foes while aiming and
-moving, including a change of zoom. The local fighter and Workshop always
-use full detail.
+moving, including a change of zoom. The Workshop always uses full detail.
+The local fighter keeps full detail except for small locked connectors.
 
 In a match, `robots/detail.rs` estimates pixels per metre at each fighter's
 depth from vertical field of view and scaled render height. Below 60 pixels
@@ -662,6 +662,15 @@ until the projection reaches 80 pixels per metre or the camera comes within
 two metres. This gap avoids toggling at every step. Installation and highlighted
 parts keep the original geometry. Thin trim and lighting on small bevels can
 change at the transition.
+
+Each dock has a seat, shoe and locking collar. When seated they move as
+one, so the client combines the three reduced pieces into one mesh at load.
+The largest piece is 20 cm across. Below 150 pixels per metre at the robot
+centre and beyond two metres, even local docks use one instance each. At
+190 pixels per metre, within two metres, during installation or on inspection,
+the renderer restores the three independent pieces. Check the collar during
+the salvage animation when changing this path. Only combine pieces whose
+transforms coincide in the resting pose.
 
 Station stock and dropped weapons use the same thresholds at their own
 positions. Floor contact always comes from the full model. The weapon in
