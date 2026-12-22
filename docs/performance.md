@@ -36,15 +36,20 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 | `burst` | First 90 ticks of Drydock. Requires a shot after the 60 startup frames. WebGL 2 Potato must link programs at startup and none during the firefight at tick 79 |
 | `battle`, `destruction` | Scripted practice on Drydock or Assembly Works. Destruction requires broken cover at the end |
 
-If desktop combat slows down as soon as the mouse locks, repeat the same journey
-with `--browser chromium` and a separate output directory. This uses full Chromium
-in headless mode. The default `--browser headless-shell` can generate extra pointer
-events while recentering. Compare the raw frame intervals, pointer packets and game
-work around capture. Both binaries ship with `playwright install chromium` and can
-have identical version numbers. On Linux the full browser uses software compositing outside SwiftShader WebGPU
+Linux hardware runs use full headless Chromium when any requested journey
+locks the mouse. Other local runs, including touch and SwiftShader, default
+to the headless shell. Override with `--browser chromium` or
+`--browser headless-shell`. Install both with `playwright install chromium`.
+The shell can feed thousands of recenter samples to a stationary mouse.
+Check `lockedMotion` alongside `pointerPackets` because a single packet can
+contain all those samples. Unexpected locked camera motion disqualifies a
+desktop match report from comparisons. Only the `input` journey deliberately
+moves the locked mouse during `pointer-burst`.
+
+On Linux the full browser uses software compositing outside SwiftShader WebGPU
 to avoid losing the first adapter during headless display setup. Check the recorded
 adapter for the GPU that actually drew the game. Comparisons require matching
-browser binaries and compositing settings.
+browser binaries and compositing settings even when version numbers agree.
 Android uses the connected phone's Chrome.
 
 Use `switch-match` to check whether a faster switch moved work to match entry or

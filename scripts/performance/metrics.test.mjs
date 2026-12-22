@@ -240,3 +240,22 @@ test("WebGPU startup and timed matches require the first frame's own queue compl
     }
   }
 });
+
+test("unexpected mouse motion disqualifies a capture even in a saved baseline", () => {
+  const workload = { ...options, scenario: "input", cycles: 1 };
+  const report = (extra = {}) => {
+    const frames = [
+      { ...frame(16, 0), phase: "join", tick: 0, inputToMatchMs: 40, ...extra },
+      { ...frame(16, 1), phase: "pointer-burst", lockedMotion: [20, 0] },
+      { ...frame(undefined, 2), phase: "pointer-burst" },
+    ];
+    const summary = analyze(frames, workload);
+    return { environment: { controlledId: "desktop-1" }, workload, artifact: "abc", version: 1,
+      runs: Array.from({ length: 3 }, () => ({ frames, summary })) };
+  };
+  const clean = report();
+  const shifted = report({ lockedMotion: [-640, -360] });
+  assert.equal(compare(clean, shifted).status, "incomparable");
+  assert.equal(compare(shifted, clean).status, "incomparable");
+  assert.equal(compare(clean, clean).status, "comparable");
+});

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { journeyBrowser } from "./journeys.mjs";
 import { confirmSwiftShader, graphicsArgs, installCaptureHold, softwareScreenshot, waitForSoftwareFrames, waitForSoftwarePreset, waitForSoftwareProfile } from "./browser.mjs";
 
 test("the Linux profiler and live runner use the same SwiftShader presentation path", () => {
@@ -148,4 +149,18 @@ test("software switches allow slow compilation but require the selected preset t
   await assert.rejects(waitForSoftwarePreset(stuck, "Standard", () => times.shift()),
     /Standard.*10.*overall deadline/);
   assert.deepEqual(stuck.calls.map(({ timeout }) => timeout), [120_000, 1000]);
+});
+
+test("Linux hardware runs with mouse capture use full Chromium for the entire invocation", () => {
+  const select = (names, options = {}, platform = "linux") =>
+    journeyBrowser(names, options, platform);
+  for (const name of ["match", "input", "switch-match", "hosted", "soak"]) {
+    assert.equal(select(["menu", name]), "chromium");
+    assert.equal(select([name], { browser: "headless-shell" }), "headless-shell");
+    assert.equal(select([name], { swiftshader: true }), "headless-shell");
+    assert.equal(select([name], { phone: true }), "headless-shell");
+    assert.equal(select([name], {}, "darwin"), "headless-shell");
+  }
+  assert.equal(select(["menu", "battle"]), "headless-shell");
+  assert.equal(select(["startup"], { browser: "chromium" }), "chromium");
 });
