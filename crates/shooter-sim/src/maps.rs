@@ -15,6 +15,7 @@
 use crate::arena::Arena;
 use std::fmt;
 use std::str::FromStr;
+use std::sync::OnceLock;
 
 /// A catalogued map. Its string ([`MapId::as_str`]) and wire tag ([`MapId::tag`]) are stable:
 /// a new map takes new ones, and neither is ever reused.
@@ -167,13 +168,13 @@ impl MapId {
     /// top of someone else.
     #[must_use]
     pub fn max_slots(self) -> u8 {
-        u8::try_from(self.arena().spawn_points().len()).unwrap_or(u8::MAX)
+        u8::try_from(self.arena_template().spawn_points().len()).unwrap_or(u8::MAX)
     }
 
     /// Interior width and depth in metres.
     #[must_use]
     pub fn dimensions(self) -> (i32, i32) {
-        let depth = self.arena().half_size / 50;
+        let depth = self.arena_template().half_size / 50;
         let width = match self {
             Self::Split | Self::Cargo => crate::combat::width(self == Self::Split),
             Self::Helix => crate::halls::LABORATORY.width,
@@ -182,10 +183,20 @@ impl MapId {
         };
         (width, depth)
     }
-    /// Its arena: geometry, jump pads, spawn points.
+
+    /// Independent geometry, jump pads and spawn points for one match.
     #[must_use]
     pub fn arena(self) -> Arena {
-        match self {
+        self.arena_template().clone()
+    }
+
+    /// The pristine arena for read-only queries. Build and fuse each map's
+    /// collision pieces once, even when the menu, match and camera all need it.
+    #[must_use]
+    pub fn arena_template(self) -> &'static Arena {
+        static ARENAS: [OnceLock<Arena>; MapId::ALL.len()] =
+            [const { OnceLock::new() }; MapId::ALL.len()];
+        ARENAS[self as usize].get_or_init(|| match self {
             Self::Greybox => Arena::greybox(),
             Self::GreyboxYard => Arena::greybox_yard(),
             Self::AssemblyWorks => Arena::assembly_works(),
@@ -195,7 +206,7 @@ impl MapId {
             Self::Cargo => crate::combat::cargo(),
             Self::Helix => crate::halls::helix(),
             Self::Terminal => crate::halls::terminal(),
-        }
+        })
     }
 }
 
