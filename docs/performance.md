@@ -182,11 +182,12 @@ while JavaScript keeps submitting work. The software WebGPU checks require a
 SwiftShader device and a completed queue submission from a rendered frame.
 They fail on device loss. The live runner saves the partial trace.
 
-Scripted SwiftShader runs on both renderers wait up to four minutes for the next WASM
-frame or the game's final result, with a 90-minute overall limit. The error
-includes the last observed frame count. A frame callback records submission,
-so the WebGPU runner still checks GPU completion separately. The nightly 120-frame
-run and other scripted scenarios share `waitForSoftwareProfile`.
+For scripted journeys on either renderer, `waitForProfile` waits up to 30
+seconds for the next WASM frame or the game's final result, with a ten-minute
+overall limit. This keeps slow battles in the sample. SwiftShader gets four
+minutes per stall and 90 minutes overall, including the nightly 120-frame
+run. A timeout reports the last observed frame count. A frame callback
+records submission, so GPU completion is checked separately when requested.
 
 For live SwiftShader WebGPU checks, `waitForSoftwareFrames` counts only new
 draws after the requested action, once both kits are loaded. Each draw must
