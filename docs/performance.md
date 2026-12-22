@@ -515,6 +515,13 @@ jq '.runs[] | [.frames[] | select(.phase == "first-fire")] | max_by(.workerMs)
   geometry and texture data copied into three.js arrays. In worker mode
   the separate uploads contribute to both `workerUploadMs` and `mirrorMs`.
   Only the final message contributes to `workerMs`.
+- `mainPasses` counts the renderer's main scene passes, excluding shadows
+  and post-processing. Compare it with `lightingMs` and `glDraws`. A split
+  into opaque and blended passes can cost CPU time even at the same draw
+  count. On Potato, compare `idle` with `battle`. WebGL warms all particle
+  shaders on the first frame, then hides empty emitters while continuing
+  their simulation. Live depth-fading particles still need the split, as
+  does the sky on Standard.
 - The other stages cover canvas resize, skinned bounds, scene parsing and
   setup, particle steps, the lighting render call, synchronous preset
   preparation and HUD painting. Asynchronous shader completion can land in

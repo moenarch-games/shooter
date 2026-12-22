@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as three from "./dist/three/build/three.module.js";
 import * as engine from "./dist/packages/three-lighting/dist/index.js";
-import { pointLightSlots, prepareMatch, skinBounds } from "./dist/webgl.js";
+import { ParticleEmitter, Spawner } from "./dist/packages/three-lighting/dist/particles.js";
+import { pointLightSlots, prepareMatch, skinBounds, stepEmitters } from "./dist/webgl.js";
 
 const light = (position, range = 1) => ({
   position, range, color: [1, 0, 0], intensity: 30, radius: 0.05, shadows: null,
@@ -149,4 +150,31 @@ test("camera and shadow views independently cull the current pose", () => {
   update(root);
   assert.equal(sees(camera), true);
   assert.equal(sees(shadow), false);
+});
+
+test("only live emitters stay in the scene after the opening shader warm-up", () => {
+  const effects = [0, 0.25].map(depthFade => new ParticleEmitter({
+    capacity: 4, depthFade, spawner: Spawner.once(0), active: false, init: [{ kind: "lifetime", value: 0.04 }],
+  }));
+  const [sparks, smoke] = effects;
+  const tick = (steps, warm = false) => stepEmitters(effects, steps, 1 / 60, warm);
+  tick(0, true);
+  assert.ok(effects.every(e => e.visible));
+  tick(0);
+  assert.ok(effects.every(e => !e.visible));
+  const seed = smoke.seed;
+  tick(1);
+  assert.notEqual(smoke.seed, seed);
+  sparks.burst(2);
+  tick(1);
+  assert.ok(sparks.visible && !smoke.visible);
+  smoke.burst(1);
+  tick(0);
+  assert.ok(sparks.visible && !smoke.visible);
+  tick(2);
+  assert.ok(!sparks.visible && smoke.visible);
+  assert.equal(smoke.geometry.instanceCount, 1);
+  tick(1);
+  assert.ok(effects.every(e => !e.visible));
+  for (const effect of effects) effect.dispose();
 });
