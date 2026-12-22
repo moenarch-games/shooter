@@ -2989,7 +2989,7 @@ impl App {
                     ))
                 })
                 .collect();
-            robots.salvage(&mut gpu.world, &items);
+            robots.salvage_in_view(&mut gpu.world, &items, detail);
         }
         let drawn = drawn.unwrap_or_else(|error| {
             // A build the kit cannot draw: every fighter falls back to its box, and says why.

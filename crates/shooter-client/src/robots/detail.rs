@@ -27,11 +27,15 @@ impl View {
     }
 
     pub(super) fn distant(self, slot: u8, center: Vec3, was_distant: bool) -> bool {
+        Some(slot) != self.local && self.small(center, was_distant)
+    }
+
+    pub(super) fn small(self, center: Vec3, was_distant: bool) -> bool {
         // Keep the high-detail model until a metre covers under 60 pixels.
         // Leave a band so a small camera bob cannot switch meshes every frame.
         let depth = (center - self.eye).dot(self.forward);
         let pixels_per_metre = if was_distant { 80. } else { 60. };
-        Some(slot) != self.local && depth > 2. && depth * pixels_per_metre > self.focal_pixels
+        depth > 2. && depth * pixels_per_metre > self.focal_pixels
     }
 }
 
