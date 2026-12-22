@@ -210,6 +210,13 @@ async function graphicsSettings(touch) {
   await page.addInitScript(() => {
     window.depthSizes = [];
     if (!window.GPUDevice) return;
+    window.skyPrograms = 0;
+    window.skyDraws = 0;
+    const setPipeline = GPURenderPassEncoder.prototype.setPipeline;
+    GPURenderPassEncoder.prototype.setPipeline = function (pipeline) {
+      if (pipeline.label === "render sky") window.skyDraws++;
+      return setPipeline.call(this, pipeline);
+    };
     window.resetPipelines = () => {
       window.lit = { sync: 0, async: 0, modules: 0 };
       window.effects = { particles: 0, shaded: 0, waits: 0, bloom: 0, live: false, late: [] };
@@ -239,6 +246,7 @@ async function graphicsSettings(touch) {
       GPUDevice.prototype[method] = function (descriptor) {
         const result = original.call(this, descriptor);
         if (kind === "async" && ["fragment", "fragment_soft"].includes(descriptor.label)) window.effects.particles++;
+        if (descriptor.label === "render sky") window.skyPrograms++;
         if (descriptor.label?.startsWith("bloom ")) window.effects.bloom++;
         if (kind === "sync" && window.effects.live) window.effects.late.push(descriptor.label);
         if (descriptor.label !== "lit") return result;
@@ -386,6 +394,7 @@ async function graphicsSettings(touch) {
   }
   await dimensions(1);
   await firstSwitch("Potato", 2 / 3);
+  const skySupported = !webgl && await page.evaluate(() => window.skyPrograms > 0);
   await shoot("potato-settings");
   await press("Standard");
   state = await until((s) => s.graphics === "Standard" && !s.graphicsPending, "Standard restores full resolution");
@@ -395,7 +404,16 @@ async function graphicsSettings(touch) {
   await page.reload();
   state = await until((s) => s.screen === "Main" && s.graphics === "Potato", "reload keeps Potato");
   await dimensions(2 / 3);
+  if (!webgl) {
+    await settle(5);
+    check(await page.evaluate((sky) => window.skyDraws === 0 && window.skyPrograms === Number(sky), skySupported),
+      "saved Potato skips the sky pass but keeps the Standard pipeline ready");
+  }
   await firstSwitch("Standard", 1);
+  if (skySupported) {
+    check(await page.evaluate(() => window.skyPrograms === 1 && window.skyDraws > 0),
+      "Standard draws the atmospheric sky with the prepared pipeline");
+  }
   await press("Potato");
   state = await until((s) => s.graphics === "Potato" && !s.graphicsPending, "return to Potato");
   await press("Back");
