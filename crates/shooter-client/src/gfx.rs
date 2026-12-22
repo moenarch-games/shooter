@@ -331,6 +331,16 @@ impl World {
         self.world.set_material(engine_id, &converted);
     }
 
+    /// Change the tint and glow while keeping the material's maps and shading.
+    pub fn set_material_colors(&mut self, id: MaterialId, base_color: Vec4, emissive: Vec3) {
+        let engine_id = *self
+            .materials
+            .get(id.0)
+            .expect("set_material_colors on a removed material");
+        self.world
+            .set_material_colors(engine_id, base_color, emissive);
+    }
+
     pub fn remove_material(&mut self, id: MaterialId) {
         if let Some(engine_id) = self.materials.remove(id.0) {
             self.world.remove_material(engine_id);

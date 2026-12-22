@@ -727,7 +727,7 @@ impl Robots {
                         robot.paint,
                         glow,
                     );
-                    world.set_material(id, &lit);
+                    world.set_material_colors(id, lit.base_color, lit.emissive);
                 }
             }
             let material_for = |id, entry: usize| {
@@ -947,19 +947,20 @@ mod tests {
                 parts: PartStates::default(),
                 highlight: None,
             };
-            for (glow, expected) in [
-                (0.0, used.len()),
-                (1.0, used.len()),
-                (0.99, 0),
-                (0.0, used.len()),
+            for (glow, added, recolored) in [
+                (0.0, used.len(), 0),
+                (1.0, 0, used.len()),
+                (0.99, 0, 0),
+                (0.0, 0, used.len()),
             ] {
                 view.glow = glow;
                 robots.update(&mut world, &[view], 1.0 / 60.0).unwrap();
                 let changes = world.world.mirror_changes(&[]);
                 let commands: Vec<serde_json::Value> =
                     serde_json::from_str(&changes.commands).unwrap();
-                let count = commands.iter().filter(|c| c["op"] == "material").count();
-                assert_eq!(count, expected, "{name} at {glow}");
+                let count = |op: &str| commands.iter().filter(|c| c["op"] == op).count();
+                assert_eq!(count("material"), added, "{name} at {glow}");
+                assert_eq!(count("materialColors"), recolored, "{name} at {glow}");
             }
         }
     }
