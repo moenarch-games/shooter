@@ -196,8 +196,12 @@ rejects startup fallback. Use `--details` for WASM import counts. The page's
 records draws across all Three.js passes and counts WebGL program links.
 Page-only GL buffer and texture counters are unavailable in this mode.
 
-- `workMs` and `renderMs` cover main-thread work through dispatch. `workerMs`
-  covers the worker's calls. The two can overlap.
+- `workMs` and `renderMs` cover main-thread work through draw dispatch.
+  `workerUploadMs` covers earlier texture messages, which can overlap that work.
+  `workerMs` covers the final draw message.
+- `workerMaxTransferBytes` counts the largest single message of a frame.
+  Compare it with the frame total to check that each kit texture travels
+  separately. Neither counter measures peak process memory.
 - `workerTransferBytes` counts transferred typed arrays, excluding strings and
   structured clone metadata. `dispatchToSubmitMs` includes delivery, time queued
   and drawing. The input and preset timers end at worker submission.
@@ -208,7 +212,9 @@ Page-only GL buffer and texture counters are unavailable in this mode.
 
 When adding a renderer operation, enqueue it before the frame that consumes it.
 The queue copies just the borrowed WASM views and transfers their owned buffers.
-It preserves call order and never drops a mirror delta. With two outstanding
+Each kit texture flushes the preceding edits so the worker can apply them while
+WASM prepares the next texture. Only a draw gets a frame acknowledgement.
+The queue preserves call order and never drops a mirror delta. With two outstanding
 frames, the game waits before consuming input and uses normal tick catch-up on
 the next frame. Scripted captures drain the final draw. If the worker fails
 during startup the original canvas is still available. A failure during play

@@ -66,7 +66,8 @@ function summarize(rows, graphics, boundary, renderer) {
     "workerMs", "workerTransferBytes", "workerIntervalMs", "dispatchToSubmitMs", "renderMs", "prepareMs", "inputToSubmitMs", "inputToPresetMs", "gpuMs", "queueCompletionMs", "ticks", "draws", "passes", "instanceUploads",
     "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
     "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
-    "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
+    "glDraws", "glBufferBytes", "glPrograms", "workerUploadMs", "workerMaxTransferBytes",
+    "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
     metrics[field] = stats(rows.map((row) => row[field]));
   }
   if (boundary) {
@@ -126,6 +127,13 @@ export function analyze(rows, { renderer, renderWorker, graphics, initialGraphic
         !Number.isFinite(row.workerMs) || row.workerMs < 0 ||
         !Number.isFinite(row.dispatchToSubmitMs) || row.dispatchToSubmitMs < 0 ||
         (index && (!Number.isFinite(row.workerIntervalMs) || row.workerIntervalMs < 0)))) throw new Error(`Missing render worker submission in frame ${index}`);
+    // Every texture travels separately. The draw carries at least the viewport size.
+    if (renderWorker && (!Number.isFinite(row.workerUploadMs) || row.workerUploadMs < 0 ||
+        !Number.isSafeInteger(row.workerMaxTransferBytes) || row.workerMaxTransferBytes < row.mirrorBatchBytes ||
+        row.workerMaxTransferBytes > row.workerTransferBytes ||
+        (row.workerMaxTransferBytes < row.workerTransferBytes) !== (row.mirrorBatches > 1))) {
+      throw new Error(`Invalid render worker transfers in frame ${index}`);
+    }
     if (countImports && !(row.wasmImports > 0)) throw new Error(`Missing WASM import calls in frame ${index}`);
   }
   if (renderer === "webgl2") {
