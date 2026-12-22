@@ -73,10 +73,19 @@ A scripted run cannot measure how input and catch-up interact during a live stal
 
 `--phone` uses landscape touch emulation with a 2× pixel ratio. `--cpu 4` requests
 Chromium CPU throttling. Both leave the host GPU in place. `--swiftshader` selects
-software rendering and shortens live runs for functional checks. Chromium can lose
-the WebGPU device when creating the swap chain on Linux. A JavaScript submission
-can still succeed after that. The live runner rejects device loss and saves the
-partial trace. Rerun on a hardware adapter before interpreting the timings.
+software rendering and shortens live runs for functional checks.
+
+The live runner and scripted profiler record the adapter that created the game's
+device. On Linux, Chromium needs Vulkan with SwiftShader for both WebGPU and
+ANGLE. Using the software adapter alone can lose the device on the first frame
+while JavaScript keeps submitting work. The software WebGPU checks require a
+SwiftShader device and a completed queue submission from a rendered frame.
+They fail on device loss. The live runner saves the partial trace.
+
+Keep launch flags in `scripts/performance/browser.mjs` and the Linux profiler's
+`profiles/web-client.yaml` in sync. The software check disables GPU compositing.
+Queue completion verifies work on the device. It cannot confirm what appeared
+on screen. Use hardware for visual evidence and frame timing comparisons.
 
 ### Test Android Chrome over USB
 

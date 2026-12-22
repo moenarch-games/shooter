@@ -15,9 +15,8 @@
 // one leg, shooter#58; `turn` and `stand`, the camera flicking round at 360° a second or
 // still, shooter#180). LOADOUT plays that named loadout (&loadout=<name>).
 //
-// WebGPU runs on the machine's GPU (Vulkan). SHOOTER_CAPTURE_SWIFTSHADER=1 uses the profile
-// lane's SwiftShader adapter (profiles/web-client.yaml) instead: it renders, but its frames
-// do not reach the page's screenshot (the canvas comes out blank), so it only checks the run.
+// WebGPU runs on the machine's GPU (Vulkan). SHOOTER_CAPTURE_SWIFTSHADER=1 uses the
+// software backend for functional checks. Its screenshots can have a blank canvas.
 // See docs/foundation-data.md. SHOOTER_CAPTURE_RENDERER=webgl2 forces the render-engine WebGL 2 fallback
 // (&renderer=webgl2). SHOOTER_CAPTURE_GRAPHICS=potato starts with the saved low-end setting.
 // SHOOTER_CAPTURE_CPU_RATE=3 asks Chromium to slow the CPU by a factor of three.
@@ -27,6 +26,7 @@ import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
+import { graphicsArgs } from "./performance/browser.mjs";
 
 const RESULT_TIMEOUT_MS = 300_000;
 const root = path.resolve("web/dist");
@@ -71,12 +71,10 @@ await readFile(path.join(root, "shooter_client_bg.wasm")).catch(() => {
 });
 await mkdir(out, { recursive: true });
 
-const args = ["--enable-unsafe-webgpu", "--disable-gpu-watchdog"];
+const args = graphicsArgs(process.env.SHOOTER_CAPTURE_RENDERER, !!process.env.SHOOTER_CAPTURE_SWIFTSHADER);
 // The local GPU-timing shim (docs/captures/180/browser-gpu-timing.patch) reads timestamps;
 // WebGPU developer features keep them unquantized.
 if (process.env.SHOOTER_CAPTURE_GPU_TIMING) args.push("--enable-webgpu-developer-features");
-if (process.env.SHOOTER_CAPTURE_SWIFTSHADER) args.push("--use-webgpu-adapter=swiftshader");
-else args.push("--enable-features=Vulkan", "--use-angle=vulkan");
 const graphics = process.env.SHOOTER_CAPTURE_GRAPHICS ?? "standard";
 if (!["standard", "potato"].includes(graphics)) throw new Error("Expected standard or potato");
 const rate = Number(process.env.SHOOTER_CAPTURE_CPU_RATE ?? 1);

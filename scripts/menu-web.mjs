@@ -41,6 +41,7 @@ import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
+import { graphicsArgs } from "./performance/browser.mjs";
 
 const root = path.resolve("web/dist");
 const types = {
@@ -84,18 +85,13 @@ await readFile(path.join(root, "shooter_client_bg.wasm")).catch(() => {
 });
 await mkdir(out, { recursive: true });
 
-// SHOOTER_MENU_SWIFTSHADER=1 (CI, scripts/menu-web-host.sh): the profile lane's SwiftShader
-// WebGPU adapter (profiles/web-client.yaml) instead of the GPU; its screenshots may show a blank
-// canvas, the checks read the page's readout.
+// SHOOTER_MENU_SWIFTSHADER=1 uses the profile lane's software backend. Its screenshots
+// can have a blank canvas, so the checks read the game's published state.
 const browser = await chromium.launch({
   args: [
-    "--enable-unsafe-webgpu",
-    "--disable-gpu-watchdog",
+    ...graphicsArgs(process.env.SHOOTER_MENU_RENDERER, !!process.env.SHOOTER_MENU_SWIFTSHADER),
     // A local private-match host's self-signed certificate (shooter#157), for fetch and WebTransport.
     ...(process.env.SHOOTER_MENU_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.SHOOTER_MENU_SPKI}`] : []),
-    ...(process.env.SHOOTER_MENU_SWIFTSHADER
-      ? ["--use-webgpu-adapter=swiftshader"]
-      : ["--enable-features=Vulkan", "--use-angle=vulkan"]),
   ],
 });
 const server = await serve();

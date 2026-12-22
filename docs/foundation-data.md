@@ -68,9 +68,10 @@ real players.
    `window.shooterProfile` to its frame times: `workMs` is the frame's work (tick, scene, GPU
    submission) and `intervalMs` is the time between frames, which includes waiting on the GPU.
    The journey writes it (or the page's error, adapter and last console lines) to
-   `web-client/frames.json`. Chromium has no GPU in CI, so WebGPU runs on SwiftShader
-   (`--use-webgpu-adapter=swiftshader`; with `--use-angle=swiftshader` as well the GPU process
-   died on a hosted runner). The browser run is 120 frames, not 600, because on SwiftShader
+   `web-client/frames.json`. The Linux profile uses SwiftShader through Vulkan for
+   WebGPU and ANGLE. It checks the game's adapter and waits for the first rendered
+   frame's queue work to complete. See [the browser checks](performance.md).
+   The browser run stops at 120 frames because on SwiftShader
    render-engine's particle staging belt fails after about 200 frames
    ([render-engine#108](https://github.com/moritzbrantner/render-engine/issues/108)). A hardware
    adapter runs 600 cleanly. It needs Node, `bun install` (Playwright)
@@ -81,9 +82,8 @@ real players.
    (after `scripts/build-web.sh`) opens `?frames=<n>&map=<id>` for each shot in headless
    Chromium at 1280x720 and screenshots the run's last frame as `OUT/NAME.png`; the run is
    deterministic, so a map and frame count always draw the same frame, and
-   `window.shooterProfile.broken` lists the placements broken by then (shooter#60). It needs a
-   GPU (Vulkan): SwiftShader's WebGPU frames do not reach Chromium's page screenshot (the canvas
-   comes out blank), so the CI profile flags cannot capture. The browser captures in
+   `window.shooterProfile.broken` lists the placements broken by then (shooter#60). Use a
+   hardware GPU (Vulkan) for captures. SwiftShader screenshots can have a blank canvas. The browser captures in
    `docs/captures/{49,53,55,60}/browser-*.png` came from it. The browser run is not the native
    `--frames` run frame for frame: the two clients draw the same frames for about 120 ticks,
    then the matches part.

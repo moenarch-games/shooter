@@ -1,6 +1,6 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, verifyTextures }) {
+export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
   if (origin && location.origin !== origin) return;
   if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
@@ -82,11 +82,16 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   };
   // A lost device can still accept submissions. Fail on the loss itself,
   // before the next allocation raises a misleading size error in WASM.
+  // Keep the adapter that created the device. Querying the browser again can
+  // select a different adapter or wait behind queued rendering work.
+  let adapterInfo;
   const adapter = window.GPUAdapter?.prototype;
   if (adapter) {
     const request = adapter.requestDevice;
     adapter.requestDevice = async function (...args) {
       const device = await request.apply(this, args);
+      const { vendor, architecture, description, device: id } = this.info ?? {};
+      adapterInfo = { vendor, architecture, description, device: id };
       device.lost.then(({ reason, message }) => {
         window.reportError(new Error(`WebGPU device lost (${reason}) ${message}`));
       });
@@ -101,9 +106,11 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   })) hook(gpu, method, () => work[key]++);
   let submittedQueue;
   let pendingCompletions = 0;
+  let verifyCompletion = swiftshader;
+  let gpuReady = false;
   hook(window.GPUQueue?.prototype, "submit", function () {
     work.submits++;
-    if (gpuTiming) submittedQueue = this;
+    if (gpuTiming || verifyCompletion) submittedQueue = this;
   });
   hook(window.GPUQueue?.prototype, "writeBuffer", (_, offset, data, start = 0, count) => {
     const bytes = data.BYTES_PER_ELEMENT ?? 1;
@@ -162,13 +169,15 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     }
     // Sample once after the frame's final submission. Bound outstanding callbacks
     // even if the driver stops processing work. Never wait in the drawing path.
-    if (submittedQueue && pendingCompletions < 4) {
+    if (submittedQueue && (gpuTiming || frame.rendered) && pendingCompletions < 4) {
       const start = performance.now();
       const { startMs } = frame;
+      if (frame.rendered) verifyCompletion = false;
       pendingCompletions++;
       submittedQueue.onSubmittedWorkDone().then(() => {
         pendingCompletions--;
-        timings.push({ startMs, queueCompletionMs: performance.now() - start });
+        if (frame.rendered) gpuReady = true;
+        if (gpuTiming) timings.push({ startMs, queueCompletionMs: performance.now() - start });
       }, () => { pendingCompletions--; }); // Device loss is reported separately.
     }
     submittedQueue = undefined;
@@ -177,6 +186,8 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   };
   window.shooterTrace = {
     importsByName, workers,
+    get adapter() { return adapterInfo; },
+    get gpuReady() { return gpuReady; },
     mirrorBatch(bytes) {
       work.mirrorBatches++;
       work.mirrorBatchBytes = Math.max(work.mirrorBatchBytes, bytes);

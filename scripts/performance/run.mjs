@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
+import { confirmSwiftShader, graphicsArgs } from "./browser.mjs";
 import { endurance } from "./endurance.mjs";
 import { android } from "./android.mjs";
 import { journeys, play } from "./journeys.mjs";
@@ -60,22 +61,21 @@ const phone = physical || !!values.phone;
 const swiftshader = !!values.swiftshader;
 // Full headless Chromium on Linux can lose the first adapter when it
 // initializes the display surface. Keep WebGPU/ANGLE on the requested adapter.
-const softwareCompositing = !physical && binary === "chromium" && process.platform === "linux";
+const args = graphicsArgs(renderer, swiftshader);
+if (binary === "chromium" && process.platform === "linux" && !args.includes("--disable-gpu-compositing")) {
+  args.push("--disable-gpu-compositing");
+}
+const softwareCompositing = args.includes("--disable-gpu-compositing");
 const countImports = !!values.details;
 const viewport = physical ? null : phone ? { width: 844, height: 390 } : { width: 1280, height: 720 };
 await mkdir(out, { recursive: true });
 const server = await serve(root);
-const software = renderer === "webgl2" ? "--use-angle=swiftshader" : "--use-webgpu-adapter=swiftshader";
 let browser, device;
 try {
   if (physical) device = await android(server.address().port, chromium);
   browser = device?.browser ?? await chromium.launch({
     channel: binary === "chromium" ? "chromium" : undefined,
-    args: [
-      ...(softwareCompositing ? ["--disable-gpu-compositing"] : []),
-      "--enable-unsafe-webgpu", "--enable-precise-memory-info", "--disable-gpu-watchdog",
-      ...(swiftshader ? [software] : ["--enable-features=Vulkan", "--use-angle=vulkan"]),
-    ],
+    args: ["--enable-precise-memory-info", ...args],
   });
 } catch (error) {
   server.close();
@@ -125,10 +125,13 @@ async function sample(options, repeat) {
     const failure = new Promise((_, reject) => page.once("pageerror", reject));
     const result = await Promise.race([failure, play(page, origin, options, drain, connection?.url)]);
     await drain(true);
-    const info = await page.evaluate(async () => {
+    if (swiftshader && renderer === "webgpu") {
+      await Promise.race([failure, confirmSwiftShader(page)]);
+    }
+    const info = await page.evaluate(() => {
       const gl = document.querySelector("canvas[data-renderer=webgl2]")?.getContext("webgl2");
       const ext = gl?.getExtension("WEBGL_debug_renderer_info");
-      const gpu = gl ? null : (await navigator.gpu?.requestAdapter())?.info;
+      const gpu = window.shooterTrace.adapter;
       const resources = performance.getEntriesByType("resource").map((entry) => ({
         path: new URL(entry.name).pathname, duration: entry.duration, transferSize: entry.transferSize,
       }));
