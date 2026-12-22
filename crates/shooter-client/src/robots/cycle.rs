@@ -217,6 +217,10 @@ pub(super) fn sample(
         blend,
     })
 }
+pub(super) fn index(kind: Kind) -> Option<usize> {
+    CYCLES.iter().position(|c| kind == Kind::Weapon(c.weapon))
+}
+
 pub(super) struct Library(Vec<Vec<Instance>>);
 impl Library {
     pub fn new(world: &mut World) -> Self {
@@ -228,7 +232,7 @@ impl Library {
         )
     }
     pub fn spawn(&self, world: &mut World, kind: Kind) -> Option<Mounted> {
-        let index = CYCLES.iter().position(|c| kind == Kind::Weapon(c.weapon))?;
+        let index = index(kind)?;
         let ids = CYCLES[index]
             .pieces
             .iter()
