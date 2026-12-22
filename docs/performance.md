@@ -71,6 +71,12 @@ maps for reuse until the lighting is disposed. The scene targets, HUD and
 simulation stay the same. Check the first shot and
 the moving camera for missing shadows or flicker as well as measuring FPS.
 
+On the first WebGL switch from Potato to a sky, the game keeps drawing
+Potato while the engine filters the sky lighting in steps. The first
+Standard draw should reuse that environment. Check both the longest frame
+and the time to apply the setting, since the extra steps can delay the switch.
+The graphics menu test counts completed filters across the first draw.
+
 Lighting preparation uses the material combinations registered through
 `World::add_material` and `World::set_material`. The current kits use double-sided
 surfaces and single-sided transparent effects. Both startup and preset changes

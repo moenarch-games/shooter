@@ -374,7 +374,8 @@ async function graphicsSettings(touch) {
         const prepare = Lighting.prototype.prepareSteps;
         const render = Lighting.prototype.render;
         const trace = window.standardTrace = {
-          requests: 0, steps: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false, potatoSkies: 0, preparedMaps: 0,
+          requests: 0, steps: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false,
+          potatoSkies: 0, preparedMaps: 0, filtered: 0, lateFilters: 0,
         };
         Lighting.prototype.prepareSteps = function (...args) {
           trace.requests++;
@@ -387,7 +388,10 @@ async function graphicsSettings(touch) {
             if (!released && trace.steps) return false;
             trace.preparedSky ||= Boolean(this.sky);
             const done = step(budget);
-            if (done) trace.preparedMaps = window.sunMaps;
+            if (done) {
+              trace.preparedMaps = window.sunMaps;
+              if (this.sky) trace.filtered = this.skyPasses.environmentFilters;
+            }
             trace.programs = job.work.programs;
             trace.steps = job.work.steps;
             return released && done;
@@ -400,7 +404,10 @@ async function graphicsSettings(touch) {
           if (this.sun?.shadows) {
             window.maxShadows = Math.max(window.maxShadows, this.sun.shadows.numCascades);
             trace.draws++;
-            if (this.sky) trace.skies++;
+            if (this.sky) {
+              if (trace.draws === 1) trace.lateFilters = this.skyPasses.environmentFilters - trace.filtered;
+              trace.skies++;
+            }
             trace.links += renderer.info.programs.length - before;
           } else {
             if (this.sky) trace.potatoSkies++;
@@ -462,6 +469,8 @@ async function graphicsSettings(touch) {
         "WebGL links the Standard programs once before the first full draw", trace);
       check(trace.standard.preparedMaps === 4 && await page.evaluate(() => window.sunMaps === 4),
         "WebGL allocates four Standard sun maps during preparation and none on first draw", trace);
+      check(trace.standard.filtered === 1 && trace.standard.lateFilters === 0,
+        "WebGL filters the environment once before the first full draw", trace);
       check(preparedSky && skies === draws && potatoSkies === 0,
         "WebGL prepares the sky while Potato keeps drawing without it", trace);
     }
