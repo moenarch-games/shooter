@@ -25,6 +25,8 @@ pub(crate) const HIDDEN: Mat4 =
     Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
 /// How bright a part lit for field repair glows (nits).
 const HIGHLIGHT_NITS: f32 = 8_000.0;
+const HIT_STEPS: u8 = 8;
+type HitPalette = [MaterialId; HIT_STEPS as usize + 1];
 
 /// The fighters' colourways, by slot (cycling): linear factors on the robot kit's paint, so
 /// each robot in a match reads as its own, after the art direction's white, orange and teal
@@ -191,6 +193,8 @@ pub struct Robots {
     /// Whether each of `materials` is the robot kit's (its parts take a fighter's colourway; the
     /// weapons and the wheels and tracks keep theirs).
     painted: Vec<bool>,
+    /// Rigid paint takes its tint per instance. Only emission needs separate finishes.
+    rigid: Vec<Option<HitPalette>>,
     /// The glow a part lit for field repair is drawn in.
     highlight_material: MaterialId,
     ghost_material: MaterialId,
@@ -404,7 +408,24 @@ impl Robots {
             ..StandardMaterial::default()
         });
         painted.push(true);
+        let mut rigid = vec![None; materials.len()];
+        for entry in &kit.entries {
+            let index = entry.material;
+            if painted[index] && entry.rig.is_none() && rigid[index].is_none() {
+                let mut finish = materials[index];
+                let base = world.add_material(&finish);
+                let mut palette = [base; HIT_STEPS as usize + 1];
+                if finish.emissive != Vec3::ZERO {
+                    for glow in 1..=HIT_STEPS {
+                        finish.emissive = Self::emission(materials[index].emissive, glow);
+                        palette[usize::from(glow)] = world.add_material(&finish);
+                    }
+                }
+                rigid[index] = Some(palette);
+            }
+        }
         Ok(Self {
+            rigid,
             cycles: super::cycle::Library::new(world),
             rear: crate::overlay::rear::Panel::new(world),
             indicators,
@@ -596,7 +617,14 @@ impl Robots {
     }
 
     fn hit_tint(glow: u8) -> Vec3 {
-        Vec3::ONE.lerp(Vec3::new(1.0, 0.45, 0.35), f32::from(glow) / 8.0)
+        Vec3::ONE.lerp(
+            Vec3::new(1.0, 0.45, 0.35),
+            f32::from(glow) / f32::from(HIT_STEPS),
+        )
+    }
+
+    fn emission(base: Vec3, glow: u8) -> Vec3 {
+        base * (1.0 + 3.0 * (f32::from(glow) / f32::from(HIT_STEPS)))
     }
 
     /// The fighter's colourway on painted parts, tinted toward red and brighter after a hit.
@@ -610,7 +638,7 @@ impl Robots {
             material.base_color *= paint.extend(1.0);
         }
         material.base_color *= Self::hit_tint(glow).extend(1.0);
-        material.emissive *= 1.0 + 3.0 * (f32::from(glow) / 8.0);
+        material.emissive = Self::emission(material.emissive, glow);
         material
     }
 
@@ -623,13 +651,17 @@ impl Robots {
         glow: u8,
     ) -> SlotRobot {
         let paint = colourway(slot);
-        // Damaged meshes can switch in without a rebuild. Shells and docks share a finish.
+        // Damaged meshes can switch in without a rebuild. Skip finishes shared across slots.
         let entries = model
             .parts
             .iter()
             .filter(|part| super::cycle::index(part.kind).is_none())
             .flat_map(|part| [Some(part.entry), part.damaged])
             .flatten()
+            .filter(|&entry| {
+                let part = &self.kit.entries[entry];
+                part.rig.is_some() || self.rigid[part.material].is_none()
+            })
             .chain(model.mods.iter().map(|attachment| attachment.entry))
             .filter(|&entry| self.kit.entries[entry].key != "weapon.energy-rifle");
         let mut materials = BTreeMap::new();
@@ -651,7 +683,7 @@ impl Robots {
             let part = &self.kit.entries[entry];
             let instance = world.add_instance(Instance {
                 mesh: self.meshes[entry].full,
-                // The magazine palette and animated weapons supply their own materials.
+                // Rigid paint, the magazine and animated weapons supply their own materials.
                 // Keep their hidden placeholders on the existing shell finish.
                 material: *materials
                     .get(&part.material)
@@ -748,7 +780,7 @@ impl Robots {
             }
             shown[slot] = true;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let glow = (view.glow.clamp(0.0, 1.0) * 8.0).round() as u8;
+            let glow = (view.glow.clamp(0.0, 1.0) * f32::from(HIT_STEPS)).round() as u8;
             if self.slots[slot]
                 .as_ref()
                 .is_none_or(|robot| robot.build != view.build)
@@ -796,6 +828,7 @@ impl Robots {
                     None
                 }
             };
+            let paint = robot.paint * Self::hit_tint(glow);
             let material_for = |id, entry: usize| {
                 if let Some(material) = highlight(id) {
                     material
@@ -881,7 +914,14 @@ impl Robots {
                     );
                     continue;
                 }
-                let material = material_for(part.id, entry);
+                let (material, tint) = if skin.is_none()
+                    && let Some(palette) = &self.rigid[self.kit.entries[entry].material]
+                    && highlight(part.id).is_none()
+                {
+                    (palette[usize::from(glow)], paint)
+                } else {
+                    (material_for(part.id, entry), Vec3::ONE)
+                };
                 let mesh = self.meshes[entry].select(robot.distant && !posed_part.detached);
                 let placed = Instance {
                     mesh,
@@ -900,7 +940,7 @@ impl Robots {
                     }
                     world.set_instance_visible(*instance, placed, visible, Vec3::ONE);
                 } else {
-                    bounds.place(world, *instance, placed, detail);
+                    bounds.place_tinted(world, *instance, placed, detail, tint);
                 }
             }
             for ((instance, world_from_local), attachment) in
@@ -933,7 +973,7 @@ impl Robots {
                 ghost: ghost
                     .filter(|(slot, _)| *slot == view.slot)
                     .map(|(_, id)| id),
-                tint: robot.paint * Self::hit_tint(glow),
+                tint: paint,
             };
             for dock in &mut robot.docks {
                 dock.update(world, &posed.parts, &self.dock_meshes, placement);
@@ -1276,6 +1316,81 @@ mod tests {
     }
 
     #[test]
+    fn rigid_paint_batches_by_brightness_and_keeps_each_fighters_colour() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let mut views = [standing(LOADOUTS[0].1); 2];
+        views[1].slot = 2;
+        for (first, second) in [(0., 0.), (1., 0.), (0.5, 0.5), (0., 0.)] {
+            views[0].glow = first;
+            views[1].glow = second;
+            robots.update(&mut world, &views, 0.).unwrap();
+            let a = robots.slots[1].as_ref().unwrap();
+            let b = robots.slots[2].as_ref().unwrap();
+            let mut finishes = [false; 2];
+            for (i, part) in a.model.parts.iter().enumerate() {
+                let entry = &robots.kit.entries[part.entry];
+                if entry.rig.is_some() || !robots.painted[entry.material] {
+                    continue;
+                }
+                let emits = robots.materials[entry.material].emissive != Vec3::ZERO;
+                finishes[usize::from(emits)] = true;
+                let [left, right] = [a, b].map(|r| world.rendered_instance(r.instances[i].0));
+                assert_eq!(
+                    left.material == right.material,
+                    !emits || first == second,
+                    "{}",
+                    entry.key
+                );
+                for (instance, view) in [(left, views[0]), (right, views[1])] {
+                    let flash = Vec3::ONE.lerp(Vec3::new(1., 0.45, 0.35), view.glow);
+                    assert_eq!(instance.appearance.tint, colourway(view.slot) * flash);
+                }
+            }
+            assert_eq!(finishes, [true; 2]);
+        }
+    }
+
+    #[test]
+    fn repair_and_workshop_override_rigid_paint_until_deselected() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let mut view = standing(LOADOUTS[0].1);
+        view.glow = 1.;
+        robots.update(&mut world, &[view], 0.).unwrap();
+        let robot = robots.slots[1].as_ref().unwrap();
+        let (part, &(instance, _)) = robot
+            .model
+            .parts
+            .iter()
+            .zip(&robot.instances)
+            .find(|(part, _)| {
+                robots.kit.entries[part.entry]
+                    .key
+                    .starts_with("robot.chassis.")
+            })
+            .unwrap();
+        let id = part.id;
+        let original = world.rendered_instance(instance);
+        view.highlight = Some(id);
+        for (ghost, material) in [
+            (None, robots.highlight_material),
+            (Some((view.slot, id)), robots.ghost_material),
+        ] {
+            robots
+                .update_with_ghost(&mut world, &[view], 0., ghost, None, None)
+                .unwrap();
+            assert_eq!(world.instance(instance).material, material);
+            assert_eq!(world.rendered_instance(instance).appearance.tint, Vec3::ONE);
+        }
+        view.highlight = None;
+        robots.update(&mut world, &[view], 0.).unwrap();
+        let restored = world.rendered_instance(instance);
+        assert_eq!(restored.material, original.material);
+        assert_eq!(restored.appearance.tint, original.appearance.tint);
+    }
+
+    #[test]
     fn rigid_docks_batch_across_fighters_and_flash_independently() {
         let mut world = World::engine(render_engine::world::World::mirrored());
         let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
@@ -1325,7 +1440,9 @@ mod tests {
                 }
                 for index in [Some(part.entry), part.damaged].into_iter().flatten() {
                     let entry = &robots.kit.entries[index];
-                    if entry.key != "weapon.energy-rifle" {
+                    if entry.key != "weapon.energy-rifle"
+                        && (entry.rig.is_some() || !robots.painted[entry.material])
+                    {
                         used.insert(entry.material);
                     }
                 }
