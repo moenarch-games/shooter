@@ -145,6 +145,7 @@ pub const SENSITIVITY_DEFAULT: u16 = 100;
 pub enum Graphics {
     #[default]
     Standard,
+    Balanced,
     Potato,
 }
 
@@ -152,15 +153,22 @@ impl Graphics {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Standard => "Standard",
+            Self::Balanced => "Balanced",
             Self::Potato => "Potato",
         }
     }
 
+    /// Full-size presets share the same render targets, shaders and screen effects.
+    pub const fn full_resolution(self) -> bool {
+        matches!(self, Self::Standard | Self::Balanced)
+    }
+
     /// The 3D scene's share of each axis. UI and input stay at window resolution.
     pub const fn render_scale(self) -> f32 {
-        match self {
-            Self::Standard => 1.0,
-            Self::Potato => 2.0 / 3.0,
+        if self.full_resolution() {
+            1.0
+        } else {
+            2.0 / 3.0
         }
     }
 }
@@ -221,6 +229,7 @@ impl Prefs {
             .and_then(|text| Handling::parse(&text));
         Self {
             graphics: match store.read(GRAPHICS).as_deref() {
+                Some("balanced") => Graphics::Balanced,
                 Some("potato") => Graphics::Potato,
                 _ => Graphics::Standard,
             },
@@ -260,7 +269,11 @@ impl Prefs {
     pub fn save(&self, store: &dyn PrefStore) -> Result<(), String> {
         store.write(
             GRAPHICS,
-            (self.graphics == Graphics::Potato).then_some("potato"),
+            match self.graphics {
+                Graphics::Standard => None,
+                Graphics::Balanced => Some("balanced"),
+                Graphics::Potato => Some("potato"),
+            },
         )?;
         store.write(NAME, self.name.as_deref())?;
         store.write(KEYS, self.keys.text().as_deref())?;

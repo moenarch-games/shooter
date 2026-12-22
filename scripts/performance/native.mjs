@@ -2,13 +2,13 @@
 // either order. The same analysis works for live play and --frames captures.
 import { readFile, writeFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
-import { analyze } from "./metrics.mjs";
+import { budgets, analyze } from "./metrics.mjs";
 
 const { values, positionals: [log, output] } = parseArgs({ allowPositionals: true, options: {
   graphics: { type: "string", default: "standard" }, frames: { type: "string" },
 } });
-if (!log || !output || !["standard", "potato"].includes(values.graphics)) {
-  throw new Error("native.mjs [--frames N] [--graphics standard|potato] LOG OUTPUT");
+if (!log || !output || !Object.hasOwn(budgets, values.graphics)) {
+  throw new Error("native.mjs [--frames N] [--graphics standard|balanced|potato] LOG OUTPUT");
 }
 const frames = [];
 const timings = new Map();

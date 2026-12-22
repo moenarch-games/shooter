@@ -137,7 +137,7 @@ function prepareStandard(state, shadows, sky) {
   }
 }
 
-export function draw(commands, data, sceneJson, items, [width, height], scale, standard, steps, dt) {
+export function draw(commands, data, sceneJson, items, [width, height], scale, fullResolution, steps, dt) {
   const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, paintHud } = lane;
   const mark = window.shooterTrace?.webglDraw?.();
@@ -159,7 +159,7 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
   frame.pointLights = lane.lightSlots(camera, frame.pointLights, lighting);
   const sunShadows = frame.sun?.shadows;
   const sky = frame.sky;
-  if (!standard) {
+  if (!fullResolution) {
     // Use the map's clear colour and haze as on native and WebGPU.
     if (frame.sun) frame.sun.shadows = null;
     frame.sky = null;
@@ -179,7 +179,7 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
     endTiming?.();
   }
   mark?.("lightingMs");
-  if (standard && (sunShadows || sky)) lane.standard = "ready";
+  if (fullResolution && (sunShadows || sky)) lane.standard = "ready";
   if (lane.standard === "requested") {
     if (sunShadows || sky) prepareStandard(lane, sunShadows, sky);
     else lane.standard = "ready";

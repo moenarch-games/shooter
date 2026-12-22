@@ -125,8 +125,10 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   people hold every slot. It closes 5 minutes after nobody plays in it (or when the host
   restarts), and the menu says when a code is mistyped, unknown, closed or full. At most four
   run at once on the host (`docs/hosting.md`).
-- **Settings → Graphics** offers **Standard** (the default) and **Potato** for phones and
-  slower computers. Potato draws the 3D scene at two-thirds width and height, keeps the HUD
+- **Settings → Graphics** starts on **Standard**. Choose **Balanced** to keep full resolution,
+  the atmospheric sky and nearby sun shadows while drawing fewer, less detailed shadows.
+  Distant shadows can lag by a frame. **Potato** is for phones and slower computers.
+  It draws the 3D scene at two-thirds width and height, keeps the HUD
   and touch controls at their usual size and skips sun shadows. All renderers use the map's
   sky colour and haze in place of atmospheric scattering on Potato. Native and WebGPU also
   skip bloom, ambient occlusion and multisampling. The selection is saved immediately. While
@@ -222,11 +224,11 @@ an ancestor only if the package, build inputs, LUTs and Rust mirror sources stil
 This check uses the Git history in Cargo's checkout.
 
 **Measuring frame rate.** After `scripts/build-web.sh --pages`, run the same scripted match
-in both modes. Omit `SHOOTER_CAPTURE_RENDERER` for the default browser renderer. Set
+in each preset. Omit `SHOOTER_CAPTURE_RENDERER` for the default browser renderer. Set
 `SHOOTER_CAPTURE_CPU_RATE=3` for Chromium's simulated threefold CPU slowdown.
 
 ```sh
-for graphics in standard potato; do
+for graphics in standard balanced potato; do
   heavy --gpu env SHOOTER_CAPTURE_GRAPHICS="$graphics" SHOOTER_CAPTURE_RENDERER=webgl2 \
     node scripts/capture-web.mjs "target/$graphics" drydock:240 assembly-works:240
 done
@@ -248,7 +250,7 @@ so switching back to Standard can use them immediately. Bloom and ambient occlus
 are prepared in a tiny viewport, one step at a time as the GPU queue makes progress.
 The check holds queue completion across cancellation and catches synchronous pipeline creation
 when the full-size targets take over. WebGL prepares
-sun shadows and the atmospheric sky on the first request for Standard from a saved Potato start. The next frame
+sun shadows and the atmospheric sky on the first request for Standard or Balanced from a saved Potato start. The next frame
 still draws at Potato resolution while the browser links the programs.
 
 [Performance testing](docs/performance.md) covers live matches, scripted scenes, native GPU

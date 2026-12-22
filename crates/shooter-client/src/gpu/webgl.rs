@@ -26,7 +26,7 @@ extern "C" {
         ui: &[f32],
         size: &[u32],
         scale: f32,
-        standard: bool,
+        full_resolution: bool,
         steps: u32,
         dt: f32,
     ) -> Result<(), JsValue>;
@@ -171,7 +171,7 @@ pub fn render(
         &items,
         &[size.0, size.1],
         graphics.render_scale(),
-        graphics == Graphics::Standard,
+        graphics.full_resolution(),
         steps,
         1. / f32::from(shooter_sim::TICK_HZ),
     )

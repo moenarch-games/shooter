@@ -97,7 +97,7 @@ export async function play(page, origin, options, drain, host) {
     await screen("Settings");
     const initial = await page.evaluate(() => window.shooterMenu.graphics.toLowerCase());
     if (initial !== (options.initialGraphics ?? graphics)) throw new Error("Unexpected starting graphics preset");
-    const destination = graphics === "standard" ? "Standard" : "Potato";
+    const destination = graphics[0].toUpperCase() + graphics.slice(1);
     const choices = scenario === "switch-match" ? [destination] :
       [graphics === "standard" ? "Potato" : "Standard", destination];
     for (const name of choices) {

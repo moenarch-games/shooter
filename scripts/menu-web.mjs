@@ -15,7 +15,7 @@
 // resize and a second match, and the touch AIM and ALL buttons on an emulated phone, each
 // checked against what the match readout says the client sent.
 //
-// SHOOTER_MENU_ONLY=graphics checks Standard and Potato with mouse and phone touch,
+// SHOOTER_MENU_ONLY=graphics checks Standard, Balanced and Potato with mouse and phone touch,
 // including background compilation, rendered dimensions, reload, resize, a match and its average FPS.
 //
 // Usage (after scripts/build-web.sh): node scripts/menu-web.mjs OUT
@@ -123,7 +123,7 @@ async function open(options) {
   const opened = await context.newPage();
   if (softwareWebGpu) {
     // Exercise the real low-end preset on the CPU renderer. The graphics
-    // journey starts from fresh defaults and checks both presets itself.
+    // journey starts from fresh defaults and checks all presets itself.
     const graphics = process.env.SHOOTER_MENU_ONLY === "graphics" ? undefined : "potato";
     await opened.addInitScript(observe, { swiftshader: true, graphics });
     await opened.addInitScript(installCaptureHold);
@@ -229,7 +229,14 @@ async function graphicsSettings(touch) {
     : { viewport: { width: 1280, height: 720 } });
   await page.addInitScript(() => {
     window.depthSizes = [];
+    window.maxShadows = 0;
     if (!window.GPUDevice) return;
+    let shadows = 0;
+    const pass = GPUCommandEncoder.prototype.beginRenderPass;
+    GPUCommandEncoder.prototype.beginRenderPass = function (descriptor) {
+      if (descriptor.label === "shadow") shadows++;
+      return pass.call(this, descriptor);
+    };
     window.skyPrograms = 0;
     window.occlusionModules = [];
     window.skyDraws = 0;
@@ -252,6 +259,8 @@ async function graphicsSettings(touch) {
     };
     const submit = GPUQueue.prototype.submit;
     GPUQueue.prototype.submit = function (buffers) {
+      window.maxShadows = Math.max(window.maxShadows, shadows);
+      shadows = 0;
       if (window.shooterMenu?.graphicsPending) window.drewWhilePending = true;
       return submit.call(this, buffers);
     };
@@ -289,7 +298,9 @@ async function graphicsSettings(touch) {
       const texture = create.call(this, descriptor);
       // Full-size depth marks the replacement of the live targets after preparation.
       if (texture.format.startsWith("depth") && texture.width > 1 && texture.sampleCount === 4) window.effects.live = true;
-      if (texture.format.startsWith("depth")) window.depthSizes.push({ size: [texture.width, texture.height], samples: texture.sampleCount });
+      if (texture.format.startsWith("depth")) window.depthSizes.push({
+        size: [texture.width, texture.height], samples: texture.sampleCount, layers: texture.depthOrArrayLayers,
+      });
       return texture;
     };
   });
@@ -362,6 +373,7 @@ async function graphicsSettings(touch) {
           const before = renderer.info.programs.length;
           const result = render.call(this, renderer, ...args);
           if (this.sun?.shadows) {
+            window.maxShadows = Math.max(window.maxShadows, this.sun.shadows.numCascades);
             trace.draws++;
             if (this.sky) trace.skies++;
             trace.links += renderer.info.programs.length - before;
@@ -472,6 +484,25 @@ async function graphicsSettings(touch) {
   if (skySupported) {
     check(await page.evaluate(() => window.skyPrograms === 1 && window.skyDraws > 0),
       "Standard draws the atmospheric sky with the prepared pipeline");
+  }
+  // Switching between full-resolution presets should only change shadow work.
+  for (const [name, cascades, size] of [["Balanced", 2, 1024], ["Standard", 4, 2048]]) {
+    await page.evaluate(() => { window.depthSizes.length = 0; });
+    await press(name);
+    state = await until((s) => s.graphics === name && !s.graphicsPending, `${name} applies live`);
+    await page.evaluate(() => { window.maxShadows = 0; });
+    await settle(6);
+    const observed = await page.evaluate(() => ({
+      shadows: window.maxShadows, depthTargets: window.depthSizes,
+      saved: localStorage.getItem("shooter.graphics"),
+    }));
+    const [target] = observed.depthTargets;
+    const mapsOnly = observed.depthTargets.length === 1 && target.layers === cascades &&
+      target.samples === 1 && target.size.every((n) => n === size);
+    check(observed.shadows === cascades && (webgl || mapsOnly),
+      `${name} uses ${cascades} cascades and keeps the full-size scene targets`, observed);
+    check(observed.saved === (name === "Balanced" ? "balanced" : null), `${name} persists`, observed);
+    if (name === "Balanced") await shoot("balanced-settings");
   }
   await press("Potato");
   state = await until((s) => s.graphics === "Potato" && !s.graphicsPending, "return to Potato");
