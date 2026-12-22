@@ -169,6 +169,9 @@ pub struct App {
     /// What the page shows (`data-menu` on its body while the menu or Workshop is open).
     #[cfg(target_arch = "wasm32")]
     page_menu: bool,
+    /// Queue the alternate preset behind the first browser menu draw.
+    #[cfg(target_arch = "wasm32")]
+    prime_after_menu: bool,
     controls: Controls,
     look: Look,
     look_input: LookInput,
@@ -416,6 +419,8 @@ impl App {
             menu_readout: String::new(),
             #[cfg(target_arch = "wasm32")]
             page_menu: false,
+            #[cfg(target_arch = "wasm32")]
+            prime_after_menu: false,
             controls: Controls::new(),
             pads: gilrs::Gilrs::new()
                 .inspect_err(|error| crate::log(&format!("gamepads unavailable: {error}")))
@@ -1535,6 +1540,11 @@ impl App {
     /// The GPU is up: the effects and actors go into its world (and the arena, once known).
     fn attach(&mut self, mut gpu: Gpu) {
         self.effects = Some(Effects::new(&mut gpu.world));
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.prime_after_menu = self.in_menu();
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         if self.in_menu() {
             gpu.prime_menu_graphics();
         }
@@ -1798,7 +1808,12 @@ impl App {
             crate::log(&error);
         }
         #[cfg(target_arch = "wasm32")]
-        self.publish(self.menu.readout());
+        {
+            if std::mem::take(&mut self.prime_after_menu) {
+                gpu.prime_menu_graphics();
+            }
+            self.publish(self.menu.readout());
+        }
     }
 
     /// `window.shooterMenu = <json>`, when it changed: what the menu (or the match, or the

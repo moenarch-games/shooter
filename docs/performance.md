@@ -90,6 +90,11 @@ prepare them separately. If a material needs both features, the world keeps the
 combined variant enabled for its lifetime. When introducing such a material,
 update the graphics journey's expectations for the kit that uses it.
 
+On a full-resolution WebGPU menu start, the first frame goes to the GPU
+before the browser prepares Potato's single-sample lighting and particle
+shaders. This gives the selected preset priority while still preparing for
+the first switch. Saved Potato and direct matches skip that extra work.
+
 On WebGPU, startup and kit loads request render pipelines in the background.
 A draw uses the completed pipeline or builds it immediately if still pending.
 The warm-up log measures time spent requesting pipelines. To check for delays
