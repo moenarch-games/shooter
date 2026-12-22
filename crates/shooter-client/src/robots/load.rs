@@ -31,16 +31,17 @@ pub type Files = HashMap<String, Vec<u8>>;
 ///
 /// As [`super::kit::decode`].
 pub fn finish(plans: &[Plan], files: &Files) -> Result<KitData, String> {
-    finish_prepared(plans, files, HashMap::new())
+    finish_prepared(plans, files, HashMap::new(), HashMap::new())
 }
 
 fn finish_prepared(
     plans: &[Plan],
     files: &Files,
     prepared: HashMap<String, render_engine::material::TextureData>,
+    digests: HashMap<String, String>,
 ) -> Result<KitData, String> {
     let started = web_time::Instant::now();
-    let kit = super::kit::decode_prepared(plans, files, prepared)?;
+    let kit = super::kit::decode_prepared(plans, files, prepared, digests)?;
     crate::log(&format!(
         "robot kits: {} entries, {} textures decoded in {:.0} ms",
         kit.entries.len(),
@@ -226,12 +227,28 @@ pub fn read_from(directories: &[(Bundle, std::path::PathBuf)]) -> Result<KitData
 #[cfg(target_arch = "wasm32")]
 mod web {
     use super::{Bundle, FETCH_TIMEOUT_MS, Files, MAX_TAR_BYTES, Plan, take, untar};
-    use crate::robots::kit::{pinned_tar, sha256};
+    use crate::robots::kit::{digest_hex, pinned_tar, sha256};
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
     fn js(error: wasm_bindgen::JsValue) -> String {
         error.as_string().unwrap_or_else(|| format!("{error:?}"))
+    }
+
+    // Web Crypto snapshots the input on dispatch. The browser does the bulk
+    // of the work asynchronously. On HTTP or a rejected operation keep the
+    // same local SHA-256 implementation as native.
+    pub(super) async fn digest(bytes: &[u8]) -> String {
+        if let Some(window) = web_sys::window()
+            && let Ok(crypto) = window.crypto()
+            && let subtle = crypto.subtle()
+            && !subtle.is_undefined()
+            && let Ok(promise) = subtle.digest_with_str_and_u8_array("SHA-256", bytes)
+            && let Ok(value) = JsFuture::from(promise).await
+        {
+            return digest_hex(&js_sys::Uint8Array::new(&value).to_vec());
+        }
+        sha256(bytes)
     }
 
     /// The body of `url`, at most [`MAX_TAR_BYTES`], bounded by [`FETCH_TIMEOUT_MS`].
@@ -280,7 +297,7 @@ mod web {
         for &bundle in bundles {
             let url = format!("{base}{}/kit.tar", bundle.directory());
             let tar = body(&url).await?;
-            let (hash, pin) = (sha256(&tar), pinned_tar(bundle));
+            let (hash, pin) = (digest(&tar).await, pinned_tar(bundle));
             if hash != pin {
                 return Err(format!(
                     "robot kit: {url} has SHA-256 {hash}, pinned {pin} (rebuild with scripts/build-web.sh)"
@@ -306,21 +323,32 @@ pub(crate) struct Prepared {
     plans: Vec<Plan>,
     files: Files,
     textures: HashMap<String, render_engine::material::TextureData>,
+    // These results stay with the immutable bytes of this load until finish.
+    digests: HashMap<String, String>,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl Prepared {
     pub async fn fetch(base: &str, bundles: &[Bundle]) -> Result<Self, String> {
         let (plans, files) = fetch(base, bundles).await?;
+        // Avoid a browser task per small descriptor. A single outstanding
+        // digest bounds temporary memory even on a phone.
+        let mut digests = HashMap::new();
+        for (path, bytes) in &files {
+            if bytes.len() >= 32 * 1024 {
+                digests.insert(path.clone(), web::digest(bytes).await);
+            }
+        }
         let textures = super::transcode::prepare(&files).await;
         Ok(Self {
             plans,
             files,
             textures,
+            digests,
         })
     }
 
     pub fn finish(self) -> Result<KitData, String> {
-        finish_prepared(&self.plans, &self.files, self.textures)
+        finish_prepared(&self.plans, &self.files, self.textures, self.digests)
     }
 }

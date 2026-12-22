@@ -204,10 +204,11 @@ pub fn pinned_tar(bundle: Bundle) -> String {
 /// `bytes`' SHA-256 in lowercase hex.
 #[must_use]
 pub fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    digest_hex(&Sha256::digest(bytes))
+}
+
+pub(super) fn digest_hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// One pinned bundle file.
@@ -974,6 +975,7 @@ pub(crate) fn decode_texture(bytes: &[u8], srgb: bool, skip: u32) -> Result<Text
 fn checked<'a>(
     plans: &[Plan],
     files: &'a HashMap<String, Vec<u8>>,
+    mut digests: HashMap<String, String>,
 ) -> Result<HashMap<String, &'a [u8]>, String> {
     let mut total = 0;
     let mut out = HashMap::new();
@@ -996,7 +998,7 @@ fn checked<'a>(
         if file.byte_length.is_some_and(|length| length != bytes.len()) {
             return Err(format!("robot kit: {} is not its pinned length", file.path));
         }
-        let hash = sha256(bytes);
+        let hash = digests.remove(&file.path).unwrap_or_else(|| sha256(bytes));
         if hash != file.sha256 {
             return Err(format!(
                 "robot kit: {} has SHA-256 {hash}, pinned {}",
@@ -1017,18 +1019,19 @@ fn checked<'a>(
 /// not its pinned content, a scene is not the one-mesh part the kit standard describes, or a
 /// weapon or mod is not in the weapons kit's descriptor or lacks a state's clip.
 pub fn decode(plans: &[Plan], files: &HashMap<String, Vec<u8>>) -> Result<KitData, String> {
-    decode_prepared(plans, files, HashMap::new())
+    decode_prepared(plans, files, HashMap::new(), HashMap::new())
 }
 
 pub(super) fn decode_prepared(
     plans: &[Plan],
     files: &HashMap<String, Vec<u8>>,
     mut prepared: HashMap<String, TextureData>,
+    digests: HashMap<String, String>,
 ) -> Result<KitData, String> {
     if plans.iter().any(|plan| plan.bundle != Bundle::Arena) {
         complete(plans)?;
     }
-    let files = checked(plans, files)?;
+    let files = checked(plans, files, digests)?;
     let mut textures: Vec<TextureData> = Vec::new();
     let mut texture_ids: HashMap<(String, bool), usize> = HashMap::new();
     let mut materials: Vec<KitMaterial> = Vec::new();
