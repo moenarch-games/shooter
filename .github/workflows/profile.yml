@@ -83,7 +83,7 @@ jobs:
         node scripts/performance/run.mjs --swiftshader --graphics potato --details --verify-textures --out target/profile/live menu input match
         # Check fresh WebGPU staging mappings separately from the live timing samples.
         node scripts/performance/run.mjs --swiftshader --phone --graphics potato --verify-staging --out target/profile/live startup
-        node scripts/performance/run.mjs --swiftshader --renderer webgl2 --graphics potato --phone --details --out target/profile/live startup
+        node scripts/performance/run.mjs --swiftshader --renderer webgl2 --graphics potato --phone --details --out target/profile/live startup burst
       artifact_paths: target/profile
       upload_artifacts_on: always
       artifact_name_suffix: -web-profile
