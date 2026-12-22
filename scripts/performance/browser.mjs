@@ -25,21 +25,42 @@ export async function confirmSwiftShader(page) {
   await ready.dispose();
 }
 
-// Only count successful frames drawn after the caller observed the new state.
-// A long sequence can exceed the timeout while each frame still makes progress.
+// A new successful draw with both kits ready renews the stall timeout.
+// A pending preset can span many software frames as the browser compiles
+// several batches of pipelines. Keep a separate cap even if draws continue.
+async function waitForDraw(page, previous, timeout, preset) {
+  const handle = await page.waitForFunction(({ previous, preset }) => {
+    const current = window.shooterTrace.readyFrames;
+    const menu = window.shooterMenu;
+    if (preset && menu?.graphics === preset && menu.graphicsPending === false) return true;
+    return current > previous && current;
+  }, { previous, preset }, { polling: 100, timeout });
+  try {
+    return await handle.jsonValue();
+  } finally {
+    await handle.dispose();
+  }
+}
+
 export async function waitForSoftwareFrames(page, count) {
   let previous = await page.evaluate(() => window.shooterTrace.readyFrames);
   const target = previous + count;
-  while (previous < target) {
-    const handle = await page.waitForFunction((previous) => {
-      const current = window.shooterTrace.readyFrames;
-      return current > previous && current;
-    }, previous, { polling: 100, timeout: 120_000 });
-    try {
-      previous = await handle.jsonValue();
-    } finally {
-      await handle.dispose();
+  while (previous < target) previous = await waitForDraw(page, previous, 120_000);
+}
+
+export async function waitForSoftwarePreset(page, name, now = () => performance.now()) {
+  const deadline = now() + 20 * 60_000;
+  let previous = 0;
+  try {
+    for (;;) {
+      const remaining = deadline - now();
+      if (remaining <= 0) throw new Error("overall deadline exceeded");
+      const result = await waitForDraw(page, previous, Math.min(120_000, remaining), name);
+      if (result === true) return;
+      previous = result;
     }
+  } catch (error) {
+    throw new Error(`Switch to ${name} at rendered frame ${previous}: ${error.message}`, { cause: error });
   }
 }
 

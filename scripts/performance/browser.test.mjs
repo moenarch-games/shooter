@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { confirmSwiftShader, graphicsArgs, installCaptureHold, softwareScreenshot, waitForSoftwareFrames, waitForSoftwareProfile } from "./browser.mjs";
+import { confirmSwiftShader, graphicsArgs, installCaptureHold, softwareScreenshot, waitForSoftwareFrames, waitForSoftwarePreset, waitForSoftwareProfile } from "./browser.mjs";
 
 test("the Linux profiler and live runner use the same SwiftShader presentation path", () => {
   const scenario = readFileSync(new URL("../../profiles/web-client.yaml", import.meta.url), "utf8");
@@ -45,11 +45,11 @@ function profilePage(samples) {
   const calls = [];
   return {
     calls,
-    async waitForFunction(test, previous, { timeout }) {
-      calls.push({ previous, timeout });
+    async waitForFunction(test, argument, { timeout }) {
+      calls.push({ previous: argument.previous ?? argument, timeout });
       // Exercise the serialized predicate with a window like the page's.
       const window = samples.shift();
-      const value = runInNewContext(`(${test})(previous)`, { window, previous });
+      const value = runInNewContext(`(${test})(argument)`, { window, argument });
       if (!value) throw new Error("no progress");
       return { async jsonValue() { return value; }, async dispose() {} };
     },
@@ -129,4 +129,23 @@ test("a failed software screenshot releases the game and propagates the capture 
   };
   await assert.rejects(softwareScreenshot(page, "failed.png"), /capture failed/);
   assert.deepEqual(holds, [true, false]);
+});
+
+test("software switches allow slow compilation but require the selected preset to finish", async () => {
+  const state = (readyFrames, graphics, graphicsPending) => ({
+    shooterTrace: { readyFrames }, shooterMenu: { graphics, graphicsPending },
+  });
+  const slow = profilePage([state(8, "Standard", false), state(9, "Potato", true),
+    state(10, "Potato", true), state(11, "Potato", false)]);
+  await waitForSoftwarePreset(slow, "Potato");
+  assert.equal(slow.calls.length, 4);
+  assert.ok(slow.calls.every(({ timeout }) => timeout === 120_000));
+  const pending = state(9, "Standard", true);
+  await assert.rejects(waitForSoftwarePreset(profilePage([pending, pending]), "Standard"),
+    /Standard.*9.*no progress/);
+  const times = [0, 0, 1_199_000, 1_200_000];
+  const stuck = profilePage([pending, state(10, "Standard", true)]);
+  await assert.rejects(waitForSoftwarePreset(stuck, "Standard", () => times.shift()),
+    /Standard.*10.*overall deadline/);
+  assert.deepEqual(stuck.calls.map(({ timeout }) => timeout), [120_000, 1000]);
 });

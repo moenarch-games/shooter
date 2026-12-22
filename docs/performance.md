@@ -91,7 +91,13 @@ run and other scripted scenarios share `waitForSoftwareProfile`.
 
 For live SwiftShader WebGPU checks, `waitForSoftwareFrames` counts only new
 draws after the requested action, once both kits are loaded. Each draw must
-advance within two minutes. Menu screenshots use this condition in place of
+advance within two minutes. A graphics change can require many such draws
+as the browser compiles pipelines. The check still requires the selected
+preset to finish within 20 minutes. To rerun the interactive browser checks
+without repeating a completed 120-frame profile, dispatch the Profile workflow
+with the `live` lane. The nightly run includes both.
+
+Menu screenshots use a fresh draw in place of
 waiting for 30 animation callbacks. During each software screenshot the menu
 driver holds animation callbacks until the compositor finishes. It releases
 them on the next browser frame even if capture fails. This keeps the software

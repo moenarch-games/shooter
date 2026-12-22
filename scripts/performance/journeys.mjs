@@ -1,4 +1,4 @@
-import { waitForSoftwareFrames, waitForSoftwareProfile } from "./browser.mjs";
+import { waitForSoftwareFrames, waitForSoftwarePreset, waitForSoftwareProfile } from "./browser.mjs";
 
 // The live journeys use real input and the real accumulator. Scripted runs
 // use exactly one tick per frame so a suspect tick can be played again.
@@ -101,7 +101,8 @@ export async function play(page, origin, options, drain, host) {
     for (const name of choices) {
       await phase(`switch-${name}`);
       await press(name);
-      await until((name) => window.shooterMenu.graphics === name && !window.shooterMenu.graphicsPending, name);
+      if (swiftshader && renderer === "webgpu") await waitForSoftwarePreset(page, name);
+      else await until((name) => window.shooterMenu.graphics === name && !window.shooterMenu.graphicsPending, name);
       await frames(5);
     }
     await phase(scenario === "menu" ? "workshop-open" : "back");
