@@ -4,6 +4,7 @@ export const journeys = {
   startup: { live: true },
   menu: { live: true },
   match: { live: true, map: "drydock", cycles: 2 },
+  "switch-match": { live: true, map: "drydock", cycles: 1 },
   input: { live: true, map: "drydock", cycles: 1 },
   soak: { live: true, map: "drydock", cycles: 1, seconds: 900 },
   hosted: { live: true, cycles: 1 },
@@ -80,19 +81,26 @@ export async function play(page, origin, options, drain, host) {
   if (scenario === "startup") return;
   await phase("menu-idle");
   await frames(swiftshader ? 3 : 30);
-  if (scenario === "menu") {
+  if (scenario === "menu" || scenario === "switch-match") {
     await phase("open-settings");
     await press("Settings");
     await screen("Settings");
-    for (const name of graphics === "standard" ? ["Potato", "Standard"] : ["Standard", "Potato"]) {
+    const initial = await page.evaluate(() => window.shooterMenu.graphics.toLowerCase());
+    if (initial !== (options.initialGraphics ?? graphics)) throw new Error("Unexpected starting graphics preset");
+    const destination = graphics === "standard" ? "Standard" : "Potato";
+    const choices = scenario === "switch-match" ? [destination] :
+      [graphics === "standard" ? "Potato" : "Standard", destination];
+    for (const name of choices) {
       await phase(`switch-${name}`);
       await press(name);
       await until((name) => window.shooterMenu.graphics === name && !window.shooterMenu.graphicsPending, name);
       await frames(5);
     }
-    await phase("workshop-open");
+    await phase(scenario === "menu" ? "workshop-open" : "back");
     await press("Back");
     await screen("Main");
+  }
+  if (scenario === "menu") {
     await press("Workshop");
     await until(() => window.shooterBuilder?.sockets?.length > 0);
     const build = await page.evaluate(() => window.shooterBuilder.build);

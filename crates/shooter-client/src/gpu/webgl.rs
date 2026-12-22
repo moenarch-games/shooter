@@ -1,6 +1,6 @@
 //! Browser bridge to render-engine's WorldMirror and ParticleEmitter.
 //! The mirror owns the scene. The page paints UI items over it in frame pixels.
-use crate::{gfx::World, ui::Item};
+use crate::{gfx::World, prefs::Graphics, ui::Item};
 use render_engine::{
     particles::{ColorBlend, Emitter, InitModifier, Orient, ParticleBlend, ShapeDimension, Value},
     scene::Scene,
@@ -12,6 +12,7 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     #[wasm_bindgen(catch)]
     pub async fn start(canvas: JsValue) -> Result<(), JsValue>;
+    pub fn shadows_pending() -> bool;
     pub fn grade(temperature: f32, saturation: f32, highlights: f32);
     fn add_emitter(description: &str) -> u32;
     pub fn burst(id: u32, count: u32, transform: &[f32]);
@@ -25,6 +26,7 @@ extern "C" {
         ui: &[f32],
         size: &[u32],
         scale: f32,
+        shadows: bool,
         steps: u32,
         dt: f32,
     ) -> Result<(), JsValue>;
@@ -105,7 +107,7 @@ pub fn render(
     scene: &Scene,
     ui: &[Item],
     size: (u32, u32),
-    scale: f32,
+    graphics: Graphics,
     steps: u32,
     trace: Option<&mut crate::trace::Trace>,
 ) -> Result<(), String> {
@@ -168,7 +170,8 @@ pub fn render(
         &description,
         &items,
         &[size.0, size.1],
-        scale,
+        graphics.render_scale(),
+        graphics == Graphics::Standard,
         steps,
         1. / f32::from(shooter_sim::TICK_HZ),
     )

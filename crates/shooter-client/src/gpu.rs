@@ -391,7 +391,11 @@ impl Gpu {
                 configure_graphics(&gpu.renderer, &mut gpu.viewport, graphics);
             }
             #[cfg(target_arch = "wasm32")]
-            Output::WebGl => {}
+            Output::WebGl => {
+                if graphics == Graphics::Standard && webgl::shadows_pending() {
+                    return true;
+                }
+            }
         }
         self.graphics = graphics;
         false
@@ -472,27 +476,28 @@ impl Gpu {
         mut trace: Option<&mut crate::trace::Trace>,
     ) -> Result<(), String> {
         let start = trace.as_ref().map(|_| web_time::Instant::now());
-        // Apply before scene_json so WebGL skips the same shadow passes as wgpu.
-        if self.graphics == Graphics::Potato
-            && let Some(sun) = &mut scene.sun
-        {
-            sun.shadows = None;
-        }
         let result = match &mut self.output {
-            Output::Device(gpu) => gpu.render(
-                &mut self.world,
-                scene,
-                ui,
-                particle_steps,
-                trace.as_deref_mut(),
-            ),
+            Output::Device(gpu) => {
+                if self.graphics == Graphics::Potato
+                    && let Some(sun) = &mut scene.sun
+                {
+                    sun.shadows = None;
+                }
+                gpu.render(
+                    &mut self.world,
+                    scene,
+                    ui,
+                    particle_steps,
+                    trace.as_deref_mut(),
+                )
+            }
             #[cfg(target_arch = "wasm32")]
             Output::WebGl => webgl::render(
                 &mut self.world,
                 scene,
                 ui,
                 self.size,
-                self.graphics.render_scale(),
+                self.graphics,
                 particle_steps,
                 trace.as_deref_mut(),
             ),

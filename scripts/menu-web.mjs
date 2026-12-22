@@ -278,9 +278,35 @@ async function graphicsSettings(touch) {
   // Include opening Settings in the trace so moving the stall one click earlier fails too.
   async function firstSwitch(name, scale) {
     await settle(30);
-    // Hold real WebGPU promises for one touch switch to exercise a change of mind
+    // Hold real compilation promises for one touch switch on either renderer,
     // even on a machine whose pipeline cache is hot.
-    const cancel = touch && !webgl && name === "Potato";
+    const cancel = touch && name === (webgl ? "Standard" : "Potato");
+    if (webgl && name === "Standard") {
+      await page.evaluate(async () => {
+        const { Lighting } = await import("./packages/three-lighting/dist/index.js");
+        const prepare = Lighting.prototype.prepare;
+        const render = Lighting.prototype.render;
+        const trace = window.shadowTrace = { requests: 0, programs: 0, draws: 0, links: 0 };
+        Lighting.prototype.prepare = async function (...args) {
+          trace.requests++;
+          const programs = await prepare.apply(this, args);
+          trace.programs += programs;
+          await window.holdPipelines;
+          return programs;
+        };
+        Lighting.prototype.render = function (renderer, ...args) {
+          const before = renderer.info.programs.length;
+          const result = render.call(this, renderer, ...args);
+          if (this.sun?.shadows) {
+            trace.draws++;
+            trace.links += renderer.info.programs.length - before;
+          } else if (window.shooterMenu?.graphicsPending) {
+            window.drewWhilePending = true;
+          }
+          return result;
+        };
+      });
+    }
     await page.evaluate((hold) => {
       window.resetPipelines?.();
       if (hold) window.holdPipelines = new Promise((resolve) => { window.releasePipelines = resolve; });
@@ -298,12 +324,18 @@ async function graphicsSettings(touch) {
     state = await until((s) => s.screen === "Settings", "Settings opens");
     await press(name);
     if (cancel) {
-      await until((s) => s.graphics === name && s.graphicsPending, "the change waits for WebGPU");
-      await press("Standard");
-      await until((s) => s.graphics === "Standard" && !s.graphicsPending, "input cancels the pending switch");
-      check(await page.evaluate(() => window.drewWhilePending &&
-        window.depthSizes.every(({ size }) => size[0] === 1)),
-        "frames keep submitting without replacing the live targets");
+      const current = webgl ? "Potato" : "Standard";
+      await until((s) => s.graphics === name && s.graphicsPending, "the change waits for compilation");
+      await page.waitForFunction(() => window.drewWhilePending);
+      await press(current);
+      await until((s) => s.graphics === current && !s.graphicsPending, "input cancels the pending switch");
+      if (webgl) {
+        await dimensions(2 / 3);
+        check(await page.evaluate(() => window.shadowTrace.draws === 0), "no shadows before Standard is ready");
+      } else {
+        check(await page.evaluate(() => window.depthSizes.every(({ size }) => size[0] === 1)),
+          "frames keep submitting without replacing the live targets");
+      }
       await press(name);
       await until((s) => s.graphics === name && s.graphicsPending, "the new selection still waits");
       await page.evaluate(() => window.releasePipelines());
@@ -313,9 +345,14 @@ async function graphicsSettings(touch) {
     await settle(10);
     const trace = await page.evaluate(() => {
       cancelAnimationFrame(window.switchFrame);
-      return { maxGapMs: Math.round(window.switchGap), lit: window.lit };
+      return { maxGapMs: Math.round(window.switchGap), lit: window.lit, shadows: window.shadowTrace };
     });
     console.log(`First switch to ${name}`, trace);
+    if (webgl && name === "Standard") {
+      const { requests, programs, draws, links } = trace.shadows;
+      check(requests === 1 && programs > 0 && draws > 0 && links === 0,
+        "WebGL links the shadow programs once before the first full draw", trace);
+    }
     if (!webgl) check(trace.lit.modules === 0 && trace.lit.sync === 0 && trace.lit.async > 0,
       "the lighting shader is ready and new pipelines compile asynchronously", trace);
   }

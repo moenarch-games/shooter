@@ -234,7 +234,10 @@ submission, including calls back into JavaScript. The WebGL JS draw time is part
 The script checks that each WASM frame contains a WebGPU submission or WebGL draw. The menu
 checks switch modes, reload, resize and start a match on desktop and an emulated touch phone.
 They report the longest animation frame interval from opening Settings through each first
-switch, and check that WebGPU compiles new lighting pipelines asynchronously in both directions.
+switch. The checks hold compilation open to verify that drawing continues and a touch can
+cancel the switch. WebGPU prepares lighting pipelines in both directions. WebGL prepares
+sun shadows on the first request for Standard from a saved Potato start. The next frame
+still draws at Potato resolution while the browser links the programs.
 
 [Performance testing](docs/performance.md) covers live matches, scripted scenes, native GPU
 timing, browser workers, the JavaScript/WASM boundary, Android Chrome over USB and
