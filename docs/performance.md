@@ -216,6 +216,26 @@ local decoder after sampling. It also checks the worker's practice reply after
 sampling. `--no-workers` forces the recovery path. Keep these
 correctness runs separate from timing baselines.
 
+### Attribute WebGL work
+
+Add `--boundary` to any `--renderer webgl2` journey. Start with `battle`
+for repeatable ticks or `switch-match` for preset changes. Compare the phase
+means in the console, then inspect `runs[].frames[worstFrame].webgl` alongside
+`glPrograms`, `glDraws` and `glBufferBytes`. The same fields have distributions
+under `summary.phases[phase].webgl`.
+
+- `mirrorMs` sums WorldMirror application time, including command parsing
+  and separate texture batches before the draw. Check `commands`, instance
+  `rows`, scene `batches` created and `drops` removed. `uploadBytes` counts
+  geometry and texture data copied into three.js arrays. GPU buffer calls
+  are measured separately.
+- The other stages cover canvas resize, skinned bounds, scene parsing and
+  setup, particle steps, the lighting render call, synchronous preset
+  preparation and HUD painting. Asynchronous shader completion can land in
+  a later frame. These elapsed times include driver waits and probe overhead
+  and overlap the import and JSON timings below. Avoid adding them together
+  with binding times or interpreting them as GPU duration.
+
 ### Investigate the WASM and JavaScript boundary
 
 Use the same Pages build for both sides of each experiment. First reproduce the

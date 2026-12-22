@@ -1,6 +1,6 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ origin, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
+export function observe({ origin, renderer, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
   if (origin && location.origin !== origin) return;
   if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
@@ -41,9 +41,11 @@ export function observe({ origin, graphics, countImports, boundary, noWorkers, g
       });
     }
   };
+  const traceWebGL = boundary && renderer === "webgl2";
   const counters = () => ({
     pointerPackets: 0, submits: 0, buffers: 0, textures: 0, writeBufferBytes: 0, pipelines: 0, asyncPipelines: 0,
     mirrorBatches: 0, mirrorBatchBytes: 0,
+    ...(traceWebGL && { webgl: { commands: 0, rows: 0, batches: 0, drops: 0, uploadBytes: 0, mirrorMs: 0 } }),
     glDraws: 0, glBufferBytes: 0, glPrograms: 0, wasmImports: countImports ? 0 : null,
   });
   let work = counters();
@@ -251,10 +253,28 @@ export function observe({ origin, graphics, countImports, boundary, noWorkers, g
     beginWebGL: gpuTiming ? beginWebGL : undefined,
     get adapter() { return adapterInfo; },
     get gpuReady() { return gpuReady; },
-    mirrorBatch(bytes) {
+    mirrorBatch(bytes, applied) {
       work.mirrorBatches++;
       work.mirrorBatchBytes = Math.max(work.mirrorBatchBytes, bytes);
+      if (traceWebGL) {
+        const gl = work.webgl;
+        gl.commands += applied.commands;
+        gl.rows += applied.rows;
+        gl.batches += applied.batches;
+        gl.drops += applied.drops;
+        gl.uploadBytes += applied.uploadBytes;
+        gl.mirrorMs += applied.ms;
+      }
     },
+    webglDraw: traceWebGL ? () => {
+      const gl = work.webgl;
+      let start = performance.now();
+      return (stage) => {
+        const end = performance.now();
+        if (stage) gl[stage] = end - start;
+        start = end;
+      };
+    } : undefined,
     // Optional correctness check after sampling. Re-run the same pinned inputs
     // locally and compare dimensions and every byte of every transferred mip.
     async verify() {
