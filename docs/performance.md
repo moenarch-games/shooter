@@ -74,6 +74,16 @@ prepare them separately. If a material needs both features, the world keeps the
 combined variant enabled for its lifetime. When introducing such a material,
 update the graphics journey's expectations for the kit that uses it.
 
+On WebGPU, startup and kit loads request render pipelines in the background.
+A draw uses the completed pipeline or builds it immediately if still pending.
+The warm-up log measures time spent requesting pipelines. To check for delays
+after submission, run `match --graphics potato --gpu-timing --details` and
+compare the first `queueCompletionMs` with the longest intervals in startup,
+join and first fire. A fast first submission can still leave the GPU queue
+busy when a player enters a match. The graphics test holds the lighting
+promises on a saved Potato load and checks that lit geometry draws while the
+unused sun shadow variants compile asynchronously.
+
 For a cancellation check, run `heavy --gpu node scripts/menu-web.mjs target/graphics` with
 `SHOOTER_MENU_ONLY=graphics`. The touch run delays real pipeline and queue promises.
 It checks that the current view keeps drawing and that bloom waits until the queue

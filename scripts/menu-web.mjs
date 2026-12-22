@@ -237,11 +237,18 @@ async function graphicsSettings(touch) {
       if (descriptor.label === "shadow") shadows++;
       return pass.call(this, descriptor);
     };
+    // Hold background lighting on a saved Potato load. Visible geometry must
+    // still draw, while the unused shadow pipelines stay off the GPU queue.
+    window.startup = { shadows: 0, background: 0, lit: 0 };
+    if (localStorage.getItem("shooter.graphics") === "potato") {
+      window.startupLighting = new Promise(resolve => { window.releaseLighting = resolve; });
+    }
     window.skyPrograms = 0;
     window.occlusionModules = [];
     window.skyDraws = 0;
     const setPipeline = GPURenderPassEncoder.prototype.setPipeline;
     GPURenderPassEncoder.prototype.setPipeline = function (pipeline) {
+      if (pipeline.label === "lit") window.startup.lit++;
       if (pipeline.label === "render sky") window.skyDraws++;
       return setPipeline.call(this, pipeline);
     };
@@ -277,6 +284,10 @@ async function graphicsSettings(touch) {
       GPUDevice.prototype[method] = function (descriptor) {
         const result = original.call(this, descriptor);
         if (kind === "async" && ["fragment", "fragment_soft"].includes(descriptor.label)) window.effects.particles++;
+        if (descriptor.label === "sun shadow") {
+          if (kind === "async") window.startup.background++;
+          else window.startup.shadows++;
+        }
         if (descriptor.label === "render sky") window.skyPrograms++;
         if (descriptor.label?.startsWith("bloom ")) window.effects.bloom++;
         if (kind === "sync" && window.effects.live) window.effects.late.push(descriptor.label);
@@ -287,8 +298,9 @@ async function graphicsSettings(touch) {
         if (blend) window.lit.blended++;
         if (doubleSided) window.lit.doubleSided++;
         if (blend && doubleSided) window.lit.combined++;
-        if (kind === "async" && window.holdPipelines) {
-          return Promise.all([result, window.holdPipelines]).then(([pipeline]) => pipeline);
+        const held = window.startupLighting ?? window.holdPipelines;
+        if (kind === "async" && held) {
+          return Promise.all([result, held]).then(([pipeline]) => pipeline);
         }
         return result;
       };
@@ -476,6 +488,14 @@ async function graphicsSettings(touch) {
   await dimensions(2 / 3);
   if (!webgl) {
     await settle(5);
+    await page.waitForFunction(() => window.startup.shadows + window.startup.background > 0);
+    const startup = await page.evaluate(() => {
+      window.releaseLighting();
+      window.startupLighting = null;
+      return window.startup;
+    });
+    check(startup.shadows === 0 && startup.background > 0 && startup.lit > 0,
+      "Potato draws lit geometry while shadow pipelines compile in the background", startup);
     check(await page.evaluate((sky) => window.skyDraws === 0 && window.skyPrograms === Number(sky), skySupported),
       "saved Potato skips the sky pass but keeps the Standard pipeline ready");
   }
