@@ -302,3 +302,80 @@ test("scripted geometry budgets apply only to the reference phone fight and excl
     }
   }
 });
+
+function battle(renderer, draws = 50) {
+  const webgl = renderer === "webgl2";
+  return {
+    version: 1, artifact: "build", environment: { browser: "chromium", adapter: "gpu", controlledId: null },
+    workload: { scenario: "battle", frames: 3, renderer, geometry: webgl ? "webgl" : "lit" },
+    runs: [{ frames: Array.from({ length: 3 }, (_, index) => ({
+      index, phase: index < 1 ? "startup" : "scripted", tick: index + 1, ticks: 1,
+      shots: index === 1 ? 2 : 0, assetsReady: true, ok: true, rendered: true,
+      triangles: index < 1 ? 999 : 120, ...(webgl
+        ? { glDraws: draws, mirrorBytes: 500, glBufferBytes: 12 }
+        : { draws, writeBufferBytes: 100 }),
+    })) }],
+  };
+}
+
+test("single shared-host replays compare scripted work without a timing verdict", () => {
+  for (const renderer of ["webgl2", "webgpu"]) {
+    const before = battle(renderer);
+    const after = battle(renderer, 30);
+    const field = renderer === "webgl2" ? "glDraws" : "draws";
+    after.runs[0].frames[2][field] = 40;
+    const { work } = compare(before, after);
+    assert.equal(compare(before, after).status, "incomparable");
+    assert.equal(work.frames, 2);
+    assert.equal(work.shots, 2);
+    assert.deepEqual(work.metrics[field], { meanBefore: 50, meanAfter: 35, peakBefore: 50, peakAfter: 40 });
+    assert.equal(work.metrics.triangles.meanBefore, 120);
+    assert.equal(work.metrics[renderer === "webgl2" ? "mirrorBytes" : "writeBufferBytes"].meanAfter,
+      renderer === "webgl2" ? 500 : 100);
+  }
+});
+
+test("reject mismatched replays, even when the total shot count matches", () => {
+  const base = battle("webgl2");
+  for (const change of [
+    r => { r.environment.adapter = "other"; },
+    r => { r.workload.map = "other"; },
+    r => { r.runs[0].frames.pop(); },
+    r => { r.runs[0].frames[1].tick++; },
+    r => { r.runs[0].frames[1].shots = 0; r.runs[0].frames[2].shots = 2; },
+    r => { r.runs[0].frames[2].assetsReady = false; },
+    r => { delete r.runs[0].frames[2].glDraws; },
+    r => { r.runs.push({ frames: [] }); },
+  ]) {
+    const invalid = structuredClone(base);
+    change(invalid);
+    assert.equal(compare(base, invalid).work, undefined);
+  }
+  assert.equal(compare(null, base).work, undefined);
+});
+
+test("worker comparisons take medians of run means and peaks and report transfers", () => {
+  const report = battle("webgl2");
+  report.workload.renderWorker = true;
+  const run = report.runs[0];
+  report.runs = [10, 1000, 20].map(bytes => ({
+    frames: run.frames.map(row => ({ ...row, glBufferBytes: null, workerTransferBytes: bytes })),
+  }));
+  const { metrics } = compare(report, report).work;
+  assert.equal(metrics.workerTransferBytes.meanBefore, 20);
+  assert.equal(metrics.workerTransferBytes.peakAfter, 20);
+  assert.ok(!("glBufferBytes" in metrics));
+});
+
+test("a controlled timing verdict also requires the same scripted fight", () => {
+  const base = battle("webgl2");
+  base.environment.controlledId = "desktop";
+  base.runs[0].summary = { firstFrameMs: 1, assetsReadyMs: 1, phases: {
+    startup: { intervalMs: { max: 30 } }, scripted: { intervalMs: { p99: 20 } },
+  } };
+  base.runs = Array.from({ length: 3 }, () => structuredClone(base.runs[0]));
+  const candidate = structuredClone(base);
+  assert.equal(compare(base, candidate).status, "comparable");
+  candidate.runs[2].frames[1].shots--;
+  assert.equal(compare(base, candidate).status, "incomparable");
+});
