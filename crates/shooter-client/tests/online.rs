@@ -170,6 +170,34 @@ const FORWARD: Intent = Intent {
     ..Intent::IDLE
 };
 
+const WALK_DISTANCE: f32 = 300.0;
+
+fn walk_from_spawn(yaw: u16) -> Intent {
+    // The north and east spawns face low walls less than three metres away.
+    // Angle the walk 45 degrees so the same input clears cover from every spawn.
+    Intent {
+        yaw: yaw.wrapping_add(shooter_sim::trig::YAW_EIGHTH_TURN),
+        ..FORWARD
+    }
+}
+
+#[test]
+fn all_greybox_spawns_allow_the_hosted_walk() {
+    for point in MapId::Greybox.arena().spawn_points() {
+        let mut arena = MapId::Greybox.arena();
+        arena.spawn = point.feet;
+        arena.spawn_yaw = point.yaw;
+        let mut session = shooter_sim::Session::new(arena).unwrap();
+        let start = session.local().center();
+        let walked = (0..120).any(|_| {
+            session.tick(walk_from_spawn(point.yaw)).unwrap();
+            let at = session.local().center();
+            (at[0] - start[0]).hypot(at[2] - start[2]) > WALK_DISTANCE
+        });
+        assert!(walked, "hosted walk blocked from {:?}", point.feet);
+    }
+}
+
 #[test]
 fn two_clients_play_a_hosted_deathmatch() {
     let host = Host::start(0);
@@ -181,24 +209,18 @@ fn two_clients_play_a_hosted_deathmatch() {
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut start = None;
     let mut moved = 0.0f32;
-    // It walks the way its spawn point faces (every spawn faces its way out): straight ahead from
-    // some spawns runs into the greybox's cover, and its chassis turns at most 12 rad/s
-    // (shooter#133).
-    let mut out = None;
+    let mut spawn_yaw = None;
     while Instant::now() < deadline {
-        if out.is_none()
+        if spawn_yaw.is_none()
             && let Some(slot) = first.local_slot()
         {
-            out = first
+            spawn_yaw = first
                 .snapshot()
                 .and_then(|snapshot| snapshot.fighters.iter().find(|f| f.slot == slot))
                 .map(|fighter| fighter.yaw);
         }
         first
-            .tick(Intent {
-                yaw: out.unwrap_or(0),
-                ..FORWARD
-            })
+            .tick(spawn_yaw.map_or(Intent::IDLE, walk_from_spawn))
             .unwrap();
         second.tick(Intent::IDLE).unwrap();
         if let Some(center) = first.local_center() {
@@ -210,7 +232,7 @@ fn two_clients_play_a_hosted_deathmatch() {
         let drawn = first
             .local_slot()
             .is_some_and(|walker| second.other_center(walker, 0.5).is_some());
-        if both && drawn && moved > 300.0 {
+        if both && drawn && moved > WALK_DISTANCE {
             break;
         }
         std::thread::sleep(Duration::from_millis(16));
@@ -221,7 +243,10 @@ fn two_clients_play_a_hosted_deathmatch() {
     assert_eq!(second.map(), Some(MapId::Greybox));
     let (a, b) = (first.local_slot().unwrap(), second.local_slot().unwrap());
     assert_ne!(a, b);
-    assert!(moved > 300.0, "the first client walked {moved} units");
+    assert!(
+        moved > WALK_DISTANCE,
+        "the first client walked {moved} units"
+    );
     let snapshot = second.snapshot().unwrap();
     let humans = snapshot
         .fighters
