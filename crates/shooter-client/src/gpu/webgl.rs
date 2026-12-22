@@ -196,7 +196,7 @@ pub(super) fn render(
     }
     let result = draw(
         &changes.commands,
-        &changes.data,
+        &changes.data.contiguous(),
         &description,
         patch,
         &[size.0, size.1],

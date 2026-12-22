@@ -93,6 +93,18 @@ The client uses `add_shadowless_mesh` for flashes, beams and scorch marks on
 all renderers. They still receive lighting. Even an opaque tracer or scorch
 texel no longer casts a shadow. Ordinary meshes keep their shadows.
 
+Scorch marks share one blended mesh. The client updates its positions and
+normals once per changed frame and keeps the texture, indices and UVs.
+Unused quads collapse to a point. Where marks overlap, newer hits draw last.
+The whole mesh sorts as one object against other transparent effects, so a
+beam crossing a mark can blend differently. Use this approach for small
+marks on opaque surfaces that share a material. Keep free-standing effects
+that need independent depth sorting separate.
+
+Check both `glDraws` and `mirrorBytes` in the scripted WebGL battle after
+changing the mesh or engine pin. Updating one mesh used to resend instance
+rows for the entire arena. The mirror now revisits only affected batches.
+
 Use `--graphics balanced` to test the full-resolution shadow budget. Balanced
 uses render-engine's Low shadow settings on the same scene as Standard. It
 keeps the sun's range, uses two cascades, refreshes the far one every other

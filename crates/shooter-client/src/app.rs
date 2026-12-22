@@ -3009,10 +3009,11 @@ impl App {
                     .copied()
             };
             effects.acid(&mut gpu.world, snapshot.map_or(&[], |s| s.acid.as_slice()));
-            effects.decals.advance(
+            effects.decals.update(
                 &mut gpu.world,
                 seconds,
                 snapshot.map_or(&[], |s| s.scenery.as_slice()),
+                self.pending.iter().flat_map(|tick| &tick.events),
             );
             for tick in self.pending.drain(..) {
                 effects.play(&mut gpu.world, &tick.events, muzzle);
