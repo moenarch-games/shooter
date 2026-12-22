@@ -93,6 +93,13 @@ The client uses `add_shadowless_mesh` for flashes, beams and scorch marks on
 all renderers. They still receive lighting. Even an opaque tracer or scorch
 texel no longer casts a shadow. Ordinary meshes keep their shadows.
 
+Rifle and pellet tracers share an instanced draw per fully opaque core
+material. Each translucent halo still sorts separately. The cores now write
+depth, so overlapping streaks can look different. Only use this path for
+solid layers. Compare the Drydock shotgun burst at ticks 241–243 in
+`battle`, including `glDraws`, `glBufferBytes` and triangles. One visible
+core can keep the entire group in view on WebGL.
+
 Scorch marks share one blended mesh. The client updates its positions and
 normals once per changed frame and keeps the texture, indices and UVs.
 Unused quads collapse to a point. Where marks overlap, newer hits draw last.
