@@ -649,6 +649,33 @@ fixture against the original symptom, then rerun the game journey after changing
 
 ## Robot detail
 
+Run the release Pages build with the emulated phone viewport to check the
+first firefight and the full battle. The nightly WebGL 2 profile already
+runs the shorter `burst` check with SwiftShader.
+
+```sh
+scripts/build-web.sh --pages
+heavy --gpu node scripts/performance/run.mjs --phone --graphics potato --details --renderer webgpu burst battle
+heavy --gpu node scripts/performance/run.mjs --phone --graphics potato --details --renderer webgl2 burst battle
+heavy --gpu node scripts/performance/run.mjs --phone --graphics potato --details --renderer webgl2 --render-worker --out target/worker burst battle
+```
+
+Scripted journeys with `--details` or `--boundary` report submitted
+`triangles` per frame and per phase. On WebGPU this counts direct triangle
+lists in the `lit` pass including repeated instances. An indirect draw or
+bundle there fails the check because the CPU cannot read the count from the
+call. WebGL 2 counts triangle lists across passes. The worker reports the
+Three.js triangle total at submission. Compare within the same renderer.
+These counts include triangles the GPU clips or hides behind other surfaces.
+
+After 60 startup frames every scripted frame needs loaded kits and a
+positive count. For Potato on the emulated phone the Drydock `burst` and
+`battle` means must stay within 550,000 on WebGPU and 820,000 on WebGL 2.
+These limits leave room above the observed opening means of 514,390 and
+800,151. Other viewport sizes, presets and physical phones can select
+different levels of detail. Measure a new scripted journey on both backends
+before adding it to the budget in `scripts/performance/metrics.mjs`.
+
 Use the `battle` journey to compare the same 540 scripted frames after startup
 on WebGPU and WebGL 2. Compare GPU time where available, draw calls, Wasm
 capacity and the largest mirror batch. Splitting instances by detail can add

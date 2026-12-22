@@ -277,3 +277,28 @@ test("unexpected mouse motion disqualifies a capture even in a saved baseline", 
   assert.equal(compare(shifted, clean).status, "incomparable");
   assert.equal(compare(clean, clean).status, "comparable");
 });
+
+test("scripted geometry budgets apply only to the reference phone fight and exclude startup", () => {
+  for (const [renderer, geometry, limit] of [["webgpu", "lit", 550000], ["webgl2", "webgl", 820000]]) {
+    const workload = { renderer, geometry, graphics: "potato", phone: true, scenario: "battle" };
+    const rows = [16, 16, undefined].map((ms, i) => ({
+      ...frame(ms, i), phase: i ? "scripted" : "startup", assetsReady: i > 0, triangles: i ? limit : limit * 2,
+      glDraws: 3, glPrograms: i ? 0 : 1, shots: 1, mirrorBytes: 80, mirrorBatchBytes: 40, mirrorBatches: i ? 1 : 2,
+    }));
+    const run = (change = {}) => analyze(rows, { ...workload, ...change }).phases.scripted.triangles;
+    assert.equal(run().mean, limit);
+    rows[2].assetsReady = false;
+    assert.throws(() => run(), /Missing assets/);
+    rows[2].assetsReady = true;
+    rows[2].triangles += 2;
+    assert.throws(() => run(), /triangles.frame exceeds/);
+    assert.throws(() => run({ scenario: "burst" }), /triangles.frame exceeds/);
+    for (const other of [{ physical: true }, { phone: false }, { graphics: "standard" }, { scenario: "idle" }]) {
+      assert.equal(run(other).mean, limit + 1);
+    }
+    for (const invalid of [undefined, 0, -1, 1.5, Infinity]) {
+      rows[2].triangles = invalid;
+      assert.throws(() => run(), /invalid scripted triangle counts/);
+    }
+  }
+});

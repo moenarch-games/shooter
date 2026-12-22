@@ -1,6 +1,6 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ origin, renderer, renderWorker, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader, firstQueue }) {
+export function observe({ origin, renderer, renderWorker, graphics, countImports, geometry, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader, firstQueue }) {
   if (origin && location.origin !== origin) return;
   if (graphics && graphics !== "standard") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
@@ -44,6 +44,7 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
   const traceWebGL = boundary && renderer === "webgl2";
   const traceWebGPU = boundary && renderer === "webgpu";
   const counters = () => ({
+    ...(geometry && !renderWorker && { triangles: 0 }),
     ...(traceWebGPU && { gpuCreations: Object.create(null), bindGroups: 0 }),
     pointerPackets: 0, submits: 0, buffers: 0, textures: 0, writeBufferBytes: 0, pipelines: 0, asyncPipelines: 0,
     mirrorBatches: 0, mirrorBatchBytes: 0,
@@ -175,9 +176,30 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     createRenderPipeline: "pipelines", createComputePipeline: "pipelines",
     createRenderPipelineAsync: "asyncPipelines", createComputePipelineAsync: "asyncPipelines",
   })) hook(gpu, method, () => work[key]++);
+  const encoder = window.GPURenderPassEncoder?.prototype;
+  if (geometry === "lit") {
+    // The engine's lit pass draws triangle lists. Track the encoder itself
+    // so shadow, particle and screen passes cannot inflate its geometry.
+    const lit = new WeakSet();
+    const commands = window.GPUCommandEncoder.prototype;
+    const begin = commands.beginRenderPass;
+    commands.beginRenderPass = function (descriptor) {
+      const pass = begin.call(this, descriptor);
+      if (descriptor.label === "lit") lit.add(pass);
+      return pass;
+    };
+    for (const method of ["draw", "drawIndexed"]) hook(encoder, method, function (count, instances = 1) {
+      if (lit.has(this)) work.triangles += Math.floor(count / 3) * instances;
+    });
+    // The draw size would live on the GPU or in a prerecorded command list.
+    for (const method of ["drawIndirect", "drawIndexedIndirect", "executeBundles"]) {
+      hook(encoder, method, function () {
+        if (lit.has(this)) throw new Error("Cannot count lit triangles for " + method);
+      });
+    }
+  }
   // Count commands even when the GPU would read zero live particles. Leave the
   // measurement absent until the engine creates its indirect argument buffer.
-  const encoder = window.GPURenderPassEncoder?.prototype;
   const traceParticles = countImports && !!encoder?.drawIndirect;
   const particleLabel = "particle counters";
   let particleDraws;
@@ -214,8 +236,13 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     }
   });
   const gl = window.WebGL2RenderingContext?.prototype;
-  for (const method of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {
-    hook(gl, method, () => work.glDraws++);
+  for (const [method, count, copies] of [
+    ["drawArrays", 2], ["drawElements", 1], ["drawArraysInstanced", 2, 3], ["drawElementsInstanced", 1, 4],
+  ]) {
+    hook(gl, method, geometry === "webgl" && !renderWorker ? function (...args) {
+      work.glDraws++;
+      if (args[0] === this.TRIANGLES) work.triangles += Math.floor(args[count] / 3) * (copies == null ? 1 : args[copies]);
+    } : () => work.glDraws++);
   }
   hook(gl, "linkProgram", () => work.glPrograms++);
   hook(gl, "createBuffer", () => work.buffers++);
@@ -330,7 +357,8 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
     rendered({ worker }) {
       if (!queued.length && stopped) return;
       const { startMs, inputTime, result } = queued.shift();
-      const { submitted, ...stats } = worker;
+      const { submitted, triangles, ...stats } = worker;
+      if (geometry) stats.triangles = triangles;
       const end = submitted - performance.timeOrigin;
       // Submission ends the input timer. A late reply still holds a queue slot.
       stats.workerReplyMs = Math.max(0, performance.now() - end);

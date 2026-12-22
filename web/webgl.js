@@ -450,7 +450,8 @@ export function measureRenderer(traceWebGL) {
   return {
     adapter,
     finish() {
-      const stats = { glDraws: renderer.info.render.calls, glPrograms: links, ...lane.counters.finish() };
+      const { calls, triangles } = renderer.info.render;
+      const stats = { glDraws: calls, triangles, glPrograms: links, ...lane.counters.finish() };
       links = 0;
       renderer.info.reset();
       return stats;
