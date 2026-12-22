@@ -249,6 +249,7 @@ async function graphicsSettings(touch) {
     const setPipeline = GPURenderPassEncoder.prototype.setPipeline;
     GPURenderPassEncoder.prototype.setPipeline = function (pipeline) {
       if (pipeline.label === "lit") window.startup.lit++;
+      if (pipeline.label === "overlay") window.startup.overlay = true;
       if (pipeline.label === "render sky") window.skyDraws++;
       return setPipeline.call(this, pipeline);
     };
@@ -266,6 +267,9 @@ async function graphicsSettings(touch) {
     };
     const submit = GPUQueue.prototype.submit;
     GPUQueue.prototype.submit = function (buffers) {
+      // Uploads can submit before a frame. The menu overlay also draws
+      // when the robot and arena kits are still loading.
+      if (window.startup.overlay) window.startup.submitted = true;
       window.maxShadows = Math.max(window.maxShadows, shadows);
       shadows = 0;
       if (window.shooterMenu?.graphicsPending) window.drewWhilePending = true;
@@ -273,7 +277,10 @@ async function graphicsSettings(touch) {
     };
     const shader = GPUDevice.prototype.createShaderModule;
     GPUDevice.prototype.createShaderModule = function (descriptor) {
-      if (descriptor.label?.startsWith("lit")) window.lit.modules++;
+      if (descriptor.label?.startsWith("lit")) {
+        window.lit.modules++;
+        if (window.startup.submitted) window.startup.lightingAfterSubmit = true;
+      }
       if (descriptor.label === "shaded particles") window.effects.shaded++;
       if (descriptor.label?.startsWith("ssao")) window.occlusionModules.push(descriptor.label);
       return shader.call(this, descriptor);
@@ -474,6 +481,10 @@ async function graphicsSettings(touch) {
     return enabled;
   }
   await dimensions(1);
+  if (!webgl) {
+    check(await page.evaluate(() => window.startup.lightingAfterSubmit),
+      "Standard submits a menu frame before preparing single-sample lighting");
+  }
   const occlusionSupported = await checkOcclusion();
   await firstSwitch("Potato", 2 / 3);
   const skySupported = !webgl && await page.evaluate(() => window.skyPrograms > 0);
