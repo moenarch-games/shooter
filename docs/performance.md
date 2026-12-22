@@ -57,6 +57,13 @@ measurement includes display scanout. On WebGPU, `switch-match` fails if the fir
 pipeline. Register new particle emitters before the menu warm-up so the renderer
 can select their variants.
 
+Lighting preparation uses the material combinations registered through
+`World::add_material` and `World::set_material`. The current kits use double-sided
+surfaces and single-sided transparent effects. Both startup and preset changes
+prepare them separately. If a material needs both features, the world keeps the
+combined variant enabled for its lifetime. When introducing such a material,
+update the graphics journey's expectations for the kit that uses it.
+
 For a cancellation check, run `heavy --gpu node scripts/menu-web.mjs target/graphics` with
 `SHOOTER_MENU_ONLY=graphics`. The touch run delays real pipeline and queue promises.
 It checks that the current view keeps drawing and that bloom waits until the queue

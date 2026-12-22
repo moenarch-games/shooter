@@ -238,7 +238,7 @@ async function graphicsSettings(touch) {
       return setPipeline.call(this, pipeline);
     };
     window.resetPipelines = () => {
-      window.lit = { sync: 0, async: 0, modules: 0 };
+      window.lit = { sync: 0, async: 0, modules: 0, blended: 0, doubleSided: 0, combined: 0 };
       window.effects = { particles: 0, shaded: 0, waits: 0, bloom: 0, live: false, late: [] };
     };
     window.resetPipelines();
@@ -271,6 +271,11 @@ async function graphicsSettings(touch) {
         if (kind === "sync" && window.effects.live) window.effects.late.push(descriptor.label);
         if (descriptor.label !== "lit") return result;
         window.lit[kind]++;
+        const blend = !!descriptor.fragment?.targets?.[0]?.blend;
+        const doubleSided = descriptor.primitive?.cullMode === "none";
+        if (blend) window.lit.blended++;
+        if (doubleSided) window.lit.doubleSided++;
+        if (blend && doubleSided) window.lit.combined++;
         if (kind === "async" && window.holdPipelines) {
           return Promise.all([result, window.holdPipelines]).then(([pipeline]) => pipeline);
         }
@@ -409,6 +414,8 @@ async function graphicsSettings(touch) {
       check(live && late.length === 0, "the first full-size frames create no synchronous pipelines", trace);
       check(particles > 0 && shaded === 0, "only the particle shaders used by the game are requested", trace);
     }
+    if (!webgl) check(trace.lit.blended > 0 && trace.lit.doubleSided > 0 && trace.lit.combined === 0,
+      "the menu kits need blended and double-sided lighting separately", trace);
     if (!webgl) check(trace.lit.modules === 0 && trace.lit.sync === 0 && trace.lit.async > 0,
       "the lighting shader is ready and new pipelines compile asynchronously", trace);
   }

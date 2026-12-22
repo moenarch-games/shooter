@@ -170,6 +170,8 @@ pub struct World {
     meshes: Slab<engine::MeshId>,
     textures: Slab<engine::TextureId>,
     materials: Slab<engine::MaterialId>,
+    /// Sticky like the renderer's pipeline cache, even after a material is removed.
+    pub(crate) has_double_sided_blend: bool,
     emitters: Slab<engine::EmitterId>,
     skins: Slab<engine::SkinId>,
     /// The client's instance beside render-engine's, for [`World::instance`].
@@ -181,7 +183,8 @@ impl World {
         id.and_then(|id| self.textures.get(id.0).copied())
     }
 
-    fn material(&self, m: &StandardMaterial) -> render_engine::material::StandardMaterial {
+    fn material(&mut self, m: &StandardMaterial) -> render_engine::material::StandardMaterial {
+        self.has_double_sided_blend |= m.double_sided && m.alpha_mode == AlphaMode::Blend;
         render_engine::material::StandardMaterial {
             base_color: m.base_color,
             base_color_texture: self.texture(m.base_color_texture),
@@ -231,6 +234,7 @@ impl World {
             meshes: Slab::default(),
             textures: Slab::default(),
             materials: Slab::default(),
+            has_double_sided_blend: false,
             emitters: Slab::default(),
             skins: Slab::default(),
             instances: Slab::default(),
@@ -313,7 +317,8 @@ impl World {
     }
 
     pub fn add_material(&mut self, material: &StandardMaterial) -> MaterialId {
-        let id = self.world.add_material(&self.material(material));
+        let converted = self.material(material);
+        let id = self.world.add_material(&converted);
         MaterialId(self.materials.insert(id))
     }
 
