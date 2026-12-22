@@ -125,6 +125,13 @@ maps for reuse until the lighting is disposed. The scene targets, HUD and
 simulation stay the same. Check the first shot and
 the moving camera for missing shadows or flicker as well as measuring FPS.
 
+On WebGL 2 Standard the two nearest sun maps update every frame. The two
+farther maps take turns, starting beyond roughly 20 m on the current maps.
+The engine keeps the previous projection with each reused map. It refreshes
+early if the camera moves beyond the cached area. This adds a small margin
+to each distant projection and distant moving shadows can lag by one frame.
+Native and WebGPU Standard still refresh all four maps every frame.
+
 On the first WebGL switch from Potato to a sky, the game keeps drawing
 Potato while the engine filters the sky lighting and prepares shadow casters
 one cascade at a time. Drawing casters to a one-pixel target prepares buffers
@@ -548,6 +555,12 @@ jq '.runs[] | [.frames[] | select(.phase == "first-fire")] | max_by(.workerMs)
   shaders on the first frame, then hides empty emitters while continuing
   their simulation. Live depth-fading particles still need the split, as
   does the sky on Standard.
+- `sunPasses` counts the sun cascades the renderer revisited this frame.
+  `sunObjects` sums the objects in their render lists. An object in two
+  views counts twice and a batch can contain many instances. Compare both
+  with `glDraws` and triangles. Run `burst` with `--boundary` on the page
+  and with `--render-worker`. Expect four passes at Standard startup,
+  usually three in motion, one or two on Balanced and zero on Potato.
 - The other stages cover canvas resize, skinned bounds, scene parsing and
   setup, particle steps, the lighting render call, synchronous preset
   preparation and HUD painting. Asynchronous shader completion can land in

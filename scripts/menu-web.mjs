@@ -391,6 +391,7 @@ async function graphicsSettings(touch) {
         const trace = window.standardTrace = {
           requests: 0, steps: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false,
           potatoSkies: 0, preparedMaps: 0, filtered: 0, lateFilters: 0, casterViews: 0,
+          sunPasses: [],
         };
         Lighting.prototype.prepareSteps = function (...args) {
           trace.requests++;
@@ -427,6 +428,11 @@ async function graphicsSettings(touch) {
           const result = render.call(this, renderer, ...args);
           if (this.sun?.shadows) {
             window.maxShadows = Math.max(window.maxShadows, this.sun.shadows.numCascades);
+            if (trace.sunPasses.length < 10) {
+              trace.sunPasses.push(this.frameWork.passes
+                .filter(({ pass }) => pass.startsWith("cascade "))
+                .map(({ pass }) => pass.slice("cascade ".length)).join(""));
+            }
             trace.draws++;
             if (this.sky) {
               if (trace.draws === 1) trace.lateFilters = this.skyPasses.environmentFilters - trace.filtered;
@@ -501,6 +507,11 @@ async function graphicsSettings(touch) {
       check(trace.standard.filtered === 1 && trace.standard.lateFilters === 0,
         "WebGL filters the environment once before the first full draw", trace);
       check(trace.standard.casterViews === 4, "WebGL prepares all four caster views offscreen", trace);
+      const [first, ...later] = trace.standard.sunPasses;
+      check(first === "0123" && later.includes("012") && later.includes("013") &&
+        later.every((views, i) => views === "0123" ||
+          (["012", "013"].includes(views) && views !== later[i - 1])),
+        "WebGL Standard draws every sun map first and alternates distant updates", trace);
       check(preparedSky && skies === draws && potatoSkies === 0,
         "WebGL prepares the sky while Potato keeps drawing without it", trace);
     }

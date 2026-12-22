@@ -85,7 +85,7 @@ function summarize(rows, graphics, boundary, renderer) {
   if (boundary && renderer === "webgl2") {
     metrics.webgl = {};
     for (const field of ["commands", "rows", "batches", "drops", "uploadBytes", "mirrorMs", "resizeMs",
-      "boundsMs", "sceneMs", "particlesMs", "mainPasses", "lightingMs", "presetMs", "hudMs"]) {
+      "boundsMs", "sceneMs", "particlesMs", "mainPasses", "sunPasses", "sunObjects", "lightingMs", "presetMs", "hudMs"]) {
       const values = rows.map((row) => row.webgl?.[field]);
       if (values.some((value) => !Number.isFinite(value) || value < 0)) throw new Error(`Invalid WebGL ${field}`);
       metrics.webgl[field] = stats(values);
