@@ -876,20 +876,25 @@ impl Robots {
                 }
                 let material = material_for(part.id, entry);
                 let mesh = self.meshes[entry].select(robot.distant && !posed_part.detached);
+                let placed = Instance {
+                    mesh,
+                    material,
+                    world_from_local: posed_part.world_from_local,
+                    skin: *skin,
+                };
+                let bounds = self.meshes[entry].bounds;
                 if let (Some(skin), Some(palette)) = (skin, &posed_part.palette) {
-                    world.set_skin(*skin, palette);
+                    // A second mesh sharing the pose can extend beyond this one.
+                    let visible = detail.is_none_or(|camera| {
+                        bounds.pose_visible(placed.world_from_local, palette, camera)
+                    }) || robot.shells.iter().any(|(host, _)| host == instance);
+                    if visible {
+                        world.set_skin(*skin, palette);
+                    }
+                    world.set_instance_visible(*instance, placed, visible);
+                } else {
+                    bounds.place(world, *instance, placed, detail);
                 }
-                self.meshes[entry].bounds.place(
-                    world,
-                    *instance,
-                    Instance {
-                        mesh,
-                        material,
-                        world_from_local: posed_part.world_from_local,
-                        skin: *skin,
-                    },
-                    detail,
-                );
             }
             for ((instance, world_from_local), attachment) in
                 robot.mods.iter().zip(&posed.mods).zip(&robot.model.mods)
@@ -1080,6 +1085,30 @@ mod tests {
         assert_eq!(draw(reversed, 0., None).1, hidden);
         // Restore offscreen casters when switching to a preset with shadows.
         assert_eq!(draw(distant_camera(), 60., None).1, shown);
+    }
+
+    #[test]
+    fn offscreen_limbs_skip_joint_uploads_and_reappear_on_return() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        world.world.set_mirror_cell(f32::INFINITY);
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let mut view = standing(LOADOUTS[0].1);
+        let camera = distant_camera().with_culling(1.);
+        let mut draw = |x| {
+            view.state.center.x = x;
+            robots
+                .update_with_ghost(&mut world, &[view], 1. / 60., None, None, Some(camera))
+                .unwrap();
+            let work = world.world.mirror_changes(&[]).work;
+            (work.skin_bytes, world.world.mirror_batches())
+        };
+        let (initial, shown) = draw(0.);
+        assert!(initial > 0);
+        let (sent, hidden) = draw(60.);
+        assert_eq!(sent, 0);
+        assert!(hidden < shown);
+        assert_eq!(draw(61.), (0, hidden));
+        assert_eq!(draw(1.).1, shown);
     }
 
     #[test]

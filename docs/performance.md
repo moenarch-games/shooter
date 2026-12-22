@@ -745,9 +745,14 @@ whole batch in view. In Potato matches, before sending updates to JavaScript,
 the client tests each rigid part's transformed bounds against the sides of
 the camera view. It keeps the latest pose in Rust and restores the instance
 when it comes back into view. Test each moving piece independently, including
-the grapple magnet. Only use this for meshes whose vertices stay within the
-original bounds. Skinned parts can bend beyond them. Balanced and Standard
-keep offscreen casters for shadows.
+the grapple magnet. Balanced and Standard keep offscreen casters for shadows.
+
+For skinned parts, transform the mesh bounds by each joint and enclose the
+results in one box. This keeps blends between joints visible even when the
+joints lie beyond opposite screen edges. While the box is outside the view,
+skip both the instance and its joint update. On return, submit the current
+pose. Keep poses shared with a second shell because its vertices can extend
+farther. Check a walking robot during a camera turn when changing this path.
 
 Compare `mirrorBytes` and triangles in the same `--details` run. Check a camera
 turn and the `swing` scene for missing pieces. Removing and restoring instances

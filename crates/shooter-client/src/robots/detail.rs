@@ -94,19 +94,54 @@ impl Bounds {
         }
     }
 
+    fn transformed(self, transform: Mat4) -> Self {
+        Self {
+            center: transform.transform_point3(self.center),
+            half: transform.x_axis.truncate().abs() * self.half.x
+                + transform.y_axis.truncate().abs() * self.half.y
+                + transform.z_axis.truncate().abs() * self.half.z,
+        }
+    }
+
+    fn intersects_view(self, camera: View) -> bool {
+        let center = self.center - camera.eye;
+        // A little slack at each plane for rounding and camera bob.
+        camera.sides.is_none_or(|sides| {
+            sides
+                .iter()
+                .all(|n| n.dot(center) + n.abs().dot(self.half) >= -0.05)
+        })
+    }
+
     fn visible(self, transform: Mat4, camera: View) -> bool {
-        let Some(sides) = camera.sides else {
+        camera.sides.is_none() || self.transformed(transform).intersects_view(camera)
+    }
+
+    pub fn pose_visible(self, transform: Mat4, joints: &[Mat4], camera: View) -> bool {
+        let Some((first, rest)) = joints.split_first() else {
             return true;
         };
-
-        let center = transform.transform_point3(self.center) - camera.eye;
-        let half = transform.x_axis.truncate().abs() * self.half.x
-            + transform.y_axis.truncate().abs() * self.half.y
-            + transform.z_axis.truncate().abs() * self.half.z;
-        // A little slack at each plane for rounding and camera bob.
-        sides
-            .iter()
-            .all(|n| n.dot(center) + n.abs().dot(half) >= -0.05)
+        if camera.sides.is_none() {
+            return true;
+        }
+        let first = self.transformed(transform * *first);
+        if first.intersects_view(camera) {
+            return true;
+        }
+        // A blended vertex can lie between two offscreen joints. Cull only
+        // when their combined box falls outside a single side of the view.
+        let mut min = first.center - first.half;
+        let mut max = first.center + first.half;
+        for joint in rest {
+            let b = self.transformed(transform * *joint);
+            min = min.min(b.center - b.half);
+            max = max.max(b.center + b.half);
+        }
+        Self {
+            center: (min + max) * 0.5,
+            half: (max - min) * 0.5,
+        }
+        .intersects_view(camera)
     }
 
     pub fn place(self, world: &mut World, id: InstanceId, instance: Instance, view: Option<View>) {
@@ -249,6 +284,31 @@ mod tests {
         assert!(!bounds.visible(rotated, view(0.8)));
         assert!(!bounds.visible(Mat4::from_translation(-Vec3::Z), wide));
         assert!(bounds.visible(Mat4::from_translation(Vec3::new(0., 11., 10.)), wide));
+    }
+
+    #[test]
+    fn a_blend_between_offscreen_joints_can_still_be_visible() {
+        let camera = View::new(
+            Vec3::ZERO,
+            camera::View {
+                offset: Vec3::ZERO,
+                forward: Vec3::Z,
+                fov: 1.,
+            },
+            720.,
+            None,
+        );
+        let narrow = camera.with_culling(1.);
+        let bounds = Bounds {
+            center: Vec3::ZERO,
+            half: Vec3::splat(0.5),
+        };
+        let part = Mat4::from_translation(Vec3::new(20., 0., 10.));
+        let shift = |x| Mat4::from_translation(Vec3::X * x);
+        assert!(bounds.pose_visible(part, &[shift(0.), shift(-40.)], narrow));
+        assert!(bounds.pose_visible(part, &[shift(0.), shift(-20.)], narrow));
+        assert!(!bounds.pose_visible(part, &[shift(0.), shift(-10.)], narrow));
+        assert!(bounds.pose_visible(part, &[shift(0.), shift(-10.)], camera));
     }
 
     #[test]
