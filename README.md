@@ -127,9 +127,9 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   run at once on the host (`docs/hosting.md`).
 - **Settings → Graphics** offers **Standard** (the default) and **Potato** for phones and
   slower computers. Potato draws the 3D scene at two-thirds width and height, keeps the HUD
-  and touch controls at their usual size and skips sun shadows. Native and WebGPU also skip
-  bloom, ambient occlusion and multisampling. They use the map's sky colour and haze
-  in place of atmospheric scattering. The selection is saved immediately. While
+  and touch controls at their usual size and skips sun shadows. All renderers use the map's
+  sky colour and haze in place of atmospheric scattering on Potato. Native and WebGPU also
+  skip bloom, ambient occlusion and multisampling. The selection is saved immediately. While
   **Preparing graphics** is visible, the game keeps drawing at the previous quality as native
   workers or WebGPU compile the new pipelines. You can change your mind during the switch.
   Physics still runs at 60 ticks per second. **Avg FPS** in Settings and during play
@@ -248,7 +248,7 @@ so switching back to Standard can use them immediately. Bloom and ambient occlus
 are prepared in a tiny viewport, one step at a time as the GPU queue makes progress.
 The check holds queue completion across cancellation and catches synchronous pipeline creation
 when the full-size targets take over. WebGL prepares
-sun shadows on the first request for Standard from a saved Potato start. The next frame
+sun shadows and the atmospheric sky on the first request for Standard from a saved Potato start. The next frame
 still draws at Potato resolution while the browser links the programs.
 
 [Performance testing](docs/performance.md) covers live matches, scripted scenes, native GPU

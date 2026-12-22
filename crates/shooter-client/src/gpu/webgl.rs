@@ -12,7 +12,7 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     #[wasm_bindgen(catch)]
     pub async fn start(canvas: JsValue) -> Result<(), JsValue>;
-    pub fn shadows_pending() -> bool;
+    pub fn standard_pending() -> bool;
     pub fn grade(temperature: f32, saturation: f32, highlights: f32);
     fn add_emitter(description: &str) -> u32;
     pub fn burst(id: u32, count: u32, transform: &[f32]);
@@ -26,7 +26,7 @@ extern "C" {
         ui: &[f32],
         size: &[u32],
         scale: f32,
-        shadows: bool,
+        standard: bool,
         steps: u32,
         dt: f32,
     ) -> Result<(), JsValue>;

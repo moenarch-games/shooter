@@ -402,7 +402,7 @@ impl Gpu {
             }
             #[cfg(target_arch = "wasm32")]
             Output::WebGl => {
-                if graphics == Graphics::Standard && webgl::shadows_pending() {
+                if graphics == Graphics::Standard && webgl::standard_pending() {
                     return true;
                 }
             }
