@@ -18,7 +18,7 @@ function summarize(rows, graphics) {
   const target = budgets[graphics];
   const metrics = {};
   for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
-    "renderMs", "prepareMs", "inputToSubmitMs", "inputToPresetMs", "gpuMs", "ticks", "draws", "passes", "instanceUploads",
+    "renderMs", "prepareMs", "inputToSubmitMs", "inputToPresetMs", "gpuMs", "queueCompletionMs", "ticks", "draws", "passes", "instanceUploads",
     "instanceWrites", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
     "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
     "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {

@@ -76,7 +76,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     const original = prototype?.[method];
     if (!original) return;
     prototype[method] = function (...args) {
-      count(...args);
+      count.call(this, ...args);
       return original.apply(this, args);
     };
   };
@@ -99,7 +99,12 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     createRenderPipeline: "pipelines", createComputePipeline: "pipelines",
     createRenderPipelineAsync: "asyncPipelines", createComputePipelineAsync: "asyncPipelines",
   })) hook(gpu, method, () => work[key]++);
-  hook(window.GPUQueue?.prototype, "submit", () => work.submits++);
+  let submittedQueue;
+  let pendingCompletions = 0;
+  hook(window.GPUQueue?.prototype, "submit", function () {
+    work.submits++;
+    if (gpuTiming) submittedQueue = this;
+  });
   hook(window.GPUQueue?.prototype, "writeBuffer", (_, offset, data, start = 0, count) => {
     const bytes = data.BYTES_PER_ELEMENT ?? 1;
     work.writeBufferBytes += count == null ? data.byteLength - start * bytes : count * bytes;
@@ -155,6 +160,18 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
       last.inputToPresetMs = performance.now() - selection.time;
       selection = undefined;
     }
+    // Sample once after the frame's final submission. Bound outstanding callbacks
+    // even if the driver stops processing work. Never wait in the drawing path.
+    if (submittedQueue && pendingCompletions < 4) {
+      const start = performance.now();
+      const { startMs } = frame;
+      pendingCompletions++;
+      submittedQueue.onSubmittedWorkDone().then(() => {
+        pendingCompletions--;
+        timings.push({ startMs, queueCompletionMs: performance.now() - start });
+      }, () => { pendingCompletions--; }); // Device loss is reported separately.
+    }
+    submittedQueue = undefined;
     frames.push(last);
     work = counters();
   };

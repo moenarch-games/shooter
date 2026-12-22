@@ -141,8 +141,12 @@ output directories for different diagnostic flags to preserve the same scenario 
 For diagnosis add `--details` to count imported WASM calls on the main thread,
 `--gpu-timing` for supported WebGPU adapters, or `--cpu-profile` for a Chromium
 CPU profile. These options add overhead. GPU times sum render-engine's pass timestamp
-pairs. The four asynchronous readback slots skip samples when busy. Unsupported or
-late measurements are absent. WebGL has CPU and program-link counts only.
+pairs. With `--gpu-timing`, browser WebGPU also records `queueCompletionMs` from the
+end of the frame submission until JavaScript receives the queue completion callback.
+It includes earlier queued work and callback scheduling. A long delay alongside
+short pass times can point to a backlog or a busy main thread. It cannot tell when
+the display presented a frame. Both probes allow four outstanding samples each
+and skip frames while full. Unsupported or late measurements are absent. WebGL has CPU and program-link counts only.
 `--verify-textures` retains staging data to compare every transferred mip to the
 local decoder after sampling. `--no-workers` forces the recovery path. Keep these
 correctness runs separate from timing baselines.

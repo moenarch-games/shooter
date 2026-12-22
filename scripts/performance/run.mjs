@@ -114,7 +114,10 @@ async function sample(options, repeat) {
     const drain = async (final) => {
       const chunk = await page.evaluate((final) => window.shooterTrace.drain(final), final);
       frames.push(...chunk.frames);
-      for (const timing of chunk.timings) timings.set(timing.startMs, timing);
+      // Pass timestamps and queue completions can arrive in different chunks.
+      for (const timing of chunk.timings) {
+        timings.set(timing.startMs, { ...timings.get(timing.startMs), ...timing });
+      }
       longTasks.push(...chunk.longTasks);
       return chunk.elapsedMs;
     };
