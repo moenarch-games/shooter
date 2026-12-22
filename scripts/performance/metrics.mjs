@@ -63,8 +63,9 @@ function summarize(rows, graphics, boundary, renderer) {
   const target = budgets[graphics];
   const metrics = {};
   for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
-    "workerMs", "workerTransferBytes", "workerIntervalMs", "dispatchToSubmitMs", "renderMs", "prepareMs", "inputToSubmitMs", "inputToPresetMs", "gpuMs", "queueCompletionMs", "ticks", "draws", "passes", "instanceUploads",
-    "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
+    "workerMs", "workerTransferBytes", "workerIntervalMs", "dispatchToSubmitMs", "workerDeliveryMs", "renderMs", "prepareMs",
+    "inputToSubmitMs", "inputToPresetMs", "inputToMatchMs", "inputToShotMs", "gpuMs", "queueCompletionMs",
+    "ticks", "draws", "passes", "instanceUploads", "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
     "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
     "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
     metrics[field] = stats(rows.map((row) => row[field]));
@@ -109,7 +110,7 @@ function summarize(rows, graphics, boundary, renderer) {
     totalTicks: rows.reduce((total, row) => total + row.ticks, 0) };
 }
 
-export function analyze(rows, { renderer, renderWorker, graphics, initialGraphics = graphics, countImports, boundary, scenario }, workers = []) {
+export function analyze(rows, { renderer, renderWorker, graphics, initialGraphics = graphics, countImports, boundary, scenario, cycles }, workers = []) {
   if (rows.length < 2) throw new Error("Missing frame observations");
   for (const [index, row] of rows.entries()) {
     if (!row.ok || !row.rendered || row.index !== index || !Number.isFinite(row.workMs) ||
@@ -173,6 +174,15 @@ export function analyze(rows, { renderer, renderWorker, graphics, initialGraphic
     if (scenario === "idle" ? draws.max !== 0 : draws.max === 0) {
       throw new Error(`Unexpected WebGPU particle draws in ${scenario} (max ${draws.max})`);
     }
+  }
+  if (cycles) {
+    const requireTiming = (phase, metric, applied) => {
+      const timed = rows.filter(row => row[metric] != null);
+      if (timed.length !== cycles || timed.some(row => row.phase !== phase || !applied(row) ||
+          !Number.isFinite(row[metric]) || row[metric] < 0)) throw new Error("Missing or invalid " + metric);
+    };
+    if (scenario !== "hosted") requireTiming("join", "inputToMatchMs", frame => frame.tick != null);
+    if (scenario !== "input") requireTiming("first-fire", "inputToShotMs", frame => frame.shots > 0);
   }
   if (scenario === "burst") {
     if (!(phases.scripted?.shots?.max > 0)) throw new Error("Missing shot in the Drydock burst");
@@ -258,6 +268,9 @@ export function compare(base, candidate) {
         (switching && !measure(phase, "inputToPresetMs", (s) => s.phases[phase]?.inputToPresetMs?.max))) {
       return { status: "incomparable" };
     }
+    const action = phase === "join" && candidate.workload.scenario !== "hosted" ? "inputToMatchMs" :
+      phase === "first-fire" ? "inputToShotMs" : null;
+    if (action && !measure(phase, action, s => s.phases[phase]?.[action]?.max)) return { status: "incomparable" };
   }
   return { status: changes.some((change) => change.regression) ? "regression" : "comparable", changes };
 }

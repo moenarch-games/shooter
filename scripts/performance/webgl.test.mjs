@@ -6,6 +6,7 @@ import { analyze } from "./metrics.mjs";
 
 function browser(boundary, renderWorker = false) {
   let now = 0;
+  const events = {};
   class WebGL2RenderingContext { drawArrays() {} }
   const window = { WebGL2RenderingContext, shooterBoundary: {
     parseFrame: JSON.parse,
@@ -16,12 +17,13 @@ function browser(boundary, renderWorker = false) {
       }, mappedCopies: {} }),
   } };
   runInNewContext(`(${observe})({ boundary, renderWorker, renderer: "webgl2" })`, { window, boundary, renderWorker, Worker: class {},
-    addEventListener() {}, document: { addEventListener() {}, querySelector: () => renderWorker }, performance: { now: () => now, timeOrigin: 100 },
+    addEventListener(name, fn) { events[name] = fn; }, document: { addEventListener() {}, querySelector: () => renderWorker }, performance: { now: () => now, timeOrigin: 100 },
     PerformanceObserver: { supportedEntryTypes: [] } });
-  return { trace: window.shooterTrace, advance(ms) { now += ms; }, submit() {
+  return { trace: window.shooterTrace, advance(ms) { now += ms; },
+    press() { events.pointerdown({ timeStamp: now }); }, submit(fields = {}) {
     new WebGL2RenderingContext().drawArrays();
     window.shooterTraceFrame(JSON.stringify({ startMs: now, ticks: 1, draws: 1, mirrorBytes: 80,
-      rendered: true, ok: true, workMs: 13 }));
+      rendered: true, ok: true, workMs: 13, ...fields }));
   } };
 }
 
@@ -94,3 +96,42 @@ test("join delayed worker submissions to the right WASM frames across drains", (
   delete rows[1].workerMs;
   assert.throws(run, /Missing render worker/);
 });
+
+for (const worker of [false, true]) {
+  test(`input waits for the matching submission across phase changes (worker ${worker})`, () => {
+    const { trace, advance, press, submit } = browser(false, worker);
+    const ack = (submitted) => {
+      if (worker) trace.rendered({ worker: { submitted, workerMs: 3, dispatchToSubmitMs: 5 } });
+    };
+    trace.phase("join");
+    trace.expectInput("inputToMatchMs", frame => frame.tick != null);
+    press();
+    advance(10);
+    submit({ tick: null });
+    assert.throws(() => trace.phase("first-fire"), /Unfinished/);
+    advance(10);
+    submit({ tick: 0 });
+    trace.phase("first-fire");
+    ack(115);
+    ack(125);
+    press(); // Aim
+    advance(10);
+    trace.expectInput("inputToShotMs", frame => frame.shots > 0);
+    press(); // Fire
+    advance(10);
+    submit({ shots: 0 });
+    advance(10);
+    submit({ shots: 1 });
+    trace.phase("combat");
+    ack(145);
+    ack(155);
+    const { frames, timings } = trace.drain(true);
+    for (const timing of timings) Object.assign(frames.find(r => r.startMs === timing.startMs), timing);
+    assert.equal(frames[0].inputToSubmitMs, worker ? 15 : 10);
+    assert.equal(frames[0].inputToMatchMs, undefined);
+    assert.equal(frames[1].inputToMatchMs, worker ? 25 : 20);
+    assert.equal(frames[2].inputToShotMs, undefined);
+    assert.equal(frames[3].inputToShotMs, worker ? 25 : 20);
+    assert.equal(frames[3].workerDeliveryMs, worker ? 2 : undefined);
+  });
+}

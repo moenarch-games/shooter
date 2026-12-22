@@ -144,6 +144,7 @@ export async function play(page, origin, options, drain, host) {
       await screen("Practice");
       await press(`Map:${journey.map}`);
       await until((map) => window.shooterMenu.map === map && window.shooterMenu.fighters === 12, journey.map);
+      await page.evaluate(() => window.shooterTrace.expectInput("inputToMatchMs", frame => frame.tick != null));
       await press("Start");
       await until((map) => window.shooterMenu.screen === "Match" && window.shooterMenu.map === map &&
         window.shooterMenu.inProcess && window.shooterMenu.fighters === 12, journey.map);
@@ -183,6 +184,9 @@ export async function play(page, origin, options, drain, host) {
     if (phone) {
       await button("#touch .aim");
       await until(() => window.shooterMenu.sent.tracking);
+    }
+    await page.evaluate(() => window.shooterTrace.expectInput("inputToShotMs", frame => frame.shots > 0));
+    if (phone) {
       const box = await page.locator("#touch .fire").boundingBox();
       await touch.send("Input.dispatchTouchEvent", { type: "touchStart",
         touchPoints: [{ x: box.x + box.width / 2, y: box.y + box.height / 2 }] });

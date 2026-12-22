@@ -53,8 +53,20 @@ the first shot. Compare pipeline creation and frame intervals in the switch, `jo
 the switch begins. The switch and subsequent play use the destination budget.
 Compare the longest frame with `inputToPresetMs`, the interval from the press to
 submission of the first frame with the requested quality applied. `inputToSubmitMs`
-can include a frame drawn with the previous setting during preparation. Neither
-measurement includes display scanout. On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
+can include a frame drawn with the previous setting during preparation.
+
+For Practice, `inputToMatchMs` runs from Start to the first submitted frame
+with a match snapshot, including tick zero. The first simulation step can still
+stall later. Check the subsequent frame intervals in `join`. For both Practice
+and hosted play, `inputToShotMs` runs from Fire to the first submitted frame
+with a local shot. The earlier tap on Aim is separate. Neither timer includes
+display scanout. The report retains individual samples and compares the slowest
+response per run across repetitions. For a new interaction, arm
+`shooterTrace.expectInput(metric, applied)` immediately before the press, use a
+predicate on the drawn frame or published menu state, and register the metric
+in the summary, validation and comparison in `metrics.mjs`.
+
+On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
 pipeline. Register new particle emitters before the menu warm-up so the renderer
 can select their variants.
 
@@ -186,7 +198,9 @@ Page-only GL buffer and texture counters are unavailable in this mode.
   covers the worker's calls. The two can overlap.
 - `workerTransferBytes` counts transferred typed arrays, excluding strings and
   structured clone metadata. `dispatchToSubmitMs` includes delivery, time queued
-  and drawing. The input and preset timers end at worker submission.
+  and drawing. `workerDeliveryMs` subtracts the worker's own elapsed time to
+  estimate the combined message transfer, scheduling and queue delay. The
+  input timers end at worker submission, even if the page has changed phases.
 - `averageFps` measures game frame starts. `workerFps` measures the time between
   completed worker draws. Neither measures display scanout. Check both rates,
   join and first-fire latency. CPU throttling in Chromium can affect the page
