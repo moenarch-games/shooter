@@ -80,7 +80,7 @@ struct SlotRobot {
     shells: Vec<(InstanceId, InstanceId)>,
     /// One per mod ([`Model::mods`]).
     mods: Vec<InstanceId>,
-    /// One copy per material this build can draw, keyed by kit material index.
+    /// Private finishes this build can draw, keyed by kit material index.
     materials: BTreeMap<usize, MaterialId>,
     /// The quantised glow the copies already show.
     glow: u8,
@@ -199,7 +199,7 @@ pub struct Robots {
     floor_poses: HashMap<&'static str, Mat4>,
     salvage: Vec<(u16, InstanceId, Option<SkinId>)>,
     /// The kit's materials as the salvage draws them (made on first use).
-    salvage_materials: Vec<MaterialId>,
+    salvage_materials: BTreeMap<usize, MaterialId>,
     clock: f32,
 }
 
@@ -415,7 +415,7 @@ impl Robots {
             outline: Outline::default(),
             floor_poses: HashMap::new(),
             salvage: Vec::new(),
-            salvage_materials: Vec::new(),
+            salvage_materials: BTreeMap::new(),
             clock: 0.0,
         })
     }
@@ -514,14 +514,11 @@ impl Robots {
             else {
                 continue;
             };
-            if self.salvage_materials.is_empty() {
-                self.salvage_materials = self
-                    .materials
-                    .iter()
-                    .map(|material| world.add_material(material))
-                    .collect();
-            }
-            let material = self.salvage_materials[self.kit.entries[entry].material];
+            let index = self.kit.entries[entry].material;
+            let material = *self
+                .salvage_materials
+                .entry(index)
+                .or_insert_with(|| world.add_material(&self.materials[index]));
             let placed = Instance {
                 mesh: self.meshes[entry],
                 material,
@@ -586,9 +583,11 @@ impl Robots {
         let entries = model
             .parts
             .iter()
+            .filter(|part| super::cycle::index(part.kind).is_none())
             .flat_map(|part| [Some(part.entry), part.damaged])
             .flatten()
-            .chain(model.mods.iter().map(|attachment| attachment.entry));
+            .chain(model.mods.iter().map(|attachment| attachment.entry))
+            .filter(|&entry| self.kit.entries[entry].key != "weapon.energy-rifle");
         let mut materials = BTreeMap::new();
         for index in entries
             .map(|entry| self.kit.entries[entry].material)
@@ -608,7 +607,11 @@ impl Robots {
             let part = &self.kit.entries[entry];
             let instance = world.add_instance(Instance {
                 mesh: self.meshes[entry],
-                material: materials[&part.material],
+                // The magazine palette and animated weapons supply their own materials.
+                // Keep their hidden placeholders on the existing shell finish.
+                material: *materials
+                    .get(&part.material)
+                    .unwrap_or(&materials[&self.shell_material]),
                 world_from_local: HIDDEN,
                 skin,
             });
@@ -730,11 +733,18 @@ impl Robots {
                     world.set_material_colors(id, lit.base_color, lit.emissive);
                 }
             }
-            let material_for = |id, entry: usize| {
+            let highlight = |id| {
                 if ghost == Some((view.slot, id)) {
-                    self.ghost_material
+                    Some(self.ghost_material)
                 } else if view.highlight == Some(id) {
-                    self.highlight_material
+                    Some(self.highlight_material)
+                } else {
+                    None
+                }
+            };
+            let material_for = |id, entry: usize| {
+                if let Some(material) = highlight(id) {
+                    material
                 } else if self.kit.entries[entry].key == "weapon.energy-rifle" {
                     self.indicators.select(
                         view.parts.loads.get(id),
@@ -771,7 +781,6 @@ impl Robots {
                     (true, Some(damaged)) => damaged,
                     _ => part.entry,
                 };
-                let material = material_for(part.id, entry);
                 if let Some(cycle) = cycle
                     && let Some(sample) =
                         super::cycle::sample(part, &view.state, &view.parts, memory)
@@ -785,9 +794,6 @@ impl Robots {
                             * Mat4::from_translation(Vec3::new(0., 0.1, 0.10))
                             * Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
                     }
-                    let highlight = (material == self.highlight_material
-                        || material == self.ghost_material)
-                        .then_some(material);
                     // Feeders ride the turntable, independent of the wrist pitch.
                     let deck = shooter_sim::aim::AimArm::carrying(&robot.build, part.id)
                         .and_then(|arm| arm.elbow)
@@ -811,11 +817,12 @@ impl Robots {
                                 };
                                 frame.transform_point3(Vec3::Y * 0.393).lerp(target, t)
                             }),
-                            highlight,
+                            highlight: highlight(part.id),
                         },
                     );
                     continue;
                 }
+                let material = material_for(part.id, entry);
                 let mesh = self.meshes[entry];
                 if let (Some(skin), Some(palette)) = (skin, &posed_part.palette) {
                     world.set_skin(*skin, palette);
@@ -906,6 +913,33 @@ impl Robots {
 mod tests {
     use super::*;
 
+    fn material_changes(world: &mut World) -> (usize, usize) {
+        let changes = world.world.mirror_changes(&[]);
+        let commands: Vec<serde_json::Value> = serde_json::from_str(&changes.commands).unwrap();
+        let count = |op: &str| commands.iter().filter(|c| c["op"] == op).count();
+        (count("material"), count("materialColors"))
+    }
+
+    #[test]
+    fn salvage_uploads_only_the_finishes_on_the_floor_and_reuses_them() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        world.world.mirror_changes(&[]);
+        let laser = (1, "weapon.laser", Vec3::ZERO, false);
+        let rifle = (2, "weapon.energy-rifle", Vec3::X, false);
+        let second = (3, "weapon.laser", Vec3::Z, false);
+        for (items, uploads) in [
+            (&[laser, second][..], 1),
+            (&[laser, rifle][..], 1),
+            (&[][..], 0),
+            (&[rifle, second][..], 0),
+        ] {
+            robots.salvage(&mut world, items);
+            assert_eq!(robots.salvage.len(), items.len());
+            assert_eq!(material_changes(&mut world), (uploads, 0));
+        }
+    }
+
     #[test]
     fn hit_flash_updates_only_the_current_builds_materials() {
         let mut world = World::engine(render_engine::world::World::mirrored());
@@ -913,16 +947,6 @@ mod tests {
         world.world.mirror_changes(&[]);
         for (name, build) in LOADOUTS {
             let model = robots.model(&build).unwrap();
-            let mut used = std::collections::BTreeSet::from([robots.shell_material]);
-            for part in &model.parts {
-                used.insert(robots.kit.entries[part.entry].material);
-                if let Some(entry) = part.damaged {
-                    used.insert(robots.kit.entries[entry].material);
-                }
-            }
-            for attachment in &model.mods {
-                used.insert(robots.kit.entries[attachment.entry].material);
-            }
             let mut view = RobotView {
                 slot: 1,
                 build,
@@ -947,20 +971,34 @@ mod tests {
                 parts: PartStates::default(),
                 highlight: None,
             };
-            for (glow, added, recolored) in [
-                (0.0, used.len(), 0),
-                (1.0, 0, used.len()),
-                (0.99, 0, 0),
-                (0.0, 0, used.len()),
-            ] {
+            robots.update(&mut world, &[view], 1.0 / 60.0).unwrap();
+            let robot = robots.slots[1].as_ref().unwrap();
+            let mut used = std::collections::BTreeSet::from([robots.shell_material]);
+            for (part, cycle) in model.parts.iter().zip(&robot.cycles) {
+                // Animated weapons use the cycle library and the rifle uses the magazine palette.
+                if cycle.is_some() {
+                    continue;
+                }
+                for index in [Some(part.entry), part.damaged].into_iter().flatten() {
+                    let entry = &robots.kit.entries[index];
+                    if entry.key != "weapon.energy-rifle" {
+                        used.insert(entry.material);
+                    }
+                }
+            }
+            for attachment in &model.mods {
+                used.insert(robots.kit.entries[attachment.entry].material);
+            }
+            assert!(robot.materials.keys().eq(used.iter()), "{name}");
+            assert_eq!(material_changes(&mut world), (used.len(), 0), "{name}");
+            for (glow, recolored) in [(0.0, 0), (1.0, used.len()), (0.99, 0), (0.0, used.len())] {
                 view.glow = glow;
                 robots.update(&mut world, &[view], 1.0 / 60.0).unwrap();
-                let changes = world.world.mirror_changes(&[]);
-                let commands: Vec<serde_json::Value> =
-                    serde_json::from_str(&changes.commands).unwrap();
-                let count = |op: &str| commands.iter().filter(|c| c["op"] == op).count();
-                assert_eq!(count("material"), added, "{name} at {glow}");
-                assert_eq!(count("materialColors"), recolored, "{name} at {glow}");
+                assert_eq!(
+                    material_changes(&mut world),
+                    (0, recolored),
+                    "{name} at {glow}"
+                );
             }
         }
     }
