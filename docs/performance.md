@@ -77,7 +77,8 @@ software rendering and shortens live runs for functional checks.
 
 The live runner and scripted profiler record the adapter that created the game's
 device. On Linux, Chromium needs Vulkan with SwiftShader for both WebGPU and
-ANGLE. Using the software adapter alone can lose the device on the first frame
+ANGLE. Install `libvulkan1` and `mesa-vulkan-drivers` on Ubuntu so ANGLE can
+find the Vulkan surface extensions. Using the software adapter alone can lose the device on the first frame
 while JavaScript keeps submitting work. The software WebGPU checks require a
 SwiftShader device and a completed queue submission from a rendered frame.
 They fail on device loss. The live runner saves the partial trace.
