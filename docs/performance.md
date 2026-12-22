@@ -35,6 +35,17 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 | `idle`, `cover`, `swing` | One tick per frame on Assembly Works, standing still, firing into cover or grappling |
 | `battle`, `destruction` | Scripted practice on Drydock or Assembly Works. Destruction requires broken cover at the end |
 
+If desktop combat slows down as soon as the mouse locks, repeat the same journey
+with `--browser chromium` and a separate output directory. This uses full Chromium
+in headless mode. The default `--browser headless-shell` can generate extra pointer
+events while recentering. Compare the raw frame intervals, pointer packets and game
+work around capture. Both binaries ship with `playwright install chromium` and can
+have identical version numbers. On Linux the full browser uses software compositing
+to avoid losing the first adapter during headless display setup. Check the recorded
+adapter for the GPU that actually drew the game. Comparisons require matching
+browser binaries and compositing settings.
+Android uses the connected phone's Chrome.
+
 Use `switch-match` to check whether a faster switch moved work to match entry or
 the first shot. Compare pipeline creation and frame intervals in the switch, `join`,
 `first-fire` and `combat` phases. The menu uses the starting preset's budget until

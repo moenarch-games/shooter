@@ -46,6 +46,13 @@ test("only matched, repeated controlled runs with both noise thresholds exceeded
   assert.equal(compare(report(30), report(33)).status, "comparable");
   assert.equal(compare(report(30), report(34)).status, "regression");
   assert.equal(compare(null, report(30)).status, "incomparable");
+  // The headless shell and full Chromium can share the same version but
+  // produce very different frame intervals with a locked pointer.
+  const shell = report(30);
+  const chromium = report(30);
+  shell.environment.binary = "headless-shell";
+  chromium.environment.binary = "chromium";
+  assert.equal(compare(shell, chromium).status, "incomparable");
   for (const change of [{ environment: {} }, { workload: {} }, { runs: [] }, { version: 2 }, { artifact: null }]) {
     assert.equal(compare(report(30), { ...report(31), ...change }).status, "incomparable");
   }

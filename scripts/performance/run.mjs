@@ -17,6 +17,7 @@ import { serve } from "./serve.mjs";
 const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   renderer: { type: "string", default: "webgpu" }, graphics: { type: "string", default: "standard" },
   "gpu-timing": { type: "boolean" }, "no-workers": { type: "boolean" },
+  browser: { type: "string" },
   android: { type: "boolean" }, phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
   cpu: { type: "string", default: "1" }, repeats: { type: "string", default: "1" },
   delay: { type: "string", default: "0" }, seconds: { type: "string", default: "900" },
@@ -29,6 +30,9 @@ const cpu = Number(values.cpu);
 const delay = Number(values.delay);
 const seconds = Number(values.seconds);
 const physical = !!values.android;
+const binary = values.browser ?? "headless-shell";
+if (physical && values.browser) throw new Error("--android uses the phone's installed Chrome");
+if (!["headless-shell", "chromium"].includes(binary)) throw new Error("Expected --browser headless-shell or chromium");
 const scenarios = positionals.length ? positionals : ["menu", "match"];
 if (physical && (values.phone || values.swiftshader || cpu !== 1 || scenarios.includes("hosted") || scenarios.includes("input"))) {
   throw new Error("--android uses the phone's own GPU, touch, CPU and offline journeys");
@@ -54,6 +58,9 @@ const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const source = { revision: git("rev-parse", "HEAD"), dirty: !!git("status", "--porcelain") };
 const phone = physical || !!values.phone;
 const swiftshader = !!values.swiftshader;
+// Full headless Chromium on Linux can lose the first adapter when it
+// initializes the display surface. Keep WebGPU/ANGLE on the requested adapter.
+const softwareCompositing = !physical && binary === "chromium" && process.platform === "linux";
 const countImports = !!values.details;
 const viewport = physical ? null : phone ? { width: 844, height: 390 } : { width: 1280, height: 720 };
 await mkdir(out, { recursive: true });
@@ -62,10 +69,14 @@ const software = renderer === "webgl2" ? "--use-angle=swiftshader" : "--use-webg
 let browser, device;
 try {
   if (physical) device = await android(server.address().port, chromium);
-  browser = device?.browser ?? await chromium.launch({ args: [
-    "--enable-unsafe-webgpu", "--enable-precise-memory-info", "--disable-gpu-watchdog",
-    ...(swiftshader ? [software] : ["--enable-features=Vulkan", "--use-angle=vulkan"]),
-  ] });
+  browser = device?.browser ?? await chromium.launch({
+    channel: binary === "chromium" ? "chromium" : undefined,
+    args: [
+      ...(softwareCompositing ? ["--disable-gpu-compositing"] : []),
+      "--enable-unsafe-webgpu", "--enable-precise-memory-info", "--disable-gpu-watchdog",
+      ...(swiftshader ? [software] : ["--enable-features=Vulkan", "--use-angle=vulkan"]),
+    ],
+  });
 } catch (error) {
   server.close();
   throw error;
@@ -182,7 +193,8 @@ try {
     for (let i = 0; i < repeats; i++) {
       const run = await sample(workload, i + 1);
       const environment = { browser: browser.version(),
-        ...(device ? { ...device.environment, ...run.screen } : { os: os.platform(), release: os.release(),
+        ...(device ? { ...device.environment, ...run.screen } : { binary, softwareCompositing,
+          os: os.platform(), release: os.release(),
           arch: os.arch(), cpu: os.cpus()[0]?.model, threads: os.cpus().length }),
         adapter: run.adapter, node: process.version,
         controlledId: process.env.SHOOTER_PERF_MACHINE ?? null };
