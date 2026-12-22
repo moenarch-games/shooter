@@ -1,6 +1,6 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
+export function observe({ origin, graphics, countImports, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader }) {
   if (origin && location.origin !== origin) return;
   if (graphics === "potato") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
@@ -69,16 +69,19 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
           const namespace = imports[key] = { ...imports[key] };
           for (const [name, fn] of Object.entries(namespace)) {
             if (typeof fn !== "function") continue;
+            const call = boundary ? window.shooterBoundary.wrap("import", key + "." + name, fn) : fn;
             namespace[name] = function (...args) {
               work.wasmImports++;
               importsByName[name] = (importsByName[name] ?? 0) + 1;
-              return fn.apply(this, args);
+              return call.apply(this, args);
             };
           }
         }
       }
       const result = await original.call(this, source, imports);
-      memory ??= (result.instance ?? result).exports.memory;
+      const instance = result.instance ?? result;
+      memory ??= instance.exports.memory;
+      if (boundary) window.shooterBoundary.observeExports(instance);
       return result;
     };
   }
@@ -162,7 +165,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     }, { capture: true, passive: true });
   }
   window.shooterTraceFrame = (json) => {
-    const frame = JSON.parse(json);
+    const frame = boundary ? window.shooterBoundary.parseFrame(json) : JSON.parse(json);
     if (frame.ok && frame.assetsReady && frame.rendered) readyFrames++;
     firstStartMs ??= frame.startMs;
     if (last) last.intervalMs = frame.startMs - last.startMs;
@@ -193,6 +196,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
       }, () => { pendingCompletions--; }); // Device loss is reported separately.
     }
     submittedQueue = undefined;
+    if (boundary) Object.assign(last, window.shooterBoundary.finishFrame());
     frames.push(last);
     work = counters();
   };

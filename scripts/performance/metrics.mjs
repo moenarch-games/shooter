@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { summarizeBindings } from "./boundary.mjs";
 
 // Initial player-facing targets. Wall-clock observations are advisory even on CI.
 export const budgets = {
@@ -14,7 +15,7 @@ export function stats(values) {
     p50: at(0.5), p95: at(0.95), p99: at(0.99), max: sorted.at(-1) };
 }
 
-function summarize(rows, graphics) {
+function summarize(rows, graphics, boundary) {
   const target = budgets[graphics];
   const metrics = {};
   for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
@@ -23,6 +24,14 @@ function summarize(rows, graphics) {
     "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
     "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
     metrics[field] = stats(rows.map((row) => row[field]));
+  }
+  if (boundary) {
+    metrics.bindings = summarizeBindings(rows);
+    for (const field of ["wasmExports", "jsImportMs", "wasmExportMs", "decodedUtf8Bytes", "u8SetIntoWasmBytes", "u8SetFromWasmBytes",
+      "utf8Ms", "u8SetIntoWasmMs", "u8SetFromWasmMs", "importJsonMs"]) {
+      if (rows.some((row) => !Number.isFinite(row[field]) || row[field] < 0)) throw new Error(`Invalid ${field}`);
+      metrics[field] = stats(rows.map((row) => row[field]));
+    }
   }
   const passes = new Map();
   for (const row of rows) {
@@ -42,7 +51,7 @@ function summarize(rows, graphics) {
     totalTicks: rows.reduce((total, row) => total + row.ticks, 0) };
 }
 
-export function analyze(rows, { renderer, graphics, initialGraphics = graphics, countImports, scenario }, workers = []) {
+export function analyze(rows, { renderer, graphics, initialGraphics = graphics, countImports, boundary, scenario }, workers = []) {
   if (rows.length < 2) throw new Error("Missing frame observations");
   for (const [index, row] of rows.entries()) {
     if (!row.ok || !row.rendered || row.index !== index || !Number.isFinite(row.workMs) ||
@@ -80,7 +89,7 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
     const switching = name.startsWith("switch-");
     if (switching) quality = name.slice(7).toLowerCase();
     const target = budgets[quality];
-    const summary = summarize(frames, quality);
+    const summary = summarize(frames, quality, boundary);
     if (switching && (summary.inputToPresetMs?.samples !== 1 || summary.inputToPresetMs.max < 0)) {
       throw new Error(`Missing or invalid graphics selection timing in ${name}`);
     }
@@ -120,7 +129,8 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
       index, tick, phase, intervalMs, from: Math.max(0, index - 3), to: Math.min(rows.length - 1, index + 3),
     }));
   const submit = (row) => row ? row.startMs + row.workMs : null;
-  const all = summarize(rows, graphics);
+  const all = summarize(rows, graphics, boundary);
+  if (boundary && !all.wasmExports?.max) throw new Error("Missing WASM export calls");
   all.overBudget = Object.values(phases).reduce((sum, phase) => sum + phase.overBudget, 0);
   return { firstFrameMs: submit(rows[0]), assetsReadyMs: submit(rows.find((r) => r.assetsReady)),
     all, phases, worst, misses };
