@@ -182,6 +182,7 @@ pub struct Robots {
     laser_hot: MaterialId,
     laser_cooling: [MaterialId; 2],
     dock_meshes: super::dock::Meshes,
+    dock_material: MaterialId,
     kit: KitData,
     meshes: Vec<Levels>,
     shells: HashMap<String, Levels>,
@@ -411,6 +412,9 @@ impl Robots {
             laser_hot,
             laser_cooling,
             dock_meshes,
+            // Rigid docks take paint per instance. Keep them off the skinned
+            // legs' material so three.js can keep each program selected.
+            dock_material: world.add_material(&materials[shell_material]),
             shells,
             shell_material,
             meshes,
@@ -591,6 +595,10 @@ impl Robots {
         self.outline.show(world, &outlined, self.highlight_material);
     }
 
+    fn hit_tint(glow: u8) -> Vec3 {
+        Vec3::ONE.lerp(Vec3::new(1.0, 0.45, 0.35), f32::from(glow) / 8.0)
+    }
+
     /// The fighter's colourway on painted parts, tinted toward red and brighter after a hit.
     fn lit(
         mut material: StandardMaterial,
@@ -601,9 +609,8 @@ impl Robots {
         if painted {
             material.base_color *= paint.extend(1.0);
         }
-        let glow = f32::from(glow) / 8.0;
-        material.base_color *= Vec4::ONE.lerp(Vec4::new(1.0, 0.45, 0.35, 1.0), glow);
-        material.emissive *= 1.0 + 3.0 * glow;
+        material.base_color *= Self::hit_tint(glow).extend(1.0);
+        material.emissive *= 1.0 + 3.0 * (f32::from(glow) / 8.0);
         material
     }
 
@@ -692,7 +699,7 @@ impl Robots {
                 &build,
                 &model,
                 self.dock_meshes.locked,
-                materials[&self.shell_material],
+                self.dock_material,
             ),
             build,
             model,
@@ -891,7 +898,7 @@ impl Robots {
                     if visible {
                         world.set_skin(*skin, palette);
                     }
-                    world.set_instance_visible(*instance, placed, visible);
+                    world.set_instance_visible(*instance, placed, visible, Vec3::ONE);
                 } else {
                     bounds.place(world, *instance, placed, detail);
                 }
@@ -920,17 +927,16 @@ impl Robots {
                 };
                 world.set_instance(shell, placed);
             }
+            let placement = super::dock::Placement {
+                installing,
+                view: detail,
+                ghost: ghost
+                    .filter(|(slot, _)| *slot == view.slot)
+                    .map(|(_, id)| id),
+                tint: robot.paint * Self::hit_tint(glow),
+            };
             for dock in &mut robot.docks {
-                dock.update(
-                    world,
-                    &posed.parts,
-                    installing,
-                    &self.dock_meshes,
-                    detail,
-                    ghost
-                        .filter(|(slot, _)| *slot == view.slot)
-                        .map(|(_, id)| id),
-                );
+                dock.update(world, &posed.parts, &self.dock_meshes, placement);
             }
             drawn.push(Drawn {
                 slot: view.slot,
@@ -1266,6 +1272,38 @@ mod tests {
         assert_eq!(dock_parts(&robots, &world), pieces);
         for (&id, full) in ids.iter().zip(before) {
             assert_eq!(world.instance(id).mesh, full.mesh);
+        }
+    }
+
+    #[test]
+    fn rigid_docks_batch_across_fighters_and_flash_independently() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let mut views = [standing(LOADOUTS[0].1); 2];
+        views[1].slot = 2;
+        for glow in [0., 1., 0.] {
+            views[0].glow = glow;
+            robots.update(&mut world, &views, 0.).unwrap();
+            let [a, b] = [1, 2].map(|slot| {
+                let robot = robots.slots[slot].as_ref().unwrap();
+                let dock = world.rendered_instance(robot.docks[0].instances().next().unwrap());
+                let leg = robot
+                    .instances
+                    .iter()
+                    .find(|(_, skin)| skin.is_some())
+                    .unwrap()
+                    .0;
+                let leg = world.rendered_instance(leg);
+                assert_ne!(dock.material, leg.material);
+                assert_eq!(leg.appearance.tint, Vec3::ONE);
+                dock
+            });
+            assert_eq!(a.material, b.material);
+            assert_eq!(
+                a.appearance.tint,
+                colourway(1) * Vec3::ONE.lerp(Vec3::new(1., 0.45, 0.35), glow)
+            );
+            assert_eq!(b.appearance.tint, colourway(2));
         }
     }
 
