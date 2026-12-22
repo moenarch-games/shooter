@@ -380,24 +380,33 @@ impl Gpu {
         }
     }
 
-    /// Prime single-sample lighting and particle shaders during full-resolution menu loading.
-    /// Even with async pipelines, creating these modules can stall the browser's GPU
-    /// queue. Leave saved Potato starts and direct matches free of extra work.
+    /// Prepare the other preset's shaders while the menu is open. Even with
+    /// async pipelines, creating modules can stall the browser's GPU queue.
     pub(crate) fn prime_menu_graphics(&self) {
-        if self.graphics.full_resolution() {
-            match &self.output {
-                Output::Device(gpu) => {
-                    gpu.prepare_graphics(
-                        Graphics::Potato,
+        match &self.output {
+            Output::Device(gpu) if self.graphics.full_resolution() => {
+                gpu.prepare_graphics(
+                    Graphics::Potato,
+                    [Warmup {
+                        particles: Warmup::of(&self.world.world).particles,
+                        ..Warmup::default()
+                    }],
+                );
+            }
+            Output::Device(gpu) => {
+                if cfg!(target_arch = "wasm32") && gpu.renderer.capabilities().sky {
+                    gpu.warm_pipelines(
+                        &gpu.viewport,
                         [Warmup {
-                            particles: Warmup::of(&self.world.world).particles,
+                            sky: true,
                             ..Warmup::default()
                         }],
+                        true,
                     );
                 }
-                #[cfg(target_arch = "wasm32")]
-                Output::WebGl { .. } => {}
             }
+            #[cfg(target_arch = "wasm32")]
+            Output::WebGl { .. } => {}
         }
     }
 
@@ -470,9 +479,9 @@ impl Gpu {
             Output::Device(gpu) => {
                 gpu.alternate = GraphicsWarmup::Cold;
                 let warmup = Warmup {
-                    // Even Potato primes the shared sky pipelines. Compiling them
-                    // at the first Standard request blocks the browser GPU queue.
-                    sky: gpu.renderer.capabilities().sky,
+                    // Browser Potato only needs the sky to switch presets in the menu.
+                    sky: gpu.renderer.capabilities().sky
+                        && (self.graphics.full_resolution() || !cfg!(target_arch = "wasm32")),
                     ..Warmup::of(&self.world.world)
                 };
                 // Synchronous WebGPU warm-up queues even unseen variants ahead

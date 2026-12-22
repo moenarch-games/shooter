@@ -587,6 +587,24 @@ async function graphicsSettings(touch) {
       "WebGL draws no atmospheric sky after returning to Potato and joining a match");
   }
   await shoot("potato-match");
+  if (skySupported && !touch) {
+    query.set("map", "proving-cell");
+    await page.goto(`http://127.0.0.1:${port}/?${query}`);
+    const bench = await until((s) => s.valid && s.sockets?.length > 0, "direct start opens the builder", builder);
+    await page.evaluate(() => window.releaseLighting());
+    await click({ ...bench, screen: "builder" }, "Ready");
+    state = await until((s) => s.screen === "Match" && s.graphics === "Potato" && s.averageFps > 0 &&
+      s.targets.some(t => t.name === "Leave"), "direct Potato match offers Leave");
+    check(await page.evaluate(() => window.skyPrograms === 0 && window.skyDraws === 0),
+      "direct Potato play skips atmosphere compilation");
+    await press("Leave");
+    state = await until((s) => s.screen === "Main", "Leave opens the menu");
+    check(await page.evaluate(() => window.skyPrograms === 1 && window.skyDraws === 0),
+      "the first menu prepares the sky after a direct match");
+    await firstSwitch("Standard", 1);
+    check(await page.evaluate(() => window.skyPrograms === 1 && window.skyDraws > 0),
+      "Standard reuses the prepared sky after a direct match");
+  }
   check(!errors.length, "no browser exceptions", { errors });
   await page.context().close();
 }
