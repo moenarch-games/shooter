@@ -313,6 +313,8 @@ output directories for different diagnostic flags to preserve the same scenario 
 4. Check draws, passes, instance writes, new pipelines and allocations of GPU resources.
    `mirrorBytes` counts the bytes sent to WebGL including kit uploads, serialized
    scene data, UI and world changes. `mirrorBatches` counts calls to the world mirror.
+   `meshBatches` counts the extra mesh uploads before the draw. The client flushes
+   castings and kit entries separately so the mirror can reuse staging space.
    `mirrorBatchBytes` is the largest binary payload in a frame. The runner checks
    that each worker-decoded texture gets its own upload before draw. Sending them
    together permanently grew WASM capacity on the first frame. WASM memory is
@@ -431,7 +433,7 @@ jq '.runs[] | [.frames[] | select(.phase == "first-fire")] | max_by(.workerMs)
 ```
 
 - `mirrorMs` sums WorldMirror application time, including command parsing
-  and separate texture batches before the draw. Check `commands`, instance
+  and separate texture and mesh batches before the draw. Check `commands`, instance
   `rows`, scene `batches` created and `drops` removed. `uploadBytes` counts
   geometry and texture data copied into three.js arrays. In worker mode
   the separate uploads contribute to both `workerUploadMs` and `mirrorMs`.
@@ -629,3 +631,33 @@ Preserve the report with the affected tick, map, build and phase. For an engine 
 reproduce the behavior in a recorded match and follow the [fixture promotion procedure](foundation-data.md).
 A browser trace alone lacks the inputs needed to replay a live match. Check the promoted
 fixture against the original symptom, then rerun the game journey after changing the pin.
+
+## Robot detail
+
+Use the `battle` journey to compare the same 540 scripted frames after startup
+on WebGPU and WebGL 2. Compare GPU time where available, draw calls, Wasm
+capacity and the largest mirror batch. Splitting instances by detail can add
+draws even as the GPU processes fewer triangles. Check foes while aiming and
+moving, including a change of zoom. The local fighter and Workshop always
+use full detail.
+
+In a match, `robots/detail.rs` estimates pixels per metre at each fighter's
+depth from vertical field of view and scaled render height. Below 60 pixels
+per metre and beyond two metres it selects the smaller meshes. It keeps them
+until the projection reaches 80 pixels per metre or the camera comes within
+two metres. This gap avoids toggling at every step. Installation, highlighted
+parts and loose weapons keep the original geometry. Thin trim and lighting
+on small bevels can change at the transition.
+
+The client build uses meshoptimizer on the host. It bakes alternate indices
+for each rigid glTF primitive or animated weapon piece, keeping joints
+separate. Only the indices ship in addition to the source assets. On load
+the client copies the referenced vertices into compact meshes and uploads
+each level once. Switching detail reuses the instances, skin and materials.
+
+New castings in `shells.glb` and weapon clips in `assets/*.cycle` go through
+the same bake. For a separate glTF replacement, register the file in
+`build.rs` in the same order as `robots::kit::shells`. Keep the vertex order
+and append any runtime extras after the imported geometry. Run
+`cargo test --locked -p shooter-client --lib distant` with the kits present
+to check joint coverage and triangle budgets, including repeated clip pieces.

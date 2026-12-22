@@ -96,6 +96,13 @@ test("WebGL applies one binary upload per kit texture plus one draw per frame", 
   assert.throws(analyzeKits, /mirror batches/);
   rows[1].mirrorBatches = 4;
   assert.equal(analyzeKits().all.mirrorBatches.max, 4);
+  rows[0].meshBatches = 2;
+  assert.throws(analyzeKits, /mirror batches/);
+  rows[0].mirrorBatches += 2;
+  assert.equal(analyzeKits().all.meshBatches.max, 2);
+  rows[0].meshBatches = -1;
+  assert.throws(analyzeKits, /mirror batches/);
+  rows[0].meshBatches = 2;
   rows[1].mirrorBatchBytes = 101;
   assert.throws(analyzeKits, /mirror batches/);
 });

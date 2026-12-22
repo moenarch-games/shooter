@@ -90,6 +90,7 @@ impl Dock {
         model: &Model,
         pose: &[PosedPart],
         installing: Option<(PartId, u8)>,
+        meshes: [MeshId; 3],
         ghost: Option<PartId>,
     ) {
         let child = &pose[self.child];
@@ -105,8 +106,14 @@ impl Dock {
                 Quat::from_rotation_z(lock.twist),
                 Vec3::Z * lock.extension,
             );
-        for (instance, transform) in self.instances.into_iter().zip([seat, shoe, collar]) {
+        for ((instance, transform), mesh) in self
+            .instances
+            .into_iter()
+            .zip([seat, shoe, collar])
+            .zip(meshes)
+        {
             let mut placed = world.instance(instance);
+            placed.mesh = mesh;
             placed.world_from_local = if child.detached || ghost == Some(id) {
                 super::draw::HIDDEN
             } else {

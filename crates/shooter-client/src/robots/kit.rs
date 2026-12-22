@@ -43,9 +43,8 @@ pub const MAX_FILE_BYTES: usize = 4 << 20;
 /// The most one load (all three kits) may read (the drawn closures are about 1.5 MB, 1 MB and
 /// 1.4 MB).
 pub const MAX_TOTAL_BYTES: usize = 8 << 20;
-/// The variants the clients draw: every part's full detail, and the damaged look where a kit has
-/// one (the armor plate, the wheel and the track). (The `lod1` and `lod2` levels are not read: at
-/// the arena's distances a weapon is a few hundred triangles and a wheel about a thousand.)
+/// The kit's original and damaged variants. The detailed replacement castings
+/// and animated weapons get their own distant geometry from the client build.
 pub const VARIANTS: [&str; 2] = ["default", "damaged"];
 /// The arena kit's drawn variants: every module intact, and broken where the kit has a broken
 /// look (`shooter_sim::arena_kit::Variant`). Its `lod1` levels are not read.

@@ -2,6 +2,7 @@
 //! and per fighter slot the instances (and, for skinned parts, joint palettes) of its build and
 //! its weapons' mods, rebuilt when its build changes and posed every frame ([`super::pose`]).
 
+use super::detail::{self, Levels};
 use super::kit::{Bundle, KitData, KitMaterial};
 use super::model::Model;
 use super::pose::{self, Muzzle, PartStates, RobotState};
@@ -70,6 +71,7 @@ pub struct Drawn {
 }
 
 struct SlotRobot {
+    distant: bool,
     cycles: Vec<Option<super::cycle::Mounted>>,
     docks: Vec<super::dock::Dock>,
     build: Assembly,
@@ -179,10 +181,10 @@ pub struct Robots {
     laser_active: MaterialId,
     laser_hot: MaterialId,
     laser_cooling: [MaterialId; 2],
-    dock_meshes: [MeshId; 3],
+    dock_meshes: [Levels; 3],
     kit: KitData,
-    meshes: Vec<MeshId>,
-    shells: HashMap<String, MeshId>,
+    meshes: Vec<Levels>,
+    shells: HashMap<String, Levels>,
     shell_material: usize,
     materials: Vec<StandardMaterial>,
     /// Whether each of `materials` is the robot kit's (its parts take a fighter's colourway; the
@@ -333,8 +335,12 @@ impl Robots {
         // Flat chassis already use the small model turned on its side.
         let mut shells: HashMap<_, _> = panels
             .into_iter()
-            .map(|(key, mesh)| (key, world.add_mesh(&mesh)))
+            .map(|(key, mesh)| {
+                let levels = Levels::upload(world, &key, &mesh);
+                (key, levels)
+            })
             .collect();
+        world.flush_meshes()?;
         let mut damaged = Vec::new();
         for entry in &mut kit.entries {
             if entry.key.starts_with("robot.chassis.") && entry.variant == "default" {
@@ -358,7 +364,11 @@ impl Robots {
                     .ok_or_else(|| format!("missing chassis mesh {key}"))?
             } else {
                 // Loose weapons need their source geometry for the pickup silhouette.
-                let mesh = world.add_mesh(&entry.mesh);
+                let key = match entry.variant.as_str() {
+                    "fold" | "fold-wrist" => format!("{}.fold", entry.key),
+                    _ => entry.key.clone(),
+                };
+                let mesh = Levels::upload(world, &key, &entry.mesh);
                 if entry.variant != super::kit::VARIANTS[0]
                     || !shooter_sim::robot::BETA.parts.iter().any(|part| {
                         part.asset.key == entry.key
@@ -371,6 +381,7 @@ impl Robots {
             };
             meshes.push(mesh);
         }
+        world.flush_meshes()?;
         shells.retain(|key, _| !key.starts_with("robot.chassis."));
         let mut models = HashMap::new();
         for (name, build) in LOADOUTS {
@@ -520,7 +531,7 @@ impl Robots {
                 .entry(index)
                 .or_insert_with(|| world.add_material(&self.materials[index]));
             let placed = Instance {
-                mesh: self.meshes[entry],
+                mesh: self.meshes[entry].full,
                 material,
                 world_from_local: Mat4::from_translation(at)
                     * *self.floor_poses.entry(part.key).or_insert_with(|| {
@@ -606,7 +617,7 @@ impl Robots {
         let mut spawn = |world: &mut World, entry: usize, skin| {
             let part = &self.kit.entries[entry];
             let instance = world.add_instance(Instance {
-                mesh: self.meshes[entry],
+                mesh: self.meshes[entry].full,
                 // The magazine palette and animated weapons supply their own materials.
                 // Keep their hidden placeholders on the existing shell finish.
                 material: *materials
@@ -618,7 +629,7 @@ impl Robots {
             let key = part.key.replace(".combustion.", ".");
             if let Some(&mesh) = self.shells.get(&key) {
                 let shell = world.add_instance(Instance {
-                    mesh,
+                    mesh: mesh.full,
                     material: materials[&self.shell_material],
                     world_from_local: HIDDEN,
                     skin,
@@ -644,6 +655,7 @@ impl Robots {
             .map(|part| spawn(world, part.entry, None))
             .collect();
         SlotRobot {
+            distant: false,
             cycles: model
                 .parts
                 .iter()
@@ -653,7 +665,7 @@ impl Robots {
                 world,
                 &build,
                 &model,
-                self.dock_meshes,
+                self.dock_meshes.map(|m| m.full),
                 materials[&self.shell_material],
             ),
             build,
@@ -680,7 +692,7 @@ impl Robots {
         views: &[RobotView],
         seconds: f32,
     ) -> Result<Vec<Drawn>, String> {
-        self.update_with_ghost(world, views, seconds, None, None)
+        self.update_with_ghost(world, views, seconds, None, None, None)
     }
 
     pub(crate) fn update_with_ghost(
@@ -690,6 +702,7 @@ impl Robots {
         seconds: f32,
         ghost: Option<(u8, PartId)>,
         dashboard: Option<(u8, &crate::overlay::Vitals, bool)>,
+        camera: Option<detail::View>,
     ) -> Result<Vec<Drawn>, String> {
         self.clock += seconds;
         let mut drawn = Vec::with_capacity(views.len());
@@ -716,6 +729,11 @@ impl Robots {
             let Some(robot) = &mut self.slots[slot] else {
                 continue;
             };
+            let installing = view.parts.frames.and_then(|f| f.installing);
+            robot.distant = installing.is_none()
+                && view.highlight.is_none()
+                && ghost.is_none_or(|(slot, _)| slot != view.slot)
+                && camera.is_some_and(|c| c.distant(view.slot, view.state.center, robot.distant));
             let memory = robot
                 .memory
                 .get_or_insert_with(|| Memory::settled(&view.state));
@@ -805,6 +823,7 @@ impl Robots {
                         &self.cycles,
                         &sample,
                         super::cycle::Placement {
+                            distant: robot.distant && !posed_part.detached,
                             frame,
                             deck,
                             hook: memory.last_hook.map(|target| {
@@ -823,7 +842,7 @@ impl Robots {
                     continue;
                 }
                 let material = material_for(part.id, entry);
-                let mesh = self.meshes[entry];
+                let mesh = self.meshes[entry].select(robot.distant && !posed_part.detached);
                 if let (Some(skin), Some(palette)) = (skin, &posed_part.palette) {
                     world.set_skin(*skin, palette);
                 }
@@ -864,7 +883,8 @@ impl Robots {
                     world,
                     &robot.model,
                     &posed.parts,
-                    view.parts.frames.and_then(|f| f.installing),
+                    installing,
+                    self.dock_meshes.map(|m| m.select(robot.distant)),
                     ghost
                         .filter(|(slot, _)| *slot == view.slot)
                         .map(|(_, id)| id),
@@ -940,6 +960,78 @@ mod tests {
         }
     }
 
+    fn standing(build: Assembly) -> RobotView<'static> {
+        RobotView {
+            slot: 1,
+            build,
+            state: RobotState {
+                center: Vec3::Y,
+                forward: Vec3::Z,
+                velocity: Vec3::ZERO,
+                hook: None,
+                since_fired: f32::INFINITY,
+                fired: shooter_sim::Instance::default(),
+                tube: 0,
+                recent: pose::Recent::NONE,
+                held: shooter_sim::robot::BETA
+                    .weapons(&build)
+                    .next()
+                    .unwrap_or_default(),
+                energy: 1.0,
+                swing: None,
+                dead_for: None,
+            },
+            glow: 0.0,
+            parts: PartStates::default(),
+            highlight: None,
+        }
+    }
+
+    #[test]
+    fn match_switches_meshes_in_place_and_workshop_restores_them() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let view = standing(LOADOUTS[0].1);
+        robots.update(&mut world, &[view], 0.).unwrap();
+        let robot = robots.slots[1].as_ref().unwrap();
+        let mut ids = robot.docks[0].instances.to_vec();
+        for (part, (id, _)) in robot.model.parts.iter().zip(&robot.instances) {
+            let key = &robots.kit.entries[part.entry].key;
+            if key.starts_with("robot.chassis.")
+                || key == "robot.leg"
+                || key == "weapon.energy-rifle"
+            {
+                ids.push(*id);
+            }
+        }
+        assert_eq!(ids.len(), 7);
+        let before: Vec<_> = ids.iter().map(|&id| world.instance(id)).collect();
+        let camera = detail::View::new(
+            Vec3::ZERO,
+            crate::camera::View {
+                offset: -Vec3::Z * 30.,
+                forward: Vec3::Z,
+                fov: 1.,
+            },
+            720.,
+            Some(0),
+        );
+        robots
+            .update_with_ghost(&mut world, &[view], 0., None, None, Some(camera))
+            .unwrap();
+        for (&id, full) in ids.iter().zip(&before) {
+            let far = world.instance(id);
+            assert_ne!(far.mesh, full.mesh);
+            assert_eq!(far.skin, full.skin);
+            assert_eq!(far.material, full.material);
+            assert_eq!(far.world_from_local, full.world_from_local);
+        }
+        robots.update(&mut world, &[view], 0.).unwrap();
+        for (&id, full) in ids.iter().zip(before) {
+            assert_eq!(world.instance(id).mesh, full.mesh);
+        }
+    }
+
     #[test]
     fn hit_flash_updates_only_the_current_builds_materials() {
         let mut world = World::engine(render_engine::world::World::mirrored());
@@ -947,30 +1039,7 @@ mod tests {
         world.world.mirror_changes(&[]);
         for (name, build) in LOADOUTS {
             let model = robots.model(&build).unwrap();
-            let mut view = RobotView {
-                slot: 1,
-                build,
-                state: RobotState {
-                    center: Vec3::Y,
-                    forward: Vec3::Z,
-                    velocity: Vec3::ZERO,
-                    hook: None,
-                    since_fired: f32::INFINITY,
-                    fired: shooter_sim::Instance::default(),
-                    tube: 0,
-                    recent: pose::Recent::NONE,
-                    held: shooter_sim::robot::BETA
-                        .weapons(&build)
-                        .next()
-                        .unwrap_or_default(),
-                    energy: 1.0,
-                    swing: None,
-                    dead_for: None,
-                },
-                glow: 0.0,
-                parts: PartStates::default(),
-                highlight: None,
-            };
+            let mut view = standing(build);
             robots.update(&mut world, &[view], 1.0 / 60.0).unwrap();
             let robot = robots.slots[1].as_ref().unwrap();
             let mut used = std::collections::BTreeSet::from([robots.shell_material]);

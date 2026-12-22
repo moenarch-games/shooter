@@ -66,7 +66,7 @@ function summarize(rows, graphics, boundary, renderer) {
     "workerMs", "workerTransferBytes", "workerIntervalMs", "dispatchToSubmitMs", "workerDeliveryMs", "workerReplyMs", "renderMs", "prepareMs",
     "inputToSubmitMs", "inputToPresetMs", "inputToMatchMs", "inputToShotMs", "gpuMs", "queueCompletionMs",
     "ticks", "draws", "passes", "instanceUploads", "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
-    "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
+    "shots", "mirrorBytes", "mirrorBatches", "meshBatches", "mirrorBatchBytes",
     "glDraws", "glBufferBytes", "glPrograms", "workerUploadMs", "workerMaxTransferBytes",
     "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
     metrics[field] = stats(rows.map((row) => row[field]));
@@ -145,10 +145,15 @@ export function analyze(rows, workload, workers = []) {
     if (countImports && !(row.wasmImports > 0)) throw new Error(`Missing WASM import calls in frame ${index}`);
   }
   if (renderer === "webgl2") {
-    // Every draw applies one batch. The kits send each texture separately
-    // before drawing, even when both kits arrive in the same frame.
+    // Subtract the draw and the mesh groups reported by Rust. Each decoded
+    // texture must still have its own upload, even if both kits arrive together.
     const textures = workers.reduce((sum, worker) => sum + worker.textures, 0);
-    const uploads = rows.reduce((sum, row) => sum + row.mirrorBatches - 1, 0);
+    const uploads = rows.reduce((sum, row) => {
+      const meshes = row.meshBatches ?? 0;
+      if (!Number.isSafeInteger(meshes) || meshes < 0 || !Number.isSafeInteger(row.mirrorBatches) ||
+          meshes >= row.mirrorBatches) throw new Error("Invalid WebGL mirror batches");
+      return sum + row.mirrorBatches - meshes - 1;
+    }, 0);
     if (!(uploads > 0) || (textures && uploads !== textures) ||
         rows.some((row) => !(row.mirrorBatches >= 1 && row.mirrorBatchBytes <= row.mirrorBytes)) ||
         !rows.some((row) => row.mirrorBatches > 1 && row.mirrorBatchBytes > 0)) {

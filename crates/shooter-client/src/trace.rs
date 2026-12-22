@@ -9,6 +9,7 @@ use web_time::Instant;
 pub(crate) struct Frame {
     pub ticks: u32,
     pub mirror_bytes: Option<usize>,
+    pub mesh_batches: usize,
     pub shots: usize,
     pub capped: bool,
     pub locked_motion: Option<[f64; 2]>,
@@ -95,7 +96,7 @@ impl Trace {
         let work = self.started.elapsed().as_secs_f64() * 1000.;
         let f = &self.frame;
         let row = serde_json::json!({
-            "mirrorBytes": f.mirror_bytes, "shots": f.shots, "lockedMotion": f.locked_motion, "assetsReady": assets_ready,
+            "mirrorBytes": f.mirror_bytes, "meshBatches": f.mesh_batches, "shots": f.shots, "lockedMotion": f.locked_motion, "assetsReady": assets_ready,
             "startMs": self.start_ms, "workMs": work, "tick": tick,
             "ticks": f.ticks, "capped": f.capped, "tickMs": f.tick_ms,
             "decisionsMs": f.decisions_ms, "physicsStepMs": f.physics_ms,
