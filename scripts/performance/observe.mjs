@@ -42,7 +42,9 @@ export function observe({ origin, renderer, graphics, countImports, boundary, no
     }
   };
   const traceWebGL = boundary && renderer === "webgl2";
+  const traceWebGPU = boundary && renderer === "webgpu";
   const counters = () => ({
+    ...(traceWebGPU && { gpuCreations: Object.create(null), bindGroups: 0 }),
     pointerPackets: 0, submits: 0, buffers: 0, textures: 0, writeBufferBytes: 0, pipelines: 0, asyncPipelines: 0,
     mirrorBatches: 0, mirrorBatchBytes: 0,
     ...(traceWebGL && { webgl: { commands: 0, rows: 0, batches: 0, drops: 0, uploadBytes: 0, mirrorMs: 0 } }),
@@ -155,6 +157,17 @@ export function observe({ origin, renderer, graphics, countImports, boundary, no
     };
   }
   const gpu = window.GPUDevice?.prototype;
+  if (traceWebGPU) {
+    // Keep label attribution separate from the ordinary allocation counters.
+    for (const [method, key] of Object.entries({
+      createBuffer: "buffers", createTexture: "textures", createBindGroup: "bindGroups",
+    })) hook(gpu, method, (descriptor) => {
+      const label = descriptor?.label || "(unlabelled)";
+      const entry = work.gpuCreations[label] ??= { buffers: 0, textures: 0, bindGroups: 0 };
+      entry[key]++;
+      if (key === "bindGroups") work.bindGroups++;
+    });
+  }
   for (const [method, key] of Object.entries({
     createTexture: "textures",
     createRenderPipeline: "pipelines", createComputePipeline: "pipelines",
