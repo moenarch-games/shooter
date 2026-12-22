@@ -279,7 +279,7 @@ test("unexpected mouse motion disqualifies a capture even in a saved baseline", 
 });
 
 test("scripted geometry budgets apply only to the reference phone fight and exclude startup", () => {
-  for (const [renderer, geometry, limit] of [["webgpu", "lit", 550000], ["webgl2", "webgl", 820000]]) {
+  for (const [renderer, geometry, limit] of [["webgpu", "lit", 500000], ["webgl2", "webgl", 780000]]) {
     const workload = { renderer, geometry, graphics: "potato", phone: true, scenario: "battle" };
     const rows = [16, 16, undefined].map((ms, i) => ({
       ...frame(ms, i), phase: i ? "scripted" : "startup", assetsReady: i > 0, triangles: i ? limit : limit * 2,

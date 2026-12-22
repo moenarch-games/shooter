@@ -31,18 +31,19 @@ impl View {
     }
 
     pub(super) fn small(self, center: Vec3, was_distant: bool) -> bool {
-        self.below(center, if was_distant { 80. } else { 60. })
+        self.below(center, 2., if was_distant { 80. } else { 60. })
     }
 
-    pub(super) fn small_docks(self, center: Vec3, was_small: bool) -> bool {
-        // The largest connector measures 20 cm, including on the local fighter.
-        self.below(center, if was_small { 190. } else { 150. })
+    pub(super) fn small_dock(self, center: Vec3, was_small: bool) -> bool {
+        // Measure the seated connector itself. At shoulder distance its 20 cm
+        // collar can still be small even though the chassis fills the view.
+        self.below(center, 0., if was_small { 300. } else { 250. })
     }
 
     // Leave a band so a small camera bob cannot switch meshes every frame.
-    fn below(self, center: Vec3, pixels_per_metre: f32) -> bool {
+    fn below(self, center: Vec3, near: f32, pixels_per_metre: f32) -> bool {
         let depth = (center - self.eye).dot(self.forward);
-        depth > 2. && depth * pixels_per_metre > self.focal_pixels
+        depth > near && depth * pixels_per_metre > self.focal_pixels
     }
 }
 
@@ -168,12 +169,14 @@ mod tests {
         assert!(!wide.distant(0, between, false));
         assert!(!wide.distant(0, Vec3::Z * 4., true));
         assert!(!wide.distant(1, far, true));
-        // At three metres a 0.2 m connector occupies only 27 pixels.
-        assert!(wide.small_docks(Vec3::Z * 3., false));
-        assert!(!wide.small_docks(Vec3::Z * 2.5, false));
-        assert!(wide.small_docks(Vec3::Z * 2.5, true));
-        assert!(!wide.small_docks(Vec3::Z * 2., true));
-        assert!(!camera(0.6).small_docks(Vec3::Z * 3., true));
+        // A 20 cm lock is about 45 pixels wide at shoulder distance.
+        let shoulder = Vec3::Z * 1.8;
+        assert!(wide.small_dock(shoulder, false));
+        assert!(!wide.small(shoulder, true));
+        assert!(!wide.small_dock(Vec3::Z * 1.4, false));
+        assert!(wide.small_dock(Vec3::Z * 1.4, true));
+        assert!(!wide.small_dock(Vec3::Z, true));
+        assert!(!camera(0.6).small_dock(shoulder, true));
         assert!(!camera(0.6).distant(0, far, true));
     }
 }

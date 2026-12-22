@@ -131,7 +131,7 @@ impl Dock {
         pose: &[PosedPart],
         installing: Option<(PartId, u8)>,
         meshes: &Meshes,
-        small: bool,
+        view: Option<super::detail::View>,
         ghost: Option<PartId>,
     ) {
         let child = &pose[self.child];
@@ -141,6 +141,8 @@ impl Dock {
         let shoe = child.world_from_local * self.mesh_from_socket;
         let hidden = child.detached || ghost == Some(self.part);
         let mut placed = world.instance(self.seat);
+        let small = view
+            .is_some_and(|camera| camera.small_dock(shoe.w_axis.truncate(), self.moving.is_none()));
         if small && remaining == 0 {
             if let Some(pair) = self.moving.take() {
                 for instance in pair {
@@ -204,12 +206,22 @@ mod tests {
             };
             model.parts.len()
         ];
+        let camera = Some(super::super::detail::View::new(
+            dock.mesh_from_socket.w_axis.truncate(),
+            crate::camera::View {
+                offset: -Vec3::Z * 1.8,
+                forward: Vec3::Z,
+                fov: std::f32::consts::FRAC_PI_2,
+            },
+            800.,
+            Some(0),
+        ));
         dock.update(
             &mut world,
             &pose,
             Some((dock.part, INSTALL_TICKS)),
             &meshes,
-            true,
+            camera,
             None,
         );
         let [shoe, ring] = dock.moving.unwrap();
@@ -222,12 +234,18 @@ mod tests {
             world.instance(ring).world_from_local
         );
         let locked = world.instance(shoe).world_from_local;
-        dock.update(&mut world, &pose, None, &meshes, true, None);
+        dock.update(&mut world, &pose, None, &meshes, camera, None);
         assert_eq!(dock.instances().count(), 1);
         assert_eq!(world.instance(dock.seat).mesh, meshes.locked);
         assert_eq!(world.instance(dock.seat).world_from_local, locked);
+        // A body can be close with the socket on the far side, and vice versa.
+        // Move only the socket, keeping the camera and body fixed.
+        pose[dock.child].world_from_local = Mat4::from_translation(-Vec3::Z * 0.8);
+        dock.update(&mut world, &pose, None, &meshes, camera, None);
+        assert_eq!(dock.instances().count(), 3);
+        pose[dock.child].world_from_local = Mat4::IDENTITY;
         pose[dock.child].detached = true;
-        dock.update(&mut world, &pose, None, &meshes, true, None);
+        dock.update(&mut world, &pose, None, &meshes, camera, None);
         assert_eq!(
             world.instance(dock.seat).world_from_local,
             super::super::draw::HIDDEN

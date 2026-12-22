@@ -197,7 +197,7 @@ export function analyze(rows, workload, workers = []) {
     // Only the fixed emulated viewport has reproducible LOD and culling.
     // WebGL includes all passes, WebGPU only the lit triangle lists.
     if (graphics === "potato" && workload.phone && !workload.physical && ["burst", "battle"].includes(scenario)) {
-      const limit = renderer === "webgpu" ? 550_000 : 820_000;
+      const limit = renderer === "webgpu" ? 500_000 : 780_000;
       if (triangles.mean > limit) {
         throw new Error(`${scenario} ${renderer} mean ${triangles.mean.toFixed(1)} triangles/frame exceeds ${limit}`);
       }

@@ -15,7 +15,7 @@ struct Casting {
 
 impl Casting {
     fn append(&mut self, key: &str, positions: &[[f32; 3]], indices: &[u32]) {
-        // A locked dock spans at most about 30 pixels when it switches.
+        // A locked dock spans about 50–60 pixels when it switches.
         // Allow its tiny bevels a larger relative error than the body panels.
         let (ratio, error) = if key.starts_with("dock.") {
             (30, 0.04)

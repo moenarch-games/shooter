@@ -72,7 +72,6 @@ pub struct Drawn {
 
 struct SlotRobot {
     distant: bool,
-    small_docks: bool,
     cycles: Vec<Option<super::cycle::Mounted>>,
     docks: Vec<super::dock::Dock>,
     build: Assembly,
@@ -683,7 +682,6 @@ impl Robots {
             .collect();
         SlotRobot {
             distant: false,
-            small_docks: false,
             cycles: model
                 .parts
                 .iter()
@@ -765,8 +763,6 @@ impl Robots {
             });
             robot.distant =
                 detail.is_some_and(|c| c.distant(view.slot, view.state.center, robot.distant));
-            robot.small_docks =
-                detail.is_some_and(|c| c.small_docks(view.state.center, robot.small_docks));
             let memory = robot
                 .memory
                 .get_or_insert_with(|| Memory::settled(&view.state));
@@ -920,7 +916,7 @@ impl Robots {
                     &posed.parts,
                     installing,
                     &self.dock_meshes,
-                    robot.small_docks,
+                    detail,
                     ghost
                         .filter(|(slot, _)| *slot == view.slot)
                         .map(|(_, id)| id),
@@ -1113,6 +1109,39 @@ mod tests {
         view.state.hook = None;
         assert_eq!(draw(view, 0.1), flying);
         assert_eq!(draw(view, 0.6), resting);
+    }
+
+    #[test]
+    fn shoulder_view_reduces_local_connectors_and_aim_restores_them() {
+        use crate::camera::{Follow, Precision};
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let mut follow = Follow::default();
+        let mut aim = Precision::default();
+        let height = 780. * crate::prefs::Graphics::Potato.render_scale();
+        for (name, build) in LOADOUTS {
+            let view = standing(build);
+            let pivot = view.state.center;
+            let eye = follow.shoulder(None, pivot, Vec3::Z, 0.);
+            let mut draw = |zoom| {
+                aim.update(zoom, 1.);
+                let camera = follow.combat_view(eye - pivot, Vec3::Z, aim);
+                let detail = detail::View::new(pivot, camera, height, Some(view.slot));
+                robots
+                    .update_with_ghost(&mut world, &[view], 0., None, None, Some(detail))
+                    .unwrap();
+                let robot = robots.slots[1].as_ref().unwrap();
+                assert!(!robot.distant);
+                robot
+                    .docks
+                    .iter()
+                    .filter(|dock| dock.instances().count() == 1)
+                    .count()
+            };
+            assert!(draw(false) > 0, "{name} at shoulder distance");
+            assert_eq!(draw(true), 0, "{name} at full zoom");
+            assert!(draw(false) > 0, "{name} after zooming out");
+        }
     }
 
     #[test]
