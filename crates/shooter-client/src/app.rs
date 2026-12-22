@@ -3615,15 +3615,13 @@ impl ApplicationHandler<GpuReady> for App {
     }
 }
 
-/// Compiles the pipelines `gpu`'s world now needs ([`Gpu::warm_up`], render-engine #245), behind
-/// the loading (the GPU's first frame, a kit arriving, an arena shown), and says how many and how
-/// long they took when there were any: startup evidence.
+/// Report time spent issuing warm-up requests. WebGPU can finish them later.
 fn warm_up(gpu: &mut Gpu) {
     let started = web_time::Instant::now();
-    let compiled = gpu.warm_up();
-    if compiled > 0 {
+    let requested = gpu.warm_up();
+    if requested > 0 {
         crate::log(&format!(
-            "render-engine warm-up: {compiled} pipelines in {:.0} ms",
+            "render-engine warm-up: {requested} pipelines requested in {:.0} ms",
             started.elapsed().as_secs_f64() * 1_000.0
         ));
     }

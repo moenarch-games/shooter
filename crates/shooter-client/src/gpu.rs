@@ -449,12 +449,9 @@ impl Gpu {
         }
     }
 
-    /// Compiles, behind the loading, the render-engine pipelines the world's content can draw
-    /// with ([`Warmup::of`]: its skinned robots, its materials' blend and face variants, its
-    /// particles), so a first frame or a first effect mid-play compiles nothing (render-engine
-    /// #245), and the sky's where the device draws one. The shooter's scene has no water and no
-    /// light-cast shadows but the sun's, so nothing else is added on top. Called again as kits
-    /// arrive, it compiles only new pipelines and returns their count.
+    /// Starts preparing the world's draw variants and the sky where supported.
+    /// Returns how many pipelines were requested, including background work on
+    /// WebGPU. Called again as kits arrive to cover new materials and meshes.
     pub fn warm_up(&mut self) -> usize {
         match &mut self.output {
             Output::Device(gpu) => {
@@ -465,9 +462,13 @@ impl Gpu {
                     sky: gpu.renderer.capabilities().sky,
                     ..Warmup::of(&self.world.world)
                 };
-                lighting_requests(warmup, &self.world)
-                    .map(|request| gpu.renderer.warm_up(&gpu.viewport, &request))
-                    .sum()
+                // Synchronous WebGPU warm-up queues even unseen variants ahead
+                // of the first frame. Native startup already compiles in parallel.
+                gpu.warm_pipelines(
+                    &gpu.viewport,
+                    lighting_requests(warmup, &self.world),
+                    cfg!(target_arch = "wasm32"),
+                )
             }
             #[cfg(target_arch = "wasm32")]
             Output::WebGl => 0,
@@ -661,6 +662,23 @@ impl Device {
         self.renderer.pipelines_compiling() != 0
     }
 
+    // Background compilation is only for warm-up. Ordinary draws must take
+    // a finished pipeline or build it immediately, never omit visible geometry.
+    fn warm_pipelines(
+        &self,
+        viewport: &Viewport,
+        requests: impl IntoIterator<Item = Warmup>,
+        background: bool,
+    ) -> usize {
+        self.renderer.set_async_pipelines(background);
+        let started = requests
+            .into_iter()
+            .map(|request| self.renderer.warm_up(viewport, &request))
+            .sum();
+        self.renderer.set_async_pipelines(false);
+        started
+    }
+
     fn prepare_graphics(
         &self,
         graphics: Graphics,
@@ -670,18 +688,12 @@ impl Device {
         // a second full-size set of targets or changing the live viewport.
         let mut preview = Viewport::new(&self.renderer, 1, 1);
         preview.set_msaa(&self.renderer, samples(graphics));
-        // Native pipeline workers or WebGPU createRenderPipelineAsync. Limit
-        // async mode to warm-up: enabling it for draws can omit visible parts.
-        self.renderer.set_async_pipelines(true);
-        for request in requests {
-            self.renderer.warm_up(&preview, &request);
-        }
+        self.warm_pipelines(&preview, requests, true);
         if graphics.full_resolution() {
             // The live scene selects its tone mapper after viewport creation.
             // Warm both scaled and full-size variants of that mapper too.
-            self.renderer.warm_up(&self.viewport, &Warmup::default());
+            self.warm_pipelines(&self.viewport, [Warmup::default()], true);
         }
-        self.renderer.set_async_pipelines(false);
         preview
     }
 
