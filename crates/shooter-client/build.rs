@@ -1,9 +1,12 @@
-//! Bake an alternate index buffer for each detailed casting. Keep the vertex order
-//! of robots::kit::load_shells so both levels share the source art in the download.
+//! Pack the embedded meshes and bake alternate index buffers on the host.
+//! Both detail levels reference the same vertices in source order.
 #[path = "src/robots/cycle_data.rs"]
 mod cycle_data;
+#[path = "build/packed.rs"]
+mod packed;
 
 use meshopt::{SimplifyOptions, simplify_decoder};
+use packed::Bake;
 use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
 
 #[derive(Default)]
@@ -47,13 +50,13 @@ fn castings(path: &str) -> BTreeMap<String, Casting> {
     let file = gltf::Gltf::open(path).expect("robot shell GLB");
     let bytes = file.blob.as_deref().expect("embedded geometry");
     let mut result = BTreeMap::new();
+    let mut packed = Bake::default();
     for mesh in file.meshes() {
-        let key = mesh
-            .name()
-            .expect("casting name")
-            .split(':')
-            .next()
-            .unwrap();
+        let name = mesh.name().expect("casting name");
+        packed.count(name.len());
+        packed.bytes(name.as_bytes());
+        packed.count(mesh.primitives().len());
+        let key = name.split(':').next().unwrap();
         let casting: &mut Casting = result.entry(key.to_owned()).or_default();
         // Simplify each rigid piece independently. Even coincident vertices on
         // different bones must still move apart when the robot bends or fires.
@@ -62,9 +65,21 @@ fn castings(path: &str) -> BTreeMap<String, Casting> {
             let reader = primitive.reader(|_| Some(bytes));
             let positions: Vec<_> = reader.read_positions().unwrap().collect();
             let indices: Vec<_> = reader.read_indices().unwrap().into_u32().collect();
+            packed.vectors(positions.iter().copied());
+            packed.vectors(reader.read_normals().unwrap());
+            packed.vectors(
+                reader
+                    .read_tex_coords(0)
+                    .into_iter()
+                    .flat_map(|uv| uv.into_f32()),
+            );
+            packed.vectors(reader.read_tangents().into_iter().flatten());
+            packed.vectors(reader.read_colors(0).unwrap().into_rgba_f32());
+            packed.indices(&indices);
             casting.append(key, &positions, &indices);
         }
     }
+    packed.write(path.rsplit('/').next().unwrap());
     result
 }
 
@@ -73,6 +88,8 @@ fn main() {
     // As in robots::kit::shells, dedicated weapons replace the original panels.
     meshes.extend(castings("assets/energy-rifle.glb"));
     meshes.extend(castings("assets/laser.glb"));
+    // The saddle is appended to the wrist at both detail levels.
+    castings("assets/arm-seat.glb");
     // Each animated gun piece has its own rigid transform.
     println!("cargo:rerun-if-changed=assets");
     for entry in fs::read_dir("assets").unwrap() {
@@ -82,15 +99,35 @@ fn main() {
         }
         let bytes = fs::read(&path).unwrap();
         let mut reader = cycle_data::Reader(&bytes);
-        for i in 0..reader.count() {
-            let key = format!("{}:{i}", path.file_name().unwrap().to_str().unwrap());
+        let name = path.file_name().unwrap().to_str().unwrap();
+        let mut packed = Bake::default();
+        let count = reader.count();
+        packed.count(count);
+        for i in 0..count {
+            let key = format!("{name}:{i}");
             let mut positions = Vec::new();
-            let (_, indices) = reader.read_mesh(|p, _, _| positions.push(p));
+            let mut normals = Vec::new();
+            let mut colors = Vec::new();
+            let (emissive, indices) = reader.read_mesh(|p, n, c| {
+                positions.push(p);
+                normals.push(n);
+                colors.push(c);
+            });
+            for value in emissive {
+                packed.bytes(&value.to_le_bytes());
+            }
+            packed.vectors(positions.iter().copied());
+            packed.vectors(normals);
+            packed.vectors(colors);
+            packed.indices(&indices);
             meshes
                 .entry(key.clone())
                 .or_default()
                 .append(&key, &positions, &indices);
         }
+        // Keep attachment indices and every sampled transform byte-for-byte.
+        packed.bytes(reader.0);
+        packed.write(name);
     }
     let mut code = String::from(
         "fn reduced_indices(key: &str) -> Option<(usize, &'static [u16])> { match key {\n",

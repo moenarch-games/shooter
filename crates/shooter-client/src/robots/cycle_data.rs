@@ -1,11 +1,15 @@
 //! Mesh portion of the rigid clip format, read by both the asset bake and playback.
 pub struct Reader<'a>(pub &'a [u8]);
 
-impl Reader<'_> {
-    fn word(&mut self) -> [u8; 4] {
-        let (head, tail) = self.0.split_at(4);
+impl<'a> Reader<'a> {
+    pub fn take(&mut self, n: usize) -> &'a [u8] {
+        let (head, tail) = self.0.split_at(n);
         self.0 = tail;
-        head.try_into().unwrap()
+        head
+    }
+
+    pub fn word(&mut self) -> [u8; 4] {
+        self.take(4).try_into().unwrap()
     }
 
     pub fn count(&mut self) -> usize {
