@@ -105,8 +105,8 @@ export function skinBounds(three) {
 // A kit can send resource changes before the first draw. Both paths use
 // exactly the same ordered mirror and the same resource identifiers.
 export function upload(commands, data) {
-  lane.mirror.apply({ commands, data });
-  window.shooterTrace?.mirrorBatch?.(data.byteLength);
+  const applied = lane.mirror.apply({ commands, data });
+  window.shooterTrace?.mirrorBatch?.(data.byteLength, applied);
 }
 
 // Keep drawing Potato until the first request for Standard has linked the
@@ -134,14 +134,18 @@ function prepareStandard(state, shadows, sky) {
 export function draw(commands, data, sceneJson, items, [width, height], scale, standard, steps, dt) {
   const start = lane.profiling ? performance.now() : 0;
   const { renderer, mirror, camera, world, engine, scene, paintHud } = lane;
+  const mark = window.shooterTrace?.webglDraw?.();
   // Only the 3D canvas is upscaled by CSS. Keep HUD and hit regions at native size.
   const sceneWidth = Math.max(1, Math.round(width * scale));
   const sceneHeight = Math.max(1, Math.round(height * scale));
   if (renderer.domElement.width !== sceneWidth || renderer.domElement.height !== sceneHeight) {
     renderer.setSize(sceneWidth, sceneHeight, false);
   }
+  mark?.("resizeMs");
   upload(commands, data);
+  mark?.(); // WorldMirror already times every upload, including textures before draw.
   lane.updateBounds(mirror.root);
+  mark?.("boundsMs");
   const frame = JSON.parse(sceneJson);
   lane.lighting ??= new engine.Lighting(lane.luts, world.sceneLightingOptions(frame));
   const lighting = lane.lighting;
@@ -157,21 +161,26 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
   world.applyScene(lighting, frame);
   if (lane.grade) lighting.colorGrading = lane.grade;
   lighting.debandDither = true;
+  mark?.("sceneMs");
   for (let tick = 0; tick < steps; tick++) {
     for (const emitter of lane.emitters) emitter.step(dt);
   }
+  mark?.("particlesMs");
   const endTiming = window.shooterTrace?.beginWebGL?.(renderer.getContext());
   try {
     lighting.render(renderer, scene, camera, null, sceneWidth, sceneHeight);
   } finally {
     endTiming?.();
   }
+  mark?.("lightingMs");
   if (standard && (sunShadows || sky)) lane.standard = "ready";
   if (lane.standard === "requested") {
     if (sunShadows || sky) prepareStandard(lane, sunShadows, sky);
     else lane.standard = "ready";
   }
+  mark?.("presetMs");
   paintHud(items, width, height);
+  mark?.("hudMs");
   if (lane.profiling) performance.measure("shooter-webgl-draw", { start });
 }
 

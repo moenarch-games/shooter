@@ -227,6 +227,10 @@ try {
       for (const [phase, s] of Object.entries(run.summary.phases)) {
         const applied = s.inputToPresetMs ? `, applied in ${s.inputToPresetMs.max.toFixed(1)} ms` : "";
         console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}${applied}`);
+        if (s.webgl) {
+          const stages = Object.entries(s.webgl).filter(([key]) => key.endsWith("Ms"));
+          console.log("  WebGL ms/frame", stages.map(([key, stat]) => `${key.slice(0, -2)} ${stat.mean.toFixed(2)}`).join(", "));
+        }
         if (s.bindings) {
           const top = Object.entries(s.bindings).filter(([key]) => key.startsWith("import ")).slice(0, 3);
           console.log(`  ${s.wasmImports.mean.toFixed(1)} imports and ${s.wasmExports.mean.toFixed(1)} exports/frame, JS ${s.jsImportMs.mean.toFixed(2)} ms/frame, WASM ${s.wasmExportMs.mean.toFixed(2)} ms/frame`,
