@@ -384,7 +384,7 @@ impl App {
         let yaw = game
             .as_ref()
             .and_then(Game::map)
-            .map_or(0, |map| map.arena().spawn_yaw);
+            .map_or(0, |map| map.arena_template().spawn_yaw);
         let prefs = crate::prefs::platform();
         let mut app = Self {
             proxy: Some(proxy),
@@ -917,7 +917,7 @@ impl App {
         // Settings may have rebound controls since (shooter#74).
         self.controls.set_keymap(self.menu.prefs.keys.clone());
         self.reset_match();
-        let yaw = game.map().map_or(0, |map| map.arena().spawn_yaw);
+        let yaw = game.map().map_or(0, |map| map.arena_template().spawn_yaw);
         self.look = Look::new(radians(yaw));
         self.look_input = LookInput::default();
         let center = game.local_center().unwrap_or_default();
@@ -1195,7 +1195,7 @@ impl App {
         let yaw = game
             .as_ref()
             .and_then(Game::map)
-            .map_or(0, |map| map.arena().spawn_yaw);
+            .map_or(0, |map| map.arena_template().spawn_yaw);
         let mut app = Self {
             proxy: None,
             scripted: None,
@@ -1646,7 +1646,7 @@ impl App {
         let Some(Err(error)) = &self.arena_art else {
             return None;
         };
-        (map.is_hall() || !map.arena().placements.is_empty())
+        (map.is_hall() || !map.arena_template().placements.is_empty())
             .then(|| format!("{error}: the arena is drawn as boxes"))
     }
 

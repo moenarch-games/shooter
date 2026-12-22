@@ -48,6 +48,22 @@ fn unknown_ids_are_rejected() {
 }
 
 #[test]
+fn catalog_queries_share_geometry_and_matches_own_their_changes() {
+    for map in MapId::ALL {
+        let template = map.arena_template();
+        assert!(std::ptr::eq(template, map.arena_template()));
+        let mut arena = map.arena();
+        assert_eq!(&arena, template);
+        arena.pieces.clear();
+        arena.spawns.clear();
+        arena.spawn_yaw ^= 1;
+        assert_ne!(arena, map.arena());
+        assert_eq!(map.arena(), *template);
+        assert!(map.max_slots() > 1);
+    }
+}
+
+#[test]
 fn every_map_fits_its_capacity_without_changing_the_slots() {
     for map in MapId::ALL {
         let arena = map.arena();
