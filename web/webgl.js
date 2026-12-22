@@ -257,6 +257,10 @@ export function draw(commands, data, sceneJson, items, size, scale, fullResoluti
     // Use the map's clear colour and haze as on native and WebGPU.
     if (frame.sun) frame.sun.shadows = null;
     frame.sky = null;
+  } else if (sunShadows?.numCascades === 4) {
+    // Standard keeps both near maps current. The engine alternates the
+    // far pair and refreshes either early when the view leaves its bounds.
+    frame.cascadeUpdateIntervals.fill(2, 2);
   }
   world.applyScene(lighting, frame);
   if (lane.grade) lighting.colorGrading = lane.grade;
@@ -430,11 +434,17 @@ export function webglCounters(details, now = () => performance.now()) {
     } : undefined,
     finish(frameWork) {
       if (details && frameWork) {
-        let count = 0;
-        for (const { pass } of frameWork.passes) {
-          if (pass === "main" || pass.startsWith("main ")) count++;
+        const gl = frame.webgl;
+        gl.mainPasses = 0;
+        gl.sunPasses = 0;
+        gl.sunObjects = 0;
+        for (const { pass, objects } of frameWork.passes) {
+          if (pass === "main" || pass.startsWith("main ")) gl.mainPasses++;
+          if (pass.startsWith("cascade ")) {
+            gl.sunPasses++;
+            gl.sunObjects += objects;
+          }
         }
-        frame.webgl.mainPasses = count;
       }
       const completed = frame;
       frame = fresh();

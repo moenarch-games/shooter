@@ -295,6 +295,8 @@ try {
           console.log(`  worker ${s.workerFps.toFixed(1)} fps, dispatch to submission p99 ${s.dispatchToSubmitMs.p99.toFixed(1)} ms, reply p99 ${s.workerReplyMs.p99.toFixed(1)} ms`);
         }
         if (s.webgl) {
+          const { mainPasses, sunPasses, sunObjects } = s.webgl;
+          console.log(`  WebGL passes/frame main ${mainPasses.mean.toFixed(2)}, sun ${sunPasses.mean.toFixed(2)}, sun objects/frame ${sunObjects.mean.toFixed(1)}`);
           const stages = Object.entries(s.webgl).filter(([key]) => key.endsWith("Ms"));
           console.log("  WebGL ms/frame", stages.map(([key, stat]) => `${key.slice(0, -2)} ${stat.mean.toFixed(2)}`).join(", "));
         }

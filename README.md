@@ -127,7 +127,9 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   run at once on the host (`docs/hosting.md`).
 - **Settings → Graphics** starts on **Standard**. Choose **Balanced** to keep full resolution,
   the atmospheric sky and nearby sun shadows while drawing fewer, less detailed shadows.
-  Distant shadows can lag by a frame. **Potato** is for phones and slower computers.
+  Distant shadows can lag by one frame on Balanced and on WebGL 2 Standard.
+  WebGL 2 Standard keeps all four shadow maps and refreshes the nearest two every frame.
+  **Potato** is for phones and slower computers.
   It draws the 3D scene at two-thirds width and height, keeps the HUD
   and touch controls at their usual size and skips sun shadows. All renderers use the map's
   sky colour and haze in place of atmospheric scattering on Potato. Native and WebGPU also

@@ -64,8 +64,8 @@ test("WebGL counts every mirror upload and splits the draw across the WASM frame
       advance(stage === "lightingMs" ? 4 : 0.5);
       mark(stage);
     }
-    const passes = i ? ["main"] : ["sun shadow", "main opaque", "main blended"];
-    trace.webglFrame(counters.finish({ passes: passes.map(pass => ({ pass })) }));
+    const passes = i ? ["main"] : ["cascade 0", "cascade 2", "main opaque", "main blended"];
+    trace.webglFrame(counters.finish({ passes: passes.map((pass, index) => ({ pass, objects: index + 2 })) }));
     submit();
     trace.phase("live");
   }
@@ -81,6 +81,9 @@ test("WebGL counts every mirror upload and splits the draw across the WASM frame
   assert.equal(phases.startup.webgl.mainPasses.max, 2);
   assert.equal(phases.live.webgl.mainPasses.max, 1);
   assert.equal(all.webgl.mainPasses.mean, 1.5);
+  assert.equal(phases.startup.webgl.sunPasses.max, 2);
+  assert.equal(phases.startup.webgl.sunObjects.max, 5);
+  assert.equal(phases.live.webgl.sunObjects.mean, 0);
   assert.equal(all.webgl.boundsMs.mean, 0.5);
   assert.equal(all.webgl.rows.max, 2);
   assert.equal(all.webgl.drops.max, 1);
@@ -136,6 +139,7 @@ test("worker draw stages stay with the dispatch across phases and a drain", () =
   assert.equal(phases.startup.webgl.mirrorMs.mean, 2);
   assert.equal(phases.join.webgl.lightingMs.mean, 5);
   assert.equal(phases.join.webgl.mainPasses.mean, 1);
+  assert.equal(phases.join.webgl.sunPasses.mean, 0);
   assert.equal(phases.join.webgl.mirrorMs.mean, 1);
   assert.equal(phases.join.jsImportMs.mean, 12);
   delete rows[1].webgl;
