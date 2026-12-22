@@ -72,6 +72,15 @@ response per run across repetitions. For a new interaction, arm
 predicate on the drawn frame or published menu state, and register the metric
 in the summary, validation and comparison in `metrics.mjs`.
 
+To check audio preparation, run `switch-match` and `battle` with `--boundary`
+and look for `copyToChannel` in each frame's bindings. Web Audio generates
+each tone synchronously. A menu frame prepares at most one clip, so after
+a long enough stay in the menu the first match frame has none to copy.
+A quick Start finishes the remaining setup before the first sound. A direct
+match such as `battle` still loads all clips together. Compare frame times
+in separate runs without probes, including the menu and the first frame
+that advances the simulation.
+
 On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
 pipeline. Register new particle emitters before the menu warm-up so the renderer
 can select their variants.

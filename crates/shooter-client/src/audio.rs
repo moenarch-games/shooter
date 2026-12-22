@@ -90,7 +90,35 @@ fn reload_stops(before: u8, left: u8) -> (bool, bool) {
     (crosses(56), crosses(37) || crosses(8))
 }
 
+/// Only the commands queued at director creation. Never play a cue or resume
+/// the browser's audio context while preparing clips in the menu.
+#[cfg(any(target_arch = "wasm32", test))]
+struct AudioSetup(std::collections::VecDeque<game_audio::Command>);
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl AudioSetup {
+    fn new(director: &mut Director) -> Self {
+        Self(director.drain().collect())
+    }
+
+    fn prepare_next(&mut self, output: &mut impl game_audio::Backend) {
+        if let Some(command) = self.0.pop_front() {
+            output.apply(command);
+        }
+    }
+
+    fn pump(&mut self, director: &mut Director, output: &mut impl game_audio::Backend) {
+        // Direct entry and a quick Start still need every clip before the first cue.
+        for command in self.0.drain(..) {
+            output.apply(command);
+        }
+        director.pump(output);
+    }
+}
+
 pub struct Sounds {
+    #[cfg(target_arch = "wasm32")]
+    setup: AudioSetup,
     director: Director,
     output: Output,
     walked: f32,
@@ -112,14 +140,25 @@ impl Sounds {
             .ok();
         #[cfg(target_arch = "wasm32")]
         let output = game_audio::WebAudioBackend::new("");
+        let director = Director::new(manifest, DirectorConfig::default());
+        #[cfg(target_arch = "wasm32")]
+        let mut director = director;
         Self {
-            director: Director::new(manifest, DirectorConfig::default()),
+            #[cfg(target_arch = "wasm32")]
+            setup: AudioSetup::new(&mut director),
+            director,
             output,
             walked: 0.0,
             previous_loads: Default::default(),
             previous_tick: None,
             cues: 0,
         }
+    }
+
+    /// Web Audio generates each tone synchronously. Spread that work over menu frames.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn prepare_next(&mut self) {
+        self.setup.prepare_next(&mut self.output);
     }
 
     /// Call from a user gesture: the browser starts audio only after one.
@@ -334,7 +373,7 @@ impl Sounds {
             self.director.drain();
         }
         #[cfg(target_arch = "wasm32")]
-        self.director.pump(&mut self.output);
+        self.setup.pump(&mut self.director, &mut self.output);
     }
 }
 
@@ -353,6 +392,47 @@ mod tests {
         assert_eq!(super::reload_stops(38, 37), (false, true));
         assert_eq!(super::reload_stops(9, 8), (false, true));
         assert_eq!(super::reload_stops(7, 9), (false, false));
+    }
+
+    #[test]
+    fn menu_preparation_keeps_the_first_shot_and_all_backend_commands_in_order() {
+        use super::{CueEvent, Director, DirectorConfig, MANIFEST, SoundManifest};
+        use game_audio::RecordingBackend;
+
+        let director = || {
+            Director::new(
+                SoundManifest::from_json(MANIFEST).unwrap(),
+                DirectorConfig::default(),
+            )
+        };
+        let shot = CueEvent::new("first", "weapon.energyRifle").at([1., 0., 0.]);
+        let mut direct = director();
+        let mut expected = RecordingBackend::new();
+        direct.trigger(&shot, 0.);
+        direct.pump(&mut expected);
+        assert_eq!(expected.started().len(), 1);
+
+        // A direct link, a quick Start, and a long stay in the menu.
+        for frames in [0, 3, expected.commands.len() + 1] {
+            let mut audio = director();
+            let mut output = RecordingBackend::new();
+            let mut setup = super::AudioSetup::new(&mut audio);
+            for _ in 0..frames {
+                let before = output.commands.len();
+                setup.prepare_next(&mut output);
+                assert!(output.commands.len() <= before + 1);
+            }
+            assert!(output.started().is_empty());
+            if frames == 3 {
+                assert_eq!(output.commands.len(), 3);
+            }
+            audio.trigger(&shot, 0.);
+            setup.pump(&mut audio, &mut output);
+            assert_eq!(output.commands, expected.commands);
+            setup.prepare_next(&mut output);
+            setup.pump(&mut audio, &mut output);
+            assert_eq!(output.commands, expected.commands);
+        }
     }
 
     #[test]
