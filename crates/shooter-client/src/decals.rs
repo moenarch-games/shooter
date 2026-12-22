@@ -33,11 +33,10 @@ impl Decals {
         let mut plane = MeshData::shape(Shape::Plane(Vec2::splat(2.0)));
         plane.uvs = vec![Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
         Self {
-            mesh: world.add_mesh(&plane),
+            mesh: world.add_shadowless_mesh(&plane),
             material: world.add_material(&StandardMaterial {
                 base_color_texture: Some(texture),
                 alpha_mode: AlphaMode::Blend,
-                blend_shadow_alpha_cutoff: 1.0,
                 perceptual_roughness: 0.94,
                 ..Default::default()
             }),
@@ -262,6 +261,9 @@ mod tests {
             decals.hit(&mut world, &hit(at));
         }
         assert_eq!(decals.marks.len(), 2);
+        for &(id, _) in &decals.marks {
+            assert!(!world.casts_shadow(id));
+        }
         decals.advance(&mut world, 0.1, &[PlaceableState { id: 0, health: 0 }]);
         assert_eq!(decals.marks.len(), 1);
         decals.advance(&mut world, LIFE, &[]);

@@ -167,7 +167,7 @@ pub struct World {
     /// Resource payloads already sent before the frame's draw.
     #[cfg(target_arch = "wasm32")]
     pub(crate) pending_upload_bytes: usize,
-    meshes: Slab<engine::MeshId>,
+    meshes: Slab<(engine::MeshId, engine::ShadowCasting)>,
     textures: Slab<engine::TextureId>,
     materials: Slab<engine::MaterialId>,
     /// Sticky like the renderer's pipeline cache, even after a material is removed.
@@ -205,11 +205,12 @@ impl World {
     }
 
     fn engine_instance(&self, instance: Instance) -> engine::Instance {
+        let &(mesh, shadow) = self
+            .meshes
+            .get(instance.mesh.0)
+            .expect("instance of a removed mesh");
         engine::Instance {
-            mesh: *self
-                .meshes
-                .get(instance.mesh.0)
-                .expect("instance of a removed mesh"),
+            mesh,
             material: *self
                 .materials
                 .get(instance.material.0)
@@ -218,7 +219,7 @@ impl World {
             skin: instance
                 .skin
                 .map(|skin| *self.skins.get(skin.0).expect("instance of a removed skin")),
-            shadow: Default::default(),
+            shadow,
             appearance: Default::default(),
             previous_world_from_local: None,
         }
@@ -242,8 +243,17 @@ impl World {
     }
 
     pub fn add_mesh(&mut self, mesh: &MeshData) -> MeshId {
+        self.add_mesh_with_shadows(mesh, engine::ShadowCasting::ALL)
+    }
+
+    /// Light and surface effects never occlude the light, even at full opacity.
+    pub(crate) fn add_shadowless_mesh(&mut self, mesh: &MeshData) -> MeshId {
+        self.add_mesh_with_shadows(mesh, engine::ShadowCasting::NONE)
+    }
+
+    fn add_mesh_with_shadows(&mut self, mesh: &MeshData, shadow: engine::ShadowCasting) -> MeshId {
         let id = self.world.add_mesh(mesh);
-        MeshId(self.meshes.insert(id))
+        MeshId(self.meshes.insert((id, shadow)))
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -377,6 +387,12 @@ impl World {
         slot.1 = instance;
         let engine_id = slot.0;
         self.world.set_instance(engine_id, converted);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn casts_shadow(&self, id: InstanceId) -> bool {
+        let (engine_id, _) = self.instances.get(id.0).unwrap();
+        self.world.instance(*engine_id).shadow.casts
     }
 
     /// The instance as last added or set.
