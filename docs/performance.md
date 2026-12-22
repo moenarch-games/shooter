@@ -102,7 +102,10 @@ advance within two minutes. A graphics change can require many such draws
 as the browser compiles pipelines. The check still requires the selected
 preset to finish within 20 minutes. To rerun the interactive browser checks
 without repeating a completed 120-frame profile, dispatch the Profile workflow
-with the `live` lane. The nightly run includes both.
+with the `live` lane. The nightly run includes both. Live SwiftShader checks
+start on Potato. The menu switches to Standard and back before the Workshop,
+so it can draw the cheaper preset while the software adapter compiles Standard.
+The locked input test and both practice matches use Potato.
 
 Menu screenshots use a fresh draw in place of
 waiting for 30 animation callbacks. During each software screenshot the menu

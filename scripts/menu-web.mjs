@@ -478,6 +478,9 @@ async function graphicsSettings(touch) {
  * every gun.
  */
 async function controlsInMatch() {
+  // The preceding menu keeps submitting frames even after leaving the match.
+  // Release that device before asking the same adapter to start the controls run.
+  await page.context().close();
   page = await open({ viewport: { width: 1280, height: 720 } });
   const renderer = process.env.SHOOTER_MENU_RENDERER ? `&renderer=${process.env.SHOOTER_MENU_RENDERER}` : "";
   await page.goto(`http://127.0.0.1:${port}/?loadout=warden${renderer}`, { waitUntil: "load" });
