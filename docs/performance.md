@@ -619,6 +619,32 @@ and report calculations. The nightly [profile workflow](../.github/workflows/pro
 saves native and browser traces, exercises real JS/WASM calls and verifies texture
 transfers. Performance misses remain visible in artifacts without failing a shared runner.
 
+### Comparing scripted work
+
+Use the same runner, browser, machine and options for each build. Start with
+a baseline Pages build, then repeat after building the candidate.
+
+```sh
+heavy --gpu node scripts/performance/run.mjs --renderer webgl2 --graphics potato --phone --details --out target/before burst battle
+heavy --gpu node scripts/performance/run.mjs --renderer webgl2 --graphics potato --phone --details --out target/after --baseline target/before burst battle
+```
+
+For scripted journeys, `--baseline` prints a table and saves it in
+`comparison.work`. It reports per-frame means and peaks after startup.
+Multiple runs use the median of each run's mean and the median of its peak.
+Check the frame and shot counts above the table. The runner requires the
+same environment, workload, tick and shot count on each frame and loaded
+kits throughout the measured phase. A mismatch rules out both comparisons.
+
+WebGL reports draws, bytes from Wasm into the mirror and buffer uploads.
+With `--render-worker`, the runner reports bytes transferred to the worker
+instead of buffer uploads. WebGPU reports draws and buffer writes.
+Add `--details` to both runs for triangles. Keep timing runs separate from
+the extra probes. A shared host can show work counts from a single pair
+while the timing status remains `incomparable`.
+
+### Comparing timings
+
 On a dedicated host set `SHOOTER_PERF_MACHINE` to a stable identifier. Build and collect
 the baseline, then rebuild the candidate and run the second command on that same host.
 

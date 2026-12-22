@@ -288,7 +288,12 @@ try {
         return "null";
       });
       report.comparison = compare(JSON.parse(previous), report);
-      console.log(report.comparison);
+      const { work, ...timing } = report.comparison;
+      console.log("Timing", timing);
+      if (work) {
+        console.log(`Matched ${work.frames} scripted frames and ${work.shots} shots`);
+        console.table(work.metrics);
+      } else if (workload.frames) console.log("No matching scripted work baseline");
     }
     await writeFile(path.join(out, filename), JSON.stringify(report));
   }

@@ -278,15 +278,71 @@ export function unexpectedMotion(run, workload) {
     row => row.lockedMotion && !(workload.scenario === "input" && row.phase === "pointer-burst"));
 }
 
+function median(values) {
+  if (!values.length || !values.every(value => Number.isFinite(value) && value >= 0)) return null;
+  values.sort((a, b) => a - b);
+  const mid = Math.floor(values.length / 2);
+  return (values[mid] + values[values.length - 1 - mid]) / 2;
+}
+
+// Counts are useful on a shared host, even when timing is incomparable. Check
+// the replay itself so a missing shot or shifted tick cannot look like a win.
+function compareScriptedWork(base, candidate) {
+  if (!base.environment.adapter) return null;
+  const { frames, renderer, renderWorker, geometry } = candidate.workload;
+  if (!Number.isSafeInteger(frames) || frames <= 0 || !["webgl2", "webgpu"].includes(renderer)) return null;
+  const draws = renderer === "webgpu" ? "draws" : "glDraws";
+  const fields = renderer === "webgpu" ? [draws, "writeBufferBytes"] :
+    [draws, "mirrorBytes", renderWorker ? "workerTransferBytes" : "glBufferBytes"];
+  if (geometry) fields.push("triangles");
+
+  const reference = base.runs[0]?.frames;
+  if (!Array.isArray(reference)) return null;
+  const start = reference.findIndex(row => row?.phase === "scripted");
+  if (start < 0) return null;
+  for (const run of [...base.runs, ...candidate.runs]) {
+    if (!Array.isArray(run?.frames) || run.frames.length !== frames) return null;
+    for (const [i, row] of run.frames.entries()) {
+      if (!row?.ok || !row.rendered || row.index !== i || row.ticks !== 1 ||
+          !Number.isSafeInteger(row.tick) || row.tick !== reference[i].tick ||
+          !Number.isSafeInteger(row.shots) || row.shots < 0 || row.shots !== reference[i].shots ||
+          row.phase !== (i < start ? "startup" : "scripted")) return null;
+      if (i < start) continue;
+      if (!row.assetsReady || row[draws] <= 0 || (geometry && row.triangles <= 0) ||
+          fields.some(field => !Number.isSafeInteger(row[field]) || row[field] < 0)) return null;
+    }
+  }
+  const metrics = {};
+  for (const field of fields) {
+    const samples = report => report.runs.map(run => stats(run.frames.slice(start).map(row => row[field])));
+    const a = samples(base);
+    const b = samples(candidate);
+    metrics[field] = {
+      meanBefore: median(a.map(s => s.mean)), meanAfter: median(b.map(s => s.mean)),
+      peakBefore: median(a.map(s => s.max)), peakAfter: median(b.map(s => s.max)),
+    };
+  }
+  return { frames: frames - start, shots: reference.slice(start).reduce((sum, row) => sum + row.shots, 0), metrics };
+}
+
+export function compare(base, candidate) {
+  const valid = r => r?.version === 1 && r.artifact && r.environment &&
+    r.workload?.scenario && Array.isArray(r.runs) && r.runs.length;
+  if (!valid(base) || !valid(candidate) || !isDeepStrictEqual(base.environment, candidate.environment) ||
+      !isDeepStrictEqual(base.workload, candidate.workload)) return { status: "incomparable" };
+
+  if (candidate.workload.frames) {
+    const work = compareScriptedWork(base, candidate);
+    return work ? { ...compareTiming(base, candidate), work } : { status: "incomparable" };
+  }
+  return compareTiming(base, candidate);
+}
+
 // Only compare repetitions of the same journey on the same dedicated machine.
 // Require both a meaningful absolute increase and a relative one.
-export function compare(base, candidate) {
-  const valid = (report) => report?.version === 1 && report.artifact && report.environment?.controlledId &&
-    report.workload?.scenario && Array.isArray(report.runs) && report.runs.length >= 3 &&
-    !report.runs.some(run => unexpectedMotion(run, report.workload));
-  if (!valid(base) || !valid(candidate) ||
-      !isDeepStrictEqual(base.environment, candidate.environment) ||
-      !isDeepStrictEqual(base.workload, candidate.workload)) {
+function compareTiming(base, candidate) {
+  if (!base.environment.controlledId || [base, candidate].some(report =>
+    report.runs.length < 3 || report.runs.some(run => unexpectedMotion(run, report.workload)))) {
     return { status: "incomparable" };
   }
   const changes = [];
@@ -296,15 +352,8 @@ export function compare(base, candidate) {
     return { status: "incomparable" };
   }
   function measure(phase, metric, select) {
-    const median = (report) => {
-      const values = report.runs.map((r) => select(r.summary));
-      if (!values.every((value) => Number.isFinite(value) && value >= 0)) return null;
-      values.sort((a, b) => a - b);
-      const mid = Math.floor(values.length / 2);
-      return (values[mid] + values[values.length - 1 - mid]) / 2;
-    };
-    const before = median(base);
-    const after = median(candidate);
+    const before = median(base.runs.map(r => select(r.summary)));
+    const after = median(candidate.runs.map(r => select(r.summary)));
     if (before == null || after == null) return false;
     const delta = after - before;
     changes.push({ phase, metric, before, after,
