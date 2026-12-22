@@ -80,7 +80,7 @@ export async function startWorker(input) {
       };
       worker.onmessageerror = () => reject(new Error("Invalid renderer startup message"));
       worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data);
-      worker.postMessage({ canvases, measure }, canvases);
+      worker.postMessage({ canvases, measure, traceWebGL: window.shooterTrace?.traceWebGL }, canvases);
     });
     if (!result.started) throw new Error("Missing renderer startup acknowledgement");
     if (result.adapter) input.dataset.workerAdapter = result.adapter;

@@ -1,12 +1,12 @@
 import * as renderer from "./webgl.js";
 
-self.onmessage = async ({ data: { canvases, measure } }) => {
+self.onmessage = async ({ data: { canvases, measure, traceWebGL } }) => {
   try {
     const font = new FontFace("Barlow Semi Condensed",
       'url("./fonts/BarlowSemiCondensed-SemiBold.ttf")', { weight: "600" });
     self.fonts.add(font);
     await Promise.all([font.load(), renderer.initialize(...canvases)]);
-    const monitor = measure && renderer.measureRenderer();
+    const monitor = measure && renderer.measureRenderer(traceWebGL);
     let transferred = 0;
     let largest = 0;
     let uploadMs = 0;

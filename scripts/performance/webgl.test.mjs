@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
+import { webglCounters } from "../../web/webgl.js";
 import { observe } from "./observe.mjs";
 import { analyze } from "./metrics.mjs";
 
@@ -19,7 +20,7 @@ function browser(boundary, renderWorker = false) {
   runInNewContext(`(${observe})({ boundary, renderWorker, renderer: "webgl2" })`, { window, boundary, renderWorker, Worker: class {},
     addEventListener(name, fn) { events[name] = fn; }, document: { addEventListener() {}, querySelector: () => renderWorker }, performance: { now: () => now, timeOrigin: 100 },
     PerformanceObserver: { supportedEntryTypes: [] } });
-  return { trace: window.shooterTrace, advance(ms) { now += ms; },
+  return { trace: window.shooterTrace, now: () => now, advance(ms) { now += ms; },
     press() { events.pointerdown({ timeStamp: now }); }, submit(fields = {}) {
     new WebGL2RenderingContext().drawArrays();
     window.shooterTraceFrame(JSON.stringify({ startMs: now, ticks: 1, draws: 1, mirrorBytes: 80,
@@ -28,19 +29,21 @@ function browser(boundary, renderWorker = false) {
 }
 
 test("WebGL counts every mirror upload and splits the draw across the WASM frame", () => {
-  const { trace, advance, submit } = browser(true);
-  trace.mirrorBatch(64, { commands: 2, rows: 0, batches: 1, drops: 0, uploadBytes: 64, ms: 3 });
+  const { trace, now, advance, submit } = browser(true);
+  const counters = webglCounters(trace.traceWebGL, now);
+  counters.mirrorBatch(64, { commands: 2, rows: 0, batches: 1, drops: 0, uploadBytes: 64, ms: 3 });
   for (let i = 0; i < 2; i++) {
-    const mark = trace.webglDraw();
+    const mark = counters.webglDraw();
     advance(1);
     mark("resizeMs");
-    trace.mirrorBatch(8, { commands: 3, rows: 2, batches: 0, drops: 1, uploadBytes: 0, ms: 1 });
+    counters.mirrorBatch(8, { commands: 3, rows: 2, batches: 0, drops: 1, uploadBytes: 0, ms: 1 });
     advance(1);
     mark();
     for (const stage of ["boundsMs", "sceneMs", "particlesMs", "lightingMs", "presetMs", "hudMs"]) {
       advance(stage === "lightingMs" ? 4 : 0.5);
       mark(stage);
     }
+    trace.webglFrame(counters.finish());
     submit();
     trace.phase("live");
   }
@@ -62,12 +65,54 @@ test("WebGL counts every mirror upload and splits the draw across the WASM frame
 
 test("ordinary WebGL runs do not time the draw stages", () => {
   const { trace, submit } = browser(false);
-  assert.equal(trace.webglDraw, undefined);
-  trace.mirrorBatch(12);
+  const counters = webglCounters(trace.traceWebGL, () => assert.fail("clock read"));
+  assert.equal(counters.webglDraw, undefined);
+  counters.mirrorBatch(12);
+  trace.webglFrame(counters.finish());
   submit();
   const [row] = trace.drain(true).frames;
   assert.equal(row.mirrorBatchBytes, 12);
   assert.equal(row.webgl, undefined);
+});
+
+test("worker draw stages stay with the dispatch across phases and a drain", () => {
+  const { trace, now, advance, submit } = browser(true, true);
+  const counters = webglCounters(trace.traceWebGL, now);
+  const batch = { commands: 1, rows: 0, batches: 1, drops: 0, uploadBytes: 16, ms: 1 };
+  submit();
+  trace.phase("join");
+  advance(15);
+  submit();
+  const early = trace.drain(false);
+  assert.equal(early.frames[0].webgl, undefined);
+  // A separate texture upload and the draw arrive before the first reply.
+  counters.mirrorBatch(32, batch);
+  for (const ms of [3, 5]) {
+    const mark = counters.webglDraw();
+    mark("resizeMs");
+    counters.mirrorBatch(8, batch);
+    mark();
+    for (const stage of ["boundsMs", "sceneMs", "particlesMs", "lightingMs", "presetMs", "hudMs"]) {
+      if (stage === "lightingMs") advance(ms);
+      mark(stage);
+    }
+    const stats = counters.finish();
+    trace.rendered({ worker: { ...stats, submitted: 100 + now(), workerMs: ms + 2, glDraws: 1,
+      workerTransferBytes: stats.mirrorBatches === 2 ? 40 : 8, workerMaxTransferBytes: stats.mirrorBatchBytes,
+      workerUploadMs: stats.mirrorBatches - 1, dispatchToSubmitMs: ms + 3 } });
+  }
+  const late = trace.drain(true);
+  const rows = [...early.frames, ...late.frames].map(row => ({ ...row, wasmImports: 1 }));
+  for (const timing of late.timings) Object.assign(rows.find(r => r.startMs === timing.startMs), timing);
+  const run = () => analyze(rows, { renderer: "webgl2", graphics: "potato", boundary: true, renderWorker: true });
+  const { phases } = run();
+  assert.equal(phases.startup.webgl.lightingMs.mean, 3);
+  assert.equal(phases.startup.webgl.mirrorMs.mean, 2);
+  assert.equal(phases.join.webgl.lightingMs.mean, 5);
+  assert.equal(phases.join.webgl.mirrorMs.mean, 1);
+  assert.equal(phases.join.jsImportMs.mean, 12);
+  delete rows[1].webgl;
+  assert.throws(run, /Invalid WebGL/);
 });
 
 test("join delayed worker submissions to the right WASM frames across drains", () => {

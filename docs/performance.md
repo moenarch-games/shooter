@@ -214,10 +214,11 @@ heavy --gpu node scripts/performance/run.mjs --renderer webgl2 --phone --render-
 
 The image check compares scripted Drydock and Assembly Works frames on the
 page, in the worker and after blocking worker creation. The performance runner
-rejects startup fallback. Use `--details` for WASM import counts. The page's
-`--boundary` and `--gpu-timing` probes cannot see worker GL calls. The worker
-records draws across all Three.js passes and counts WebGL program links.
-Page-only GL buffer and texture counters are unavailable in this mode.
+rejects startup fallback. Use `--details` for WASM import counts. With
+`--boundary` the page measures the WASM bindings through dispatch and the
+worker reports the [WebGL stages](#attribute-webgl-work) on submission. The
+worker counts draws across Three.js passes and program links. GL buffer and
+texture counters and `--gpu-timing` are available only with page rendering.
 
 - `workMs` and `renderMs` cover main-thread work through draw dispatch.
   `workerUploadMs` covers earlier texture messages, which can overlap that work.
@@ -337,17 +338,31 @@ means in the console, then inspect `runs[].frames[worstFrame].webgl` alongside
 `glPrograms`, `glDraws` and `glBufferBytes`. The same fields have distributions
 under `summary.phases[phase].webgl`.
 
+To inspect first fire on the worker, find the slowest submitted draw in that
+phase. The page can start the next frame before this draw finishes, so the
+longest frame interval and longest worker call can occur at different indices.
+
+```sh
+heavy --gpu node scripts/performance/run.mjs --phone --graphics potato \
+  --renderer webgl2 --render-worker --boundary --out target/thread switch-match
+jq '.runs[] | [.frames[] | select(.phase == "first-fire")] | max_by(.workerMs)
+  | {index, tick, workMs, workerMs, workerDeliveryMs, glPrograms, webgl}' \
+  target/thread/switch-match-webgl2-potato-phone.json
+```
+
 - `mirrorMs` sums WorldMirror application time, including command parsing
   and separate texture batches before the draw. Check `commands`, instance
   `rows`, scene `batches` created and `drops` removed. `uploadBytes` counts
-  geometry and texture data copied into three.js arrays. GPU buffer calls
-  are measured separately.
+  geometry and texture data copied into three.js arrays. In worker mode
+  the separate uploads contribute to both `workerUploadMs` and `mirrorMs`.
+  Only the final message contributes to `workerMs`.
 - The other stages cover canvas resize, skinned bounds, scene parsing and
   setup, particle steps, the lighting render call, synchronous preset
   preparation and HUD painting. Asynchronous shader completion can land in
-  a later frame. These elapsed times include driver waits and probe overhead
-  and overlap the import and JSON timings below. Avoid adding them together
-  with binding times or interpreting them as GPU duration.
+  a later frame. These elapsed times include driver waits and probe overhead.
+  On the page they overlap the import and JSON timings below. On the worker
+  they can overlap work on a later page frame. Avoid adding them to binding
+  times or interpreting them as GPU duration.
 
 ### Investigate the WASM and JavaScript boundary
 
