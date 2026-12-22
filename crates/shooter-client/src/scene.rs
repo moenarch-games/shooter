@@ -354,10 +354,8 @@ impl ZoneMarker {
             (Some(mut marker), Some(control)) if marker.zone == control.zone => {
                 if marker.holder != control.holder {
                     marker.holder = control.holder;
-                    world.set_material(
-                        marker.material,
-                        &glowing(zone_tint(control.holder), ZONE_NITS),
-                    );
+                    let color = glowing(zone_tint(control.holder), ZONE_NITS);
+                    world.set_material_colors(marker.material, color.base_color, color.emissive);
                 }
                 Some(marker)
             }
@@ -662,9 +660,7 @@ fn fighter_material(health: f32, glow: f32) -> StandardMaterial {
 struct FighterInstances {
     body: InstanceId,
     material: MaterialId,
-    /// The health and hit glow `material` shows. render-engine rebuilds a material's GPU buffer
-    /// on each `set_material` (in WebGPU those pile up until garbage collection), so it is only
-    /// set when they change.
+    /// The health and hit glow already shown. Skip unchanged uniform writes.
     shown: Option<(f32, f32)>,
     gun: InstanceId,
     blade: InstanceId,
@@ -901,9 +897,11 @@ impl Actors {
                 Some(view) => {
                     let look = (view.health, view.glow);
                     if !view.robot && instances.shown != Some(look) {
-                        world.set_material(
+                        let color = fighter_material(view.health, view.glow);
+                        world.set_material_colors(
                             instances.material,
-                            &fighter_material(view.health, view.glow),
+                            color.base_color,
+                            color.emissive,
                         );
                         instances.shown = Some(look);
                     }
@@ -1314,6 +1312,27 @@ mod tests {
     use shooter_sim::MapId;
 
     #[test]
+    fn changing_the_zone_holder_only_updates_the_marker_colors() {
+        use super::{World, ZoneMarker};
+        use shooter_sim::control::{ControlPoint, Holder, zone_of};
+
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut point = ControlPoint::new(zone_of(None));
+        let marker = ZoneMarker::follow(None, &mut world, Some(&point));
+        world.world.mirror_changes(&[]);
+        point.holder = Holder::Team(0);
+        let marker = ZoneMarker::follow(marker, &mut world, Some(&point));
+        let changes = world.world.mirror_changes(&[]);
+        let commands: Vec<serde_json::Value> = serde_json::from_str(&changes.commands).unwrap();
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0]["op"], "materialColors");
+        assert_eq!(commands[0]["baseColor"], serde_json::json!([0.2, 0.5, 1]));
+        assert_eq!(commands[0]["emissive"], serde_json::json!([300, 750, 1500]));
+        let _unchanged = ZoneMarker::follow(marker, &mut world, Some(&point));
+        assert_eq!(world.world.mirror_changes(&[]).commands, "[]");
+    }
+
+    #[test]
     fn each_kit_map_has_its_own_light_and_the_greyboxes_keep_theirs() {
         assert_eq!(Lighting::of(MapId::Greybox), Lighting::GREYBOX);
         assert_eq!(Lighting::of(MapId::GreyboxYard), Lighting::GREYBOX);
@@ -1378,10 +1397,15 @@ mod tests {
             actors.update(&mut world, &[fighter], &[], &[], &[], None);
             let changes = world.world.mirror_changes(&[]);
             let commands: Vec<serde_json::Value> = serde_json::from_str(&changes.commands).unwrap();
-            assert_eq!(
-                commands.iter().filter(|c| c["op"] == "material").count(),
-                expected
-            );
+            assert!(!commands.iter().any(|c| c["op"] == "material"));
+            let colors: Vec<_> = commands
+                .iter()
+                .filter(|c| c["op"] == "materialColors")
+                .collect();
+            assert_eq!(colors.len(), expected);
+            if let Some(color) = colors.first() {
+                assert_eq!(color["emissive"], serde_json::json!([4000, 3400, 2800]));
+            }
         }
     }
 }
