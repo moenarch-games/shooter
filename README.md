@@ -195,6 +195,9 @@ create a device, the page loads render-engine's WebGL 2 package, `three-lighting
 Three.js dependency. This requires WebGL 2 with floating-point render targets. Both paths use
 the same Rust scene. On WebGL 2, `WorldMirror` draws its meshes, `ParticleEmitter` runs the
 effects and a transparent canvas paints the game's UI items over the scene.
+The canvas keeps its pixels when the text and shapes are identical. A resize,
+context restoration or changed command redraws the HUD. Screens with map
+previews repaint every frame because textures can change independently.
 
 WebGL 2 compiles shaders for each point light count. To limit compilation during firefights,
 the client keeps lights whose range intersects the camera view and fills unused slots with
