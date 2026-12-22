@@ -382,7 +382,7 @@ async function graphicsSettings(touch) {
         const render = Lighting.prototype.render;
         const trace = window.standardTrace = {
           requests: 0, steps: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false,
-          potatoSkies: 0, preparedMaps: 0, filtered: 0, lateFilters: 0,
+          potatoSkies: 0, preparedMaps: 0, filtered: 0, lateFilters: 0, casterViews: 0,
         };
         Lighting.prototype.prepareSteps = function (...args) {
           trace.requests++;
@@ -394,7 +394,16 @@ async function graphicsSettings(touch) {
           job.step = (budget) => {
             if (!released && trace.steps) return false;
             trace.preparedSky ||= Boolean(this.sky);
-            const done = step(budget);
+            // Only count offscreen shadow passes inside the preparation step.
+            const renderer = args[0];
+            const renderScene = renderer.render;
+            renderer.render = (scene, camera) => {
+              if (camera === this.shadowCamera && renderer.getRenderTarget()?.width === 1) trace.casterViews++;
+              return renderScene.call(renderer, scene, camera);
+            };
+            let done;
+            try { done = step(budget); }
+            finally { renderer.render = renderScene; }
             if (done) {
               trace.preparedMaps = window.sunMaps;
               if (this.sky) trace.filtered = this.skyPasses.environmentFilters;
@@ -478,6 +487,7 @@ async function graphicsSettings(touch) {
         "WebGL allocates four Standard sun maps during preparation and none on first draw", trace);
       check(trace.standard.filtered === 1 && trace.standard.lateFilters === 0,
         "WebGL filters the environment once before the first full draw", trace);
+      check(trace.standard.casterViews === 4, "WebGL prepares all four caster views offscreen", trace);
       check(preparedSky && skies === draws && potatoSkies === 0,
         "WebGL prepares the sky while Potato keeps drawing without it", trace);
     }
