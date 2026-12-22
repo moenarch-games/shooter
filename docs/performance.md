@@ -304,6 +304,17 @@ output directories for different diagnostic flags to preserve the same scenario 
    `endMs` include message delivery, and `beforeBytes` and `afterBytes` measure
    the worker's WASM memory capacity. An early trace can end before the reply.
 
+To locate main-thread simulation work, build with `scripts/build-web.sh` to keep
+Rust function names and run `heavy --gpu node scripts/performance/run.mjs --phone
+--graphics potato --renderer webgl2 --render-worker --cpu-profile battle destruction`.
+Open each `.cpuprofile` in Chromium DevTools. For example, camera rays under
+`Bot::think` contribute to `decisionsMs`, even though the physics engine casts
+them. The aim solver checks the space around the camera once per target and falls
+back to individual rays near cover. Compare both maps because cover density
+affects how often this works. Rebuild with `--pages` and repeat without
+`--cpu-profile` for timing. Compare total `decisionsMs` divided by total `ticks`
+in the scripted phase, alongside `tickMs` and frame intervals.
+
 For diagnosis add `--details` to count imported WASM calls on the main thread,
 `--gpu-timing` for WebGPU or WebGL 2, or `--cpu-profile` for a Chromium
 CPU profile. These options add overhead. WebGPU times sum render-engine's pass timestamp

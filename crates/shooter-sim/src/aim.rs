@@ -327,11 +327,7 @@ pub fn clear_reach(world: &World, eye: [f32; 3], to: [f32; 3]) -> f32 {
     }
 }
 
-fn camera_along(world: Option<&World>, eye: [f32; 3], forward: [f32; 3]) -> [f32; 3] {
-    let wanted = desired_camera(eye, forward);
-    let Some(world) = world else {
-        return wanted;
-    };
+fn pull_in(world: &World, eye: [f32; 3], wanted: [f32; 3]) -> [f32; 3] {
     let boom = sub(wanted, eye);
     let length = length(boom);
     if length <= f32::EPSILON {
@@ -345,7 +341,7 @@ fn camera_along(world: Option<&World>, eye: [f32; 3], forward: [f32; 3]) -> [f32
 /// front of the arena at once.
 #[must_use]
 pub fn camera(world: &World, eye: [f32; 3], direction: [i32; 3]) -> [f32; 3] {
-    camera_along(Some(world), eye, unit(direction))
+    pull_in(world, eye, desired_camera(eye, unit(direction)))
 }
 
 /// The intended target: the camera's centre ray along the Q16 `direction`, from level with
@@ -718,9 +714,37 @@ pub fn track(
 #[must_use]
 pub fn at(world: Option<&World>, eye: [f32; 3], point: [f32; 3]) -> (u16, i16) {
     let mut forward = normalize_or(sub(point, eye), [0.0, 0.0, 1.0]);
+    let mut wanted = desired_camera(eye, forward);
+    // One empty box can rule out all five rays for several corrections.
+    // Leave room for the camera to move by one clearance radius, then
+    // expand again for the ray offsets and 1 cm of rounding margin.
+    let half = scale(sub(wanted, eye), 0.5);
+    let extent = half.map(|v| v.abs() + CAMERA_CLEARANCE_UNITS);
+    let clear = world.is_some_and(|world| {
+        world
+            .overlap_box(
+                add(eye, half),
+                extent.map(|v| v + CAMERA_CLEARANCE_UNITS + 1.0),
+            )
+            .is_ok_and(|hits| hits.is_empty())
+    });
     for _ in 0..8 {
-        let camera = camera_along(world, eye, forward);
-        forward = normalize_or(sub(point, camera), forward);
+        let boom = sub(wanted, eye);
+        let camera = match world {
+            None => wanted,
+            // The eye stays fixed. If the end is still inside, so is the
+            // entire segment. Preserve pull_in's rounding at full reach.
+            Some(_) if clear && (0..3).all(|i| (boom[i] - half[i]).abs() <= extent[i]) => {
+                add(eye, boom)
+            }
+            Some(world) => pull_in(world, eye, wanted),
+        };
+        let next = normalize_or(sub(point, camera), forward);
+        if next.map(f32::to_bits) == forward.map(f32::to_bits) {
+            break;
+        }
+        forward = next;
+        wanted = desired_camera(eye, forward);
     }
     angles(forward).unwrap_or((0, 0))
 }
@@ -911,6 +935,48 @@ mod tests {
             assert!((i32::from(p) - i32::from(pitch)).abs() <= 1, "{pitch} {p}");
         }
         assert_eq!(angles([0.0; 3]), None);
+    }
+
+    #[test]
+    fn aiming_matches_all_eight_camera_checks_in_the_open_and_near_cover() {
+        use crate::physics::{RigidBody, Vec3i};
+        let eye = [0.25, 165.0, -0.5];
+        let mut world = World::new(Vec3i::ZERO);
+        world.add_body(RigidBody::floor(BodyId(1), 0)).unwrap();
+        let full_aim = |world: &World, point| {
+            let mut forward = normalize_or(sub(point, eye), [0., 0., 1.]);
+            for _ in 0..8 {
+                let camera = pull_in(world, eye, desired_camera(eye, forward));
+                forward = normalize_or(sub(point, camera), forward);
+            }
+            angles(forward).unwrap_or_default()
+        };
+        // At x = -55 the first boom clears the wall for a close target
+        // at (-50, 165, 120), then a later correction swings into it.
+        for wall in [None, Some(-55), Some(-15), Some(30), Some(-140)] {
+            if let Some(x) = wall {
+                world
+                    .add_body(RigidBody::fixed(
+                        BodyId(2),
+                        Vec3i::new(x, 180, -230),
+                        Vec3i::new(8, 50, 20),
+                    ))
+                    .unwrap();
+            }
+            for x in [-800., -50., 0., 50., 800.] {
+                for y in [0., 165., 400., 1600.] {
+                    for z in [10., 120., 900., 4200.] {
+                        let point = [x, y, z];
+                        assert_eq!(
+                            at(Some(&world), eye, point),
+                            full_aim(&world, point),
+                            "{wall:?} {point:?}"
+                        );
+                    }
+                }
+            }
+            world.remove_body(BodyId(2));
+        }
     }
 
     #[test]
