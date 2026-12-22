@@ -3,7 +3,7 @@ import test from "node:test";
 import { runInNewContext } from "node:vm";
 import { observe } from "./observe.mjs";
 
-function browser(gpuTiming, swiftshader = false) {
+function browser(gpuTiming, swiftshader = false, countImports = false) {
   const pending = [];
   class GPUQueue {
     submit() {}
@@ -17,9 +17,16 @@ function browser(gpuTiming, swiftshader = false) {
     info = { vendor: "google", architecture: "swiftshader", isFallbackAdapter: true };
     async requestDevice() { return { lost: new Promise((resolve) => { lose = resolve; }) }; }
   }
-  const window = { GPUQueue, GPUAdapter };
+  class GPUDevice {
+    createBuffer(descriptor) { return descriptor; }
+  }
+  class GPURenderPassEncoder {
+    drawIndirect(buffer, offset) { this.last = [buffer, offset]; }
+  }
+  const window = { GPUQueue, GPUAdapter, GPUDevice, GPURenderPassEncoder };
   // Playwright injects the serialized observer before the game's first submission.
-  runInNewContext(`(${observe})({ gpuTiming, swiftshader })`, { window, gpuTiming, swiftshader, Worker: class {},
+  runInNewContext(`(${observe})({ gpuTiming, swiftshader, countImports })`, {
+    window, gpuTiming, swiftshader, countImports, Worker: class {},
     addEventListener() {}, document: { addEventListener() {} }, performance: { now: () => now },
     PerformanceObserver: { supportedEntryTypes: [] },
   });
@@ -32,6 +39,26 @@ function browser(gpuTiming, swiftshader = false) {
   }
   return { window, pending, draw, loseDevice(reason) { lose(reason); }, setTime(t) { now = t; } };
 }
+
+test("detailed WebGPU traces distinguish missing counters, inactive emitters and indirect draws", () => {
+  for (const detailed of [false, true]) {
+    const { window, draw } = browser(false, false, detailed);
+    const device = new window.GPUDevice();
+    const pass = new window.GPURenderPassEncoder();
+    draw(0);
+    const args = device.createBuffer({ label: "particle counters" });
+    pass.drawIndirect(args, 0);
+    pass.drawIndirect(args, 32);
+    assert.deepEqual(pass.last, [args, 32]);
+    draw(16);
+    pass.drawIndirect(device.createBuffer({ label: "other geometry" }), 0);
+    draw(32);
+    const rows = window.shooterTrace.drain(true).frames;
+    assert.deepEqual(Array.from(rows, (row) => row.particleDraws ?? null),
+      detailed ? [null, 2, 0] : [null, null, null]);
+    assert.deepEqual(Array.from(rows, (row) => row.buffers), [0, 1, 1]);
+  }
+});
 
 test("GPU completion samples are bounded, once per frame and can arrive after a drain", async () => {
   const { window, draw, pending, setTime } = browser(true);

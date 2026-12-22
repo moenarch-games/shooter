@@ -100,6 +100,20 @@ test("WebGL applies one binary upload per kit texture plus one draw per frame", 
   assert.throws(analyzeKits, /mirror batches/);
 });
 
+test("WebGPU idle submits no particle draws while a scripted firefight still submits them", () => {
+  const rows = [16, 16, undefined].map((ms, i) => ({
+    ...frame(ms, i), phase: i ? "scripted" : "startup", wasmImports: 12, shots: i, particleDraws: 0,
+  }));
+  const run = (scenario) => analyze(rows, { ...options, countImports: true, scenario });
+  assert.equal(run("idle").phases.scripted.particleDraws.max, 0);
+  assert.throws(() => run("burst"), /particle/);
+  rows[1].particleDraws = 4;
+  assert.equal(run("burst").phases.scripted.particleDraws.mean, 2);
+  assert.throws(() => run("idle"), /particle/);
+  rows[1].particleDraws = null;
+  assert.throws(() => run("idle"), /particle/);
+});
+
 test("the Drydock burst reuses the WebGL Potato programs linked at startup", () => {
   const workload = { ...options, renderer: "webgl2", graphics: "potato", scenario: "burst" };
   const rows = [16, 16, undefined].map((ms, i) => ({
