@@ -265,7 +265,7 @@ impl Mounted {
             .zip(cycle.pieces.iter().map(|&(mesh, _)| &cycle.meshes[mesh].0))
     }
 
-    pub fn idle(&self, world: &mut World, library: &Library, frame: Mat4) {
+    pub fn idle(&self, world: &mut World, library: &Library, frame: Mat4, distant: bool) {
         let cycle = &CYCLES[self.index];
         let rest = match cycle.weapon {
             Weapon::PumpGun => cycle.clips[1].last().unwrap(),
@@ -283,7 +283,7 @@ impl Mounted {
                 blend: 0.,
             },
             Placement {
-                distant: false,
+                distant,
                 frame,
                 deck: None,
                 hook: None,
@@ -303,7 +303,10 @@ impl Mounted {
         for (i, &id) in self.ids.iter().enumerate() {
             let (mesh, role) = cycle.pieces[i];
             let (mut instance, levels) = library.0[self.index][mesh];
-            instance.mesh = levels.select(placement.distant && placement.hook.is_none());
+            // Only the flying magnet can be close to the camera independently
+            // of its owner. The launcher and the other guns stay on the robot.
+            let flying = role == Attachment::Hook && placement.hook.is_some();
+            instance.mesh = levels.select(placement.distant && !flying);
             let mut frame = if role == Attachment::Deck {
                 placement.deck.unwrap_or(HIDDEN)
             } else {

@@ -659,9 +659,17 @@ In a match, `robots/detail.rs` estimates pixels per metre at each fighter's
 depth from vertical field of view and scaled render height. Below 60 pixels
 per metre and beyond two metres it selects the smaller meshes. It keeps them
 until the projection reaches 80 pixels per metre or the camera comes within
-two metres. This gap avoids toggling at every step. Installation, highlighted
-parts and loose weapons keep the original geometry. Thin trim and lighting
-on small bevels can change at the transition.
+two metres. This gap avoids toggling at every step. Installation and highlighted
+parts keep the original geometry. Thin trim and lighting on small bevels can
+change at the transition.
+
+Station stock and dropped weapons use the same thresholds at their own
+positions. Floor contact always comes from the full model. The weapon in
+reach switches back to full detail for its pickup outline. During a grapple
+only the flying magnet can be close independently of the shooter, so the
+launcher and other guns still follow the shooter's detail level. Check the
+`salvage` scene before and after tick 150 and the `swing` scene on Assembly
+Works when changing how these meshes are selected.
 
 The client build uses meshoptimizer on the host. It bakes alternate indices
 for each rigid glTF primitive or animated weapon piece, keeping joints

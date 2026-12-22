@@ -13,7 +13,7 @@ use render_engine::glam::{Mat4, Vec3, Vec4};
 use render_engine::mesh::MeshData;
 use shooter_sim::Assembly;
 use shooter_sim::robot::{LOADOUTS, PartId};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 /// The kit's emissive factor 1 in render-engine's units (nits): its glows (the lens,
@@ -197,6 +197,7 @@ pub struct Robots {
     slots: Vec<Option<SlotRobot>>,
     /// The salvage lying about (shooter#184), by item ID: its kit model's instance and skin.
     loose: HashMap<u16, super::cycle::Mounted>,
+    distant_items: HashSet<u16>,
     outline: Outline,
     floor_poses: HashMap<&'static str, Mat4>,
     salvage: Vec<(u16, InstanceId, Option<SkinId>)>,
@@ -423,6 +424,7 @@ impl Robots {
             models,
             slots: Vec::new(),
             loose: HashMap::new(),
+            distant_items: HashSet::new(),
             outline: Outline::default(),
             floor_poses: HashMap::new(),
             salvage: Vec::new(),
@@ -471,10 +473,20 @@ impl Robots {
     /// metres, lit)` as its weapon's kit model lying on the floor where the host has it, with
     /// a glowing outline when it is the one the local robot would claim.
     pub fn salvage(&mut self, world: &mut World, items: &[(u16, &str, Vec3, bool)]) {
+        self.salvage_in_view(world, items, None);
+    }
+
+    pub(crate) fn salvage_in_view(
+        &mut self,
+        world: &mut World,
+        items: &[(u16, &str, Vec3, bool)],
+        camera: Option<detail::View>,
+    ) {
         let mut outlined = Vec::new();
         self.salvage.retain(|(id, instance, skin)| {
             let kept = items.iter().any(|item| item.0 == *id);
             if !kept {
+                self.distant_items.remove(id);
                 world.remove_instance(*instance);
                 if let Some(skin) = skin {
                     world.remove_skin(*skin);
@@ -485,6 +497,7 @@ impl Robots {
         self.loose.retain(|id, model| {
             let kept = items.iter().any(|item| item.0 == *id);
             if !kept {
+                self.distant_items.remove(id);
                 for &instance in &model.ids {
                     world.remove_instance(instance);
                 }
@@ -495,6 +508,15 @@ impl Robots {
             let Some(part) = shooter_sim::robot::BETA.parts.iter().find(|p| p.key == key) else {
                 continue;
             };
+            // The outline and floor contact use the original geometry. A
+            // claimable item must always show the same mesh as its outline.
+            let was_distant = self.distant_items.contains(&id);
+            let distant = !lit && camera.is_some_and(|c| c.small(at, was_distant));
+            if distant && !was_distant {
+                self.distant_items.insert(id);
+            } else if !distant && was_distant {
+                self.distant_items.remove(&id);
+            }
             if let std::collections::hash_map::Entry::Vacant(slot) = self.loose.entry(id)
                 && let Some(model) = self.cycles.spawn(world, part.kind)
             {
@@ -502,14 +524,19 @@ impl Robots {
             }
             if let Some(model) = self.loose.get(&id) {
                 let pose = self.floor_poses.entry(part.key).or_insert_with(|| {
-                    model.idle(world, &self.cycles, Mat4::IDENTITY);
+                    model.idle(world, &self.cycles, Mat4::IDENTITY, false);
                     floor_pose(
                         model
                             .pieces()
                             .map(|(id, mesh)| (world.instance(id).world_from_local, mesh)),
                     )
                 });
-                model.idle(world, &self.cycles, Mat4::from_translation(at) * *pose);
+                model.idle(
+                    world,
+                    &self.cycles,
+                    Mat4::from_translation(at) * *pose,
+                    distant,
+                );
                 if lit {
                     for (id, mesh) in model.pieces() {
                         if world.instance(id).world_from_local != HIDDEN {
@@ -531,7 +558,7 @@ impl Robots {
                 .entry(index)
                 .or_insert_with(|| world.add_material(&self.materials[index]));
             let placed = Instance {
-                mesh: self.meshes[entry].full,
+                mesh: self.meshes[entry].select(distant),
                 material,
                 world_from_local: Mat4::from_translation(at)
                     * *self.floor_poses.entry(part.key).or_insert_with(|| {
@@ -826,16 +853,19 @@ impl Robots {
                             distant: robot.distant && !posed_part.detached,
                             frame,
                             deck,
-                            hook: memory.last_hook.map(|target| {
-                                let t = if view.state.hook.is_some() {
-                                    (memory.hook_for * 60.
-                                        / f32::from(shooter_sim::grapple::LAUNCH_TICKS))
-                                    .min(1.)
-                                } else {
-                                    (1. - memory.hook_for / 0.4).max(0.)
-                                };
-                                frame.transform_point3(Vec3::Y * 0.393).lerp(target, t)
-                            }),
+                            hook: memory
+                                .last_hook
+                                .filter(|_| view.state.hook.is_some() || memory.hook_for < 0.4)
+                                .map(|target| {
+                                    let t = if view.state.hook.is_some() {
+                                        (memory.hook_for * 60.
+                                            / f32::from(shooter_sim::grapple::LAUNCH_TICKS))
+                                        .min(1.)
+                                    } else {
+                                        (1. - memory.hook_for / 0.4).max(0.)
+                                    };
+                                    frame.transform_point3(Vec3::Y * 0.393).lerp(target, t)
+                                }),
                             highlight: highlight(part.id),
                         },
                     );
@@ -987,6 +1017,98 @@ mod tests {
         }
     }
 
+    fn distant_camera() -> detail::View {
+        detail::View::new(
+            Vec3::ZERO,
+            crate::camera::View {
+                offset: -Vec3::Z * 30.,
+                forward: Vec3::Z,
+                fov: 1.,
+            },
+            720.,
+            Some(0),
+        )
+    }
+
+    #[test]
+    fn loose_weapons_share_their_floor_pose_and_restore_detail_for_claims() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let items = [
+            (1, "weapon.laser", Vec3::X, false),
+            (2, "weapon.shotgun", Vec3::ZERO, false),
+        ];
+        robots.salvage(&mut world, &items);
+        let laser = robots.salvage[0].1;
+        let shotgun = &robots.loose[&2];
+        let parts: Vec<_> = shotgun
+            .ids
+            .iter()
+            .map(|&id| (id, world.instance(id)))
+            .collect();
+        let original = world.instance(laser);
+        robots.salvage_in_view(&mut world, &items, Some(distant_camera()));
+        assert_ne!(world.instance(laser).mesh, original.mesh);
+        assert!(
+            parts
+                .iter()
+                .any(|(id, before)| world.instance(*id).mesh != before.mesh)
+        );
+        for (id, before) in &parts {
+            assert_eq!(
+                world.instance(*id).world_from_local,
+                before.world_from_local
+            );
+        }
+        let lit = items.map(|(id, key, at, _)| (id, key, at, true));
+        robots.salvage_in_view(&mut world, &lit, Some(distant_camera()));
+        assert_eq!(world.instance(laser).mesh, original.mesh);
+        assert_eq!(world.instance(laser).skin, original.skin);
+        assert!(robots.outline.meshes.contains_key(&original.mesh));
+        for (id, before) in parts {
+            assert_eq!(world.instance(id).mesh, before.mesh);
+        }
+        robots.salvage_in_view(&mut world, &items, Some(distant_camera()));
+        robots.salvage(&mut world, &[]);
+        assert!(robots.distant_items.is_empty());
+    }
+
+    #[test]
+    fn grappling_only_promotes_the_magnet_until_it_returns() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let mut view = standing(LOADOUTS[0].1);
+        let meshes = |robots: &Robots, world: &World, key| {
+            let robot = robots.slots[1].as_ref().unwrap();
+            let index = robot.model.parts.iter().position(|p| p.key == key).unwrap();
+            robot.cycles[index]
+                .as_ref()
+                .unwrap()
+                .ids
+                .iter()
+                .map(|&id| world.instance(id).mesh)
+                .collect::<Vec<_>>()
+        };
+        let mut draw = |view, dt| {
+            robots
+                .update_with_ghost(&mut world, &[view], dt, None, None, Some(distant_camera()))
+                .unwrap();
+            (
+                meshes(&robots, &world, "weapon.shotgun"),
+                meshes(&robots, &world, "weapon.grapple-hook"),
+            )
+        };
+        let resting = draw(view, 0.);
+        view.state.hook = Some(Vec3::NEG_Z * 28.);
+        let flying = draw(view, 0.1);
+        assert_eq!(flying.0, resting.0);
+        assert_ne!(flying.1, resting.1);
+        assert!(flying.1.iter().zip(&resting.1).any(|(a, b)| a == b));
+        view.state.hook = None;
+        assert_eq!(draw(view, 0.1), flying);
+        assert_eq!(draw(view, 0.6), resting);
+    }
+
     #[test]
     fn match_switches_meshes_in_place_and_workshop_restores_them() {
         let mut world = World::engine(render_engine::world::World::mirrored());
@@ -1006,16 +1128,7 @@ mod tests {
         }
         assert_eq!(ids.len(), 7);
         let before: Vec<_> = ids.iter().map(|&id| world.instance(id)).collect();
-        let camera = detail::View::new(
-            Vec3::ZERO,
-            crate::camera::View {
-                offset: -Vec3::Z * 30.,
-                forward: Vec3::Z,
-                fov: 1.,
-            },
-            720.,
-            Some(0),
-        );
+        let camera = distant_camera();
         robots
             .update_with_ghost(&mut world, &[view], 0., None, None, Some(camera))
             .unwrap();
