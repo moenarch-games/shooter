@@ -210,8 +210,18 @@ async function graphicsSettings(touch) {
   await page.addInitScript(() => {
     window.depthSizes = [];
     if (!window.GPUDevice) return;
-    window.resetPipelines = () => { window.lit = { sync: 0, async: 0, modules: 0 }; };
+    window.resetPipelines = () => {
+      window.lit = { sync: 0, async: 0, modules: 0 };
+      window.effects = { particles: 0, shaded: 0, waits: 0, bloom: 0, live: false, late: [] };
+    };
     window.resetPipelines();
+    const complete = GPUQueue.prototype.onSubmittedWorkDone;
+    GPUQueue.prototype.onSubmittedWorkDone = function () {
+      const result = complete.call(this);
+      if (!window.holdPipelines) return result;
+      window.effects.waits++;
+      return Promise.all([result, window.holdPipelines]).then(() => undefined);
+    };
     const submit = GPUQueue.prototype.submit;
     GPUQueue.prototype.submit = function (buffers) {
       if (window.shooterMenu?.graphicsPending) window.drewWhilePending = true;
@@ -220,12 +230,17 @@ async function graphicsSettings(touch) {
     const shader = GPUDevice.prototype.createShaderModule;
     GPUDevice.prototype.createShaderModule = function (descriptor) {
       if (descriptor.label?.startsWith("lit")) window.lit.modules++;
+      if (descriptor.label === "shaded particles") window.effects.shaded++;
       return shader.call(this, descriptor);
     };
-    for (const [method, kind] of [["createRenderPipeline", "sync"], ["createRenderPipelineAsync", "async"]]) {
+    for (const [method, kind] of [["createRenderPipeline", "sync"], ["createRenderPipelineAsync", "async"],
+      ["createComputePipeline", "sync"]]) {
       const original = GPUDevice.prototype[method];
       GPUDevice.prototype[method] = function (descriptor) {
         const result = original.call(this, descriptor);
+        if (kind === "async" && ["fragment", "fragment_soft"].includes(descriptor.label)) window.effects.particles++;
+        if (descriptor.label?.startsWith("bloom ")) window.effects.bloom++;
+        if (kind === "sync" && window.effects.live) window.effects.late.push(descriptor.label);
         if (descriptor.label !== "lit") return result;
         window.lit[kind]++;
         if (kind === "async" && window.holdPipelines) {
@@ -237,6 +252,8 @@ async function graphicsSettings(touch) {
     const create = GPUDevice.prototype.createTexture;
     GPUDevice.prototype.createTexture = function (descriptor) {
       const texture = create.call(this, descriptor);
+      // Full-size depth marks the replacement of the live targets after preparation.
+      if (texture.format.startsWith("depth") && texture.width > 1 && texture.sampleCount === 4) window.effects.live = true;
       if (texture.format.startsWith("depth")) window.depthSizes.push({ size: [texture.width, texture.height], samples: texture.sampleCount });
       return texture;
     };
@@ -278,9 +295,9 @@ async function graphicsSettings(touch) {
   // Include opening Settings in the trace so moving the stall one click earlier fails too.
   async function firstSwitch(name, scale) {
     await settle(30);
-    // Hold real compilation promises for one touch switch on either renderer,
+    // Hold real compilation promises for each direction that compiles on demand,
     // even on a machine whose pipeline cache is hot.
-    const cancel = touch && name === (webgl ? "Standard" : "Potato");
+    const cancel = touch && (!webgl || name === "Standard");
     if (webgl && name === "Standard") {
       await page.evaluate(async () => {
         const { Lighting } = await import("./packages/three-lighting/dist/index.js");
@@ -324,7 +341,7 @@ async function graphicsSettings(touch) {
     state = await until((s) => s.screen === "Settings", "Settings opens");
     await press(name);
     if (cancel) {
-      const current = webgl ? "Potato" : "Standard";
+      const current = name === "Standard" ? "Potato" : "Standard";
       await until((s) => s.graphics === name && s.graphicsPending, "the change waits for compilation");
       await page.waitForFunction(() => window.drewWhilePending);
       await press(current);
@@ -338,6 +355,11 @@ async function graphicsSettings(touch) {
       }
       await press(name);
       await until((s) => s.graphics === name && s.graphicsPending, "the new selection still waits");
+      if (!webgl && name === "Standard") {
+        await settle(4);
+        const effects = await page.evaluate(() => window.effects);
+        check(effects.waits > 0 && effects.bloom === 0, "effect preparation waits for the busy queue after cancellation", effects);
+      }
       await page.evaluate(() => window.releasePipelines());
     }
     state = await until((s) => s.graphics === name && !s.graphicsPending, `${name} applies live`);
@@ -345,13 +367,19 @@ async function graphicsSettings(touch) {
     await settle(10);
     const trace = await page.evaluate(() => {
       cancelAnimationFrame(window.switchFrame);
-      return { maxGapMs: Math.round(window.switchGap), lit: window.lit, shadows: window.shadowTrace };
+      return { maxGapMs: Math.round(window.switchGap), lit: window.lit, effects: window.effects, shadows: window.shadowTrace };
     });
     console.log(`First switch to ${name}`, trace);
     if (webgl && name === "Standard") {
       const { requests, programs, draws, links } = trace.shadows;
       check(requests === 1 && programs > 0 && draws > 0 && links === 0,
         "WebGL links the shadow programs once before the first full draw", trace);
+    }
+    if (!webgl && name === "Standard") {
+      const { particles, shaded, live, late, bloom, waits } = trace.effects;
+      check(bloom > 0 && (!cancel || waits >= 2), "Standard schedules its effects after queue progress", trace);
+      check(live && late.length === 0, "the first full-size frames create no synchronous pipelines", trace);
+      check(particles > 0 && shaded === 0, "only the particle shaders used by the game are requested", trace);
     }
     if (!webgl) check(trace.lit.modules === 0 && trace.lit.sync === 0 && trace.lit.async > 0,
       "the lighting shader is ready and new pipelines compile asynchronously", trace);

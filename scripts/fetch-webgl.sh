@@ -14,17 +14,15 @@ fetch_archive() {
   fi
 }
 
-fetch_archive "$cache/engine.tar.gz" 91fb2b71a17eb55edc1d30a33e6633f6cae45d7015c60184976b83fd12b3ef13 \
-  https://codeload.github.com/moritzbrantner/render-engine/tar.gz/d20bd1f196045ed4c9e6c823b82d9a2e13e839ae
+fetch_archive "$cache/engine.tar.gz" c803d85974afdd2f7e2ba310898b0269c36c3dd2d9ef4e2dbb7b7655c04d192d \
+  https://codeload.github.com/moritzbrantner/render-engine/tar.gz/21a8b4940cc8a98fdfabdb60d621119b62442b16
 fetch_archive "$cache/three.tar.gz" ff540832ded0cfe919764d24a3d88f3e2a05f23303f876423e4f893841e90728 \
   https://registry.npmjs.org/three/-/three-0.187.0.tgz
 
 # WorldMirror and the Rust World exchange revision-specific commands.
 source_sha=$(tar -xOzf "$cache/engine.tar.gz" --wildcards '*/SOURCE_SHA')
-if ! grep -F 'render-engine = {' Cargo.toml | grep -Fq "$source_sha"; then
-  echo "Update the three-lighting distribution to match the render-engine revision" >&2
-  exit 1
-fi
+cargo metadata --format-version 1 --locked --filter-platform wasm32-unknown-unknown |
+  node scripts/verify-webgl.mjs "$source_sha"
 tar -xzf "$cache/engine.tar.gz" --strip-components=1 -C "$dest" --wildcards '*/packages/*' '*/src/luts/*'
 tar -xzf "$cache/three.tar.gz" --strip-components=1 -C "$dest/three" \
   package/LICENSE package/build/three.module.js package/build/three.core.js \

@@ -35,10 +35,36 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 | `idle`, `cover`, `swing` | One tick per frame on Assembly Works, standing still, firing into cover or grappling |
 | `battle`, `destruction` | Scripted practice on Drydock or Assembly Works. Destruction requires broken cover at the end |
 
+If desktop combat slows down as soon as the mouse locks, repeat the same journey
+with `--browser chromium` and a separate output directory. This uses full Chromium
+in headless mode. The default `--browser headless-shell` can generate extra pointer
+events while recentering. Compare the raw frame intervals, pointer packets and game
+work around capture. Both binaries ship with `playwright install chromium` and can
+have identical version numbers. On Linux the full browser uses software compositing
+to avoid losing the first adapter during headless display setup. Check the recorded
+adapter for the GPU that actually drew the game. Comparisons require matching
+browser binaries and compositing settings.
+Android uses the connected phone's Chrome.
+
 Use `switch-match` to check whether a faster switch moved work to match entry or
 the first shot. Compare pipeline creation and frame intervals in the switch, `join`,
 `first-fire` and `combat` phases. The menu uses the starting preset's budget until
 the switch begins. The switch and subsequent play use the destination budget.
+Compare the longest frame with `inputToPresetMs`, the interval from the press to
+submission of the first frame with the requested quality applied. `inputToSubmitMs`
+can include a frame drawn with the previous setting during preparation. Neither
+measurement includes display scanout. On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
+pipeline. Register new particle emitters before the menu warm-up so the renderer
+can select their variants.
+
+For a cancellation check, run `heavy --gpu node scripts/menu-web.mjs target/graphics` with
+`SHOOTER_MENU_ONLY=graphics`. The touch run delays real pipeline and queue promises.
+It checks that the current view keeps drawing and that bloom waits until the queue
+is released. Use the unmodified `switch-match` journey to measure frame intervals.
+For native coverage, build with `cargo test -p shooter-client --lib --locked --no-run`.
+Run the printed test binary under `heavy --gpu` with
+`--ignored graphics_preparation_survives_cancellation_and_new_kits` to exercise a
+second request after the world changes.
 
 Live play uses the normal accumulator. After a hitch, check the following frame for
 catch-up ticks and the eight-tick cap. Scripted runs advance exactly one 60 Hz tick per
@@ -47,7 +73,10 @@ A scripted run cannot measure how input and catch-up interact during a live stal
 
 `--phone` uses landscape touch emulation with a 2× pixel ratio. `--cpu 4` requests
 Chromium CPU throttling. Both leave the host GPU in place. `--swiftshader` selects
-software rendering and shortens live runs for functional checks.
+software rendering and shortens live runs for functional checks. Chromium can lose
+the WebGPU device when creating the swap chain on Linux. A JavaScript submission
+can still succeed after that. The live runner rejects device loss and saves the
+partial trace. Rerun on a hardware adapter before interpreting the timings.
 
 ### Test Android Chrome over USB
 
@@ -112,8 +141,12 @@ output directories for different diagnostic flags to preserve the same scenario 
 For diagnosis add `--details` to count imported WASM calls on the main thread,
 `--gpu-timing` for supported WebGPU adapters, or `--cpu-profile` for a Chromium
 CPU profile. These options add overhead. GPU times sum render-engine's pass timestamp
-pairs. The four asynchronous readback slots skip samples when busy. Unsupported or
-late measurements are absent. WebGL has CPU and program-link counts only.
+pairs. With `--gpu-timing`, browser WebGPU also records `queueCompletionMs` from the
+end of the frame submission until JavaScript receives the queue completion callback.
+It includes earlier queued work and callback scheduling. A long delay alongside
+short pass times can point to a backlog or a busy main thread. It cannot tell when
+the display presented a frame. Both probes allow four outstanding samples each
+and skip frames while full. Unsupported or late measurements are absent. WebGL has CPU and program-link counts only.
 `--verify-textures` retains staging data to compare every transferred mip to the
 local decoder after sampling. `--no-workers` forces the recovery path. Keep these
 correctness runs separate from timing baselines.
@@ -142,7 +175,8 @@ heavy --gpu node scripts/performance/run.mjs --repeats 3 --out target/after --ba
 
 The comparison requires at least three repeats on each side and matching environments,
 workloads and phases. It compares median per-run p99 intervals, using maxima for startup
-and switches. An increase must exceed both 2 ms and 10% to flag a regression. Check
+and switches. Switches also compare the median time to apply the preset. An
+increase must exceed both 2 ms and 10% to flag a regression. Check
 startup milestones and raw traces as well. A missing or incompatible baseline is
 `incomparable`. Repeat a suspected regression before attributing it to a change.
 

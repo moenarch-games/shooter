@@ -18,7 +18,7 @@ function summarize(rows, graphics) {
   const target = budgets[graphics];
   const metrics = {};
   for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
-    "renderMs", "prepareMs", "inputToSubmitMs", "gpuMs", "ticks", "draws", "passes", "instanceUploads",
+    "renderMs", "prepareMs", "inputToSubmitMs", "inputToPresetMs", "gpuMs", "queueCompletionMs", "ticks", "draws", "passes", "instanceUploads",
     "instanceWrites", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
     "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
     "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
@@ -81,6 +81,9 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
     if (switching) quality = name.slice(7).toLowerCase();
     const target = budgets[quality];
     const summary = summarize(frames, quality);
+    if (switching && (summary.inputToPresetMs?.samples !== 1 || summary.inputToPresetMs.max < 0)) {
+      throw new Error(`Missing or invalid graphics selection timing in ${name}`);
+    }
     const longest = frames.reduce((worst, row) => (row.intervalMs ?? -1) > (worst.intervalMs ?? -1) ? row : worst);
     summary.worstFrame = longest.intervalMs == null ? null : longest.index;
     phases[name] = summary;
@@ -96,6 +99,9 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
     const shot = rows.find((row) => row.phase === "first-fire" && row.shots > 0);
     if (!shot || !rows.some((row) => row.phase.startsWith("switch-") && row.index < shot.index)) {
       throw new Error("Missing first shot after graphics switch");
+    }
+    if (renderer === "webgpu" && phases["first-fire"].pipelines?.max !== 0) {
+      throw new Error("Expected no synchronous WebGPU pipeline creation during first fire");
     }
   }
   if (scenario === "input") {
@@ -135,10 +141,9 @@ export function compare(base, candidate) {
   if (!phases.length || [...base.runs, ...candidate.runs].some((run) => !isDeepStrictEqual(names(run), phases))) {
     return { status: "incomparable" };
   }
-  for (const phase of phases) {
-    const metric = phase.startsWith("switch-") || phase === "startup" ? "max" : "p99";
+  function measure(phase, metric, select) {
     const median = (report) => {
-      const values = report.runs.map((r) => r.summary.phases[phase]?.intervalMs?.[metric]);
+      const values = report.runs.map((r) => select(r.summary.phases[phase]));
       if (!values.every(Number.isFinite)) return null;
       values.sort((a, b) => a - b);
       const mid = Math.floor(values.length / 2);
@@ -146,12 +151,19 @@ export function compare(base, candidate) {
     };
     const before = median(base);
     const after = median(candidate);
-    if (before == null || after == null) {
-      return { status: "incomparable" };
-    }
+    if (before == null || after == null) return false;
     const delta = after - before;
     changes.push({ phase, metric, before, after,
       regression: delta > 2 && delta > before * 0.1 });
+    return true;
+  }
+  for (const phase of phases) {
+    const switching = phase.startsWith("switch-");
+    const metric = switching || phase === "startup" ? "max" : "p99";
+    if (!measure(phase, metric, (s) => s?.intervalMs?.[metric]) ||
+        (switching && !measure(phase, "inputToPresetMs", (s) => s?.inputToPresetMs?.max))) {
+      return { status: "incomparable" };
+    }
   }
   return { status: changes.some((change) => change.regression) ? "regression" : "comparable", changes };
 }

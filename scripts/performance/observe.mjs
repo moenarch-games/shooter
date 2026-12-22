@@ -76,17 +76,35 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     const original = prototype?.[method];
     if (!original) return;
     prototype[method] = function (...args) {
-      count(...args);
+      count.call(this, ...args);
       return original.apply(this, args);
     };
   };
+  // A lost device can still accept submissions. Fail on the loss itself,
+  // before the next allocation raises a misleading size error in WASM.
+  const adapter = window.GPUAdapter?.prototype;
+  if (adapter) {
+    const request = adapter.requestDevice;
+    adapter.requestDevice = async function (...args) {
+      const device = await request.apply(this, args);
+      device.lost.then(({ reason, message }) => {
+        window.reportError(new Error(`WebGPU device lost (${reason}) ${message}`));
+      });
+      return device;
+    };
+  }
   const gpu = window.GPUDevice?.prototype;
   for (const [method, key] of Object.entries({
     createBuffer: "buffers", createTexture: "textures",
     createRenderPipeline: "pipelines", createComputePipeline: "pipelines",
     createRenderPipelineAsync: "asyncPipelines", createComputePipelineAsync: "asyncPipelines",
   })) hook(gpu, method, () => work[key]++);
-  hook(window.GPUQueue?.prototype, "submit", () => work.submits++);
+  let submittedQueue;
+  let pendingCompletions = 0;
+  hook(window.GPUQueue?.prototype, "submit", function () {
+    work.submits++;
+    if (gpuTiming) submittedQueue = this;
+  });
   hook(window.GPUQueue?.prototype, "writeBuffer", (_, offset, data, start = 0, count) => {
     const bytes = data.BYTES_PER_ELEMENT ?? 1;
     work.writeBufferBytes += count == null ? data.byteLength - start * bytes : count * bytes;
@@ -116,10 +134,14 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   let phaseStart = 0;
   let firstStartMs;
   let input;
+  let selection;
   let index = 0;
   let last;
   for (const event of ["pointerdown", "keydown", "touchstart"]) {
-    addEventListener(event, (e) => { input ??= e.timeStamp; }, { capture: true, passive: true });
+    addEventListener(event, (e) => {
+      input ??= e.timeStamp;
+      if (selection) selection.time ??= e.timeStamp;
+    }, { capture: true, passive: true });
   }
   window.shooterTraceFrame = (json) => {
     const frame = JSON.parse(json);
@@ -131,6 +153,25 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
       wasmMemoryBytes: memory?.buffer.byteLength ?? null,
       // Chromium's sampled JS heap is distinct from WASM linear memory.
       jsHeapBytes: performance.memory?.usedJSHeapSize ?? null };
+    // The menu publishes the requested preset and pending flag after drawing.
+    // The first submission after input can still be using the original preset.
+    if (selection?.time != null && frame.rendered && window.shooterMenu?.graphics === selection.target &&
+        window.shooterMenu.graphicsPending === false) {
+      last.inputToPresetMs = performance.now() - selection.time;
+      selection = undefined;
+    }
+    // Sample once after the frame's final submission. Bound outstanding callbacks
+    // even if the driver stops processing work. Never wait in the drawing path.
+    if (submittedQueue && pendingCompletions < 4) {
+      const start = performance.now();
+      const { startMs } = frame;
+      pendingCompletions++;
+      submittedQueue.onSubmittedWorkDone().then(() => {
+        pendingCompletions--;
+        timings.push({ startMs, queueCompletionMs: performance.now() - start });
+      }, () => { pendingCompletions--; }); // Device loss is reported separately.
+    }
+    submittedQueue = undefined;
     frames.push(last);
     work = counters();
   };
@@ -163,6 +204,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     get count() { return index; },
     phase(name) {
       phase = name;
+      selection = name.startsWith("switch-") ? { target: name.slice(7) } : undefined;
       phaseStart = index;
       firstStartMs = undefined;
     },
