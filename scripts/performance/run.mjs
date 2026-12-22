@@ -6,11 +6,12 @@ import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { chromium } from "playwright";
-import { confirmSwiftShader, graphicsArgs, waitForFirstQueue } from "./browser.mjs";
+import { profileWindow, rankAllocations, rankCpu } from "./phase-profile.mjs";
+import { confirmSwiftShader, graphicsArgs, installCaptureHold, waitForFirstQueue } from "./browser.mjs";
 import { installBoundary, stagingLabel, verifyStaging } from "./boundary.mjs";
 import { endurance } from "./endurance.mjs";
 import { android } from "./android.mjs";
-import { journeyBrowser, journeys, play } from "./journeys.mjs";
+import { journeyBrowser, journeys, play, warmupFrames } from "./journeys.mjs";
 import { budgets, analyze, compare, measuresFirstQueue, unexpectedMotion } from "./metrics.mjs";
 import { connect } from "./latency.mjs";
 import { observe } from "./observe.mjs";
@@ -23,11 +24,15 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: {
   android: { type: "boolean" }, phone: { type: "boolean" }, details: { type: "boolean" }, swiftshader: { type: "boolean" },
   cpu: { type: "string", default: "1" }, repeats: { type: "string", default: "1" },
   delay: { type: "string", default: "0" }, seconds: { type: "string", default: "900" },
-  "verify-staging": { type: "boolean" },
+  "verify-staging": { type: "boolean" }, allocations: { type: "string" }, "cpu-phase": { type: "string" },
   boundary: { type: "boolean" }, "cpu-profile": { type: "boolean" }, "verify-textures": { type: "boolean" },
   baseline: { type: "string" }, out: { type: "string", default: "target/performance" },
 } });
 const { renderer, graphics, out, baseline } = values;
+const phase = values.allocations ?? values["cpu-phase"];
+if (phase !== undefined && (!phase || values["cpu-profile"] || (values.allocations && values["cpu-phase"]))) {
+  throw new Error("Choose one of --allocations PHASE, --cpu-phase PHASE or --cpu-profile");
+}
 const renderWorker = !!values["render-worker"];
 if (renderWorker && (renderer !== "webgl2" || values["no-workers"] || values["gpu-timing"])) {
   throw new Error("--render-worker requires WebGL 2 with workers enabled and --gpu-timing disabled");
@@ -109,6 +114,9 @@ async function sample(options, repeat) {
       }
       connection = await connect(host, delay);
     }
+    const kind = options.cpuPhase ? "cpu" : "allocations";
+    const sampling = phase && profileWindow(await page.context().newCDPSession(page), phase, kind);
+    if (sampling && options.frames) await page.addInitScript(installCaptureHold);
     if (options.cpuProfile) {
       profiler = await page.context().newCDPSession(page);
       await profiler.send("Profiler.enable");
@@ -120,7 +128,9 @@ async function sample(options, repeat) {
     }
     if (options.boundary) await page.addInitScript(installBoundary, origin);
     const firstQueue = measuresFirstQueue(options);
-    await page.addInitScript(observe, { ...options, origin, firstQueue, graphics: options.initialGraphics ?? graphics });
+    const observation = { ...options, origin, firstQueue, graphics: options.initialGraphics ?? graphics };
+    if (sampling && options.frames) observation.holdAfter = warmupFrames;
+    await page.addInitScript(observe, observation);
     const drain = async (final) => {
       const chunk = await page.evaluate((final) => {
         // Keep the frame list and the import totals read later in sync even
@@ -138,7 +148,9 @@ async function sample(options, repeat) {
     };
     // Keep the partial trace on page errors, even when the game stops producing frames.
     const failure = new Promise((_, reject) => page.once("pageerror", reject));
-    const result = await Promise.race([failure, play(page, origin, options, drain, connection?.url)]);
+    if (sampling) await sampling.enter("startup");
+    const result = await Promise.race([failure, play(page, origin, options, drain, connection?.url, sampling)]);
+    const profile = sampling && await sampling.finish();
     // Freeze the sample before waiting. A slow GPU must not add menu frames
     // to the journey, and its first callback must reach the final drain.
     if (renderWorker || firstQueue || (swiftshader && renderer === "webgpu")) {
@@ -180,7 +192,7 @@ async function sample(options, repeat) {
     }
     if (result) {
       if (frames.length !== result.frames || frames.some((row) => row.ticks !== 1)) throw new Error("Invalid scripted cadence");
-      for (const row of frames.slice(60)) row.phase = "scripted";
+      for (const row of frames.slice(warmupFrames)) row.phase = "scripted";
     }
     if (!frames.some((row) => row.assetsReady) || (!options.noWorkers &&
         (info.workers.length !== 2 || info.workers.some((w) => !w.rgbaBytes)))) {
@@ -192,6 +204,19 @@ async function sample(options, repeat) {
     if (countImports && Object.values(info.importsByName).reduce((sum, n) => sum + n, 0) !==
         frames.reduce((sum, frame) => sum + frame.wasmImports, 0)) throw new Error("Inconsistent WASM import totals");
     const summary = analyze(frames, options, info.workers);
+    if (profile) {
+      const extension = options.cpuPhase ? "cpuprofile" : "heapprofile";
+      const file = `${options.scenario}-${renderer}-${graphics}-${phase}-${repeat}.${extension}`;
+      const count = frames.filter(row => row.phase === phase).length;
+      if (!count) throw new Error(`No frames recorded for ${phase}`);
+      const ranking = options.cpuPhase ? rankCpu(profile, origin) : rankAllocations(profile, origin, count);
+      await writeFile(path.join(out, file), JSON.stringify(profile));
+      summary[kind] = { phase, file, frames: count, ...ranking };
+      const measure = options.cpuPhase ? `${ranking.activeSamples} non-idle CPU samples` :
+        `estimated ${Math.round(ranking.estimatedBytesPerFrame)} JS heap B/frame`;
+      console.log(`${phase} page, ${count} frames, ${measure}`);
+      console.table(ranking.sites.slice(0, 10));
+    }
     if (options.verifyStaging) verifyStaging(summary.all.mappedCopies);
     if (options.seconds) summary.endurance = endurance(frames, options.seconds);
     return { screen: info.screen, verifiedTextures, practice: info.practice, workers: info.workers,
@@ -235,6 +260,8 @@ try {
       graphics, renderer, phone, ...(physical && { physical }), viewport, cpu, swiftshader, countImports,
       ...(countImports && journeys[scenario].frames && { geometry: renderer === "webgpu" ? "lit" : "webgl" }),
       ...(renderWorker && { renderWorker }), ...(boundary && { boundary }), ...(values["verify-staging"] && { verifyStaging: true }),
+      ...(values.allocations && { allocations: values.allocations }),
+      ...(values["cpu-phase"] && { cpuPhase: values["cpu-phase"] }),
       cpuProfile: !!values["cpu-profile"], verifyTextures: !!values["verify-textures"],
       gpuTiming: !!values["gpu-timing"], noWorkers: !!values["no-workers"] };
     const report = { version: 1, artifact, source, workload, runs: [] };
