@@ -27,7 +27,7 @@ export async function start(canvas) {
   canvas.after(hud);
   lane = {
     three, engine, world, particles, renderer, luts, mirror, scene,
-    hud: hud.getContext("2d"), previews: new WeakMap(),
+    paintHud: hudPainter(hud.getContext("2d"), mirror), previews: new WeakMap(),
     camera: new three.PerspectiveCamera(), emitters: [],
     lightSlots: pointLightSlots(three),
     updateBounds: skinBounds(three),
@@ -131,16 +131,12 @@ function prepareShadows(state, shadows) {
 
 export function draw(commands, data, sceneJson, items, [width, height], scale, shadows, steps, dt) {
   const start = lane.profiling ? performance.now() : 0;
-  const { renderer, mirror, camera, world, engine, scene, hud } = lane;
+  const { renderer, mirror, camera, world, engine, scene, paintHud } = lane;
   // Only the 3D canvas is upscaled by CSS. Keep HUD and hit regions at native size.
   const sceneWidth = Math.max(1, Math.round(width * scale));
   const sceneHeight = Math.max(1, Math.round(height * scale));
   if (renderer.domElement.width !== sceneWidth || renderer.domElement.height !== sceneHeight) {
     renderer.setSize(sceneWidth, sceneHeight, false);
-  }
-  if (hud.canvas.width !== width || hud.canvas.height !== height) {
-    hud.canvas.width = width;
-    hud.canvas.height = height;
   }
   upload(commands, data);
   lane.updateBounds(mirror.root);
@@ -163,7 +159,7 @@ export function draw(commands, data, sceneJson, items, [width, height], scale, s
     if (sunShadows) prepareShadows(lane, sunShadows);
     else lane.shadows = "ready";
   }
-  paintHud(hud, items);
+  paintHud(items, width, height);
   if (lane.profiling) performance.measure("shooter-webgl-draw", { start });
 }
 
@@ -185,7 +181,32 @@ function preview(texture) {
   return lane.previews.get(texture);
 }
 
-function paintHud(ctx, items) {
+// The 2D canvas keeps its pixels while the 3D view moves. Keep a private
+// copy of the last commands because the next WASM call can reuse the view.
+export function hudPainter(ctx, mirror) {
+  const { canvas } = ctx;
+  let previous = new Float32Array();
+  let length = -1;
+  canvas.addEventListener("contextrestored", () => { length = -1; });
+  return (items, width, height) => {
+    if (canvas.width !== width || canvas.height !== height) {
+      canvas.width = width;
+      canvas.height = height;
+    } else if (length === items.length) {
+      let i = 0;
+      while (i < length && previous[i] === items[i]) i++;
+      if (i === length) return;
+    }
+    length = -1;
+    if (!paintItems(ctx, mirror, items)) return;
+    if (previous.length < items.length) previous = new Float32Array(items.length);
+    previous.set(items);
+    length = items.length;
+  };
+}
+
+function paintItems(ctx, mirror, items) {
+  let reusable = true;
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   let fontSize = 0;
   for (let i = 0; i < items.length; i += 10) {
@@ -205,7 +226,9 @@ function paintHud(ctx, items) {
       if (tag === 0) {
         ctx.fill();
       } else {
-        const texture = lane.mirror.texture(tag - 1);
+        // The same command can point at a newly loaded or replaced preview.
+        reusable = false;
+        const texture = mirror.texture(tag - 1);
         if (!texture) continue;
         ctx.save();
         ctx.clip();
@@ -214,4 +237,5 @@ function paintHud(ctx, items) {
       }
     }
   }
+  return reusable;
 }
