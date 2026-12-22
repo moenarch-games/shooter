@@ -45,7 +45,7 @@ export async function initialize(canvas, hud) {
   scene.add(mirror.root);
   lane = {
     three, engine, world, particles, renderer, luts, mirror, scene,
-    paintHud: hudPainter(hud.getContext("2d"), mirror), previews: new WeakMap(),
+    paintHud: hudPainter(hud.getContext("2d"), mirror),
     camera: new three.PerspectiveCamera(), emitters: [],
     lightSlots: pointLightSlots(three),
     updateBounds: skinBounds(three),
@@ -277,22 +277,43 @@ function srgb(value) {
   return Math.round(255 * (value <= 0.0031308 ? 12.92 * value : 1.055 * value ** (1 / 2.4) - 0.055));
 }
 
-function preview(texture) {
-  if (!lane.previews.has(texture)) {
-    const { width, height, data } = texture.image;
-    const image = typeof document === "undefined" ? new OffscreenCanvas(width, height) : document.createElement("canvas");
-    image.width = width;
-    image.height = height;
-    image.getContext("2d").putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
-    lane.previews.set(texture, image);
-  }
-  return lane.previews.get(texture);
+// A handle can become available, change owners, or receive a region write
+// without changing the HUD commands. Only retain handles in the current paint.
+function hudPreviews(mirror) {
+  const visible = new Map();
+  const images = new WeakMap();
+  return {
+    current() {
+      for (const [id, texture] of visible) {
+        if (mirror.texture(id) !== texture || (texture && images.get(texture).version !== texture.version)) return false;
+      }
+      return true;
+    },
+    reset() { visible.clear(); },
+    get(id) {
+      const texture = mirror.texture(id);
+      visible.set(id, texture);
+      if (!texture) return;
+      const cached = images.get(texture);
+      if (cached && cached.version === texture.version) return cached.image;
+      const { width, height, data } = texture.image;
+      const image = typeof document === "undefined" ? new OffscreenCanvas(width, height) : document.createElement("canvas");
+      if (image.width !== width) image.width = width;
+      if (image.height !== height) image.height = height;
+      // The mirror already owns these RGBA8 bytes. putImageData copies them synchronously.
+      const pixels = new Uint8ClampedArray(data.buffer, data.byteOffset, data.byteLength);
+      image.getContext("2d").putImageData(new ImageData(pixels, width, height), 0, 0);
+      images.set(texture, { image, version: texture.version });
+      return image;
+    },
+  };
 }
 
 // Keep packed floats independently of the borrowed WASM view. A patch
 // replaces the middle, retaining prefix and suffix lengths in floats.
 export function hudPainter(ctx, mirror) {
   const { canvas } = ctx;
+  const previews = hudPreviews(mirror);
   let items = new Float32Array();
   let length = 0;
   let reusable = false;
@@ -305,7 +326,7 @@ export function hudPainter(ctx, mirror) {
     } else if (reusable && length === next) {
       let i = 0;
       while (i < patch.length && items[prefix + i] === patch[i]) i++;
-      if (i === patch.length) return;
+      if (i === patch.length && previews.current()) return;
     }
     if (items.length < next) {
       const larger = new Float32Array(next);
@@ -316,19 +337,29 @@ export function hudPainter(ctx, mirror) {
     items.set(patch, prefix);
     length = next;
     reusable = false;
-    reusable = paintItems(ctx, mirror, items.subarray(0, length));
+    previews.reset();
+    paintItems(ctx, previews, items.subarray(0, length));
+    reusable = true;
   };
 }
 
-function paintItems(ctx, mirror, items) {
-  let reusable = true;
+function paintItems(ctx, previews, items) {
   ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   let fontSize = 0;
+  let red, green, blue, alpha;
   for (let i = 0; i < items.length; i += 10) {
     const tag = items[i], x = items[i+1], y = items[i+2];
     const w = items[i+3], h = items[i+4], radius = items[i+5];
-    ctx.globalAlpha = items[i+9];
-    ctx.fillStyle = `rgb(${srgb(items[i+6])},${srgb(items[i+7])},${srgb(items[i+8])})`;
+    if (alpha !== items[i+9]) {
+      alpha = items[i+9];
+      ctx.globalAlpha = alpha;
+    }
+    if (tag <= 0 && (red !== items[i+6] || green !== items[i+7] || blue !== items[i+8])) {
+      red = items[i+6];
+      green = items[i+7];
+      blue = items[i+8];
+      ctx.fillStyle = `rgb(${srgb(red)},${srgb(green)},${srgb(blue)})`;
+    }
     if (tag < 0) {
       if (fontSize !== w) {
         ctx.font = `600 ${w}px "Barlow Semi Condensed"`;
@@ -341,18 +372,15 @@ function paintItems(ctx, mirror, items) {
       if (tag === 0) {
         ctx.fill();
       } else {
-        // The same command can point at a newly loaded or replaced preview.
-        reusable = false;
-        const texture = mirror.texture(tag - 1);
-        if (!texture) continue;
+        const image = previews.get(tag - 1);
+        if (!image) continue;
         ctx.save();
         ctx.clip();
-        ctx.drawImage(preview(texture), x, y, w, h);
+        ctx.drawImage(image, x, y, w, h);
         ctx.restore();
       }
     }
   }
-  return reusable;
 }
 
 // Accumulate every mirror batch up to and including the draw, even when
