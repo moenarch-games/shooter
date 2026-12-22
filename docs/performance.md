@@ -343,6 +343,30 @@ growth. The runner checks the destination totals against each frame's
 several copies. Adding those bytes to the upload would count data twice.
 These counters exclude texture writes and do not read buffer contents.
 
+### Identify WebGPU setup bursts
+
+Use `--renderer webgpu --boundary` to collect `gpuCreations` by descriptor
+label for each frame, phase and run. The counters record calls to create
+buffers, textures and bind groups, including repeated uses of a label.
+Unlabelled descriptors share `(unlabelled)`. The runner checks each category
+against its frame total. These are creation requests, so they cannot measure
+driver memory use, residency or GPU execution time.
+
+For example, find frames that set up materials during a live join. Compare
+with `tickMs` and `ticks` to separate simulation catch-up from setup.
+
+```sh
+heavy --gpu node scripts/performance/run.mjs --phone --renderer webgpu \
+  --graphics potato --boundary --out target/boundary switch-match
+jq '.runs[].frames[] | select(.phase == "join" and .gpuCreations.material) |
+  {index, tick, ticks, tickMs, workMs, material: .gpuCreations.material}' \
+  target/boundary/switch-match-webgpu-potato-phone.json
+```
+
+For a different subsystem, inspect the keys of `summary.all.gpuCreations`
+and select its labels. Compare setup calls with `bufferTransfers` on later
+frames to distinguish creating a buffer from writing to an existing one.
+
 ## Decide whether a change helped
 
 | Starting target | Average FPS | p99 interval | Longest frame during a switch to this setting |

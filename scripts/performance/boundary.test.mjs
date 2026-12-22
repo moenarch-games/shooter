@@ -5,17 +5,20 @@ import { installBoundary, summarizeBindings, summarizeMappedCopies, verifyStagin
 import { observe } from "./observe.mjs";
 import { analyze } from "./metrics.mjs";
 
-function page() {
+function page(boundary = true) {
   let now = 0;
   class GPUBuffer {
     label = "staging";
     getMappedRange() { return new ArrayBuffer(16); }
   }
-  const context = { window: { GPUQueue: class { submit() {} writeBuffer() {} },
+  const context = { window: {
+    GPUDevice: class { createBuffer() {} createTexture() {} createBindGroup() {} },
+    GPUQueue: class { submit() {} writeBuffer() {} },
     GPUCommandEncoder: class { copyBufferToBuffer() {} }, GPUBuffer }, Worker: class {}, performance: { now: () => now },
     TextDecoder: class extends globalThis.TextDecoder {}, addEventListener() {},
     document: { addEventListener() {} }, PerformanceObserver: { supportedEntryTypes: [] } };
-  runInNewContext(`(${installBoundary})(); (${observe})({ countImports: true, boundary: true })`, context);
+  if (boundary) runInNewContext(`(${installBoundary})()`, context);
+  runInNewContext(`(${observe})({ renderer: "webgpu", countImports: true, boundary: ${boundary} })`, context);
   return { ...context.window, advance(ms) { now += ms; }, run(source) { return runInNewContext(source, context); } };
 }
 
@@ -44,14 +47,67 @@ test("time belongs to the innermost binding, including reentry, throws and a fra
   assert.equal(b.bindings["export frame"].selfMs, 1);
 });
 
+// (import "env" "draw" (func)) (memory (export "memory") 1) (func (export "step") call 0)
+const drawModule = `Uint8Array.of(
+    0,97,115,109,1,0,0,0, 1,4,1,96,0,0, 2,12,1,3,101,110,118,4,100,114,97,119,0,0,
+    3,2,1,0, 5,3,1,0,1, 7,17,2,6,109,101,109,111,114,121,2,0,4,115,116,101,112,0,1,
+    10,6,1,4,0,16,0,11)`;
+
+test("WebGPU creations by label reconcile with frame totals and separate reused names", async () => {
+  const { run, shooterTrace, shooterTraceFrame } = page();
+  await run(`(async () => {
+    const device = new window.GPUDevice();
+    let first = true;
+    const { instance } = await WebAssembly.instantiate(${drawModule}, { env: { draw() {
+      device.createBuffer({ label: "material" });
+      device.createTexture(first ? {} : { label: "__proto__" });
+      if (first) device.createBindGroup({ label: "material" });
+      device.createBindGroup({ label: first ? "material" : "" });
+      first = false;
+    } } });
+    window.step = instance.exports.step;
+  })()`);
+  for (const startMs of [0, 16]) {
+    if (startMs) shooterTrace.phase("join");
+    run("window.step(); new window.GPUQueue().submit()");
+    shooterTraceFrame(JSON.stringify({ startMs, ticks: 1, draws: 1, rendered: true, ok: true, workMs: 1 }));
+  }
+  const rows = Array.from(shooterTrace.drain(true).frames);
+  const options = { renderer: "webgpu", graphics: "standard", countImports: true, boundary: true };
+  const { all, phases } = analyze(rows, options);
+  assert.deepEqual({ ...rows[0].gpuCreations.material }, { buffers: 1, textures: 0, bindGroups: 2 });
+  assert.equal(rows[1].gpuCreations.material.bindGroups, 0);
+  assert.deepEqual(all.gpuCreations.material, { buffers: 2, textures: 0, bindGroups: 2 });
+  assert.deepEqual(phases.startup.gpuCreations["(unlabelled)"], { buffers: 0, textures: 1, bindGroups: 0 });
+  assert.deepEqual(phases.join.gpuCreations["(unlabelled)"], { buffers: 0, textures: 0, bindGroups: 1 });
+  assert.throws(() => analyze([{ ...rows[0], gpuCreations: undefined }, rows[1]], options), /Missing GPU creations/);
+  assert.equal(all.gpuCreations.__proto__.textures, 1);
+  for (const field of ["buffers", "textures", "bindGroups"]) {
+    assert.throws(() => analyze([{ ...rows[0], [field]: 0 }, rows[1]], options), new RegExp(field));
+    const material = { ...rows[0].gpuCreations.material, [field]: -1 };
+    assert.throws(() => analyze([{ ...rows[0], gpuCreations: { material } }, rows[1]], options), /material/);
+  }
+});
+
+test("ordinary WebGPU traces count buffers without probing labels or bind groups", () => {
+  const { run, shooterTrace, shooterTraceFrame } = page(false);
+  run(`
+    const device = new window.GPUDevice();
+    const descriptor = { get label() { throw Error("unexpected label probe"); } };
+    device.createBuffer(descriptor);
+    device.createBindGroup(descriptor);
+  `);
+  shooterTraceFrame(JSON.stringify({ startMs: 0, rendered: true, ok: true }));
+  const [frame] = shooterTrace.drain(true).frames;
+  assert.equal(frame.buffers, 1);
+  assert.equal(frame.gpuCreations, undefined);
+  assert.equal(frame.bindGroups, undefined);
+});
+
 test("real WASM calls back into JS and memory growth keeps the byte counters on the right buffer", async () => {
   const { run, shooterTrace, shooterTraceFrame } = page();
-  // (import "env" "draw" (func)) (memory (export "memory") 1) (func (export "step") call 0)
   await run(`(async () => {
-    const bytes = Uint8Array.of(
-      0,97,115,109,1,0,0,0, 1,4,1,96,0,0, 2,12,1,3,101,110,118,4,100,114,97,119,0,0,
-      3,2,1,0, 5,3,1,0,1, 7,17,2,6,109,101,109,111,114,121,2,0,4,115,116,101,112,0,1,
-      10,6,1,4,0,16,0,11);
+    const bytes = ${drawModule};
     let shared;
     const imports = { env: { draw() {
       if (shared) {

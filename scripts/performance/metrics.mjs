@@ -7,6 +7,28 @@ export const budgets = {
   potato: { fps: 30, p99Ms: 50, switchMs: 50 },
 };
 
+function summarizeGPUCreations(rows) {
+  const totals = new Map();
+  for (const row of rows) {
+    const counts = { buffers: 0, textures: 0, bindGroups: 0 };
+    if (!row.gpuCreations) throw new Error(`Missing GPU creations in frame ${row.index}`);
+    for (const [label, entry] of Object.entries(row.gpuCreations)) {
+      const total = totals.get(label) ?? { buffers: 0, textures: 0, bindGroups: 0 };
+      for (const field of Object.keys(counts)) {
+        const value = entry[field];
+        if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Invalid ${label} ${field} in frame ${row.index}`);
+        total[field] += value;
+        counts[field] += value;
+      }
+      totals.set(label, total);
+    }
+    for (const [field, count] of Object.entries(counts)) {
+      if (count !== row[field]) throw new Error(`Inconsistent ${field} in frame ${row.index}`);
+    }
+  }
+  return Object.fromEntries(totals);
+}
+
 function summarizeBufferTransfers(rows) {
   const totals = new Map();
   for (const row of rows) {
@@ -47,6 +69,7 @@ function summarize(rows, graphics, boundary, renderer) {
     metrics[field] = stats(rows.map((row) => row[field]));
   }
   if (boundary) {
+    if (renderer === "webgpu") metrics.gpuCreations = summarizeGPUCreations(rows);
     metrics.bufferTransfers = summarizeBufferTransfers(rows);
     metrics.bindings = summarizeBindings(rows);
     metrics.mappedCopies = summarizeMappedCopies(rows);
