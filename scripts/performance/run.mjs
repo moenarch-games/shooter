@@ -258,7 +258,7 @@ try {
           .map(([label, sample]) => sample ? `, ${label} in ${sample.max.toFixed(1)} ms` : "").join("");
         console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}${applied}`);
         if (s.workerFps) {
-          console.log(`  worker ${s.workerFps.toFixed(1)} fps, dispatch to submission p99 ${s.dispatchToSubmitMs.p99.toFixed(1)} ms`);
+          console.log(`  worker ${s.workerFps.toFixed(1)} fps, dispatch to submission p99 ${s.dispatchToSubmitMs.p99.toFixed(1)} ms, reply p99 ${s.workerReplyMs.p99.toFixed(1)} ms`);
         }
         if (s.webgl) {
           const stages = Object.entries(s.webgl).filter(([key]) => key.endsWith("Ms"));

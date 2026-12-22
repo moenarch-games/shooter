@@ -239,6 +239,12 @@ texture counters and `--gpu-timing` are available only with page rendering.
   and drawing. `workerDeliveryMs` subtracts the worker's own elapsed time to
   estimate the combined message transfer, scheduling and queue delay. The
   input timers end at worker submission, even if the page has changed phases.
+- `workerReplyMs` measures the time from submission until the page handles
+  the reply and releases a queue slot. It includes worker bookkeeping, message
+  delivery and any delay scheduling the page. A late reply can stall the next
+  dispatch even when worker draws are fast. Compare it with `workerDeliveryMs`
+  and `workMs` before attributing a frame gap to rendering. GPU completion
+  and presentation are independent of this reply.
 - `averageFps` measures game frame starts. `workerFps` measures the time between
   completed worker draws. Neither measures display scanout. Check both rates,
   join and first-fire latency. CPU throttling in Chromium can affect the page
