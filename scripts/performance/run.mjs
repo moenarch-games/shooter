@@ -10,8 +10,8 @@ import { confirmSwiftShader, graphicsArgs, waitForFirstQueue } from "./browser.m
 import { installBoundary, stagingLabel, verifyStaging } from "./boundary.mjs";
 import { endurance } from "./endurance.mjs";
 import { android } from "./android.mjs";
-import { journeys, play } from "./journeys.mjs";
-import { budgets, analyze, compare, measuresFirstQueue } from "./metrics.mjs";
+import { journeyBrowser, journeys, play } from "./journeys.mjs";
+import { budgets, analyze, compare, measuresFirstQueue, unexpectedMotion } from "./metrics.mjs";
 import { connect } from "./latency.mjs";
 import { observe } from "./observe.mjs";
 import { serve } from "./serve.mjs";
@@ -37,11 +37,11 @@ const cpu = Number(values.cpu);
 const delay = Number(values.delay);
 const seconds = Number(values.seconds);
 const physical = !!values.android;
-const binary = values.browser ?? "headless-shell";
+const scenarios = positionals.length ? positionals : ["menu", "match"];
+const binary = journeyBrowser(scenarios, values);
 if (physical && values.browser) throw new Error("--android uses the phone's installed Chrome");
 if (!["headless-shell", "chromium"].includes(binary)) throw new Error("Expected --browser headless-shell or chromium");
 if (values["verify-staging"] && renderer !== "webgpu") throw new Error("--verify-staging requires WebGPU");
-const scenarios = positionals.length ? positionals : ["menu", "match"];
 if (physical && (values.phone || values.swiftshader || cpu !== 1 || scenarios.includes("hosted") || scenarios.includes("input"))) {
   throw new Error("--android uses the phone's own GPU, touch, CPU and offline journeys");
 }
@@ -250,6 +250,9 @@ try {
       }
       report.environment = environment;
       report.runs.push(run);
+      if (unexpectedMotion(run, workload)) {
+        console.warn("Unexpected locked mouse motion. Excluding this report from comparisons.", { binary });
+      }
       const { firstFrameMs, assetsReadyMs, firstQueueCompletionMs } = run.summary;
       const queue = firstQueueCompletionMs == null ? "" : `, first queue completion in ${firstQueueCompletionMs.toFixed(1)} ms`;
       console.log(`${scenario} first frame in ${firstFrameMs.toFixed(1)} ms, kits ready in ${assetsReadyMs.toFixed(1)} ms${queue}`);
@@ -258,7 +261,7 @@ try {
           .map(([label, sample]) => sample ? `, ${label} in ${sample.max.toFixed(1)} ms` : "").join("");
         console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}${applied}`);
         if (s.workerFps) {
-          console.log(`  worker ${s.workerFps.toFixed(1)} fps, dispatch to submission p99 ${s.dispatchToSubmitMs.p99.toFixed(1)} ms`);
+          console.log(`  worker ${s.workerFps.toFixed(1)} fps, dispatch to submission p99 ${s.dispatchToSubmitMs.p99.toFixed(1)} ms, reply p99 ${s.workerReplyMs.p99.toFixed(1)} ms`);
         }
         if (s.webgl) {
           const stages = Object.entries(s.webgl).filter(([key]) => key.endsWith("Ms"));

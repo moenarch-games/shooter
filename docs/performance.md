@@ -36,15 +36,20 @@ heavy --gpu node scripts/performance/run.mjs --out target/gpu --gpu-timing destr
 | `burst` | First 90 ticks of Drydock. Requires a shot after the 60 startup frames. WebGL 2 Potato must link programs at startup and none during the firefight at tick 79 |
 | `battle`, `destruction` | Scripted practice on Drydock or Assembly Works. Destruction requires broken cover at the end |
 
-If desktop combat slows down as soon as the mouse locks, repeat the same journey
-with `--browser chromium` and a separate output directory. This uses full Chromium
-in headless mode. The default `--browser headless-shell` can generate extra pointer
-events while recentering. Compare the raw frame intervals, pointer packets and game
-work around capture. Both binaries ship with `playwright install chromium` and can
-have identical version numbers. On Linux the full browser uses software compositing outside SwiftShader WebGPU
+Linux hardware runs use full headless Chromium when any requested journey
+locks the mouse. Other local runs, including touch and SwiftShader, default
+to the headless shell. Override with `--browser chromium` or
+`--browser headless-shell`. Install both with `playwright install chromium`.
+The shell can feed thousands of recenter samples to a stationary mouse.
+Check `lockedMotion` alongside `pointerPackets` because a single packet can
+contain all those samples. Unexpected locked camera motion disqualifies a
+desktop match report from comparisons. Only the `input` journey deliberately
+moves the locked mouse during `pointer-burst`.
+
+On Linux the full browser uses software compositing outside SwiftShader WebGPU
 to avoid losing the first adapter during headless display setup. Check the recorded
 adapter for the GPU that actually drew the game. Comparisons require matching
-browser binaries and compositing settings.
+browser binaries and compositing settings even when version numbers agree.
 Android uses the connected phone's Chrome.
 
 Use `switch-match` to check whether a faster switch moved work to match entry or
@@ -251,6 +256,12 @@ texture counters and `--gpu-timing` are available only with page rendering.
   and drawing. `workerDeliveryMs` subtracts the worker's own elapsed time to
   estimate the combined message transfer, scheduling and queue delay. The
   input timers end at worker submission, even if the page has changed phases.
+- `workerReplyMs` measures the time from submission until the page handles
+  the reply and releases a queue slot. It includes worker bookkeeping, message
+  delivery and any delay scheduling the page. A late reply can stall the next
+  dispatch even when worker draws are fast. Compare it with `workerDeliveryMs`
+  and `workMs` before attributing a frame gap to rendering. GPU completion
+  and presentation are independent of this reply.
 - `averageFps` measures game frame starts. `workerFps` measures the time between
   completed worker draws. Neither measures display scanout. Check both rates,
   join and first-fire latency. CPU throttling in Chromium can affect the page

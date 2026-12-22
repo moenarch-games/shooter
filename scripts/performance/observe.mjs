@@ -332,6 +332,8 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
       const { startMs, inputTime, result } = queued.shift();
       const { submitted, ...stats } = worker;
       const end = submitted - performance.timeOrigin;
+      // Submission ends the input timer. A late reply still holds a queue slot.
+      stats.workerReplyMs = Math.max(0, performance.now() - end);
       recordInput(stats, end, inputTime, result);
       // Time origins have limited precision. Clamp sub-millisecond rounding.
       stats.workerDeliveryMs = Math.max(0, stats.dispatchToSubmitMs - stats.workerMs);

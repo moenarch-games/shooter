@@ -129,6 +129,7 @@ test("join delayed worker submissions to the right WASM frames across drains", (
     submitted, workerMs: 8, workerTransferBytes: batches * 64, workerMaxTransferBytes: 64,
     workerUploadMs: batches - 1, dispatchToSubmitMs: 10, glDraws: 5, mirrorBatches: batches, mirrorBatchBytes: 60,
   } });
+  advance(85); // The page can be busy after both draws have been submitted.
   ack(110, 2);
   ack(130, 1);
   assert.equal(trace.idle, true);
@@ -141,6 +142,14 @@ test("join delayed worker submissions to the right WASM frames across drains", (
   assert.equal(run().all.averageFps, 1000 / 15);
   assert.equal(run().all.workerMaxTransferBytes.max, 64);
   assert.equal(run().all.workerUploadMs.max, 1);
+  assert.deepEqual(rows.map(row => row.workerReplyMs), [90, 70]);
+  assert.equal(run().all.workerReplyMs.mean, 80);
+  assert.equal(run().all.workerDeliveryMs.mean, 2);
+  for (const invalid of [undefined, -1, Infinity]) {
+    rows[0].workerReplyMs = invalid;
+    assert.throws(run, /Missing render worker/);
+  }
+  rows[0].workerReplyMs = 90;
   for (const invalid of [undefined, 59, 128, 129]) {
     rows[0].workerMaxTransferBytes = invalid;
     assert.throws(run, /Invalid render worker transfers/);
@@ -186,5 +195,7 @@ for (const worker of [false, true]) {
     assert.equal(frames[2].inputToShotMs, undefined);
     assert.equal(frames[3].inputToShotMs, worker ? 25 : 20);
     assert.equal(frames[3].workerDeliveryMs, worker ? 2 : undefined);
+    assert.equal(frames[2].workerReplyMs, worker ? 5 : undefined);
+    assert.equal(frames[3].workerReplyMs, worker ? 0 : undefined);
   });
 }

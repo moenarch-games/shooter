@@ -20,6 +20,14 @@ export const journeys = {
   swing: { map: "assembly-works", scene: "swing", frames: 240 },
 };
 
+// Every desktop match cycle locks the mouse. Even a stationary cursor can
+// produce thousands of recenter samples per frame in the Linux headless shell.
+export function journeyBrowser(scenarios, { browser, phone, android, swiftshader }, platform = process.platform) {
+  if (browser != null) return browser;
+  const capture = scenarios.some(name => journeys[name]?.cycles);
+  return platform === "linux" && capture && !phone && !android && !swiftshader ? "chromium" : "headless-shell";
+}
+
 export async function play(page, origin, options, drain, host) {
   const { scenario, renderer, graphics, phone, swiftshader } = options;
   const journey = journeys[scenario];

@@ -63,7 +63,7 @@ function summarize(rows, graphics, boundary, renderer) {
   const target = budgets[graphics];
   const metrics = {};
   for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
-    "workerMs", "workerTransferBytes", "workerIntervalMs", "dispatchToSubmitMs", "workerDeliveryMs", "renderMs", "prepareMs",
+    "workerMs", "workerTransferBytes", "workerIntervalMs", "dispatchToSubmitMs", "workerDeliveryMs", "workerReplyMs", "renderMs", "prepareMs",
     "inputToSubmitMs", "inputToPresetMs", "inputToMatchMs", "inputToShotMs", "gpuMs", "queueCompletionMs",
     "ticks", "draws", "passes", "instanceUploads", "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
     "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
@@ -132,6 +132,7 @@ export function analyze(rows, workload, workers = []) {
     if (renderer === "webgl2" && !(row.glDraws > 0)) throw new Error(`No WebGL draw in frame ${index}`);
     if (renderWorker && (!Number.isSafeInteger(row.workerTransferBytes) || row.workerTransferBytes < 0 ||
         !Number.isFinite(row.workerMs) || row.workerMs < 0 ||
+        !Number.isFinite(row.workerReplyMs) || row.workerReplyMs < 0 ||
         !Number.isFinite(row.dispatchToSubmitMs) || row.dispatchToSubmitMs < 0 ||
         (index && (!Number.isFinite(row.workerIntervalMs) || row.workerIntervalMs < 0)))) throw new Error(`Missing render worker submission in frame ${index}`);
     // Every texture travels separately. The draw carries at least the viewport size.
@@ -245,11 +246,19 @@ export function analyze(rows, workload, workers = []) {
     all, phases, worst, misses };
 }
 
+// Read the raw frames to catch older reports too. Only the input journey
+// deliberately turns the locked camera, during its pointer burst.
+export function unexpectedMotion(run, workload) {
+  return !!workload.cycles && !workload.phone && Array.isArray(run?.frames) && run.frames.some(
+    row => row.lockedMotion && !(workload.scenario === "input" && row.phase === "pointer-burst"));
+}
+
 // Only compare repetitions of the same journey on the same dedicated machine.
 // Require both a meaningful absolute increase and a relative one.
 export function compare(base, candidate) {
   const valid = (report) => report?.version === 1 && report.artifact && report.environment?.controlledId &&
-    report.workload?.scenario && Array.isArray(report.runs) && report.runs.length >= 3;
+    report.workload?.scenario && Array.isArray(report.runs) && report.runs.length >= 3 &&
+    !report.runs.some(run => unexpectedMotion(run, report.workload));
   if (!valid(base) || !valid(candidate) ||
       !isDeepStrictEqual(base.environment, candidate.environment) ||
       !isDeepStrictEqual(base.workload, candidate.workload)) {
