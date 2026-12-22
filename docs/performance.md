@@ -40,7 +40,7 @@ with `--browser chromium` and a separate output directory. This uses full Chromi
 in headless mode. The default `--browser headless-shell` can generate extra pointer
 events while recentering. Compare the raw frame intervals, pointer packets and game
 work around capture. Both binaries ship with `playwright install chromium` and can
-have identical version numbers. On Linux the full browser uses software compositing
+have identical version numbers. On Linux the full browser uses software compositing outside SwiftShader WebGPU
 to avoid losing the first adapter during headless display setup. Check the recorded
 adapter for the GPU that actually drew the game. Comparisons require matching
 browser binaries and compositing settings.
@@ -83,7 +83,7 @@ SwiftShader device and a completed queue submission from a rendered frame.
 They fail on device loss. The live runner saves the partial trace.
 
 Keep launch flags in `scripts/performance/browser.mjs` and the Linux profiler's
-`profiles/web-client.yaml` in sync. The software check disables GPU compositing.
+`profiles/web-client.yaml` in sync. Headless SwiftShader WebGPU keeps compositing enabled without a native Vulkan surface.
 Queue completion verifies work on the device. It cannot confirm what appeared
 on screen. Use hardware for visual evidence and frame timing comparisons.
 

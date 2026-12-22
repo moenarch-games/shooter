@@ -9,7 +9,8 @@ test("the Linux profiler and live runner use the same SwiftShader presentation p
   const args = graphicsArgs("webgpu", true, "linux");
   assert.ok(args.includes("--use-webgpu-adapter=swiftshader"));
   assert.ok(args.includes("--use-vulkan=swiftshader"));
-  assert.ok(args.includes("--disable-gpu-compositing"));
+  assert.ok(args.includes("--disable-vulkan-surface"));
+  assert.ok(!args.includes("--disable-gpu-compositing"));
   assert.ok(args.includes("--use-angle=vulkan"));
   assert.deepEqual(flags, args);
 });

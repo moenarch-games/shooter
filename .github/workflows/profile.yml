@@ -96,7 +96,8 @@ jobs:
         echo "$RUNNER_TEMP/${name}" >> "$GITHUB_PATH"
       install_playwright: true
       install_playwright_browsers: chromium
-      e2e_command: env SHOOTER_MENU_SWIFTSHADER=1 scripts/menu-web-host.sh target/menu-web
+      # Include the GPU process diagnostics when Chromium loses its device.
+      e2e_command: env DEBUG=pw:browser SHOOTER_MENU_SWIFTSHADER=1 scripts/menu-web-host.sh target/menu-web
       artifact_paths: target/menu-web
       upload_artifacts_on: always
       artifact_name_suffix: -menu-web

@@ -24,7 +24,7 @@ target:
     - --enable-features=Vulkan
     - --use-angle=vulkan
     - --use-vulkan=swiftshader
-    - --disable-gpu-compositing
+    - --disable-vulkan-surface
 run:
   warmup_iterations: 0
   measurement_iterations: 1

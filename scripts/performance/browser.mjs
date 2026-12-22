@@ -6,8 +6,9 @@ export function graphicsArgs(renderer, software, platform = process.platform) {
   if (renderer === "webgl2") return [...args, "--use-angle=swiftshader"];
   args.push("--use-webgpu-adapter=swiftshader");
   if (platform === "linux") {
-    // Compositing the entire page on the software adapter can stall each animation frame.
-    args.push("--enable-features=Vulkan", "--use-angle=vulkan", "--use-vulkan=swiftshader", "--disable-gpu-compositing");
+    // Headless Chromium has no native display surface. Keep compositing on
+    // so the WebGPU canvas is readable after the queue finishes.
+    args.push("--enable-features=Vulkan", "--use-angle=vulkan", "--use-vulkan=swiftshader", "--disable-vulkan-surface");
   }
   return args;
 }

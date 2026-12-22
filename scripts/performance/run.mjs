@@ -62,7 +62,7 @@ const swiftshader = !!values.swiftshader;
 // Full headless Chromium on Linux can lose the first adapter when it
 // initializes the display surface. Keep WebGPU/ANGLE on the requested adapter.
 const args = graphicsArgs(renderer, swiftshader);
-if (binary === "chromium" && process.platform === "linux" && !args.includes("--disable-gpu-compositing")) {
+if (binary === "chromium" && process.platform === "linux" && !(swiftshader && renderer === "webgpu")) {
   args.push("--disable-gpu-compositing");
 }
 const softwareCompositing = args.includes("--disable-gpu-compositing");
