@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { journeyBrowser } from "./journeys.mjs";
-import { confirmSwiftShader, graphicsArgs, installCaptureHold, softwareScreenshot, waitForSoftwareFrames, waitForSoftwarePreset, waitForSoftwareProfile } from "./browser.mjs";
+import { journeyBrowser, play } from "./journeys.mjs";
+import { confirmSwiftShader, graphicsArgs, installCaptureHold, softwareScreenshot, waitForProfile, waitForSoftwareFrames, waitForSoftwarePreset } from "./browser.mjs";
 
 test("the Linux profiler and live runner use the same SwiftShader presentation path", () => {
   const scenario = readFileSync(new URL("../../profiles/web-client.yaml", import.meta.url), "utf8");
@@ -46,8 +46,9 @@ function profilePage(samples) {
   const calls = [];
   return {
     calls,
+    async goto() {},
     async waitForFunction(test, argument, { timeout }) {
-      calls.push({ previous: argument.previous ?? argument, timeout });
+      calls.push({ previous: argument?.previous ?? argument, timeout });
       // Exercise the serialized predicate with a window like the page's.
       const window = samples.shift();
       const value = runInNewContext(`(${test})(argument)`, { window, argument });
@@ -57,26 +58,39 @@ function profilePage(samples) {
   };
 }
 
+test("hardware battles renew the stall timeout on frame progress and still need the result", async () => {
+  const progress = { shooterTrace: { count: 600 } };
+  const page = profilePage([{ shooterTrace: { count: 320 } }, progress,
+    { shooterProfile: { frames: 600, map: "drydock" } }]);
+  const run = (page) => play(page, "http://localhost", { scenario: "battle", renderer: "webgl2" });
+  assert.equal((await run(page)).frames, 600);
+  assert.deepEqual(page.calls, [0, 320, 600].map(previous => ({ previous, timeout: 30_000 })));
+  const stalled = profilePage([progress, progress]);
+  await assert.rejects(run(stalled), /600 of 600.*no progress/);
+});
+
 test("software profiles wait for the game's result even after the last frame callback", async () => {
   const page = profilePage([{ shooterTrace: { count: 2 } }, { shooterTrace: { count: 120 } },
     { shooterProfile: { frames: 120 } }]);
-  assert.equal((await waitForSoftwareProfile(page, 120)).frames, 120);
+  assert.equal((await waitForProfile(page, 120, { swiftshader: true })).frames, 120);
   assert.deepEqual(page.calls.map((call) => call.previous), [0, 2, 120]);
   assert.ok(page.calls.every((call) => call.timeout === 240_000));
 });
 
 test("a stopped software profile identifies the last frame and propagates game errors", async () => {
   const frame = { shooterTrace: { count: 5 } };
-  await assert.rejects(waitForSoftwareProfile(profilePage([frame, frame]), 120), /5 of 120.*no progress/);
+  await assert.rejects(waitForProfile(profilePage([frame, frame]), 120, { swiftshader: true }), /5 of 120.*no progress/);
   const error = profilePage([{ shooterProfile: { error: "lost device" } }]);
-  assert.equal((await waitForSoftwareProfile(error, 120)).error, "lost device");
+  assert.equal((await waitForProfile(error, 120, { swiftshader: true })).error, "lost device");
 });
 
-test("software progress cannot renew the overall deadline", async () => {
-  const page = profilePage([{ shooterTrace: { count: 1 } }, { shooterTrace: { count: 2 } }]);
-  const times = [0, 0, 5_399_000, 5_400_000];
-  await assert.rejects(waitForSoftwareProfile(page, 120, () => times.shift()), /2 of 120.*deadline/);
-  assert.deepEqual(page.calls.map((call) => call.timeout), [240_000, 1000]);
+test("frame progress cannot renew the overall profile deadline", async () => {
+  for (const [swiftshader, deadline, stall] of [[false, 600_000, 30_000], [true, 5_400_000, 240_000]]) {
+    const page = profilePage([{ shooterTrace: { count: 1 } }, { shooterTrace: { count: 2 } }]);
+    const times = [0, 0, deadline - 1000, deadline];
+    await assert.rejects(waitForProfile(page, 120, { swiftshader, now: () => times.shift() }), /2 of 120.*deadline/);
+    assert.deepEqual(page.calls.map((call) => call.timeout), [stall, 1000]);
+  }
 });
 
 test("software frame waits require fresh draws and allow a multi-frame wait to make progress", async () => {

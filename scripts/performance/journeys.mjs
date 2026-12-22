@@ -1,4 +1,4 @@
-import { waitForSoftwareFrames, waitForSoftwarePreset, waitForSoftwareProfile } from "./browser.mjs";
+import { waitForProfile, waitForSoftwareFrames, waitForSoftwarePreset } from "./browser.mjs";
 
 // The live journeys use real input and the real accumulator. Scripted runs
 // use exactly one tick per frame so a suspect tick can be played again.
@@ -82,13 +82,7 @@ export async function play(page, origin, options, drain, host) {
     });
   }
   if (!journey.live) {
-    let result;
-    if (swiftshader) {
-      result = await waitForSoftwareProfile(page, journey.frames);
-    } else {
-      await until(() => window.shooterProfile);
-      result = await page.evaluate(() => window.shooterProfile);
-    }
+    const result = await waitForProfile(page, journey.frames, { swiftshader });
     if (result.error || result.frames !== journey.frames || result.map !== journey.map) {
       throw new Error(JSON.stringify(result));
     }

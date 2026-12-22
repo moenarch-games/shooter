@@ -68,11 +68,12 @@ export async function waitForSoftwarePreset(page, name, now = () => performance.
   }
 }
 
-// SwiftShader can spend tens of seconds processing one Standard frame. Only
-// progress at the WASM frame boundary renews the stall timeout. The published
-// game result remains mandatory, with a separate cap for the entire run.
-export async function waitForSoftwareProfile(page, frames, now = () => performance.now()) {
-  const deadline = now() + 90 * 60_000;
+// A throttled battle can take more than 30 seconds in total. Only a new
+// WASM frame renews the stall timeout. Require the game's final result
+// before the overall deadline, even after the last callback.
+export async function waitForProfile(page, frames, { swiftshader = false, now = () => performance.now() } = {}) {
+  const stall = swiftshader ? 240_000 : 30_000;
+  const deadline = now() + (swiftshader ? 90 : 10) * 60_000;
   let previous = 0;
   try {
     for (;;) {
@@ -81,7 +82,7 @@ export async function waitForSoftwareProfile(page, frames, now = () => performan
       const handle = await page.waitForFunction((previous) => {
         const count = window.shooterTrace?.count;
         return window.shooterProfile ?? (count > previous && count);
-      }, previous, { polling: 500, timeout: Math.min(240_000, remaining) });
+      }, previous, { polling: 500, timeout: Math.min(stall, remaining) });
       try {
         const value = await handle.jsonValue();
         if (typeof value !== "number") return value;
@@ -91,7 +92,7 @@ export async function waitForSoftwareProfile(page, frames, now = () => performan
       }
     }
   } catch (error) {
-    throw new Error(`Software profile at frame ${previous} of ${frames}: ${error.message}`, { cause: error });
+    throw new Error(`Profile at frame ${previous} of ${frames}: ${error.message}`, { cause: error });
   }
 }
 
