@@ -130,6 +130,12 @@ output directories for different diagnostic flags to preserve the same scenario 
    together permanently grew WASM capacity on the first frame. WASM memory is
    linear memory capacity and the JS heap is a browser sample. Neither is a count of
    live Rust allocations. Compare their trends over repeated cycles.
+
+   For hit flashes, compare `mirrorBytes` over the same scripted battle ticks
+   after the first 60 frames. Check shot and draw counts alongside the bytes.
+   Each fighter owns only the finishes its build can use. When a new part can
+   change its finish without a rebuild, include all its variants in `Robots::spawn`
+   and exercise the switch in the mirrored world test in `robots/draw.rs`.
 5. `inputToSubmitMs` starts with a key, button or touch press and ends at the next
    observed frame submission. It is a responsiveness proxy. For firing, the runner
    also waits for a local shot. Worker records include input and decoded byte counts.
