@@ -81,7 +81,8 @@ test("join delayed worker submissions to the right WASM frames across drains", (
   trace.stop();
   submit();
   const ack = (submitted, batches) => trace.rendered({ worker: {
-    submitted, workerMs: 8, workerTransferBytes: 32, dispatchToSubmitMs: 10, glDraws: 5, mirrorBatches: batches, mirrorBatchBytes: 60,
+    submitted, workerMs: 8, workerTransferBytes: batches * 64, workerMaxTransferBytes: 64,
+    workerUploadMs: batches - 1, dispatchToSubmitMs: 10, glDraws: 5, mirrorBatches: batches, mirrorBatchBytes: 60,
   } });
   ack(110, 2);
   ack(130, 1);
@@ -93,6 +94,13 @@ test("join delayed worker submissions to the right WASM frames across drains", (
   const run = () => analyze(rows, { renderer: "webgl2", graphics: "standard", renderWorker: true });
   assert.equal(run().all.workerFps, 50);
   assert.equal(run().all.averageFps, 1000 / 15);
+  assert.equal(run().all.workerMaxTransferBytes.max, 64);
+  assert.equal(run().all.workerUploadMs.max, 1);
+  for (const invalid of [undefined, 59, 128, 129]) {
+    rows[0].workerMaxTransferBytes = invalid;
+    assert.throws(run, /Invalid render worker transfers/);
+  }
+  rows[0].workerMaxTransferBytes = 64;
   delete rows[1].workerMs;
   assert.throws(run, /Missing render worker/);
 });

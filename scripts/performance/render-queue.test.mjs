@@ -31,7 +31,8 @@ test("WASM subarrays survive memory growth before submission, in original call o
   queue.draw("changes", new Uint8Array(0), "scene", items, new Uint32Array([10, 20]), 1, true, 3, 0.1);
   assert.equal(items[0], 4);
   items[0] = 9;
-  const [calls] = frames;
+  assert.equal(frames.length, 2);
+  const calls = frames.flat();
   assert.deepEqual(calls.map(([name]) => name), ["upload", "add_emitter", "add_emitter", "burst", "grade", "draw"]);
   assert.deepEqual(calls[0][1][1], new Uint8Array([12, 4, 8]));
   assert.equal(calls[0][1][1].buffer.byteLength, 3);
@@ -58,4 +59,32 @@ test("bound the queue, drain the final capture and keep preparation across cance
   assert.equal(queue.busy(true), false);
   assert.deepEqual(frames.map(calls => calls.map(([method]) => method)),
     [["standard_pending", "draw"], ["draw"], ["draw"]]);
+});
+
+test("texture transfers preserve preceding edits and only draws occupy the frame queue", () => {
+  const messages = [];
+  const queue = renderQueue({
+    postMessage(message, transfer) {
+      messages.push(structuredClone(message, { transfer }));
+    },
+  }, true);
+  const texture = new Uint8Array([5, 6, 7]);
+  queue.grade(1, 2, 3);
+  queue.upload("first", texture);
+  assert.equal(messages.length, 1);
+  assert.equal(queue.busy(true), false);
+  texture.fill(8);
+  queue.upload("second", texture);
+  assert.equal(messages.length, 2);
+  assert.equal(queue.busy(true), false);
+  queue.draw("scene", new Uint8Array(9));
+  assert.equal(queue.busy(true), true);
+  assert.equal(queue.busy(false), false);
+  assert.deepEqual(messages.map(m => m.calls.map(([method]) => method)), [["grade", "upload"], ["upload"], ["draw"]]);
+  assert.deepEqual(messages.map(m => m.draw), [false, false, true]);
+  assert.deepEqual(messages.map(m => m.bytes), [3, 3, 9]);
+  assert.deepEqual(messages[0].calls[1][1][1], new Uint8Array([5, 6, 7]));
+  assert.deepEqual(messages[1].calls[0][1][1], new Uint8Array([8, 8, 8]));
+  queue.complete({ ready: false });
+  assert.equal(queue.busy(true), false);
 });

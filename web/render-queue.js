@@ -16,6 +16,14 @@ export function renderQueue(worker, measure = false) {
     }
     calls.push([method, args]);
   }
+  function send(draw) {
+    const bytes = measure && buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0);
+    const sent = measure && draw && performance.timeOrigin + performance.now();
+    worker.postMessage({ calls, draw, sent, bytes }, buffers);
+    if (draw) pending++;
+    calls = [];
+    buffers = [];
+  }
   return {
     busy: (drain) => pending >= (drain ? 1 : 2),
     complete(frame) {
@@ -24,7 +32,12 @@ export function renderQueue(worker, measure = false) {
     },
     grade: (...args) => enqueue("grade", ...args),
     burst: (...args) => enqueue("burst", ...args),
-    upload: (...args) => enqueue("upload", ...args),
+    upload(...args) {
+      // The client flushes one texture at a time. Transfer it with all
+      // preceding edits while WASM prepares the next one.
+      enqueue("upload", ...args);
+      send(false);
+    },
     emitter(description) {
       enqueue("add_emitter", description);
       return emitters++;
@@ -36,12 +49,7 @@ export function renderQueue(worker, measure = false) {
     },
     draw(...args) {
       enqueue("draw", ...args);
-      const bytes = measure && buffers.reduce((sum, buffer) => sum + buffer.byteLength, 0);
-      const sent = measure && performance.timeOrigin + performance.now();
-      worker.postMessage({ calls, sent, bytes }, buffers);
-      pending++;
-      calls = [];
-      buffers = [];
+      send(true);
     },
   };
 }
