@@ -41,7 +41,7 @@ import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
-import { confirmSwiftShader, graphicsArgs, waitForSoftwareFrames } from "./performance/browser.mjs";
+import { confirmSwiftShader, graphicsArgs, installCaptureHold, softwareScreenshot, waitForSoftwareFrames } from "./performance/browser.mjs";
 import { observe } from "./performance/observe.mjs";
 
 const root = path.resolve("web/dist");
@@ -121,7 +121,13 @@ async function open(options) {
     });
   }
   const opened = await context.newPage();
-  if (softwareWebGpu) await opened.addInitScript(observe, { swiftshader: true });
+  if (softwareWebGpu) {
+    // Exercise the real low-end preset on the CPU renderer. The graphics
+    // journey starts from fresh defaults and checks both presets itself.
+    const graphics = process.env.SHOOTER_MENU_ONLY === "graphics" ? undefined : "potato";
+    await opened.addInitScript(observe, { swiftshader: true, graphics });
+    await opened.addInitScript(installCaptureHold);
+  }
   opened.on("console", (message) => logs.push(message.text()));
   opened.on("pageerror", (error) => {
     logs.push(`page error: ${error.message}`);
@@ -169,15 +175,8 @@ async function until(ready, what, source = read) {
 async function shoot(name, timeout = 30_000) {
   shots += 1;
   const file = path.join(out, `browser-${String(shots).padStart(2, "0")}-${name}.png`);
-  // Capturing the composited canvas can wait behind several software frames.
-  // Keep the frame count even on a timeout, without delaying hardware captures.
-  const progress = () => page.evaluate(() => window.shooterTrace?.readyFrames).catch(() => null);
-  const start = softwareWebGpu ? await progress() : null;
-  try {
-    await page.screenshot({ path: file, timeout: softwareWebGpu ? 300_000 : timeout });
-  } finally {
-    if (softwareWebGpu) console.log(`   ${name} capture, rendered frames ${start} to ${await progress()}`);
-  }
+  if (softwareWebGpu) await softwareScreenshot(page, file);
+  else await page.screenshot({ path: file, timeout });
   console.log(`   ${file}`);
 }
 

@@ -69,3 +69,44 @@ export async function waitForSoftwareProfile(page, frames, now = () => performan
     throw new Error(`Software profile at frame ${previous} of ${frames}: ${error.message}`, { cause: error });
   }
 }
+
+// Let the compositor finish a screenshot without submitting more game frames
+// behind it. Installed only in the functional software menu test. Preserve the
+// original request IDs so cancellation still works while a callback is held.
+export function installCaptureHold() {
+  const request = window.requestAnimationFrame.bind(window);
+  const cancel = window.cancelAnimationFrame.bind(window);
+  const deferred = new Map();
+  let holding = false;
+  window.requestAnimationFrame = (draw) => {
+    const id = request((time) => {
+      if (holding) deferred.set(id, draw);
+      else draw(time);
+    });
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => {
+    if (!deferred.delete(id)) cancel(id);
+  };
+  window.holdForCapture = (hold) => {
+    holding = hold;
+    if (!hold && deferred.size) {
+      request((time) => {
+        if (holding) return;
+        for (const [id, draw] of deferred) {
+          deferred.delete(id);
+          draw(time);
+        }
+      });
+    }
+  };
+}
+
+export async function softwareScreenshot(page, path) {
+  await page.evaluate((hold) => window.holdForCapture(hold), true);
+  try {
+    await page.screenshot({ path, timeout: 300_000 });
+  } finally {
+    await page.evaluate((hold) => window.holdForCapture(hold), false);
+  }
+}

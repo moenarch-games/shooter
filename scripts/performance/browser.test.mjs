@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
-import { confirmSwiftShader, graphicsArgs, waitForSoftwareFrames, waitForSoftwareProfile } from "./browser.mjs";
+import { confirmSwiftShader, graphicsArgs, installCaptureHold, softwareScreenshot, waitForSoftwareFrames, waitForSoftwareProfile } from "./browser.mjs";
 
 test("the Linux profiler and live runner use the same SwiftShader presentation path", () => {
   const scenario = readFileSync(new URL("../../profiles/web-client.yaml", import.meta.url), "utf8");
@@ -87,4 +87,46 @@ test("software frame waits require fresh draws and allow a multi-frame wait to m
   const stale = profilePage([at(4)]);
   stale.evaluate = page.evaluate;
   await assert.rejects(waitForSoftwareFrames(stale, 1), /no progress/);
+});
+
+test("software captures hold callbacks until the next real frame, including cancellation", () => {
+  const frames = new Map();
+  let next = 0;
+  const window = {
+    requestAnimationFrame(callback) { frames.set(++next, callback); return next; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  };
+  function tick(time) {
+    for (const [id, draw] of [...frames]) {
+      if (frames.delete(id)) draw(time);
+    }
+  }
+  runInNewContext(`(${installCaptureHold})()`, { window });
+  const calls = [];
+  const draw = (t) => calls.push(t);
+  window.requestAnimationFrame(draw);
+  tick(1);
+  window.requestAnimationFrame(draw);
+  window.holdForCapture(true);
+  const cancelled = window.requestAnimationFrame(draw);
+  tick(2);
+  window.cancelAnimationFrame(cancelled);
+  tick(3);
+  assert.deepEqual(calls, [1]);
+  window.holdForCapture(false);
+  tick(4);
+  tick(5);
+  assert.deepEqual(calls, [1, 4]);
+});
+
+test("a failed software screenshot releases the game and propagates the capture error", async () => {
+  const holds = [];
+  const page = {
+    evaluate: (fn, value) => runInNewContext(`(${fn})(value)`, {
+      window: { holdForCapture: (hold) => holds.push(hold) }, value,
+    }),
+    screenshot: async () => { throw new Error("capture failed"); },
+  };
+  await assert.rejects(softwareScreenshot(page, "failed.png"), /capture failed/);
+  assert.deepEqual(holds, [true, false]);
 });

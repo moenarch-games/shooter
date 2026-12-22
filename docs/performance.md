@@ -92,8 +92,13 @@ run and other scripted scenarios share `waitForSoftwareProfile`.
 For live SwiftShader WebGPU checks, `waitForSoftwareFrames` counts only new
 draws after the requested action, once both kits are loaded. Each draw must
 advance within two minutes. Menu screenshots use this condition in place of
-waiting for 30 animation callbacks. Explicit graphics test sample counts and
-hardware timings stay unchanged.
+waiting for 30 animation callbacks. During each software screenshot the menu
+driver holds animation callbacks until the compositor finishes. It releases
+them on the next browser frame even if capture fails. This keeps the software
+queue from filling up during readback. The hold is absent from timed journeys
+and hardware runs. The functional SwiftShader menu and hosted checks use the
+saved Potato preset. The explicit graphics journey still starts at the default
+and checks both presets, and the 120-frame browser profile still uses Standard.
 
 Keep launch flags in `scripts/performance/browser.mjs` and the Linux profiler's
 `profiles/web-client.yaml` in sync. Headless SwiftShader WebGPU keeps compositing enabled without a native Vulkan surface.
