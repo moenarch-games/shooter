@@ -166,10 +166,18 @@ async function until(ready, what, source = read) {
   return state;
 }
 
-async function shoot(name, timeout = softwareWebGpu ? 120_000 : 30_000) {
+async function shoot(name, timeout = 30_000) {
   shots += 1;
   const file = path.join(out, `browser-${String(shots).padStart(2, "0")}-${name}.png`);
-  await page.screenshot({ path: file, timeout });
+  // Capturing the composited canvas can wait behind several software frames.
+  // Keep the frame count even on a timeout, without delaying hardware captures.
+  const progress = () => page.evaluate(() => window.shooterTrace?.readyFrames).catch(() => null);
+  const start = softwareWebGpu ? await progress() : null;
+  try {
+    await page.screenshot({ path: file, timeout: softwareWebGpu ? 300_000 : timeout });
+  } finally {
+    if (softwareWebGpu) console.log(`   ${name} capture, rendered frames ${start} to ${await progress()}`);
+  }
   console.log(`   ${file}`);
 }
 
