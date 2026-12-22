@@ -192,7 +192,8 @@ try {
       report.environment = environment;
       report.runs.push(run);
       for (const [phase, s] of Object.entries(run.summary.phases)) {
-        console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}`);
+        const applied = s.inputToPresetMs ? `, applied in ${s.inputToPresetMs.max.toFixed(1)} ms` : "";
+        console.log(`${scenario} ${phase}: ${s.frames} frames, ${s.averageFps?.toFixed(1)} fps, p99 ${s.intervalMs?.p99.toFixed(1)} ms, max ${s.intervalMs?.max.toFixed(1)} ms, catch-up ${s.catchUpFrames}, capped ${s.cappedFrames}${applied}`);
       }
       console.log("Advisory budget misses", run.summary.misses);
     }

@@ -212,9 +212,16 @@ async function graphicsSettings(touch) {
     if (!window.GPUDevice) return;
     window.resetPipelines = () => {
       window.lit = { sync: 0, async: 0, modules: 0 };
-      window.effects = { particles: 0, shaded: 0, live: false, late: [] };
+      window.effects = { particles: 0, shaded: 0, waits: 0, bloom: 0, live: false, late: [] };
     };
     window.resetPipelines();
+    const complete = GPUQueue.prototype.onSubmittedWorkDone;
+    GPUQueue.prototype.onSubmittedWorkDone = function () {
+      const result = complete.call(this);
+      if (!window.holdPipelines) return result;
+      window.effects.waits++;
+      return Promise.all([result, window.holdPipelines]).then(() => undefined);
+    };
     const submit = GPUQueue.prototype.submit;
     GPUQueue.prototype.submit = function (buffers) {
       if (window.shooterMenu?.graphicsPending) window.drewWhilePending = true;
@@ -232,6 +239,7 @@ async function graphicsSettings(touch) {
       GPUDevice.prototype[method] = function (descriptor) {
         const result = original.call(this, descriptor);
         if (kind === "async" && ["fragment", "fragment_soft"].includes(descriptor.label)) window.effects.particles++;
+        if (descriptor.label?.startsWith("bloom ")) window.effects.bloom++;
         if (kind === "sync" && window.effects.live) window.effects.late.push(descriptor.label);
         if (descriptor.label !== "lit") return result;
         window.lit[kind]++;
@@ -347,6 +355,11 @@ async function graphicsSettings(touch) {
       }
       await press(name);
       await until((s) => s.graphics === name && s.graphicsPending, "the new selection still waits");
+      if (!webgl && name === "Standard") {
+        await settle(4);
+        const effects = await page.evaluate(() => window.effects);
+        check(effects.waits > 0 && effects.bloom === 0, "effect preparation waits for the busy queue after cancellation", effects);
+      }
       await page.evaluate(() => window.releasePipelines());
     }
     state = await until((s) => s.graphics === name && !s.graphicsPending, `${name} applies live`);
@@ -363,7 +376,8 @@ async function graphicsSettings(touch) {
         "WebGL links the shadow programs once before the first full draw", trace);
     }
     if (!webgl && name === "Standard") {
-      const { particles, shaded, live, late } = trace.effects;
+      const { particles, shaded, live, late, bloom, waits } = trace.effects;
+      check(bloom > 0 && (!cancel || waits >= 2), "Standard schedules its effects after queue progress", trace);
       check(live && late.length === 0, "the first full-size frames create no synchronous pipelines", trace);
       check(particles > 0 && shaded === 0, "only the particle shaders used by the game are requested", trace);
     }

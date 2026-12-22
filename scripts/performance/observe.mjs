@@ -129,10 +129,14 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
   let phaseStart = 0;
   let firstStartMs;
   let input;
+  let selection;
   let index = 0;
   let last;
   for (const event of ["pointerdown", "keydown", "touchstart"]) {
-    addEventListener(event, (e) => { input ??= e.timeStamp; }, { capture: true, passive: true });
+    addEventListener(event, (e) => {
+      input ??= e.timeStamp;
+      if (selection) selection.time ??= e.timeStamp;
+    }, { capture: true, passive: true });
   }
   window.shooterTraceFrame = (json) => {
     const frame = JSON.parse(json);
@@ -144,6 +148,13 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
       wasmMemoryBytes: memory?.buffer.byteLength ?? null,
       // Chromium's sampled JS heap is distinct from WASM linear memory.
       jsHeapBytes: performance.memory?.usedJSHeapSize ?? null };
+    // The menu publishes the requested preset and pending flag after drawing.
+    // The first submission after input can still be using the original preset.
+    if (selection?.time != null && frame.rendered && window.shooterMenu?.graphics === selection.target &&
+        window.shooterMenu.graphicsPending === false) {
+      last.inputToPresetMs = performance.now() - selection.time;
+      selection = undefined;
+    }
     frames.push(last);
     work = counters();
   };
@@ -176,6 +187,7 @@ export function observe({ origin, graphics, countImports, noWorkers, gpuTiming, 
     get count() { return index; },
     phase(name) {
       phase = name;
+      selection = name.startsWith("switch-") ? { target: name.slice(7) } : undefined;
       phaseStart = index;
       firstStartMs = undefined;
     },

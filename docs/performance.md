@@ -39,9 +39,21 @@ Use `switch-match` to check whether a faster switch moved work to match entry or
 the first shot. Compare pipeline creation and frame intervals in the switch, `join`,
 `first-fire` and `combat` phases. The menu uses the starting preset's budget until
 the switch begins. The switch and subsequent play use the destination budget.
-On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
+Compare the longest frame with `inputToPresetMs`, the interval from the press to
+submission of the first frame with the requested quality applied. `inputToSubmitMs`
+can include a frame drawn with the previous setting during preparation. Neither
+measurement includes display scanout. On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
 pipeline. Register new particle emitters before the menu warm-up so the renderer
 can select their variants.
+
+For a cancellation check, run `heavy --gpu node scripts/menu-web.mjs target/graphics` with
+`SHOOTER_MENU_ONLY=graphics`. The touch run delays real pipeline and queue promises.
+It checks that the current view keeps drawing and that bloom waits until the queue
+is released. Use the unmodified `switch-match` journey to measure frame intervals.
+For native coverage, build with `cargo test -p shooter-client --lib --locked --no-run`.
+Run the printed test binary under `heavy --gpu` with
+`--ignored graphics_preparation_survives_cancellation_and_new_kits` to exercise a
+second request after the world changes.
 
 Live play uses the normal accumulator. After a hitch, check the following frame for
 catch-up ticks and the eight-tick cap. Scripted runs advance exactly one 60 Hz tick per
@@ -148,7 +160,8 @@ heavy --gpu node scripts/performance/run.mjs --repeats 3 --out target/after --ba
 
 The comparison requires at least three repeats on each side and matching environments,
 workloads and phases. It compares median per-run p99 intervals, using maxima for startup
-and switches. An increase must exceed both 2 ms and 10% to flag a regression. Check
+and switches. Switches also compare the median time to apply the preset. An
+increase must exceed both 2 ms and 10% to flag a regression. Check
 startup milestones and raw traces as well. A missing or incompatible baseline is
 `incomparable`. Repeat a suspected regression before attributing it to a change.
 

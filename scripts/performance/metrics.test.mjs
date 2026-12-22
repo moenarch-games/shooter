@@ -64,7 +64,9 @@ test("missing phases, corrupt repeats and shared hosts cannot give a passing com
 test("GPU samples can arrive sparsely and switches use the destination budget", () => {
   const rows = [40, 40, undefined].map(frame);
   rows[0].phase = "switch-Potato";
+  rows[0].inputToPresetMs = 50;
   rows[1].phase = "switch-Standard";
+  rows[1].inputToPresetMs = 90;
   rows[1].gpuPasses = [["shadow", 1], ["shadow", 3]];
   rows[1].gpuMs = 4;
   const { all, misses } = analyze(rows, { ...options, scenario: "menu" });
@@ -96,6 +98,7 @@ test("switch-match applies the current budget and requires a shot after the swit
   const rows = [30, 20, 10, 10, 30, undefined].map((ms, index) => ({
     ...frame(ms, index), phase: phases[index], shots: index === 3 ? 1 : 0, pipelines: index === 1 ? 7 : 0,
   }));
+  rows[1].inputToPresetMs = 420;
   const workload = { ...options, scenario: "switch-match", initialGraphics: "potato" };
   const report = analyze(rows, workload);
   assert.equal(report.phases["menu-idle"].overBudget, 0);
@@ -108,4 +111,21 @@ test("switch-match applies the current budget and requires a shot after the swit
   assert.throws(() => analyze(rows, { ...workload, initialGraphics: "standard" }), /switch/);
   assert.throws(() => analyze(rows.map((r) => r.phase.startsWith("switch") ?
     { ...r, phase: "switch-Potato" } : r), workload), /switch/);
+});
+
+test("smooth switch frames cannot hide a slower response to a graphics selection", () => {
+  const phase = "switch-Standard";
+  const request = { ...frame(16, 0), phase, inputToSubmitMs: 8 };
+  const applied = { ...frame(16, 1), phase, inputToPresetMs: 32 };
+  const workload = { ...options, scenario: "menu" };
+  const summarize = (ms) => analyze([request, { ...applied, inputToPresetMs: ms }, frame(16, 2)], workload);
+  const report = (ms) => ({ environment: { controlledId: "desktop-1" }, workload, artifact: "abc", version: 1,
+    runs: [ms, ms + 100, ms].map((n) => ({ summary: summarize(n) })) });
+  const result = compare(report(32), report(60));
+  assert.equal(result.status, "regression");
+  assert.deepEqual(result.changes.filter((change) => change.regression),
+    [{ phase, metric: "inputToPresetMs", before: 32, after: 60, regression: true }]);
+  assert.throws(() => summarize(undefined), /selection/);
+  assert.throws(() => summarize(-1), /selection/);
+  assert.throws(() => analyze([{ ...request, inputToPresetMs: 8 }, applied], workload), /selection/);
 });

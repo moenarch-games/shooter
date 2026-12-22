@@ -10,6 +10,7 @@ use render_engine::renderer::{
 use render_engine::scene::Scene;
 use render_engine::wgpu;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use winit::window::Window;
 
 #[cfg(target_arch = "wasm32")]
@@ -41,11 +42,13 @@ struct Device {
 }
 
 /// The renderer caches pipelines across viewports. Keep one tiny preview while
-/// preparing Standard's synchronous effects, one family per menu frame.
+/// preparing Standard's synchronous effects, at most one family per menu frame.
+/// Each flag belongs to its own request so a late callback after a kit reload
+/// cannot release a newer request.
 enum GraphicsWarmup {
     Cold,
-    PrepareBloom(Box<Viewport>),
-    PrepareOcclusion(Box<Viewport>),
+    PrepareBloom(Box<Viewport>, Arc<AtomicBool>),
+    PrepareOcclusion(Box<Viewport>, Arc<AtomicBool>),
     /// Both sample counts have been requested for the currently loaded kits.
     Queued,
 }
@@ -569,17 +572,32 @@ impl Gpu {
 }
 
 impl Device {
+    // Give the GPU time to finish submitted work between shader families.
+    // The menu keeps drawing and accepting input while the callback is pending.
+    fn queue_progress(&self) -> Arc<AtomicBool> {
+        let ready = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&ready);
+        self.queue
+            .on_submitted_work_done(move || signal.store(true, Ordering::Relaxed));
+        ready
+    }
+
     fn preparing(&mut self, graphics: Graphics, world: &render_engine::world::World) -> bool {
         use GraphicsWarmup::*;
+        if let PrepareBloom(_, ready) | PrepareOcclusion(_, ready) = &self.alternate
+            && !ready.load(Ordering::Relaxed)
+        {
+            return true;
+        }
         match std::mem::replace(&mut self.alternate, Queued) {
             Cold => {
                 let preview = self.prepare_graphics(graphics, &Warmup::of(world));
                 if graphics == Graphics::Standard {
-                    self.alternate = PrepareBloom(Box::new(preview));
+                    self.alternate = PrepareBloom(Box::new(preview), self.queue_progress());
                     return true;
                 }
             }
-            PrepareBloom(mut preview) => {
+            PrepareBloom(mut preview, _) => {
                 // Use the smallest mip chain. The real chain is sized only on apply.
                 preview.set_bloom(
                     &self.renderer,
@@ -588,10 +606,10 @@ impl Device {
                         ..BLOOM
                     }),
                 );
-                self.alternate = PrepareOcclusion(preview);
+                self.alternate = PrepareOcclusion(preview, self.queue_progress());
                 return true;
             }
-            PrepareOcclusion(mut preview) => {
+            PrepareOcclusion(mut preview, _) => {
                 // The live viewport reports unsupported devices when applying the setting.
                 let _ = preview.set_ambient_occlusion(&self.renderer, Some(AMBIENT_OCCLUSION));
                 return true;
@@ -715,4 +733,45 @@ impl Device {
         }
         Ok(())
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+#[ignore = "offscreen GPU render"]
+fn graphics_preparation_survives_cancellation_and_new_kits() -> Result<(), String> {
+    use crate::scene;
+    use render_engine::glam::Vec3;
+    use std::time::{Duration, Instant};
+
+    fn switch(gpu: &mut Gpu, graphics: Graphics) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while gpu.set_graphics(graphics) {
+            assert!(Instant::now() < deadline, "graphics switch stalled");
+            let mut view = scene::frame(
+                Vec3::Y,
+                Vec3::NEG_Z,
+                vec![],
+                &scene::Lighting::ASSEMBLY_WORKS,
+            );
+            gpu.render(&mut view, &[], 0)?;
+        }
+        assert_eq!(gpu.graphics, graphics);
+        Ok(())
+    }
+
+    let mut gpu = Gpu::offscreen(320, 180)?;
+    switch(&mut gpu, Graphics::Potato)?;
+    gpu.warm_up();
+    assert!(gpu.set_graphics(Graphics::Standard));
+    assert!(!gpu.set_graphics(Graphics::Potato));
+    // A kit arriving while the old callback is in flight invalidates its preview.
+    scene::build(&mut gpu.world, &shooter_sim::Arena::greybox(), None);
+    gpu.warm_up();
+    assert!(gpu.set_graphics(Graphics::Standard));
+    assert_eq!(gpu.graphics, Graphics::Potato);
+    switch(&mut gpu, Graphics::Standard)?;
+    let Output::Device(device) = &gpu.output;
+    assert_eq!(device.viewport.bloom(), Some(BLOOM));
+    assert_eq!(device.viewport.render_scale(), 1.);
+    Ok(())
 }

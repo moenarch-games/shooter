@@ -240,7 +240,8 @@ They report the longest animation frame interval from opening Settings through e
 switch. The checks hold compilation open to verify that drawing continues and a touch can
 cancel the switch. WebGPU prepares lighting and the active particle variants in both
 directions. Starting from a saved Potato setting, it prepares bloom and ambient occlusion
-on separate frames in a tiny viewport. The check catches synchronous pipeline creation
+in a tiny viewport. Each step waits for GPU queue progress while the menu keeps drawing.
+The check holds queue completion across cancellation and catches synchronous pipeline creation
 when the full-size targets take over. WebGL prepares
 sun shadows on the first request for Standard from a saved Potato start. The next frame
 still draws at Potato resolution while the browser links the programs.
