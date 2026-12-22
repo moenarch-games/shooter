@@ -555,16 +555,16 @@ async function controlsInMatch() {
   };
   await start("a practice match plays on the warden");
   state = await holding("KeyJ", (s) => s.sent.jump, "J (rebound) jumps in the match");
+  // Keep Space down until a fresh input confirms Z is tracking. On a slow
+  // renderer even 300 ms can still leave the previous J press in sent.
   await page.keyboard.down("Space");
-  await page.waitForTimeout(300);
-  state = await read();
-  check(!state.sent.jump, "Space (no longer jump) does not", state);
-  await page.keyboard.up("Space");
   await page.keyboard.down("KeyZ");
   state = await until(
     (s) => s.aim && s.zoom > 0.95 && (s.buttons & 4) !== 0 && s.sent.tracking,
     "Z (rebound precision aim) zooms and the warden's turret tracks",
   );
+  check(!state.sent.jump, "Space (no longer jump) does not", state);
+  await page.keyboard.up("Space");
   await page.waitForTimeout(500);
   await shoot("match-rebound-aim");
   await page.keyboard.up("KeyZ");
