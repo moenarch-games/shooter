@@ -227,6 +227,18 @@ async function graphicsSettings(touch) {
   page = await open(touch
     ? { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
     : { viewport: { width: 1280, height: 720 } });
+  if (webgl) await page.addInitScript(() => {
+    // Count actual sun-map storage. Descriptors alone cost no GPU memory.
+    window.sunMaps = 0;
+    for (const method of ["texImage2D", "texStorage2D"]) {
+      const gl = WebGL2RenderingContext.prototype;
+      const allocate = gl[method];
+      gl[method] = function (...args) {
+        if (args[2] === this.DEPTH_COMPONENT32F && args[3] === 2048 && args[4] === 2048) window.sunMaps++;
+        return allocate.apply(this, args);
+      };
+    }
+  });
   await page.addInitScript(() => {
     window.depthSizes = [];
     window.maxShadows = 0;
@@ -362,7 +374,7 @@ async function graphicsSettings(touch) {
         const prepare = Lighting.prototype.prepareSteps;
         const render = Lighting.prototype.render;
         const trace = window.standardTrace = {
-          requests: 0, steps: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false, potatoSkies: 0,
+          requests: 0, steps: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false, potatoSkies: 0, preparedMaps: 0,
         };
         Lighting.prototype.prepareSteps = function (...args) {
           trace.requests++;
@@ -375,6 +387,7 @@ async function graphicsSettings(touch) {
             if (!released && trace.steps) return false;
             trace.preparedSky ||= Boolean(this.sky);
             const done = step(budget);
+            if (done) trace.preparedMaps = window.sunMaps;
             trace.programs = job.work.programs;
             trace.steps = job.work.steps;
             return released && done;
@@ -447,6 +460,8 @@ async function graphicsSettings(touch) {
       const { requests, steps, programs, draws, links, skies, preparedSky, potatoSkies } = trace.standard;
       check(requests === 1 && steps > 0 && programs > 0 && draws > 0 && links === 0,
         "WebGL links the Standard programs once before the first full draw", trace);
+      check(trace.standard.preparedMaps === 4 && await page.evaluate(() => window.sunMaps === 4),
+        "WebGL allocates four Standard sun maps during preparation and none on first draw", trace);
       check(preparedSky && skies === draws && potatoSkies === 0,
         "WebGL prepares the sky while Potato keeps drawing without it", trace);
     }
@@ -486,7 +501,9 @@ async function graphicsSettings(touch) {
   await page.reload();
   state = await until((s) => s.screen === "Main" && s.graphics === "Potato", "reload keeps Potato");
   await dimensions(2 / 3);
-  if (!webgl) {
+  if (webgl) {
+    check(await page.evaluate(() => window.sunMaps === 0), "saved Potato allocates no full-size sun maps");
+  } else {
     await settle(5);
     await page.waitForFunction(() => window.startup.shadows + window.startup.background > 0);
     const startup = await page.evaluate(() => {

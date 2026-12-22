@@ -63,8 +63,12 @@ uses render-engine's Low shadow settings on the same scene as Standard. It
 keeps the sun's range, uses two cascades, refreshes the far one every other
 frame when possible, filters with hardware PCF and skips small shadow casters.
 Native and WebGPU replace the four 2048² layers with two 1024² layers. WebGL
-keeps the lighting system's original 2048² map size through switches. The
-scene targets, HUD and simulation stay the same. Check the first shot and
+keeps the lighting system's original 2048² map size through switches. A fresh
+WebGL session allocates zero full-size sun maps on Potato, two on Balanced
+and four on Standard. Each map has 48 MiB of nominal colour and depth storage.
+Preparing a higher setting can allocate more maps. Lowering it keeps those
+maps for reuse until the lighting is disposed. The scene targets, HUD and
+simulation stay the same. Check the first shot and
 the moving camera for missing shadows or flicker as well as measuring FPS.
 
 Lighting preparation uses the material combinations registered through
