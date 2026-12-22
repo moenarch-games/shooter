@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import * as three from "./dist/three/build/three.module.js";
 import * as engine from "./dist/packages/three-lighting/dist/index.js";
-import { pointLightSlots, prepareFire, skinBounds } from "./dist/webgl.js";
+import { pointLightSlots, prepareMatch, skinBounds } from "./dist/webgl.js";
 
 const light = (position, range = 1) => ({
   position, range, color: [1, 0, 0], intensity: 30, radius: 0.05, shadows: null,
@@ -31,7 +31,7 @@ test("shader capacity covers the first firefight and never pads or drops active 
   }
 });
 
-test("the firing warm-up matches both tinted batches without uploading or changing the live lights", () => {
+test("the match warm-up covers tinted and skinned draws without uploading or changing the live lights", () => {
   const gl = {
     TIMEOUT_EXPIRED: 1, SYNC_GPU_COMMANDS_COMPLETE: 2,
     fenceSync: () => ({ busy: true }),
@@ -60,11 +60,20 @@ test("the firing warm-up matches both tinted batches without uploading or changi
       assert.equal(view, camera);
       assert.deepEqual([output, width, height], [null, undefined, undefined]);
       assert.equal(options.upload, false);
-      assert.equal(scene.children.length, 2);
-      for (const [i, mesh] of scene.children.entries()) {
+      assert.equal(scene.children.length, 4);
+      const [flash, scorch, glow, kit] = scene.children;
+      for (const mesh of [flash, scorch, glow]) {
         assert.ok(mesh.isInstancedMesh && mesh.instanceColor && mesh.geometry.attributes.normal);
-        assert.equal(mesh.material.alphaMode, "blend");
-        assert.equal(Boolean(mesh.material.uniforms.baseColorTexture.value), i === 1);
+      }
+      assert.equal(flash.material.alphaMode, "blend");
+      assert.equal(flash.material.uniforms.baseColorTexture.value, null);
+      assert.equal(scorch.material.alphaMode, "blend");
+      assert.ok(scorch.material.uniforms.baseColorTexture.value);
+      assert.ok(glow.material.uniforms.emissiveTexture.value);
+      assert.equal(glow.material.alphaMode, "opaque");
+      assert.ok(kit.isSkinnedMesh && kit.material.doubleSided);
+      for (const name of ["baseColorTexture", "emissiveTexture", "metallicRoughnessTexture", "normalMapTexture"]) {
+        assert.ok(kit.material.uniforms[name].value);
       }
       return { phase: "programs", step() {
         assert.equal(lighting.sun, null);
@@ -74,17 +83,17 @@ test("the firing warm-up matches both tinted batches without uploading or changi
       } };
     },
   };
-  const state = { three, engine, renderer, camera, lighting, fireFence: gl.fenceSync() };
+  const state = { three, engine, renderer, camera, lighting, matchFence: gl.fenceSync() };
   for (const expected of [0, 1, 1, 2]) {
-    prepareFire(state);
+    prepareMatch(state);
     assert.equal(steps, expected);
     assert.equal(lighting.sun, sun);
     assert.equal(lighting.sky, sky);
   }
   assert.equal(starts, 1);
   assert.equal(released, 2);
-  assert.equal(state.fireReady, true);
-  assert.equal(state.fireJob, null);
+  assert.equal(state.matchReady, true);
+  assert.equal(state.matchJob, null);
 });
 
 // WorldMirror supplies the final palette in detached bones with identity bind matrices.

@@ -211,8 +211,12 @@ export function analyze(rows, workload, workers = []) {
     if (!shot || !rows.some((row) => row.phase.startsWith("switch-") && row.index < shot.index)) {
       throw new Error("Missing first shot after graphics switch");
     }
-    if (renderer === "webgl2" && rows.some((row) => row.phase === "first-fire" && row.glPrograms !== 0)) {
-      throw new Error("Expected no WebGL program links during first fire");
+    if (renderer === "webgl2") {
+      for (const phase of ["join", "first-fire"]) {
+        if (rows.some((row) => row.phase === phase && row.glPrograms !== 0)) {
+          throw new Error("Expected no WebGL program links during " + phase);
+        }
+      }
     }
     if (renderer === "webgpu" && phases["first-fire"].pipelines?.max !== 0) {
       throw new Error("Expected no synchronous WebGPU pipeline creation during first fire");
