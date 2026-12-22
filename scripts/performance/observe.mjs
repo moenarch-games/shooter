@@ -156,10 +156,23 @@ export function observe({ origin, renderer, graphics, countImports, boundary, no
   }
   const gpu = window.GPUDevice?.prototype;
   for (const [method, key] of Object.entries({
-    createBuffer: "buffers", createTexture: "textures",
+    createTexture: "textures",
     createRenderPipeline: "pipelines", createComputePipeline: "pipelines",
     createRenderPipelineAsync: "asyncPipelines", createComputePipelineAsync: "asyncPipelines",
   })) hook(gpu, method, () => work[key]++);
+  // Count commands even when the GPU would read zero live particles. Leave the
+  // measurement absent until the engine creates its indirect argument buffer.
+  const encoder = window.GPURenderPassEncoder?.prototype;
+  const traceParticles = countImports && !!encoder?.drawIndirect;
+  const particleLabel = "particle counters";
+  let particleDraws;
+  hook(gpu, "createBuffer", (descriptor) => {
+    work.buffers++;
+    if (traceParticles && descriptor.label === particleLabel) particleDraws ??= 0;
+  });
+  if (traceParticles) hook(encoder, "drawIndirect", (args) => {
+    if (particleDraws != null && args.label === particleLabel) particleDraws++;
+  });
   let submittedQueue;
   let pendingCompletions = 0;
   let verifyCompletion = swiftshader;
@@ -257,6 +270,10 @@ export function observe({ origin, renderer, graphics, countImports, boundary, no
       }, () => { pendingCompletions--; }); // Device loss is reported separately.
     }
     submittedQueue = undefined;
+    if (particleDraws != null) {
+      last.particleDraws = particleDraws;
+      particleDraws = 0;
+    }
     if (boundary) Object.assign(last, window.shooterBoundary.finishFrame());
     frames.push(last);
     work = counters();

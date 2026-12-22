@@ -41,7 +41,7 @@ function summarize(rows, graphics, boundary, renderer) {
   const metrics = {};
   for (const field of ["intervalMs", "workMs", "tickMs", "physicsStepMs", "decisionsMs", "decodeMs",
     "renderMs", "prepareMs", "inputToSubmitMs", "inputToPresetMs", "gpuMs", "queueCompletionMs", "ticks", "draws", "passes", "instanceUploads",
-    "instanceWrites", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
+    "instanceWrites", "particleDraws", "submits", "pipelines", "asyncPipelines", "buffers", "textures", "writeBufferBytes",
     "shots", "mirrorBytes", "mirrorBatches", "mirrorBatchBytes",
     "glDraws", "glBufferBytes", "glPrograms", "pointerPackets", "wasmImports", "wasmMemoryBytes", "jsHeapBytes"]) {
     metrics[field] = stats(rows.map((row) => row[field]));
@@ -134,6 +134,14 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
     if (!switching && name !== "startup" && summary.stallsOver100Ms) misses.push(`${name} > 100 ms`);
     if (steady && summary.averageFps && summary.averageFps < target.fps * 0.99) {
       misses.push(`${name} below ${target.fps} FPS`);
+    }
+  }
+  if (renderer === "webgpu" && countImports && ["idle", "burst", "battle"].includes(scenario)) {
+    const scripted = phases.scripted;
+    const draws = scripted?.particleDraws;
+    if (!draws || draws.samples !== scripted.frames) throw new Error("Missing WebGPU particle draw observations");
+    if (scenario === "idle" ? draws.max !== 0 : draws.max === 0) {
+      throw new Error(`Unexpected WebGPU particle draws in ${scenario} (max ${draws.max})`);
     }
   }
   if (scenario === "burst") {

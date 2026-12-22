@@ -175,6 +175,14 @@ output directories for different diagnostic flags to preserve the same scenario 
    linear memory capacity and the JS heap is a browser sample. Neither is a count of
    live Rust allocations. Compare their trends over repeated cycles.
 
+   On WebGPU, run `--details idle burst` or `--boundary idle battle`.
+   `particleDraws` counts indirect commands using render-engine's
+   `particle counters` buffer, including commands that find no live particles.
+   This measures submissions, not visible effects. After the 60 startup frames,
+   the idle scene must have none and the firefight must have some. If the
+   buffer label or submission method changes, update the observer and rerun
+   both scenes. Compare `writeBufferBytes` and `wasmImports` over the same ticks.
+
    For hit flashes, compare `mirrorBytes` over the same scripted battle ticks
    after the first 60 frames. Check shot and draw counts alongside the bytes.
    Each fighter owns only the finishes its build can use. When a new part can
