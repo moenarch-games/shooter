@@ -30,6 +30,8 @@ extern "C" {
         full_resolution: bool,
         steps: u32,
         dt: f32,
+        prefix: usize,
+        suffix: usize,
     ) -> Result<(), JsValue>;
 }
 
@@ -102,8 +104,21 @@ pub fn emitter(e: &Emitter) -> u32 {
     }).to_string())
 }
 
-#[allow(clippy::cast_precision_loss)]
-pub fn render(
+/// Keep the last submitted HUD and reuse both packing buffers. The page and
+/// worker consume the same ordered edits, even with two draws outstanding.
+#[derive(Default)]
+pub(super) struct Hud {
+    previous: Vec<f32>,
+    next: Vec<f32>,
+}
+
+fn common_prefix(a: &[f32], b: &[f32]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
+}
+
+#[allow(clippy::cast_precision_loss, clippy::too_many_arguments)]
+pub(super) fn render(
+    hud: &mut Hud,
     world: &mut World,
     scene: &Scene,
     ui: &[Item],
@@ -115,7 +130,9 @@ pub fn render(
     let changes = world.world.mirror_changes(&[]);
     // Ten floats per item. A negative tag encodes a glyph, zero a filled
     // rectangle, and a positive tag the mirror's texture id plus one.
-    let mut items = Vec::with_capacity(ui.len() * 10);
+    let items = &mut hud.next;
+    items.clear();
+    items.reserve(ui.len() * 10);
     for &item in ui {
         let (tag, at, extent, radius, color) = match item {
             Item::Glyph {
@@ -153,6 +170,16 @@ pub fn render(
             tag, at.x, at.y, extent.x, extent.y, radius, color.x, color.y, color.z, color.w,
         ]);
     }
+    // Send only the changed span. Matching from both ends retains the
+    // tail even when inserting or removing a variable number of items.
+    let prefix = common_prefix(&hud.previous, items);
+    let suffix = hud.previous[prefix..]
+        .iter()
+        .rev()
+        .zip(items[prefix..].iter().rev())
+        .take_while(|(x, y)| x == y)
+        .count();
+    let patch = &items[prefix..items.len() - suffix];
     let description = render_engine::mirror::scene_json(scene);
     let uploads = std::mem::take(&mut world.pending_upload_bytes);
     if let Some(trace) = trace {
@@ -161,20 +188,27 @@ pub fn render(
                 + changes.commands.len()
                 + changes.data.len()
                 + description.len()
-                + std::mem::size_of_val(items.as_slice())
-                + 8,
+                + std::mem::size_of_val(patch)
+                + 16, // width, height and two 32-bit retained lengths
         );
     }
-    draw(
+    let result = draw(
         &changes.commands,
         &changes.data,
         &description,
-        &items,
+        patch,
         &[size.0, size.1],
         graphics.render_scale(),
         graphics.full_resolution(),
         steps,
         1. / f32::from(shooter_sim::TICK_HZ),
-    )
-    .map_err(error)
+        prefix,
+        suffix,
+    );
+    if result.is_ok() {
+        std::mem::swap(&mut hud.previous, &mut hud.next);
+    } else {
+        hud.previous.clear();
+    }
+    result.map_err(error)
 }
