@@ -21,7 +21,7 @@ impl Reader<'_> {
         Vec3::from_array(self.xyz())
     }
 
-    fn mesh(&mut self) -> (MeshData, Vec3) {
+    pub(super) fn mesh(&mut self) -> (MeshData, Vec3) {
         let mut mesh = MeshData::default();
         let (emissive, indices) = self.read_mesh(|position, normal, color| {
             mesh.positions.push(Vec3::from(position));
@@ -76,7 +76,7 @@ struct Cycle {
 impl Cycle {
     fn read(weapon: Weapon, asset: &'static str, bytes: &'static [u8]) -> Self {
         let mut r = Reader(bytes);
-        let meshes = (0..r.count()).map(|_| r.mesh()).collect();
+        let meshes = (0..r.count()).map(|_| r.packed_piece()).collect();
         let pieces: Vec<_> = (0..r.count())
             .map(|_| {
                 (
@@ -126,7 +126,7 @@ static CYCLES: LazyLock<[Cycle; 6]> = LazyLock::new(|| {
             Cycle::read(
                 Weapon::$weapon,
                 $file,
-                include_bytes!(concat!("../../assets/", $file)),
+                include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".packed")),
             )
         };
     }

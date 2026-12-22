@@ -768,9 +768,25 @@ Works when changing how these meshes are selected.
 
 The client build uses meshoptimizer on the host. It bakes alternate indices
 for each rigid glTF primitive or animated weapon piece, keeping joints
-separate. Only the indices ship in addition to the source assets. On load
-the client copies the referenced vertices into compact meshes and uploads
-each level once. Switching detail reuses the instances, skin and materials.
+separate. Both levels share the same packed vertex data in the download.
+On load the client copies the referenced vertices into compact meshes and
+uploads each level once. Switching detail reuses the instances, skin and
+materials.
+
+For embedded robot panels and animated weapons, `build/packed.rs` stores
+each distinct vector once per primitive using its exact float bits. Table
+references and triangle indices use wrapping 16-bit deltas. Split a primitive
+if a reference would exceed 65,535. The client reads the generated
+`OUT_DIR/*.packed` files in source order. The clip attachments and sampled
+transforms stay byte-for-byte identical. The downloaded kits still use their
+original formats.
+
+Run `cargo test --locked -p shooter-client --lib embedded_art -- --nocapture`
+to compare the decoded meshes and clips with the source files and check that
+the packed total stays below half the original size. For the Pages download,
+build with `scripts/build-web.sh --pages` and compare both the size of
+`web/dist/shooter_client_bg.wasm` and `gzip -6c web/dist/shooter_client_bg.wasm | wc -c`
+across builds. Measure first frame separately with the `startup` journey.
 
 New castings in `shells.glb` and weapon clips in `assets/*.cycle` go through
 the same bake. For a separate glTF replacement, register the file in

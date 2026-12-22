@@ -1538,7 +1538,11 @@ fn shell_part(key: &str) -> &str {
 /// panel follows. They share the original part's palette, including when severed.
 pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String> {
     let mut shells = HashMap::new();
-    load_shells(kit, include_bytes!("../../assets/shells.glb"), &mut shells)?;
+    load_shells(
+        kit,
+        include_bytes!(concat!(env!("OUT_DIR"), "/shells.glb.packed")),
+        &mut shells,
+    )?;
     if let Some(rotor) = shells.get_mut("robot.joint.rotor.fold") {
         let index = kit
             .entry("robot.joint.rotor", "default")
@@ -1552,10 +1556,14 @@ pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String>
     shells.remove("weapon.energy-rifle");
     load_shells(
         kit,
-        include_bytes!("../../assets/energy-rifle.glb"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/energy-rifle.glb.packed")),
         &mut shells,
     )?;
-    load_shells(kit, include_bytes!("../../assets/laser.glb"), &mut shells)?;
+    load_shells(
+        kit,
+        include_bytes!(concat!(env!("OUT_DIR"), "/laser.glb.packed")),
+        &mut shells,
+    )?;
     shells.remove("weapon.shotgun");
 
     Ok(shells)
@@ -1568,7 +1576,7 @@ pub(super) fn arm_seats(kit: &mut KitData) -> Result<(), String> {
     let mut panels = HashMap::new();
     load_shells(
         kit,
-        include_bytes!("../../assets/arm-seat.glb"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/arm-seat.glb.packed")),
         &mut panels,
     )?;
     let seat = panels.remove(key).ok_or("missing arm seat")?;
@@ -1639,11 +1647,9 @@ fn load_shells(
     source: &[u8],
     shells: &mut HashMap<String, MeshData>,
 ) -> Result<(), String> {
-    let file = gltf::Gltf::from_slice(source).map_err(|error| error.to_string())?;
-    let bytes = file.blob.as_deref().ok_or("missing shell geometry")?;
-
-    for mesh in file.meshes() {
-        let name = mesh.name().ok_or("unnamed shell")?;
+    let mut reader = super::cycle_data::Reader(source);
+    while !reader.0.is_empty() {
+        let name = reader.name();
         let (key, joint) = name
             .split_once(':')
             .map_or((name, None), |(key, joint)| (key, Some(joint)));
@@ -1658,9 +1664,8 @@ fn load_shells(
             )
         };
         let shell = shells.entry(key.to_owned()).or_default();
-        for primitive in mesh.primitives() {
-            let panel = static_mesh(&primitive, Mat4::IDENTITY, |_| Some(bytes))
-                .ok_or_else(|| format!("missing geometry for {name}"))?;
+        for _ in 0..reader.count() {
+            let panel = reader.panel();
             if let Some(joint) = joint {
                 let index = entry
                     .and_then(|e| e.rig.as_ref())
