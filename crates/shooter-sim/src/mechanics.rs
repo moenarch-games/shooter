@@ -1536,6 +1536,34 @@ pub struct RobotState {
 }
 
 impl RobotState {
+    pub(crate) fn at_spawn(
+        slot: u8,
+        build: Assembly,
+        feet: [f32; 3],
+        orientation: [f32; 4],
+    ) -> Result<Self, PhysicsError> {
+        let layout = Layout::of(&build);
+        let origin = Pose {
+            position: [feet[0], feet[1] - layout.lowest() + SPAWN_GAP, feet[2]],
+            orientation,
+        };
+        let bodies = layout
+            .bodies
+            .iter()
+            .map(|body| crate::physics::articulated::motion_at(&body.children, origin))
+            .collect::<Result<Vec<_>, _>>()?;
+        let pool = Pool::of(&build);
+        Ok(Self {
+            slot,
+            build,
+            lost: 0,
+            charge: pool.capacity,
+            fuel: pool.fuel,
+            clock: 0,
+            bodies,
+        })
+    }
+
     /// The layout its bodies follow.
     #[must_use]
     pub fn layout(&self) -> Layout {
@@ -1903,28 +1931,19 @@ impl Mechanics {
         if self.robot(slot).is_some() {
             return Err(crate::physics::error(format!("robot slot {slot} is taken")));
         }
-        let layout = Layout::of(&build);
-        let origin = Pose {
-            position: [feet[0], feet[1] - layout.lowest() + SPAWN_GAP, feet[2]],
-            orientation,
-        };
-        let bodies = layout
-            .bodies
+        self.place(RobotState::at_spawn(slot, build, feet, orientation)?)
+    }
+
+    /// Replace the previous round's robots in one rebuild. A slot waiting in the
+    /// builder keeps its debris until the fighter actually spawns.
+    pub(crate) fn start_round(&mut self, robots: Vec<RobotState>) -> Result<(), PhysicsError> {
+        let debris = self
+            .debris
             .iter()
-            .map(|body| crate::physics::articulated::motion_at(&body.children, origin))
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut state = self.state();
-        state.robots.push(RobotState {
-            slot,
-            build,
-            lost: 0,
-            charge: Pool::of(&build).capacity,
-            fuel: Pool::of(&build).fuel,
-            clock: 0,
-            bodies,
-        });
-        state.robots.sort_by_key(|robot| robot.slot);
-        self.rebuild(&state)
+            .copied()
+            .filter(|piece| !robots.iter().any(|robot| robot.slot == piece.slot))
+            .collect();
+        self.rebuild(&State { robots, debris })
     }
 
     /// Takes the robot in `slot` out of the world (a death, a slot changing hands). Whether
@@ -2897,6 +2916,43 @@ impl Mechanics {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn round_spawn_matches_individual_spawns_and_keeps_waiting_slots_debris() {
+        let mut individual = Mechanics::new(&[]).unwrap();
+        for slot in [1, 3] {
+            individual
+                .spawn_at(
+                    slot,
+                    crate::robot::STANDARD,
+                    [f32::from(slot) * 400., 0., 0.],
+                    facing(0),
+                )
+                .unwrap();
+            let weapons = 0b1111_0000;
+            individual.break_off(slot, weapons, weapons).unwrap();
+            assert!(individual.debris().iter().any(|piece| piece.slot == slot));
+        }
+        let mut batch = Mechanics::restore(&[], &individual.state()).unwrap();
+        individual.despawn(1).unwrap();
+        individual.despawn(3).unwrap();
+        let mut robots = Vec::new();
+        for (slot, build) in [(1, crate::robot::STANDARD), (5, crate::robot::STEER_CAR)] {
+            let at = [f32::from(slot) * 300., 200., 30.];
+            let orientation = facing(12345);
+            individual.clear_debris(slot).unwrap();
+            individual.spawn_at(slot, build, at, orientation).unwrap();
+            robots.push(RobotState::at_spawn(slot, build, at, orientation).unwrap());
+        }
+        batch.start_round(robots).unwrap();
+        assert_eq!(batch.state(), individual.state());
+        batch.step(&[]).unwrap();
+        individual.step(&[]).unwrap();
+        assert_eq!(batch.state(), individual.state());
+        batch.start_round(Vec::new()).unwrap();
+        assert!(batch.state().robots.is_empty());
+        assert_eq!(batch.debris(), individual.debris());
+    }
 
     #[test]
     fn quaternions_round_trip_quarter_turns() {
