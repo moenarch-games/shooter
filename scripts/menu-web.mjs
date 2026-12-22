@@ -231,6 +231,7 @@ async function graphicsSettings(touch) {
     window.depthSizes = [];
     if (!window.GPUDevice) return;
     window.skyPrograms = 0;
+    window.occlusionModules = [];
     window.skyDraws = 0;
     const setPipeline = GPURenderPassEncoder.prototype.setPipeline;
     GPURenderPassEncoder.prototype.setPipeline = function (pipeline) {
@@ -258,6 +259,7 @@ async function graphicsSettings(touch) {
     GPUDevice.prototype.createShaderModule = function (descriptor) {
       if (descriptor.label?.startsWith("lit")) window.lit.modules++;
       if (descriptor.label === "shaded particles") window.effects.shaded++;
+      if (descriptor.label?.startsWith("ssao")) window.occlusionModules.push(descriptor.label);
       return shader.call(this, descriptor);
     };
     for (const [method, kind] of [["createRenderPipeline", "sync"], ["createRenderPipelineAsync", "async"],
@@ -419,7 +421,20 @@ async function graphicsSettings(touch) {
     if (!webgl) check(trace.lit.modules === 0 && trace.lit.sync === 0 && trace.lit.async > 0,
       "the lighting shader is ready and new pipelines compile asynchronously", trace);
   }
+  async function checkOcclusion(supported) {
+    // Unsupported adapters have no SSAO. On others, both the initial Standard
+    // load and the switch from saved Potato read the main pass's depth.
+    if (webgl) return;
+    const modules = await page.evaluate(() => window.occlusionModules);
+    const expected = ["ssao", "ssao main-pass depth", "ssao main-pass denoise"];
+    const enabled = supported ?? modules.length > 0;
+    const matches = modules.length === expected.length && expected.every((name) => modules.includes(name));
+    check(enabled ? matches : modules.length === 0,
+      "Standard prepares only main-pass occlusion shaders", { modules, enabled });
+    return enabled;
+  }
   await dimensions(1);
+  const occlusionSupported = await checkOcclusion();
   await firstSwitch("Potato", 2 / 3);
   const skySupported = !webgl && await page.evaluate(() => window.skyPrograms > 0);
   await shoot("potato-settings");
@@ -437,6 +452,7 @@ async function graphicsSettings(touch) {
       "saved Potato skips the sky pass but keeps the Standard pipeline ready");
   }
   await firstSwitch("Standard", 1);
+  await checkOcclusion(occlusionSupported);
   if (skySupported) {
     check(await page.evaluate(() => window.skyPrograms === 1 && window.skyDraws > 0),
       "Standard draws the atmospheric sky with the prepared pipeline");
