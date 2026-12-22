@@ -12,7 +12,7 @@ pub(super) fn weather(kit: &mut KitData) -> Result<(), String> {
     };
     for (id, orm) in [(metal.color, false), (metal.metallic_roughness, true)] {
         let texture = &mut kit.textures[id.ok_or("arena-metal lacks colour or roughness")?];
-        apply(texture, orm)?;
+        apply(texture.pixels(), orm)?;
     }
     Ok(())
 }

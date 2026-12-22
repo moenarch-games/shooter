@@ -32,6 +32,13 @@ export function renderQueue(worker, measure = false) {
     },
     grade: (...args) => enqueue("grade", ...args),
     burst: (...args) => enqueue("burst", ...args),
+    importTexture(id, width, height, srgb, levels) {
+      // The texture worker transferred a separate owned buffer per mip.
+      // Unlike the views into Wasm these can move to the renderer as-is.
+      for (const level of levels) buffers.push(level.buffer);
+      enqueue("import_texture", id, width, height, srgb, levels);
+      send(false);
+    },
     upload(...args) {
       // The client flushes one texture at a time. Transfer it with all
       // preceding edits while WASM prepares the next one.

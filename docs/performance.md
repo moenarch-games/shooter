@@ -361,11 +361,19 @@ output directories for different diagnostic flags to preserve the same scenario 
    include it in the reuse check in `SnapshotPose::new` and compare against
    `Frames::of_state` in the interpolation tests.
 4. Check draws, passes, instance writes, new pipelines and allocations of GPU resources.
-   `mirrorBytes` counts the bytes sent to WebGL including kit uploads, serialized
-   scene data, UI and world changes. `mirrorBatches` counts calls to the world mirror.
+   `mirrorBytes` counts bytes sent from Wasm to WebGL including staged kit
+   uploads, serialized scene data, UI and world changes. `importedTextures` and
+   `importedTextureBytes` count the worker's RGBA mip chains that bypass Wasm.
+   WebGL takes ownership of them directly or transfers them to the render
+   worker, where they also count toward `workerTransferBytes`. Only the arena
+   colour and roughness maps need weathering in Rust. Call `TextureUpload::pixels`
+   before editing another map and update the allowance in `metrics.mjs`.
+   WebGPU reads the levels into Wasm at upload. When texture workers are
+   unavailable, both renderers use local decoding.
+   `mirrorBatches` counts calls to the world mirror.
    `meshBatches` counts the extra mesh uploads before the draw. The client flushes
    castings and kit entries separately so the mirror can reuse staging space.
-   `mirrorBatchBytes` is the largest binary payload in a frame. The runner checks
+   `mirrorBatchBytes` is the largest binary payload from Wasm in a frame. The runner checks
    that each worker-decoded texture gets its own upload before draw. Sending them
    together permanently grew WASM capacity on the first frame. WASM memory is
    linear memory capacity and the JS heap is a browser sample. Neither is a count of
@@ -656,7 +664,8 @@ Run `heavy --gpu node scripts/performance/kit-validation.mjs` after the Pages bu
 The client uses Web Crypto for each archive and selected files of at least 32 KiB.
 Smaller files and manifests use the local SHA-256 implementation. Both paths use
 the same pinned hashes. The browser check covers a missing API, rejected calls,
-mismatched archive and file digests, and a damaged arena download. Add a new
+mismatched archive and file digests, a damaged arena download, and a truncated
+worker mip that makes WebGL decode just that map locally. Add a new
 kit's directory prefix to the test's `kits` list when adding a release archive.
 
 Use `--cpu 4 --phone --graphics potato startup` on each renderer for separate

@@ -12,7 +12,7 @@ const archives = await Promise.all(kits.map(async (kit) => (await stat(path.join
 const browser = await chromium.launch({ args: graphicsArgs("webgpu", false) });
 const server = await serve(root);
 try {
-  for (const mode of ["normal", "unavailable", "reject", "wrong-archive", "wrong-file", "corrupt"]) {
+  for (const mode of ["normal", "short-mip", "unavailable", "reject", "wrong-archive", "wrong-file", "corrupt"]) {
     const page = await browser.newPage();
     try {
       if (mode === "corrupt") {
@@ -24,6 +24,26 @@ try {
         });
       }
       await page.addInitScript(({ mode, archives }) => {
+        if (mode === "short-mip") {
+          window.Worker = class extends Worker {
+            constructor(url, options) {
+              super(url, options);
+              if (!String(url).endsWith("/texture-worker.js")) return;
+              this.addEventListener("message", ({ data }) => {
+                if (!Array.isArray(data)) return;
+                // Truncate the last level of one fighter map, leaving the
+                // other worker results and the pinned inputs intact.
+                if (data.length === 12) data[0][data[0].length - 1] = new Uint8Array(3);
+              });
+            }
+          };
+          window.imports = 0;
+          window.shooterTrace = { webglFrame: (frame) => { window.imports += frame.importedTextures; } };
+          window.shooterTraceFrame = (json) => {
+            const frame = JSON.parse(json);
+            if (frame.ok && frame.rendered && frame.assetsReady) window.ready = true;
+          };
+        }
         if (mode === "unavailable") {
           Object.defineProperty(crypto, "subtle", { value: undefined });
           return;
@@ -46,7 +66,8 @@ try {
       const result = page.waitForEvent("console", (message) => mode.startsWith("wrong-") || mode === "corrupt"
         ? message.text().includes("has SHA-256")
         : logs.filter((line) => line.startsWith("robot kits:")).length === 2);
-      await page.goto(`http://127.0.0.1:${server.address().port}/`);
+      const query = mode === "short-mip" ? "?renderer=webgl2" : "";
+      await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
       const message = (await result).text();
       if (mode === "corrupt") {
         assert.match(message, /arena-kit\/kit\.tar has SHA-256 [a-f0-9]{64}, pinned/);
@@ -58,6 +79,11 @@ try {
         for (const size of archives) assert.ok(sizes.includes(size), `missing archive digest for ${size} bytes`);
         assert.ok(sizes.some((size) => !archives.includes(size)), "expected individual file digests");
         assert.ok(!logs.some((line) => line.includes("has SHA-256")));
+      }
+      if (mode === "short-mip") {
+        await page.waitForFunction(() => window.ready);
+        // 16 decoded maps minus two weathered in Rust and one local retry.
+        assert.equal(await page.evaluate(() => window.imports), 13);
       }
       console.log("Kit validation passed", mode);
     } finally {

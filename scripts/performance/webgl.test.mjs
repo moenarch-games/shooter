@@ -231,3 +231,17 @@ for (const worker of [false, true]) {
     assert.equal(frames[3].workerReplyMs, worker ? 0 : undefined);
   });
 }
+
+test("direct texture bytes count toward GPU uploads and stay out of Wasm payloads", () => {
+  const counters = webglCounters(true, () => 10);
+  counters.importTexture(256, 8);
+  counters.importTexture(128, 9);
+  const frame = counters.finish();
+  assert.equal(frame.mirrorBatches, 2);
+  assert.equal(frame.mirrorBatchBytes, 0);
+  assert.equal(frame.importedTextureBytes, 384);
+  assert.equal(frame.importedTextures, 2);
+  assert.equal(frame.webgl.uploadBytes, 384);
+  assert.equal(frame.webgl.mirrorMs, 3);
+  assert.equal(counters.finish().importedTextures, 0);
+});

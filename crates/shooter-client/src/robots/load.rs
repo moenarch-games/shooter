@@ -37,7 +37,7 @@ pub fn finish(plans: &[Plan], files: &Files) -> Result<KitData, String> {
 fn finish_prepared(
     plans: &[Plan],
     files: &Files,
-    prepared: HashMap<String, render_engine::material::TextureData>,
+    prepared: HashMap<String, crate::gfx::TextureUpload>,
     digests: HashMap<String, String>,
 ) -> Result<KitData, String> {
     let started = web_time::Instant::now();
@@ -322,7 +322,7 @@ pub use web::fetch;
 pub(crate) struct Prepared {
     plans: Vec<Plan>,
     files: Files,
-    textures: HashMap<String, render_engine::material::TextureData>,
+    textures: HashMap<String, crate::gfx::TextureUpload>,
     // These results stay with the immutable bytes of this load until finish.
     digests: HashMap<String, String>,
 }

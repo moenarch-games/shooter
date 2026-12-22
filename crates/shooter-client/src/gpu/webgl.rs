@@ -18,6 +18,14 @@ extern "C" {
     fn add_emitter(description: &str) -> u32;
     pub fn burst(id: u32, count: u32, transform: &[f32]);
     #[wasm_bindgen(catch)]
+    pub fn import_texture(
+        id: u32,
+        width: u32,
+        height: u32,
+        srgb: bool,
+        levels: js_sys::Array<js_sys::Uint8Array>,
+    ) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch)]
     pub fn upload(commands: &str, data: &[u8]) -> Result<(), JsValue>;
     #[wasm_bindgen(catch)]
     fn draw(

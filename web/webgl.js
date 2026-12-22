@@ -127,6 +127,13 @@ export function skinBounds(three) {
   };
 }
 
+export function import_texture(id, width, height, srgb, levels) {
+  if (remote) return remote.importTexture(id, width, height, srgb, levels);
+  const start = lane.counters?.webglDraw && performance.now();
+  const bytes = lane.mirror.importTexture(id, { width, height, srgb, levels });
+  lane.counters?.importTexture(bytes, start);
+}
+
 // A kit can send resource changes before the first draw. Both paths use
 // exactly the same ordered mirror and the same resource identifiers.
 export function upload(commands, data) {
@@ -407,10 +414,19 @@ function paintItems(ctx, previews, items) {
 // Accumulate every mirror batch up to and including the draw, even when
 // textures arrive as separate worker messages. Only boundary runs read clocks.
 export function webglCounters(details, now = () => performance.now()) {
-  const fresh = () => ({ mirrorBatches: 0, mirrorBatchBytes: 0,
+  const fresh = () => ({ mirrorBatches: 0, mirrorBatchBytes: 0, importedTextureBytes: 0, importedTextures: 0,
     ...(details && { webgl: { commands: 0, rows: 0, batches: 0, drops: 0, uploadBytes: 0, mirrorMs: 0 } }) });
   let frame = fresh();
   return {
+    importTexture(bytes, start) {
+      frame.mirrorBatches++;
+      frame.importedTextures++;
+      frame.importedTextureBytes += bytes;
+      if (details) {
+        frame.webgl.uploadBytes += bytes;
+        frame.webgl.mirrorMs += now() - start;
+      }
+    },
     mirrorBatch(bytes, applied) {
       frame.mirrorBatches++;
       frame.mirrorBatchBytes = Math.max(frame.mirrorBatchBytes, bytes);

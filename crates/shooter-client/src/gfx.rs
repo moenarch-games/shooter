@@ -1,5 +1,8 @@
 //! The client's meshes, materials, instances and effects on render-engine.
 
+mod texture;
+pub use texture::TextureUpload;
+
 use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
 pub use render_engine::material::AlphaMode;
 use render_engine::material::TextureData;
@@ -282,11 +285,25 @@ impl World {
     /// all mip chains. WASM linear memory cannot shrink after the draw.
     pub(crate) fn upload_textures(
         &mut self,
-        images: impl Iterator<Item = TextureData>,
+        images: impl Iterator<Item = TextureUpload>,
     ) -> Result<Vec<TextureId>, String> {
         images
-            .map(|image| {
-                let id = self.add_texture(&image);
+            .map(|mut image| {
+                #[cfg(target_arch = "wasm32")]
+                if self.world.is_mirrored()
+                    && let TextureUpload::Worker {
+                        width,
+                        height,
+                        levels,
+                        srgb,
+                    } = image
+                {
+                    let (id, serial) = self.world.reserve_mirror_texture();
+                    crate::gpu::webgl::import_texture(serial, width, height, srgb, levels)
+                        .map_err(crate::gpu::webgl::error)?;
+                    return Ok(TextureId(self.textures.insert(id)));
+                }
+                let id = self.add_texture(image.pixels());
                 self.flush_uploads()?;
                 Ok(id)
             })
