@@ -88,10 +88,11 @@ export function analyze(rows, { renderer, graphics, initialGraphics = graphics, 
     summary.worstFrame = longest.intervalMs == null ? null : longest.index;
     phases[name] = summary;
     if (switching && summary.intervalMs?.max > target.switchMs) misses.push(`${name} > ${target.switchMs} ms`);
-    if (["combat", "scripted", "menu-idle", "live"].includes(name)) {
-      if (summary.intervalMs?.p99 > target.p99Ms) misses.push(`${name} p99 > ${target.p99Ms} ms`);
-      if (summary.stallsOver100Ms) misses.push(`${name} > 100 ms`);
-      if (summary.averageFps && summary.averageFps < target.fps * 0.99) misses.push(`${name} below ${target.fps} FPS`);
+    const steady = ["combat", "scripted", "menu-idle", "live"].includes(name);
+    if (steady && summary.intervalMs?.p99 > target.p99Ms) misses.push(`${name} p99 > ${target.p99Ms} ms`);
+    if (!switching && name !== "startup" && summary.stallsOver100Ms) misses.push(`${name} > 100 ms`);
+    if (steady && summary.averageFps && summary.averageFps < target.fps * 0.99) {
+      misses.push(`${name} below ${target.fps} FPS`);
     }
   }
   if (scenario === "switch-match") {
@@ -143,8 +144,8 @@ export function compare(base, candidate) {
   }
   function measure(phase, metric, select) {
     const median = (report) => {
-      const values = report.runs.map((r) => select(r.summary.phases[phase]));
-      if (!values.every(Number.isFinite)) return null;
+      const values = report.runs.map((r) => select(r.summary));
+      if (!values.every((value) => Number.isFinite(value) && value >= 0)) return null;
       values.sort((a, b) => a - b);
       const mid = Math.floor(values.length / 2);
       return (values[mid] + values[values.length - 1 - mid]) / 2;
@@ -158,10 +159,16 @@ export function compare(base, candidate) {
     return true;
   }
   for (const phase of phases) {
+    // Kit fetch, decoding and compilation may all precede the first interval.
+    if (phase === "startup" &&
+        (!measure(phase, "firstFrameMs", (s) => s.firstFrameMs) ||
+         !measure(phase, "assetsReadyMs", (s) => s.assetsReadyMs >= s.firstFrameMs ? s.assetsReadyMs : null))) {
+      return { status: "incomparable" };
+    }
     const switching = phase.startsWith("switch-");
     const metric = switching || phase === "startup" ? "max" : "p99";
-    if (!measure(phase, metric, (s) => s?.intervalMs?.[metric]) ||
-        (switching && !measure(phase, "inputToPresetMs", (s) => s?.inputToPresetMs?.max))) {
+    if (!measure(phase, metric, (s) => s.phases[phase]?.intervalMs?.[metric]) ||
+        (switching && !measure(phase, "inputToPresetMs", (s) => s.phases[phase]?.inputToPresetMs?.max))) {
       return { status: "incomparable" };
     }
   }

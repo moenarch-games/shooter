@@ -232,7 +232,9 @@ up to that point. The integrity checks can run before frame collection starts.
 | Potato | 30 | 50 ms | 50 ms |
 
 These targets are advisory. The average warning allows 1% jitter. The runner flags
-steady gameplay or menu intervals above 100 ms separately. Shared CI checks correctness,
+intervals above 100 ms during gameplay and menu actions, including match entry and
+first fire. Startup and preset changes have separate measurements.
+Shared CI checks correctness,
 including simulation snapshots with observation enabled, input handling, worker cleanup
 and report calculations. The nightly [profile workflow](../.github/workflows/profile.yml)
 saves native and browser traces, exercises real JS/WASM calls and verifies texture
@@ -248,10 +250,14 @@ heavy --gpu node scripts/performance/run.mjs --repeats 3 --out target/after --ba
 
 The comparison requires at least three repeats on each side and matching environments,
 workloads and phases. It compares median per-run p99 intervals, using maxima for startup
-and switches. Switches also compare the median time to apply the preset. An
-increase must exceed both 2 ms and 10% to flag a regression. Check
-startup milestones and raw traces as well. A missing or incompatible baseline is
-`incomparable`. Repeat a suspected regression before attributing it to a change.
+and switches. For startup it also compares navigation to the first submitted
+frame (`firstFrameMs`) and to the first submission with both kits ready
+(`assetsReadyMs`). These catch work before frame intervals begin, including the
+WASM download. Missing or out-of-order milestones make the comparison
+`incomparable`. Switches also compare the median time to apply the preset. An
+increase must exceed both 2 ms and 10% to flag a regression. Inspect the raw frames
+around each stall. A missing or incompatible baseline is `incomparable`.
+Repeat a suspected regression before attributing it to a change.
 
 ## Native and foundation follow-up
 
