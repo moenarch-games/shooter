@@ -90,8 +90,53 @@ impl Readout {
         }
     }
 
+    fn channel_x(&self, index: usize) -> usize {
+        if self.guns[1].is_some() {
+            8 + index * 156
+        } else {
+            84
+        }
+    }
+
+    fn reading_origin(&self, index: usize) -> (usize, usize) {
+        (self.channel_x(index) + 86, 48)
+    }
+
+    fn paint_changes(
+        &self,
+        last: Option<&Self>,
+        mut write: impl FnMut((u32, u32), (u32, u32), &[u8]),
+    ) {
+        let labels = |r: &Self| r.guns.each_ref().map(|g| g.as_ref().map(|g| g.label));
+        let Some(old) = last.filter(|old| {
+            self.hp == old.hp
+                && self.max == old.max
+                && self.guns[0].is_some()
+                && labels(self) == labels(old)
+        }) else {
+            write((0, 0), (WIDTH as u32, HEIGHT as u32), &self.pixels());
+            return;
+        };
+
+        // Include the background around each reading to erase wider values on reload.
+        for (i, gun) in self.guns.iter().enumerate() {
+            if let Some(gun) = gun
+                && Some(gun) != old.guns[i].as_ref()
+            {
+                let mut patch = Screen::new(64, 48);
+                patch.reading(gun, (0, 0));
+                let (x, y) = self.reading_origin(i);
+                write(
+                    (x as u32, y as u32),
+                    (patch.width as u32, patch.height as u32),
+                    &patch.pixels,
+                );
+            }
+        }
+    }
+
     fn pixels(&self) -> Vec<u8> {
-        let mut screen = Screen([1, 2, 3, 255].repeat(WIDTH * HEIGHT));
+        let mut screen = Screen::new(WIDTH, HEIGHT);
         let health = if self.hp <= self.max / 4 {
             RED
         } else if self.hp <= self.max / 2 {
@@ -114,31 +159,43 @@ impl Readout {
         }
         for (i, gun) in self.guns.iter().enumerate() {
             let Some(gun) = gun else { continue };
-            let x = if self.guns[1].is_some() {
-                8 + i * 156
-            } else {
-                84
-            };
+            let x = self.channel_x(i);
             screen.bar(x, 56, 5, 28, if i == 0 { AMBER } else { CYAN });
             screen.text(gun.label, x + 12, 84, 72, WHITE);
-            let tint = match gun.reading.as_str() {
-                "0" => RED,
-                "RLD" => AMBER,
-                _ => CYAN,
-            };
-            screen.text(&gun.reading, x + 88, 84, 59, tint);
+            screen.reading(gun, self.reading_origin(i));
         }
-        screen.0
+        screen.pixels
     }
 }
 
-struct Screen(Vec<u8>);
+struct Screen {
+    width: usize,
+    height: usize,
+    pixels: Vec<u8>,
+}
 impl Screen {
+    fn new(width: usize, height: usize) -> Self {
+        Self {
+            width,
+            height,
+            pixels: [1, 2, 3, 255].repeat(width * height),
+        }
+    }
+
+    fn reading(&mut self, gun: &Channel, (x, y): (usize, usize)) {
+        let tint = match gun.reading.as_str() {
+            "0" => RED,
+            "RLD" => AMBER,
+            _ => CYAN,
+        };
+        self.text(&gun.reading, x + 2, y + 36, 59, tint);
+    }
+
     fn bar(&mut self, x: usize, y: usize, w: usize, h: usize, ink: Ink) {
         for row in y..y + h {
             for col in x..x + w {
-                let k = 4 * (row * WIDTH + col);
-                self.0[k..k + 3].copy_from_slice(&ink);
+                let k = 4 * (row * self.width + col);
+                self.pixels[k..k + 3].copy_from_slice(&ink);
             }
         }
     }
@@ -160,7 +217,7 @@ impl Screen {
                 let Ok(row) = usize::try_from(top + (i / m.width) as i32) else {
                     continue;
                 };
-                if col < WIDTH && row < HEIGHT && a > 0 {
+                if col < self.width && row < self.height && a > 0 {
                     self.bar(
                         col,
                         row,
@@ -272,12 +329,9 @@ impl Panel {
         let transform = if let Some((root, half, v, paired)) = live {
             let readout = Readout::of(v, paired);
             if Some(&readout) != self.last.as_ref() {
-                world.write_texture(
-                    self.texture,
-                    (0, 0),
-                    (WIDTH as u32, HEIGHT as u32),
-                    &readout.pixels(),
-                );
+                readout.paint_changes(self.last.as_ref(), |origin, size, pixels| {
+                    world.write_texture(self.texture, origin, size, pixels);
+                });
                 self.last = Some(readout);
             }
             let width = (1.74 * half.z).min(0.54);
@@ -300,6 +354,56 @@ impl Panel {
 mod tests {
     use super::*;
     use shooter_sim::{Arena, Session, robot::TWIN_SMG};
+
+    #[test]
+    fn instrument_updates_match_a_fresh_screen_and_only_send_changed_readings() {
+        let channel = |reading: &str| {
+            Some(Channel {
+                label: "SMG",
+                reading: reading.into(),
+            })
+        };
+        let mut screen = vec![0; WIDTH * HEIGHT * 4];
+        let mut last = None;
+        let mut update = |hp, guns| {
+            let next = Readout { hp, max: 100, guns };
+            let mut bytes = 0;
+            next.paint_changes(last.as_ref(), |(x, y), (w, h), pixels| {
+                assert_eq!(pixels.len(), (w * h * 4) as usize);
+                bytes += pixels.len();
+                for (row, data) in pixels.chunks_exact(w as usize * 4).enumerate() {
+                    let start = ((y as usize + row) * WIDTH + x as usize) * 4;
+                    screen[start..start + data.len()].copy_from_slice(data);
+                }
+            });
+            assert!(
+                screen == next.pixels(),
+                "stale pixels after {last:?} to {next:?}"
+            );
+            last = Some(next);
+            bytes
+        };
+        update(100, [channel("18"), None]);
+        for value in ["7", "0", "RLD", "100%", "8%", "18"] {
+            assert!(update(100, [channel(value), None]) <= 64 * 48 * 4);
+        }
+        update(100, [channel("18"), channel("11")]);
+        assert!(update(100, [channel("18"), channel("RLD")]) <= 64 * 48 * 4);
+        assert!(update(100, [channel("0"), channel("12")]) <= 2 * 64 * 48 * 4);
+        update(25, [channel("0"), channel("12")]);
+        update(
+            25,
+            [
+                Some(Channel {
+                    label: "RAIL",
+                    reading: "100%".into(),
+                }),
+                channel("12"),
+            ],
+        );
+        update(25, [None, None]);
+        update(25, [channel("1"), None]);
+    }
 
     #[test]
     fn panel_tracks_the_selected_copy_health_and_independent_reload() {

@@ -371,6 +371,15 @@ output directories for different diagnostic flags to preserve the same scenario 
    buffer label or submission method changes, update the observer and rerun
    both scenes. Compare `writeBufferBytes` and `wasmImports` over the same ticks.
 
+   The instrument panel on the local robot is a texture in the world. A gun
+   reading changes a 64 × 48 region (12,288 bytes), including enough background
+   to erase the old digits. The first draw and changes to health, labels or
+   layout repaint the 320 × 96 panel. Keep new readings inside their region
+   and check them against a complete repaint in `overlay::rear`. Compare
+   `mirrorBytes` in the same WebGL `--details burst battle` runs. The savings
+   measure traffic from Wasm into JavaScript. Three.js can still upload the
+   entire texture to the GPU.
+
    For hit flashes, compare `mirrorBytes` over the same scripted battle ticks
    after the first 60 frames. Check shot and draw counts alongside the bytes.
    On WebGPU, compare `bufferTransfers.material.writes`, `setPipeline` and
