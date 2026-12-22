@@ -341,6 +341,7 @@ export function compare(base, candidate) {
 // Only compare repetitions of the same journey on the same dedicated machine.
 // Require both a meaningful absolute increase and a relative one.
 function compareTiming(base, candidate) {
+  if (candidate.workload.allocations || candidate.workload.cpuPhase) return { status: "incomparable" };
   if (!base.environment.controlledId || [base, candidate].some(report =>
     report.runs.length < 3 || report.runs.some(run => unexpectedMotion(run, report.workload)))) {
     return { status: "incomparable" };

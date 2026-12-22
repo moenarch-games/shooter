@@ -439,6 +439,56 @@ local decoder after sampling. It also checks the worker's practice reply after
 sampling. `--no-workers` forces the recovery path. Keep these
 correctness runs separate from timing baselines.
 
+### Rank allocation and CPU costs in the same phase
+
+Start with a player-visible delay. Record the slow phase without extra probes.
+For a settings hitch, keep the same initial preset, destination and adapter.
+For combat, keep the same scripted ticks and shots. Check the CPU sections,
+GPU queue and worker backlog first. If the time is in GPU execution, reducing
+temporary JavaScript objects may have little effect.
+
+Use `--allocations PHASE` to sample the page's V8 heap during one occurrence
+of a phase printed by the runner. For example, after a Pages build run
+
+```sh
+heavy --gpu node scripts/performance/run.mjs --renderer webgl2 --phone --graphics potato --allocations scripted --repeats 3 --out target/heap-combat battle
+heavy --gpu node scripts/performance/run.mjs --renderer webgl2 --phone --graphics potato --cpu-phase scripted --repeats 3 --out target/cpu-combat battle
+heavy --gpu node scripts/performance/run.mjs --renderer webgl2 --phone --graphics potato --allocations switch-Potato --out target/heap-switch switch-match
+heavy --gpu node scripts/performance/run.mjs --renderer webgpu --phone --graphics potato --allocations startup --out target/heap-load startup
+```
+
+The runner holds scripted drawing after frame 60 while it switches sampling
+on or off. Live phase boundaries include some automation and scheduling work.
+Choose a phase that occurs once, such as `combat` in `switch-match`. Give each
+configuration its own output directory.
+
+Read `runs[].summary.allocations` for estimated bytes, bytes per recorded frame
+and each function's share. The table charges V8's estimated self size once,
+combines the same function across call stacks and shows its largest caller.
+A location identifies the function, which can contain several allocations.
+Open the corresponding `.heapprofile` in DevTools for the full stacks.
+Sampling every 16 KiB on average includes short-lived objects collected
+during the phase. Small sites can disappear between runs. When the frame
+callback is sampled, the runner uses its script ID to label
+observer functions under `shooter-harness/observe.js`. Worker heaps, GPU storage,
+external backing stores and individual Rust allocations inside Wasm are
+outside this measurement.
+
+For the same phase in a separate run, `--cpu-phase PHASE` saves a
+`.cpuprofile` and ranks functions under `runs[].summary.cpu`. A self sample
+belongs to the executing function. Stack samples also include its callees.
+They overlap, so never add them across functions. Idle samples are excluded.
+Keep browser entries like `(program)` visible as unattributed work. Build
+without `--pages` to investigate named Rust functions in a separate run.
+
+Look for a site that stays large across repeats. Check its CPU samples and
+garbage collection during the slow frames. Use `--boundary` to check for
+repeated copies at the same time. A large allocation share alone cannot
+establish a frame-time bottleneck. Change
+one cause, verify identical gameplay and expected image quality, then
+replay without the probes. Compare p99 frame intervals and the original
+delay as well as the bytes. Sampled runs are excluded from timing verdicts.
+
 ### Attribute WebGL work
 
 Add `--boundary` to any `--renderer webgl2` journey. Start with `battle`

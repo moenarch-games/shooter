@@ -376,6 +376,13 @@ test("a controlled timing verdict also requires the same scripted fight", () => 
   base.runs = Array.from({ length: 3 }, () => structuredClone(base.runs[0]));
   const candidate = structuredClone(base);
   assert.equal(compare(base, candidate).status, "comparable");
+  const sampled = structuredClone(candidate);
+  for (const key of ["allocations", "cpuPhase"]) {
+    sampled.workload[key] = "scripted";
+    assert.equal(compare(sampled, sampled).status, "incomparable");
+    assert.equal(compare(base, sampled).work, undefined);
+    delete sampled.workload[key];
+  }
   candidate.runs[2].frames[1].shots--;
   assert.equal(compare(base, candidate).status, "incomparable");
 });

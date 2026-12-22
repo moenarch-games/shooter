@@ -2,6 +2,7 @@ import { waitForProfile, waitForSoftwareFrames, waitForSoftwarePreset } from "./
 
 // The live journeys use real input and the real accumulator. Scripted runs
 // use exactly one tick per frame so a suspect tick can be played again.
+export const warmupFrames = 60;
 export const journeys = {
   startup: { live: true },
   menu: { live: true },
@@ -29,7 +30,7 @@ export function journeyBrowser(scenarios, { browser, phone, android, swiftshader
   return platform === "linux" && capture && !phone && !android && !swiftshader ? "chromium" : "headless-shell";
 }
 
-export async function play(page, origin, options, drain, host) {
+export async function play(page, origin, options, drain, host, sampling) {
   const { scenario, renderer, graphics, phone, swiftshader } = options;
   const journey = journeys[scenario];
   const query = new URLSearchParams({ renderer });
@@ -41,11 +42,14 @@ export async function play(page, origin, options, drain, host) {
     query.set("map", journey.map);
     if (journey.scene) query.set("scene", journey.scene);
   }
-  const until = async (test, argument) => {
-    const handle = await page.waitForFunction(test, argument, { timeout: swiftshader ? 120000 : 30000 });
+  const until = async (test, argument, polling = "raf") => {
+    const handle = await page.waitForFunction(test, argument, { polling, timeout: swiftshader ? 120000 : 30000 });
     await handle.dispose();
   };
-  const phase = (name) => page.evaluate((name) => window.shooterTrace.phase(name), name);
+  const phase = async (name) => {
+    if (sampling) await sampling.enter(name);
+    await page.evaluate((name) => window.shooterTrace.phase(name), name);
+  };
   const frames = async (count) => {
     if (swiftshader && renderer === "webgpu") return waitForSoftwareFrames(page, count);
     const target = await page.evaluate((n) => window.shooterTrace.count + n, count);
@@ -82,6 +86,13 @@ export async function play(page, origin, options, drain, host) {
     });
   }
   if (!journey.live) {
+    if (sampling) {
+      // The frame callback holds RAF at the same boundary used to split the
+      // report. A round trip to start sampling must not lose the first shots.
+      await until(count => window.shooterTrace.count === count, warmupFrames, 25);
+      await sampling.enter("scripted");
+      await page.evaluate(() => window.holdForCapture(false));
+    }
     const result = await waitForProfile(page, journey.frames, { swiftshader });
     if (result.error || result.frames !== journey.frames || result.map !== journey.map) {
       throw new Error(JSON.stringify(result));

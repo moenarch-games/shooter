@@ -1,6 +1,6 @@
 // Installed only in a test page, before wasm-bindgen loads. The WASM callback
 // owns frame boundaries. A RAF callback alone cannot tell whether we drew.
-export function observe({ origin, renderer, renderWorker, graphics, countImports, geometry, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader, firstQueue }) {
+export function observe({ origin, holdAfter, renderer, renderWorker, graphics, countImports, geometry, boundary, noWorkers, gpuTiming, verifyTextures, swiftshader, firstQueue }) {
   if (origin && location.origin !== origin) return;
   if (graphics && graphics !== "standard") localStorage.setItem("shooter.graphics", graphics);
   const workers = [];
@@ -348,6 +348,7 @@ export function observe({ origin, renderer, renderWorker, graphics, countImports
       frameImports = Object.create(null);
     }
     frames.push(last);
+    if (index === holdAfter) window.holdForCapture(true);
     work = counters();
   };
   window.shooterTrace = {
