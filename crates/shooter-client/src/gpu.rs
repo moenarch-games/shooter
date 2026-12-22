@@ -455,6 +455,8 @@ impl Gpu {
             Output::Device(gpu) => {
                 gpu.alternate = GraphicsWarmup::Cold;
                 let warmup = Warmup {
+                    // Even Potato primes the shared sky pipelines. Compiling them
+                    // at the first Standard request blocks the browser GPU queue.
                     sky: gpu.renderer.capabilities().sky,
                     ..Warmup::of(&self.world.world)
                 };
@@ -488,10 +490,13 @@ impl Gpu {
         let start = trace.as_ref().map(|_| web_time::Instant::now());
         let result = match &mut self.output {
             Output::Device(gpu) => {
-                if self.graphics == Graphics::Potato
-                    && let Some(sun) = &mut scene.sun
-                {
-                    sun.shadows = None;
+                if self.graphics == Graphics::Potato {
+                    // Keep the map's own clear colour and linear haze, as on a
+                    // device without atmospheric scattering.
+                    scene.sky = None;
+                    if let Some(sun) = &mut scene.sun {
+                        sun.shadows = None;
+                    }
                 }
                 gpu.render(
                     &mut self.world,
@@ -756,6 +761,16 @@ fn graphics_preparation_survives_cancellation_and_new_kits() -> Result<(), Strin
             gpu.render(&mut view, &[], 0)?;
         }
         assert_eq!(gpu.graphics, graphics);
+        let Output::Device(device) = &gpu.output;
+        let atmosphere = graphics == Graphics::Standard && device.renderer.capabilities().sky;
+        for lighting in [scene::Lighting::DRYDOCK, scene::Lighting::PROVING_CELL] {
+            let mut view = scene::frame(Vec3::Y, Vec3::NEG_Z, vec![], &lighting);
+            let hazy = view.fog.is_some();
+            gpu.render(&mut view, &[], 0)?;
+            assert_eq!(view.sky.is_some(), atmosphere);
+            assert_eq!(view.fog.is_some(), hazy && !atmosphere);
+            assert_eq!(view.clear_color, lighting.clear_color);
+        }
         Ok(())
     }
 
