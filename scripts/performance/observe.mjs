@@ -168,9 +168,22 @@ export function observe({ origin, renderer, graphics, countImports, boundary, no
     work.submits++;
     if (gpuTiming || verifyCompletion) submittedQueue = this;
   });
-  hook(window.GPUQueue?.prototype, "writeBuffer", (_, offset, data, start = 0, count) => {
+  hook(window.GPUQueue?.prototype, "writeBuffer", (buffer, offset, data, start = 0, count) => {
     const bytes = data.BYTES_PER_ELEMENT ?? 1;
-    work.writeBufferBytes += count == null ? data.byteLength - start * bytes : count * bytes;
+    const size = count == null ? data.byteLength - start * bytes : count * bytes;
+    work.writeBufferBytes += size;
+    if (boundary) window.shooterBoundary.writeBuffer(buffer, data, size);
+  });
+  // GPU copies can consume earlier uploads. Keep these out of the CPU byte total.
+  if (boundary) hook(window.GPUCommandEncoder?.prototype, "copyBufferToBuffer", (...args) => {
+    // The short overload omits both offsets. An omitted size uses the source remainder.
+    if (args.length <= 3) {
+      const [source, target, size] = args;
+      window.shooterBoundary.copyBuffer(target, size ?? source.size);
+    } else {
+      const [source, offset, target, , size] = args;
+      window.shooterBoundary.copyBuffer(target, size ?? source.size - offset);
+    }
   });
   const gl = window.WebGL2RenderingContext?.prototype;
   for (const method of ["drawArrays", "drawElements", "drawArraysInstanced", "drawElementsInstanced"]) {

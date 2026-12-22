@@ -11,7 +11,8 @@ function page() {
     label = "staging";
     getMappedRange() { return new ArrayBuffer(16); }
   }
-  const context = { window: { GPUQueue: class { submit() {} }, GPUBuffer }, Worker: class {}, performance: { now: () => now },
+  const context = { window: { GPUQueue: class { submit() {} writeBuffer() {} },
+    GPUCommandEncoder: class { copyBufferToBuffer() {} }, GPUBuffer }, Worker: class {}, performance: { now: () => now },
     TextDecoder: class extends globalThis.TextDecoder {}, addEventListener() {},
     document: { addEventListener() {} }, PerformanceObserver: { supportedEntryTypes: [] } };
   runInNewContext(`(${installBoundary})(); (${observe})({ countImports: true, boundary: true })`, context);
@@ -70,7 +71,10 @@ test("real WASM calls back into JS and memory growth keeps the byte counters on 
     shared.set(shared);
     new TextDecoder().decode(local);
     new TextDecoder().decode(shared);
+    const queue = new window.GPUQueue();
+    queue.writeBuffer({ label: "instances" }, 0, new Uint32Array(api.memory.buffer, 4, 8), 2, 3);
     window.step = api.step;
+    window.memory = api.memory;
   })()`);
   const draw = (startMs) => {
     run("new window.GPUQueue().submit()");
@@ -78,11 +82,34 @@ test("real WASM calls back into JS and memory growth keeps the byte counters on 
       rendered: true, ok: true, workMs: 1 }));
   };
   draw(0);
-  run("window.step()");
+  run(`
+    window.step();
+    const instances = { label: "instances" };
+    const queue = new window.GPUQueue();
+    queue.writeBuffer(instances, 8, window.memory.buffer, 65536);
+    queue.writeBuffer(instances, 0, new Uint16Array(6), 2);
+    queue.writeBuffer({}, 0, new DataView(new ArrayBuffer(16), 4), 4);
+    const encoder = new window.GPUCommandEncoder();
+    const source = { size: 128 };
+    encoder.copyBufferToBuffer(source, 64, instances, 0);
+    encoder.copyBufferToBuffer(source, 8, instances, 16, 20);
+    encoder.copyBufferToBuffer(source, { label: "step" }, 32);
+  `);
   draw(16);
   const rows = shooterTrace.drain(true).frames;
   const options = { renderer: "webgpu", graphics: "standard", countImports: true, boundary: true };
   const { all, phases } = analyze(Array.from(rows), options);
+  assert.deepEqual({ ...rows[0].bufferTransfers.instances },
+    { writes: 1, writeBytes: 12, fromWasm: 12, copies: 0, copyBytes: 0 });
+  assert.deepEqual(phases.startup.bufferTransfers.instances,
+    { writes: 3, writeBytes: 65556, fromWasm: 65548, copies: 2, copyBytes: 84 });
+  assert.equal(all.bufferTransfers["(unlabelled)"].writeBytes, 8);
+  assert.equal(all.bufferTransfers.step.copyBytes, 32);
+  assert.throws(() => analyze([{ ...rows[0], writeBufferBytes: 16 }, rows[1]], options), /writeBufferBytes/);
+  const transfers = (fields) => ({ instances: { ...rows[0].bufferTransfers.instances, ...fields } });
+  for (const fields of [{ fromWasm: 16 }, { copies: -1 }, { writes: 0 }, { copyBytes: 1 }]) {
+    assert.throws(() => analyze([{ ...rows[0], bufferTransfers: transfers(fields) }, rows[1]], options), /instances/);
+  }
   assert.equal(all.bindings["import env.draw"].calls, 2);
   assert.equal(phases.startup.bindings["export step"].calls, 2);
   assert.equal(all.decodedUtf8Bytes.max, 3);
