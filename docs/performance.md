@@ -977,6 +977,12 @@ with `--boundary` (`sunPasses`, `sunObjects`) next to `glDraws`.
   The limit scales with the cascade, so a robot's bolts still cast up close.
 - Add flat floor markings, aim marks and light effects with
   `World::add_shadowless_mesh`.
+- Arena modules shaped like boxes (walls, posts, doorways, decks, floor tiles) cast
+  their shadow with their collision boxes: `BOXES` in
+  [arena_art.rs](../crates/shooter-client/src/arena_art.rs). A wall's 670
+  triangles were redrawn in every cascade. A test compares each box with the
+  drawn surface, so run it after bumping the arena kit. Railings, pipes and
+  cranes keep their own shadow.
 - Share a material between copies that look alike. Two materials with the
   same values are two batches in every pass.
 - An instance parked under the floor is still inside the far cascade. Use
