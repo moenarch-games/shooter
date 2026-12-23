@@ -805,38 +805,51 @@ reproduce the behavior in a recorded match and follow the [fixture promotion pro
 A browser trace alone lacks the inputs needed to replay a live match. Check the promoted
 fixture against the original symptom, then rerun the game journey after changing the pin.
 
-## Robot detail
+## Models
 
-Every robot shell and weapon clip under `crates/shooter-client/assets` is
-simplified when the client is built ([near.rs](../crates/shooter-client/build/near.rs)).
-The exported files stay as authored. For each rigid piece the build
-
-1. collapses edges while the surface moves less than 0.75% of the piece's
-   longest side (at least 2 mm) and its shading and colours stay close, with
-   0.4 mm for thin markings such as labels,
-2. drops triangles that no direction outside it sees, from either side,
-3. fails if the piece is still over 5,000 triangles for a metre of its longest
-   side, plus 400.
-
-Model the silhouette and paint the rest. Numbers, panel lines, stripes, rivets
-and small bevels belong in the colour texture and the normal map. Over half the
-triangles of the first authored chassis were rivets and bolts. This step is a
-safety net for exported geometry and cannot turn detail into a texture: raised
-markings a few millimetres high can sink into the simplified panel behind them.
-
-Keep that order. Dropping hidden faces first leaves open edges that tear as they
-collapse. After changing a limit, render `robot_gallery` and look at `rifle.ppm`,
-which shows a gun far closer than a match does.
-
-Art that is not simplified here (pickups and halls) is held to the same budget
-as exported. A new GLB in `assets/` is checked without registering it. When the
-build stops on a model, simplify that model in Blender or register it with
-`castings` in `build.rs`. The limits apply to every asset, so don't raise them
-for one. The kits from asset-tooling have their own budgets in its release files.
+The robot and gun models are authored in Blender at any detail and drawn from a
+bake. Put an exported model in [art/models](../art/models) and run
 
 ```sh
-cargo test --locked -p shooter-client --lib embedded_art -- --nocapture  # triangles as exported and as drawn
+ASSET_TOOLING_BLENDER=../asset-tooling/.artifacts/toolchain/blender/5.3.0/blender-5.3.0-linux-x64/blender scripts/bake-models.sh
 ```
+
+It takes a few minutes on the CPU. For each rigid piece it
+
+1. makes a simple body: small and flat parts go, edges collapse while the outline
+   stays, and triangles nothing outside sees are dropped,
+2. unwraps all bodies into one 2048 px atlas and bakes the authored colours and
+   relief onto them (Cycles, through asset-tooling's `lod_bake.py`),
+3. makes a coarser body for robots far away, which keeps its colours in its
+   vertices and reads no texture,
+4. draws `target/models/review.png`, each model as authored beside its bake.
+
+Look at the sheet at full size, then commit `art/models` and
+`crates/shooter-client/assets/models*` together.
+
+Model the outline and paint the rest. Numbers, stripes, seams, rivets and small
+bevels cost nothing once they are texture. The first chassis had 31,628
+triangles, over half of them rivets and bolts, and is drawn with about 1,500.
+
+The client's build enforces this. It stops when a model in `art/models` was never
+baked or changed since its bake, and when a piece has more than 1,800 triangles for
+a metre of its longest side, plus 400. Art read as exported (pickups, halls) is
+held to the same budget. The limits apply to every asset, so don't raise them for
+one. asset-tooling's kits have their own budgets in its release files.
+
+- `crates/model-shapes` is step 1 and step 3, `scripts/bake-models.py` step 2.
+- Lights on guns read a strip by their first texture coordinates and shine by
+  triangle, so they stay geometry. The atlas is on the second set.
+- Every model shares the atlas. A quick first bake finds the detail: lettering gets
+  more texels, plain and mostly hidden faces fewer, slivers one flat colour.
+- Adding many models thins the atlas for all. Look at the back of your own robot in
+  a match, enlarged: it is what a player sees most, and blurs before anything else.
+
+```sh
+cargo test --locked -p shooter-client --lib baked_models -- --nocapture  # triangles as authored and as baked
+```
+
+## Robot detail
 
 Run the release Pages build with the emulated phone viewport to check the
 first firefight and the full battle. The nightly WebGL 2 profile already
@@ -941,27 +954,17 @@ On load the client copies the referenced vertices into compact meshes and
 uploads each level once. Switching detail reuses the instances, skin and
 materials.
 
-For embedded robot panels and animated weapons, `build/packed.rs` stores
-each distinct vector once per primitive using its exact float bits. Table
-references and triangle indices use wrapping 16-bit deltas. Split a primitive
-if a reference would exceed 65,535. The client reads the generated
-`OUT_DIR/*.packed` files in source order. The clip attachments and sampled
-transforms stay byte-for-byte identical. The downloaded kits still use their
-original formats.
+For the baked models and the clips' motion, `build/packed.rs` stores each distinct
+vector once per piece using its exact float bits. Table references and triangle
+indices use wrapping 16-bit deltas. Split a piece if a reference would exceed
+65,535. The client reads the generated `OUT_DIR/*.packed` files in source order.
+The clip attachments and sampled transforms stay byte-for-byte identical. The
+downloaded kits still use their original formats.
 
-Run `cargo test --locked -p shooter-client --lib embedded_art -- --nocapture`
-to check that every baked vertex, joint name and clip sample comes from the
-source files and that the packed total stays below half the original size. For the Pages download,
-build with `scripts/build-web.sh --pages` and compare both the size of
-`web/dist/shooter_client_bg.wasm` and `gzip -6c web/dist/shooter_client_bg.wasm | wc -c`
-across builds. Measure first frame separately with the `startup` journey.
-
-New castings in `shells.glb` and weapon clips in `assets/*.cycle` go through
-the same bake. For a separate glTF replacement, register the file in
-`build.rs` in the same order as `robots::kit::shells`. Keep the vertex order
-and append any runtime extras after the imported geometry. Run
-`cargo test --locked -p shooter-client --lib distant` with the kits present
-to check joint coverage and triangle budgets, including repeated clip pieces.
+For the Pages download, build with `scripts/build-web.sh --pages` and compare both
+the size of `web/dist/shooter_client_bg.wasm` and
+`gzip -6c web/dist/shooter_client_bg.wasm | wc -c` across builds. Measure first
+frame separately with the `startup` journey.
 
 ## Sun shadow casters
 

@@ -1,6 +1,6 @@
 //! The rifle shell samples eight columns: paint, five magazine cells,
 //! a spare column and the tip. Share the palette across all robots.
-use crate::gfx::{MaterialId, StandardMaterial, World};
+use crate::gfx::{MaterialId, StandardMaterial, TextureId, World};
 use render_engine::{glam::Vec3, material::TextureData, wgpu::TextureFormat};
 use shooter_sim::weapons::{Load, RELOAD_TICKS, RIFLE_MAG};
 
@@ -10,17 +10,17 @@ pub(super) struct Indicators {
 }
 
 impl Indicators {
-    pub fn new(world: &mut World) -> (Self, StandardMaterial) {
-        let ready = material(world, 5, false);
+    pub fn new(world: &mut World, baked: [TextureId; 2]) -> (Self, StandardMaterial) {
+        let ready = material(world, baked, 5, false);
         let loaded = std::array::from_fn(|level| {
             let paint = if level == 5 {
                 ready
             } else {
-                material(world, level, false)
+                material(world, baked, level, false)
             };
             world.add_material(&paint)
         });
-        let paint = material(world, 0, true);
+        let paint = material(world, baked, 0, true);
         let reload = world.add_material(&paint);
         (Self { loaded, reload }, ready)
     }
@@ -38,7 +38,12 @@ impl Indicators {
     }
 }
 
-fn material(world: &mut World, level: usize, reloading: bool) -> StandardMaterial {
+fn material(
+    world: &mut World,
+    baked: [TextureId; 2],
+    level: usize,
+    reloading: bool,
+) -> StandardMaterial {
     let dim = [0, 0, 0, 255];
     let amber = [255, 121, 12, 255];
     let strip = if reloading || level == 1 {
@@ -66,6 +71,7 @@ fn material(world: &mut World, level: usize, reloading: bool) -> StandardMateria
         perceptual_roughness: 0.34,
         emissive_texture: Some(mask),
         emissive: Vec3::splat(7_500.),
+        baked: Some(baked),
         ..StandardMaterial::default()
     }
 }

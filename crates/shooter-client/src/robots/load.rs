@@ -339,7 +339,7 @@ impl Prepared {
                 digests.insert(path.clone(), web::digest(bytes).await);
             }
         }
-        let textures = super::transcode::prepare(&files).await;
+        let textures = super::transcode::prepare(&files, bundles != [Bundle::Arena]).await;
         Ok(Self {
             plans,
             files,

@@ -927,6 +927,34 @@ pub struct KitData {
     pub entries: Vec<KitEntry>,
     pub materials: Vec<KitMaterial>,
     pub textures: Vec<TextureUpload>,
+    /// The baked models' colour and relief ([`MODELS`]), with the robots' kits.
+    pub models: Vec<TextureUpload>,
+}
+
+/// The atlas every embedded model is painted from: its colour, then its relief
+/// (`scripts/bake-models.sh`).
+pub(crate) const MODELS: [(&str, &[u8]); 2] = [
+    (
+        "models/colour.ktx2",
+        include_bytes!("../../assets/models-colour.ktx2"),
+    ),
+    (
+        "models/normal.ktx2",
+        include_bytes!("../../assets/models-normal.ktx2"),
+    ),
+];
+
+/// Where the atlas is plain white, for parts the client builds itself.
+pub(super) const MODELS_WHITE: Vec2 = Vec2::new(1. - 8. / 2048., 8. / 2048.);
+
+/// How many of a texture's top levels to leave out. The models' atlas is as fine as it is drawn.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn skipped_mips(bytes: &[u8]) -> u32 {
+    if MODELS.iter().any(|(_, model)| *model == bytes) {
+        0
+    } else {
+        SKIPPED_MIPS
+    }
 }
 
 impl KitData {
@@ -1031,6 +1059,19 @@ pub(super) fn decode_prepared(
     if plans.iter().any(|plan| plan.bundle != Bundle::Arena) {
         complete(plans)?;
     }
+    let mut models = Vec::new();
+    if plans.iter().any(|plan| plan.bundle != Bundle::Arena) {
+        for (index, (path, bytes)) in MODELS.into_iter().enumerate() {
+            let mut texture = match prepared.remove(path) {
+                Some(texture) => texture,
+                None => TextureUpload::Local(decode_texture(bytes, false, 0)?),
+            };
+            if index == 0 {
+                texture.set_srgb();
+            }
+            models.push(texture);
+        }
+    }
     let files = checked(plans, files, digests)?;
     let mut textures: Vec<TextureUpload> = Vec::new();
     let mut texture_ids: HashMap<(String, bool), usize> = HashMap::new();
@@ -1097,6 +1138,7 @@ pub(super) fn decode_prepared(
         entries,
         materials,
         textures,
+        models,
     })
 }
 
@@ -1171,6 +1213,7 @@ pub(super) fn append(data: &mut MeshData, more: MeshData) {
     let base = u32::try_from(data.positions.len()).unwrap_or(u32::MAX);
     let counts = (data.positions.len(), more.positions.len());
     join(&mut data.uvs, more.uvs, counts);
+    join(&mut data.uvs_1, more.uvs_1, counts);
     join(&mut data.tangents, more.tangents, counts);
     join(&mut data.colors, more.colors, counts);
     data.normals.extend(more.normals);
@@ -1472,63 +1515,6 @@ fn scene(
     })
 }
 
-/// A shared tile of fine powder-coat grain and directional scuffs. Chassis
-/// panels carry metre-scale UVs, so the finish stays fixed while orbiting.
-pub(super) fn coating() -> TextureData {
-    const SIZE: usize = 512;
-    let mut seed = 0x52d3_817bu32;
-    let mut random = || {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        seed.to_be_bytes()[0]
-    };
-    let mut grain = Vec::with_capacity(SIZE * SIZE);
-    for _ in 0..SIZE {
-        let brush = random() % 9;
-        for _ in 0..SIZE {
-            grain.push(255 - brush - random() % 35);
-        }
-    }
-    for _ in 0..320 {
-        let x = usize::from(random()) * 2;
-        let y = usize::from(random()) * 2;
-        let slope = usize::from(random() % 7);
-        let length = usize::from(random() % 39) + 2;
-        for n in 0..length {
-            let at = ((y + n * slope / 21) % SIZE) * SIZE + (x + n) % SIZE;
-            grain[at] = grain[at].saturating_sub(random() % 65);
-        }
-    }
-    let mut levels = Vec::new();
-    let mut width = SIZE;
-    loop {
-        levels.push(grain.iter().flat_map(|&v| [v, v, v, 255]).collect());
-        if width == 1 {
-            break;
-        }
-        let mut smaller = Vec::with_capacity(width * width / 4);
-        for y in (0..width).step_by(2) {
-            for x in (0..width).step_by(2) {
-                let i = y * width + x;
-                let average = [i, i + 1, i + width, i + width + 1]
-                    .into_iter()
-                    .map(|p| u16::from(grain[p]))
-                    .sum::<u16>()
-                    / 4;
-                smaller.push(u8::try_from(average).unwrap_or(255));
-            }
-        }
-        grain = smaller;
-        width /= 2;
-    }
-    TextureData {
-        width: 512,
-        height: 512,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        levels,
-        sampler: Sampler::default(),
-    }
-}
-
 fn shell_part(key: &str) -> &str {
     key.strip_suffix(".fold")
         .or_else(|| key.strip_suffix(".damaged"))
@@ -1641,6 +1627,8 @@ fn reload_port(mesh: &mut MeshData, base: u16) {
     );
     mesh.joints.resize(mesh.positions.len(), [base, 0, 0, 0]);
     mesh.weights.resize(mesh.positions.len(), Vec4::X);
+    mesh.uvs_1.resize(mesh.positions.len(), MODELS_WHITE);
+    mesh.tangents.resize(mesh.positions.len(), Vec4::X);
 }
 
 fn load_shells(

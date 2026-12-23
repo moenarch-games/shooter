@@ -212,7 +212,11 @@ pub struct Robots {
 }
 
 // The laser shell uses four UV columns for paint and three light channels.
-fn weapon_finish(world: &mut World, lights: [[u8; 3]; 3]) -> StandardMaterial {
+fn weapon_finish(
+    world: &mut World,
+    baked: [TextureId; 2],
+    lights: [[u8; 3]; 3],
+) -> StandardMaterial {
     let mut pixels = vec![0, 0, 0, 255];
     for [r, g, b] in lights {
         pixels.extend([r, g, b, 255]);
@@ -227,6 +231,7 @@ fn weapon_finish(world: &mut World, lights: [[u8; 3]; 3]) -> StandardMaterial {
     StandardMaterial {
         emissive_texture: Some(texture),
         emissive: Vec3::splat(22_000.),
+        baked: Some(baked),
         metallic: 0.53,
         perceptual_roughness: 0.31,
         ..Default::default()
@@ -273,6 +278,10 @@ impl Robots {
     /// If a loadout uses a part the kit cannot draw.
     pub fn new(world: &mut World, mut kit: KitData) -> Result<Self, String> {
         let textures = world.upload_textures(kit.textures.drain(..))?;
+        let baked: [TextureId; 2] = world
+            .upload_textures(kit.models.drain(..))?
+            .try_into()
+            .map_err(|_| "missing the models' atlas")?;
         let mut materials: Vec<StandardMaterial> = kit
             .materials
             .iter()
@@ -285,19 +294,27 @@ impl Robots {
             }
         }
         let mut panels = super::kit::shells(&kit)?;
-        let (indicators, idle_rifle) = super::rifle::Indicators::new(world);
+        let (indicators, idle_rifle) = super::rifle::Indicators::new(world, baked);
         let rifle_material = materials.len();
         materials.push(idle_rifle);
         painted.push(false);
         let laser_material = materials.len();
-        materials.push(weapon_finish(world, [[45, 2, 6], [17, 0, 3], [72, 2, 8]]));
+        materials.push(weapon_finish(
+            world,
+            baked,
+            [[45, 2, 6], [17, 0, 3], [72, 2, 8]],
+        ));
         painted.push(false);
-        let active = weapon_finish(world, [[120, 2, 12], [255, 7, 33], [255, 90, 116]]);
+        let active = weapon_finish(world, baked, [[120, 2, 12], [255, 7, 33], [255, 90, 116]]);
         let laser_active = world.add_material(&active);
-        let hot = weapon_finish(world, [[255, 75, 1], [255, 130, 4], [255, 200, 119]]);
+        let hot = weapon_finish(world, baked, [[255, 75, 1], [255, 130, 4], [255, 200, 119]]);
         let laser_hot = world.add_material(&hot);
         let laser_cooling = [40, 255].map(|intensity| {
-            let paint = weapon_finish(world, [[intensity, 5, 0], [intensity, 12, 0], [0, 0, 0]]);
+            let paint = weapon_finish(
+                world,
+                baked,
+                [[intensity, 5, 0], [intensity, 12, 0], [0, 0, 0]],
+            );
             world.add_material(&paint)
         });
         let shell_material = materials.len();
@@ -398,13 +415,14 @@ impl Robots {
         materials.push(StandardMaterial {
             metallic: 0.32,
             perceptual_roughness: 0.38,
+            baked: Some(baked),
             ..StandardMaterial::default()
         });
         painted.push(true);
         materials.push(StandardMaterial {
-            base_color_texture: Some(world.add_texture(&super::kit::coating())),
             metallic: 0.31,
             perceptual_roughness: 0.52,
+            baked: Some(baked),
             ..StandardMaterial::default()
         });
         painted.push(true);
@@ -426,7 +444,7 @@ impl Robots {
         }
         Ok(Self {
             rigid,
-            cycles: super::cycle::Library::new(world),
+            cycles: super::cycle::Library::new(world, baked),
             rear: crate::overlay::rear::Panel::new(world),
             indicators,
             laser_active,

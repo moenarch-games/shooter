@@ -1290,8 +1290,8 @@ Masses, torques, rates, draws and gait timings are provisional; a 12-robot scene
 
 **Movement and robot art.** Under Simulation an unloaded robot walks at 5.4 m/s,
 sprints at 6 m/s and jumps about 0.9 m. The match biped alternates feet every 14 ticks
-with a 13-tick return swing. The client uses Blender meshes from
-`crates/shooter-client/assets/shells.glb` in place of the kit chassis, legs, hinges and rotors
+with a 13-tick return swing. The client uses [baked](docs/performance.md#models) Blender meshes from
+`art/models/shells.glb` in place of the kit chassis, legs, hinges and rotors
 and as panels over the other parts. Electric and combustion chassis share shells by size.
 At half health or below, the chassis switches to its `.damaged` mesh with the frame exposed.
 Field repair above half health restores the covers. Each mesh uses its part key and, for a rigged part,
@@ -1300,8 +1300,7 @@ a colon and the joint name. The Workshop's rotor and first hinge use matched
 bends the longer legs between the simulated hip and ankle while preserving the foot pose.
 In matches the client selects [simpler meshes for distant robots](docs/performance.md#robot-detail)
 on every graphics preset. Small locked connectors use one mesh even on the local robot.
-Close inspection, installation and the Workshop use the closer mesh, which the build
-[simplifies from the exported one](docs/performance.md#robot-detail) and holds to a triangle budget.
+Close inspection, installation and the Workshop use the closer mesh.
 These visual changes leave collision, mounting and aim unchanged.
 
 **Robot movement in a match**. Every living robot moves through the arena as one upright

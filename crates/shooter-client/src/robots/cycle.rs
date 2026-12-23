@@ -8,7 +8,7 @@ use super::{
     model::ModelPart,
     pose::{PartStates, RobotState},
 };
-use crate::gfx::{Instance, InstanceId, MaterialId, StandardMaterial, World};
+use crate::gfx::{Instance, InstanceId, MaterialId, StandardMaterial, TextureId, World};
 use render_engine::{
     glam::{Mat4, Quat, Vec3, Vec4},
     mesh::MeshData,
@@ -32,13 +32,19 @@ impl Reader<'_> {
         (mesh, Vec3::from(emissive))
     }
 }
-fn instance(world: &mut World, mesh: crate::gfx::MeshId, emissive: Vec3) -> Instance {
+fn instance(
+    world: &mut World,
+    mesh: crate::gfx::MeshId,
+    emissive: Vec3,
+    baked: Option<[TextureId; 2]>,
+) -> Instance {
     Instance {
         mesh,
         material: world.add_material(&StandardMaterial {
             emissive,
             metallic: 0.49,
             perceptual_roughness: 0.33,
+            baked,
             ..Default::default()
         }),
         world_from_local: HIDDEN,
@@ -51,7 +57,7 @@ pub(crate) fn spill(world: &mut World) -> Vec<Instance> {
     while !data.0.is_empty() {
         let (mesh, emissive) = data.mesh();
         let id = world.add_mesh(&mesh);
-        layers.push(instance(world, id, emissive));
+        layers.push(instance(world, id, emissive, None));
     }
     layers
 }
@@ -218,7 +224,7 @@ pub(super) fn index(kind: Kind) -> Option<usize> {
 
 pub(super) struct Library(Vec<Vec<(Instance, Levels)>>);
 impl Library {
-    pub fn new(world: &mut World) -> Self {
+    pub fn new(world: &mut World, baked: [TextureId; 2]) -> Self {
         Self(
             CYCLES
                 .iter()
@@ -228,7 +234,7 @@ impl Library {
                         .enumerate()
                         .map(|(i, (mesh, emissive))| {
                             let levels = Levels::upload(world, &format!("{}:{i}", c.asset), mesh);
-                            (instance(world, levels.full, *emissive), levels)
+                            (instance(world, levels.full, *emissive, Some(baked)), levels)
                         })
                         .collect()
                 })

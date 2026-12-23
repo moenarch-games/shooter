@@ -17,7 +17,7 @@ extern "C" {
 
 #[wasm_bindgen(js_name = transcodeTexture)]
 pub fn texture(bytes: &[u8]) -> Result<Array, JsValue> {
-    let image = kit::decode_texture(bytes, false, kit::SKIPPED_MIPS)?;
+    let image = kit::decode_texture(bytes, false, kit::skipped_mips(bytes))?;
     let result = Array::of2(&image.width.into(), &image.height.into());
     for bytes in image.levels {
         result.push(&Uint8Array::from(bytes.as_slice()));
@@ -25,7 +25,8 @@ pub fn texture(bytes: &[u8]) -> Result<Array, JsValue> {
     Ok(result)
 }
 
-pub async fn prepare(files: &Files) -> HashMap<String, TextureUpload> {
+/// `models`: also the embedded models' atlas, for the load that draws robots.
+pub async fn prepare(files: &Files, models: bool) -> HashMap<String, TextureUpload> {
     // load::fetch verified each complete archive before exposing its contents.
     let mut paths = Vec::new();
     let inputs = Array::new();
@@ -34,6 +35,10 @@ pub async fn prepare(files: &Files) -> HashMap<String, TextureUpload> {
             paths.push(path.clone());
             inputs.push(&Uint8Array::from(bytes.as_slice()));
         }
+    }
+    for (path, bytes) in kit::MODELS.into_iter().filter(|_| models) {
+        paths.push(path.to_owned());
+        inputs.push(&Uint8Array::from(bytes));
     }
     if paths.is_empty() {
         return HashMap::new();
