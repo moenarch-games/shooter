@@ -78,8 +78,10 @@ use crate::destruct;
 use crate::dummies::Dummy;
 use crate::energy::{self, Flow, Pool};
 mod magnet;
+mod pour;
 use crate::grapple::{Hook, Target as MagneticTarget};
 use crate::handling::Handling;
+use crate::liquids::{self, Liquid};
 use crate::maps::MapId;
 use crate::mechanics::{self, Controls, Footing as RobotFooting, Mechanics, RobotState};
 use crate::melee;
@@ -284,6 +286,13 @@ pub struct Fighter {
     /// This tick's shots' strayed aims (weapon part, tube, yaw, pitch): what a predicting client
     /// shows them along (shooter#133).
     pub strays: Vec<(PartId, u8, u16, i16)>,
+    /// The fuel it is soaked with, milli-units ([`liquids::SOAK_MAX`]): it drips, its feet are
+    /// oily and it burns ([`crate::liquids`]).
+    pub soak: u32,
+    /// While it burns: the ticks its fire lasts without fuel on it to feed it.
+    pub burning: u16,
+    /// Whoever lit it ([`liquids::NOBODY`]): credited for what the fire does.
+    pub burner: u8,
     /// All shots precede movement. Reconstruct their sight lines before recoil.
     firing_eye: Option<[f32; 3]>,
     /// While dead: the tick it comes back.
@@ -329,6 +338,9 @@ impl Fighter {
             unsteady: 0,
             strays: Vec::new(),
             firing_eye: None,
+            soak: 0,
+            burning: 0,
+            burner: liquids::NOBODY,
             frags: 0,
             deaths: 0,
             intent: Intent::IDLE,
@@ -1138,6 +1150,9 @@ pub enum Event {
     },
     /// `slot` spent its module's last use.
     ModuleSpent { slot: u8, module: ArenaModule },
+    /// `by`'s fuel gun poured `fuel` (milli-units) into teammate `slot`'s tanks
+    /// ([`crate::liquids`]).
+    Refueled { slot: u8, by: u8, fuel: u32 },
     /// `slot` died carrying `carried`, and left it where its feet were.
     ModuleDropped { slot: u8, carried: Carried },
     /// `slot` took `carried` (the uses it had left) from where `from` dropped it.
@@ -1209,20 +1224,10 @@ struct Blast {
     weapon: Option<Weapon>,
 }
 
-fn near_patch(a: [f32; 3], b: [f32; 3], radius: f32) -> bool {
-    let [x, y, z] = std::array::from_fn(|i| a[i] - b[i]);
-    y.abs() < 40. && x * x + z * z <= radius * radius
-}
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct AcidPatch {
-    pub at: [f32; 3],
-    pub normal: [f32; 3],
-    owner: usize,
-    expires: u32,
-}
 #[derive(Debug)]
 pub struct Session {
-    pub(crate) acid: Vec<AcidPatch>,
+    /// The liquids: droplets in flight and the pools on the floor ([`crate::liquids`]).
+    pub liquids: liquids::Pools,
     /// The catalogued map `arena` is ([`Session::on_map`]); `None` for a scripted arena.
     pub map: Option<MapId>,
     /// The arena as it stands: a broken placeable's placement in its broken variant, and its
@@ -1331,7 +1336,7 @@ impl Session {
             dummies: Vec::new(),
             rockets: Vec::new(),
             pellets: Vec::new(),
-            acid: Vec::new(),
+            liquids: liquids::Pools::default(),
             bullets: Vec::new(),
             pickups: Vec::new(),
             drops: Vec::new(),
@@ -1531,7 +1536,8 @@ impl Session {
             let health = fighter.parts.health()[index];
             let weapon = BETA
                 .part_type(part.kind)
-                .is_some_and(|kind| matches!(kind.kind, Kind::Weapon(_)));
+                .is_some_and(|kind| matches!(kind.kind, Kind::Weapon(_)) && !kind.special);
+            // A special weapon comes off spent: nothing of it is left to salvage.
             if newly & (1 << index) == 0 || health == 0 || !weapon {
                 continue;
             }
@@ -1913,6 +1919,11 @@ impl Session {
             if fighter.alive()
                 && !busy.contains(&fighter.slot)
                 && let Some(Rebuild::Drop(id) | Rebuild::Store(id)) = fighter.intent.rebuild
+                && fighter
+                    .build
+                    .part(id)
+                    .and_then(|part| BETA.part_type(part.kind))
+                    .is_some_and(|kind| !kind.special)
                 && (!matches!(fighter.intent.rebuild, Some(Rebuild::Store(_)))
                     || salvage::carried(&self.salvage, fighter.slot) < salvage::CAPACITY)
                 && let (live, damage) = salvage::connected(&fighter.build, &fighter.parts)
@@ -2048,6 +2059,10 @@ impl Session {
         fighter.arsenal = Arsenal::holding(fighter.first_weapon());
         fighter.provision(&self.arena.stations);
         fighter.respawn_at = None;
+        // It comes back clean and cold.
+        fighter.soak = 0;
+        fighter.burning = 0;
+        fighter.burner = liquids::NOBODY;
         fighter.intent = Intent {
             yaw: at.yaw,
             ..Intent::IDLE
@@ -2286,11 +2301,16 @@ impl Session {
     /// its build (D2.i46.7), unless it has not played yet: a robot that has applied no input
     /// since its person joined is still being set up (the builder before the match,
     /// D2.i70.11) and is `build` at once, whole. `build` is validated
-    /// ([`crate::robot::Catalog::validate`]). Whether `id` holds a slot.
+    /// ([`crate::robot::Catalog::validate`]). A build carrying a special weapon
+    /// ([`Assembly::special`]: found in a match, never chosen) is refused and the robot keeps the
+    /// build it had. Whether `id` holds a slot.
     pub fn configure(&mut self, id: u32, build: Assembly) -> bool {
         let Some(slot) = self.slot_of_player(id) else {
             return false;
         };
+        if build.special().is_some() {
+            return true;
+        }
         let fighter = &mut self.fighters[usize::from(slot)];
         fighter.configured = build;
         if fighter.alive() && fighter.ack == 0 && fighter.build != build {
@@ -2545,6 +2565,9 @@ impl Session {
                             carried,
                             self.rules.handling,
                         );
+                        // On a slick (or on oily tyres) the drive barely bites: it slides.
+                        let grip = self.liquids.grip(stance.feet(), fighter.soak);
+                        let (velocity, yaw) = liquids::slide(stance.velocity, velocity, yaw, grip);
                         self.mechanics.drive(id, velocity, [0., yaw, 0.])?;
                     }
                 } else {
@@ -2689,6 +2712,13 @@ impl Session {
                 traction,
                 self.rules.handling,
             );
+            // On a slick (or on oily feet) the legs barely bite: it slides on, and turns about less.
+            let grip = if footing.grounded && !hooked && !moved.launched {
+                self.liquids.grip(stance.feet(), fighter.soak)
+            } else {
+                1_000
+            };
+            let velocity = liquids::skid(footing.velocity, velocity, grip);
             let velocity = per_second(velocity);
             let angular_velocity = steer(
                 origin.orientation,
@@ -2696,6 +2726,9 @@ impl Session {
                 leans[slot],
                 self.rules.handling,
             );
+            // About the vertical only: the upright assist keeps its hold.
+            let mut angular_velocity = angular_velocity;
+            angular_velocity[1] *= liquids::turning(grip);
             self.mechanics.drive(id, velocity, angular_velocity)?;
             if moved.jumped
                 && boosted
@@ -2880,7 +2913,9 @@ impl Session {
             }
         }
         self.fly_pellets();
-        self.corrode();
+        // The liquids fly and flow, and do what they do to the robots in them.
+        self.fly_droplets();
+        self.run_liquids(playing)?;
         // Every shot of the tick is in: the self-destructs whose countdown ends go off.
         self.detonate();
         // Every hit of the tick is in: the repairs take their orders and work.
@@ -2950,7 +2985,7 @@ impl Session {
         let changed = self.settle_scenery()?;
         self.settle_robot_statics(changed)?;
         if playing {
-            self.run_pickups();
+            self.run_pickups()?;
             if self.tick.is_multiple_of(salvage::LIFETIME_TICKS) {
                 self.stock_stations();
             }
@@ -3230,7 +3265,7 @@ impl Session {
         }
         self.rockets.clear();
         self.pellets.clear();
-        self.acid.clear();
+        self.liquids.clear();
         self.bullets.clear();
         self.reset_pickups();
         // The teams start the round from nothing.
@@ -3266,7 +3301,7 @@ impl Session {
     /// pad goes to the living fighter nearest its centre within its reach (the lowest slot on a
     /// tie), in pad order.
     #[allow(clippy::cast_possible_truncation)]
-    fn run_pickups(&mut self) {
+    fn run_pickups(&mut self) -> Result<(), PhysicsError> {
         for index in 0..self.pickups.len() {
             let pickup = &mut self.pickups[index];
             pickup.ready_in = pickup.ready_in.saturating_sub(1);
@@ -3274,17 +3309,62 @@ impl Session {
                 continue;
             }
             let pad = pickup.pad;
+            // A special weapon's pad goes only to a robot that can mount it and has none yet.
+            let mounts = |fighter: &Fighter| {
+                let kind = pad.module.mounts()?;
+                if fighter.build.special().is_some() {
+                    return None;
+                }
+                let item = Salvage {
+                    carrier: None,
+                    bag_slot: 0,
+                    install: None,
+                    id: 0,
+                    kind: kind.id,
+                    health: kind.health,
+                    modification: None,
+                    at: whole(fighter.feet()),
+                    from: salvage::STATION_STOCK,
+                    expires_in: 1,
+                };
+                let held = Some(fighter.arsenal.held.part);
+                Some((
+                    salvage::plan(&fighter.build, &fighter.parts, held, &item)?,
+                    kind,
+                ))
+            };
             let taker = self
                 .fighters
                 .iter()
                 .filter(|fighter| fighter.alive())
+                .filter(|fighter| pad.module.mounts().is_none() || mounts(fighter).is_some())
                 .filter_map(|fighter| Some((pad.reach(whole(fighter.feet()))?, fighter.slot)))
                 .min();
             let Some((_, slot)) = taker else {
                 continue;
             };
             self.pickups[index].ready_in = PAD_RESPAWN_TICKS;
-            self.fighters[usize::from(slot)].carried = Some(Carried::fresh(pad.module));
+            match mounts(&self.fighters[usize::from(slot)]) {
+                // It is mounted and held at once, a fresh sealed tank; a held weapon it took the
+                // place of lies at the robot's feet.
+                Some((mounted, kind)) => {
+                    let at = whole(self.fighters[usize::from(slot)].feet());
+                    self.refit(slot, mounted.build, mounted.parts)?;
+                    let fighter = &mut self.fighters[usize::from(slot)];
+                    if let Kind::Weapon(weapon) = kind.kind {
+                        fighter.arsenal.held = Instance {
+                            part: mounted.part,
+                            weapon,
+                        };
+                    }
+                    if let Some((kind, health, modification)) = mounted.replaced {
+                        self.drop_salvage(kind, health, modification, at, slot);
+                    }
+                }
+                None => {
+                    self.fighters[usize::from(slot)].carried = Some(Carried::fresh(pad.module));
+                }
+            }
             self.events.push(Event::ModuleTaken {
                 slot,
                 pad: index as u8,
@@ -3318,6 +3398,7 @@ impl Session {
                 index += 1;
             }
         }
+        Ok(())
     }
 
     fn record(&mut self) {
@@ -4036,7 +4117,7 @@ impl Session {
                     }));
                 }
             }
-            Delivery::Acid => self.spray(slot, from, direction),
+            Delivery::Liquid(liquid) => self.pour(slot, instance, liquid, &shot),
             // Still igniting: the muzzle glows, nothing burns yet.
             Delivery::Flame { .. } if !self.fighters[slot].arsenal.ignited() => {}
             Delivery::Flame { damage } => self.burn(slot, weapon, from, direction, damage)?,
@@ -4223,78 +4304,6 @@ impl Session {
         }
     }
 
-    // Cast the spray in short segments so cover interrupts the falling stream.
-    fn spray(&mut self, slot: usize, from: [f32; 3], direction: [i32; 3]) {
-        let mut step = aim::unit(direction).map(|d| d * 50.);
-        let mut end = from;
-        for _ in 0..20 {
-            step[1] -= 4.;
-            if let Some(hit) = self.world.cast_ray(end, step, |id| slot_of(id).is_none()) {
-                end = std::array::from_fn(|i| end[i] + step[i] * hit.fraction);
-                if hit.normal[1] > 0.55 {
-                    self.acid
-                        .retain(|p| p.owner != slot || !near_patch(p.at, end, 45.));
-                    if self.acid.len() >= 128 {
-                        self.acid.remove(0);
-                    }
-                    self.acid.push(AcidPatch {
-                        at: end,
-                        normal: hit.normal,
-                        owner: slot,
-                        expires: self.tick + 600,
-                    });
-                }
-                self.events.push(Event::Beam {
-                    weapon: Weapon::AcidSprayer,
-                    from,
-                    end,
-                    normal: hit.normal,
-                    struck: true,
-                });
-                return;
-            }
-            end = std::array::from_fn(|i| end[i] + step[i]);
-        }
-        self.events.push(Event::Beam {
-            weapon: Weapon::AcidSprayer,
-            from,
-            end,
-            normal: [0.; 3],
-            struck: false,
-        });
-    }
-
-    fn corrode(&mut self) {
-        self.acid.retain(|p| p.expires > self.tick);
-        if self.acid.is_empty() || !self.tick.is_multiple_of(30) {
-            return;
-        }
-        for victim in 0..self.fighters.len() {
-            let fighter = &self.fighters[victim];
-            if !fighter.alive() {
-                continue;
-            }
-            let feet = fighter.feet();
-            if let Some(patch) = self.acid.iter().rev().find(|p| {
-                p.owner != victim
-                    && !self.spared(victim, Some(p.owner))
-                    && near_patch(p.at, feet, 95.)
-            }) && let Some((index, at)) = fighter.hitboxes().nearest(patch.at)
-            {
-                self.strike(
-                    victim,
-                    patch.owner,
-                    &[Blow {
-                        index,
-                        damage: 8,
-                        at,
-                    }],
-                    Weapon::AcidSprayer,
-                );
-            }
-        }
-    }
-
     /// One tick of `slot`'s flame from `eye` along the Q16 `direction` ([`weapons::flame`]):
     /// `damage` to every dummy in it and to the part of every fighter in it nearest the eye, as
     /// they are now, the owner excepted.
@@ -4342,6 +4351,21 @@ impl Session {
                 melee::contact(eye, center),
             ))
         }));
+        // Fuel on the floor along the flame and on the robots in it catches.
+        let reach = [0, 1, 2]
+            .map(|index| flame.end[index] - eye[index])
+            .iter()
+            .map(|axis| axis * axis)
+            .sum::<f32>()
+            .sqrt();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let steps = (reach / 40.0) as usize + 1;
+        for step in 0..=steps {
+            #[allow(clippy::cast_precision_loss)]
+            let share = step as f32 / steps as f32;
+            let point = [0, 1, 2].map(|index| eye[index] + axis[index] * share);
+            self.kindle(point, radius + 20.0, self.fighters[slot].slot);
+        }
         // The placeable the flame stops on burns too.
         if let Some(hit) = flame.hit
             && let Some(index) = self.scenery.of_body(hit.body)
@@ -4457,6 +4481,13 @@ impl Session {
     fn explode(&mut self, at: [f32; 3], owner: BodyId) -> Result<(), PhysicsError> {
         self.events.push(Event::Exploded { at });
         let attacker = slot_of(owner).map_or(0, usize::from);
+        // The blast lights the fuel in its reach.
+        #[allow(clippy::cast_precision_loss)]
+        self.kindle(
+            at,
+            weapons::SPLASH_RADIUS_UNITS as f32,
+            slot_of(owner).unwrap_or(liquids::NOBODY),
+        );
         for index in 0..self.dummies.len() {
             let Some(center) = self.dummies[index].center(&self.world) else {
                 continue;

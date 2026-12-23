@@ -272,6 +272,16 @@ pub fn offscreen(
     if let Some(directory) = capture {
         std::fs::create_dir_all(directory).map_err(|error| error.to_string())?;
     }
+    // `SHOOTER_CAPTURE_EVERY` / `SHOOTER_CAPTURE_FROM`: a denser capture window (video).
+    let every = std::env::var("SHOOTER_CAPTURE_EVERY")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .filter(|n: &u32| *n > 0)
+        .unwrap_or(CAPTURE_EVERY);
+    let from: u32 = std::env::var("SHOOTER_CAPTURE_FROM")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(0);
     let mut times = Vec::with_capacity(frames as usize);
     let started = std::time::Instant::now();
     for index in 1..=frames {
@@ -279,7 +289,8 @@ pub fn offscreen(
         app.scripted_frame()?;
         times.push(frame.elapsed().as_secs_f64() * 1_000.0);
         if let (Some(directory), Some(gpu)) = (capture, app.gpu())
-            && index % CAPTURE_EVERY == 0
+            && index >= from
+            && index % every == 0
         {
             let (width, height, pixels) = gpu.read_frame()?;
             write_ppm(

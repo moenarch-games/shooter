@@ -203,11 +203,21 @@ impl Game {
         yaw: u16,
         salvage: &[shooter_sim::salvage::Salvage],
         lame: bool,
+        build: Option<Assembly>,
     ) -> Result<(), String> {
         if let Self::Practice {
             session, snapshot, ..
         } = self
         {
+            // The scene's own build, placed as a script places it, its tanks full.
+            if let Some(build) = build {
+                session
+                    .rebuild(0, build)
+                    .map_err(|error| error.to_string())?;
+                let fighter = &mut session.fighters[0];
+                let pool = fighter.pool();
+                (fighter.energy, fighter.fuel) = (pool.capacity, pool.fuel);
+            }
             session.fighters[0].intent.yaw = yaw;
             session.stand(0, feet).map_err(|error| error.to_string())?;
             if lame {
@@ -271,14 +281,18 @@ impl Game {
         }
     }
 
+    pub(crate) fn local_session(&self) -> Option<&Session> {
+        match self {
+            Self::Practice { session, .. } => Some(session),
+            Self::Online(online) => online.live(),
+        }
+    }
+
     /// Where the local fighter's mechanical robot's bodies are now (predicted online), while it
     /// is alive.
     #[must_use]
     pub fn local_frames(&self) -> Option<Frames> {
-        let session = match self {
-            Self::Practice { session, .. } => Some(&**session),
-            Self::Online(online) => online.live(),
-        }?;
+        let session = self.local_session()?;
         let fighter = session.local();
         if !fighter.alive() {
             return None;
@@ -323,10 +337,7 @@ impl Game {
     /// The weapon HUD and the weapon cycle read it.
     #[must_use]
     pub fn local_fighter(&self) -> Option<(&Fighter, u32)> {
-        let session = match self {
-            Self::Practice { session, .. } => Some(&**session),
-            Self::Online(online) => online.live(),
-        }?;
+        let session = self.local_session()?;
         let fighter = session.local();
         fighter.alive().then(|| (fighter, session.ticks()))
     }
@@ -405,6 +416,28 @@ pub mod online {
 
     use super::Tick;
     use crate::interpolation::{Interpolation, ONLINE_DELAY_TICKS};
+
+    /// The host's `liquids` as the predictor (where the local fighter, host slot `me`, is slot
+    /// zero and alone) has them: what the local robot poured or drips is its own, the rest is
+    /// nobody's and passes through nothing.
+    fn local_liquids(liquids: &shooter_sim::liquids::Pools, me: u8) -> shooter_sim::liquids::Pools {
+        use shooter_sim::liquids::{NO_BODY, NOBODY};
+        use shooter_sim::session::body_of;
+        let credit = |by: u8| if by == me { 0 } else { NOBODY };
+        let mut local = liquids.clone();
+        for droplet in &mut local.droplets {
+            droplet.by = credit(droplet.by);
+            droplet.from = if droplet.from == body_of(me) {
+                body_of(0)
+            } else {
+                NO_BODY
+            };
+        }
+        for blob in &mut local.blobs {
+            blob.by = credit(blob.by);
+        }
+        local
+    }
     use crate::net::{Connection, NetEvent, Trust};
     use shooter_sim::damage::{Hitboxes, PartDamage};
     use shooter_sim::grapple::Hook;
@@ -781,6 +814,8 @@ pub mod online {
                 predictor.next_salvage = snapshot.next_salvage;
                 // And its rounds and the dropped ammunition (shooter#185).
                 predictor.ammo_drops.clone_from(&snapshot.ammo_drops);
+                // And the liquids, exactly, seen from slot zero: it slides on the host's slicks.
+                predictor.liquids = local_liquids(&snapshot.liquids, me.slot);
             }
             let place = |predictor: &mut Session| {
                 // Its robot resumes in the host's exact state (bodies, lost parts, gait clock).
@@ -798,6 +833,8 @@ pub mod online {
                 predictor.fighters[0].energy = me.energy;
                 predictor.fighters[0].fuel = me.fuel;
                 predictor.fighters[0].ammo = me.ammo;
+                predictor.fighters[0].soak = me.soak;
+                predictor.fighters[0].burning = me.burning;
                 predictor.fighters[0].repair = me.repair;
                 predictor.fighters[0].arsenal.tubes = me.tubes;
                 // The host's intervals before each gun copy, the blade and the grapple module

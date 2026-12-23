@@ -1745,6 +1745,17 @@ impl Mechanics {
         self.robots.iter().find(|robot| robot.slot == slot)
     }
 
+    /// Connected legs' hip positions in the robot frame and current knee bends in radians.
+    pub fn knees(&self, slot: u8) -> impl Iterator<Item = ([f32; 3], f32)> {
+        self.robot(slot).into_iter().flat_map(move |robot| {
+            robot.layout.legs().filter_map(move |leg| {
+                let knee = *leg.hinges.get(1)?;
+                let state = self.world.hinge(*robot.hinges.get(knee)?)?;
+                Some((leg.hip, state.angle))
+            })
+        })
+    }
+
     /// The joint `part` of the robot in `slot` as its bodies stand now: its angle (radians,
     /// from its bodies' poses, so a restored world reads the same) and its limits, if any.
     /// `None` when that robot has no such connected joint.

@@ -1240,6 +1240,107 @@ impl ResupplyScene {
     }
 }
 
+/// A staged pour of the liquids (`--scene liquids`, [`crate::liquids`]): from the map's first
+/// spawn point the local fighter, the standard build with a fuel gun, a flamethrower and an acid
+/// sprayer on its front, sweeps a fuel stream over the floor ahead of it (until
+/// [`LIQUID_LIGHT_TICK`]), lights the slick with the flamethrower, then sprays acid off to its
+/// right (from [`LIQUID_ACID_TICK`]) and watches.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct LiquidScene {
+    pub feet: [f32; 3],
+    pub yaw: u16,
+}
+
+/// When the staged pour stops pouring fuel and lights it (ticks).
+pub const LIQUID_LIGHT_TICK: u32 = 200;
+/// When it starts spraying acid, and stops (ticks).
+pub const LIQUID_ACID_TICK: u32 = 330;
+pub const LIQUID_ACID_END_TICK: u32 = 450;
+
+impl LiquidScene {
+    /// The fuel gun, the flamethrower and the acid sprayer, by part (the standard build's
+    /// shotgun, SMG and blade).
+    pub const FUEL_GUN: PartId = PartId(10);
+    pub const FLAMETHROWER: PartId = PartId(7);
+    pub const ACID_SPRAYER: PartId = PartId(8);
+
+    /// The staged pour on `map`: at its first spawn point, facing as it does.
+    #[must_use]
+    pub fn of(map: crate::maps::MapId) -> Self {
+        let arena = map.arena();
+        #[allow(clippy::cast_precision_loss)]
+        let feet = [
+            arena.spawn.x as f32,
+            arena.spawn.y as f32 + 1.0,
+            arena.spawn.z as f32,
+        ];
+        // Turned off the yard's west wall, onto the open floor.
+        Self {
+            feet,
+            yaw: arena.spawn_yaw.wrapping_add(5_000),
+        }
+    }
+
+    /// The build it plays: the standard build with its three liquid and fire weapons. Staged as
+    /// a script would place it: the acid sprayer is a special weapon no person's build carries.
+    #[must_use]
+    pub fn build(self) -> Assembly {
+        use crate::robot::parts::{ACID_SPRAYER, FLAMETHROWER, FUEL_GUN};
+        let mut candidate = crate::robot::STANDARD.candidate();
+        for part in &mut candidate.parts {
+            match PartId(part.id) {
+                Self::FUEL_GUN => part.kind = FUEL_GUN.id.0,
+                Self::FLAMETHROWER => part.kind = FLAMETHROWER.id.0,
+                Self::ACID_SPRAYER => part.kind = ACID_SPRAYER.id.0,
+                _ => {}
+            }
+        }
+        crate::robot::BETA
+            .validate(&candidate)
+            .expect("the staged pour's build")
+    }
+
+    /// Its intent at `tick`: the fuel stream swept 20° either way over the floor about 5 m
+    /// ahead, a pause, the flame on the slick's near edge, a pause, then acid to the right.
+    #[must_use]
+    pub fn intent(self, tick: u32) -> Intent {
+        let sweep = |period: u32, span: i32| {
+            let phase = i32::try_from(tick % period).unwrap_or(0);
+            let half = i32::try_from(period / 2).unwrap_or(1);
+            let tri = if phase < half {
+                phase
+            } else {
+                2 * half - phase
+            };
+            let offset = span * (2 * tri - half) / half;
+            self.yaw
+                .wrapping_add_signed(i16::try_from(offset).unwrap_or(0))
+        };
+        let (part, yaw, pitch, fire) = match tick {
+            0..LIQUID_LIGHT_TICK => (Self::FUEL_GUN, sweep(100, 3_640), -4_000, tick > 10),
+            LIQUID_LIGHT_TICK..LIQUID_ACID_TICK => (
+                Self::FLAMETHROWER,
+                self.yaw,
+                -3_800,
+                (LIQUID_LIGHT_TICK + 10..LIQUID_LIGHT_TICK + 70).contains(&tick),
+            ),
+            _ => (
+                Self::ACID_SPRAYER,
+                self.yaw.wrapping_add(9_000),
+                -2_400,
+                tick < LIQUID_ACID_END_TICK,
+            ),
+        };
+        Intent {
+            yaw,
+            pitch,
+            select: Some(Select::Part(part)),
+            fire,
+            ..Intent::IDLE
+        }
+    }
+}
+
 /// A staged walk (shooter#58's captures): from the map's first spawn point the local fighter
 /// walks a circle about 13 m across, turning 48° a second, on its legs as they are or, `lame`,
 /// with its first leg shot off, so a biped hops (Atlas D2.i58.2). Played with `--loadout` it
@@ -1360,7 +1461,7 @@ impl TurnScene {
 /// A staged scene of the profile run (`--scene <name>`, `?scene=<name>`), played by the local
 /// fighter instead of the scripted person: `cover` ([`CoverShot`]), `swing` ([`HookedSwing`]),
 /// `salvage` ([`SalvageScene`]), `resupply` ([`ResupplyScene`]), `walk` and `hop`
-/// ([`WalkScene`]), or `turn` and `stand` ([`TurnScene`]).
+/// ([`WalkScene`]), `turn` and `stand` ([`TurnScene`]), or `liquids` ([`LiquidScene`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Staged {
     Cover(CoverShot),
@@ -1369,6 +1470,7 @@ pub enum Staged {
     Resupply(ResupplyScene),
     Walk(WalkScene),
     Turn(TurnScene),
+    Liquids(LiquidScene),
 }
 
 impl Staged {
@@ -1393,6 +1495,7 @@ impl Staged {
             "hop" => Ok(Self::Walk(WalkScene::of(map, true))),
             "turn" => Ok(Self::Turn(TurnScene::of(map, true))),
             "stand" => Ok(Self::Turn(TurnScene::of(map, false))),
+            "liquids" => Ok(Self::Liquids(LiquidScene::of(map))),
             other => Err(format!("unknown scene {other}")),
         }
     }
@@ -1407,6 +1510,7 @@ impl Staged {
             Self::Resupply(scene) => scene.feet,
             Self::Walk(scene) => scene.feet,
             Self::Turn(scene) => scene.feet,
+            Self::Liquids(scene) => scene.feet,
         }
     }
 
@@ -1420,6 +1524,16 @@ impl Staged {
             Self::Resupply(scene) => scene.yaw,
             Self::Walk(scene) => scene.yaw,
             Self::Turn(scene) => scene.yaw,
+            Self::Liquids(scene) => scene.yaw,
+        }
+    }
+
+    /// The build the local fighter is staged as, when the scene names one (the `liquids` pour).
+    #[must_use]
+    pub fn build(self) -> Option<Assembly> {
+        match self {
+            Self::Liquids(scene) => Some(scene.build()),
+            _ => None,
         }
     }
 
@@ -1434,9 +1548,12 @@ impl Staged {
     pub fn salvage(self) -> Vec<crate::salvage::Salvage> {
         match self {
             Self::Salvage(scene) => scene.items(),
-            Self::Cover(_) | Self::Swing(_) | Self::Resupply(_) | Self::Walk(_) | Self::Turn(_) => {
-                Vec::new()
-            }
+            Self::Cover(_)
+            | Self::Swing(_)
+            | Self::Resupply(_)
+            | Self::Walk(_)
+            | Self::Turn(_)
+            | Self::Liquids(_) => Vec::new(),
         }
     }
 
@@ -1450,6 +1567,7 @@ impl Staged {
             Self::Resupply(scene) => scene.intent(tick),
             Self::Walk(scene) => scene.intent(tick),
             Self::Turn(scene) => scene.intent(tick),
+            Self::Liquids(scene) => scene.intent(tick),
         }
     }
 }

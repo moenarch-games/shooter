@@ -46,6 +46,9 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 50: the fuel gun (weapon 10); the acid sprayer's sealed tank (no refill load); snapshots
+/// carry the liquids (droplets and blobs, [`crate::liquids`]) in place of acid patches, and
+/// each fighter's soak and burning after its resupply.
 /// 49: stable bag slots and the weapon responsible for each hit.
 /// 48: carried salvage and collect, store and discard commands.
 /// 47: magnetic grapple targets.
@@ -94,7 +97,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 49;
+pub const WIRE_VERSION: u8 = 50;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -197,6 +200,11 @@ pub struct FighterState {
     /// The resupply station serving it this tick and for how many ticks in a row
     /// ([`crate::resupply`]): what every client lights and a predicting client resumes.
     pub resupply: Option<crate::resupply::Resupplying>,
+    /// The fuel it is soaked with, milli-units ([`crate::liquids::SOAK_MAX`]): oily feet,
+    /// flammable, dripping.
+    pub soak: u32,
+    /// While it burns: the ticks its fire lasts without more fuel ([`crate::liquids`]).
+    pub burning: u16,
 }
 
 impl FighterState {
@@ -248,7 +256,9 @@ pub struct Snapshot {
     pub fighters: Vec<FighterState>,
     pub rockets: Vec<RocketState>,
     pub pellets: Vec<PelletState>,
-    pub acid: Vec<([f32; 3], [f32; 3])>,
+    /// The liquids: droplets in flight and the pools on the floor, exact (a predicting client
+    /// slides on the same slicks, [`crate::liquids`]).
+    pub liquids: crate::liquids::Pools,
     /// The module pads, in the map's order.
     pub pickups: Vec<PickupState>,
     /// The modules dead carriers dropped, oldest first, exact (a client predicts taking them).
@@ -359,6 +369,8 @@ fn state_of(session: &Session, robots: &[RobotState], fighter: &Fighter) -> Opti
             .map(|at| at.saturating_sub(session.ticks())),
         unsteady: fighter.unsteady,
         resupply: fighter.resupply,
+        soak: fighter.soak,
+        burning: fighter.burning,
     })
 }
 
@@ -387,7 +399,7 @@ impl Session {
                     age: rocket.age,
                 })
                 .collect(),
-            acid: self.acid.iter().map(|p| (p.at, p.normal)).collect(),
+            liquids: self.liquids.clone(),
             pellets: self
                 .pellets
                 .iter()
@@ -427,6 +439,49 @@ impl Session {
 struct Out(Vec<u8>);
 
 impl Out {
+    /// The liquids ([`crate::liquids::Pools`]): the droplets (liquid, credit, the slot they
+    /// left or none, position as i32 subunits, velocity as i16 subunits a tick, volume, age),
+    /// then the blobs (position as i32 subunits, velocity as i16 subunits a tick, the slope's
+    /// two i16 thousandths, fuel, acid, fire and credit).
+    fn liquids(&mut self, pools: &crate::liquids::Pools) {
+        use crate::liquids::NO_BODY;
+        let droplets = &pools.droplets[..pools.droplets.len().min(usize::from(u16::MAX))];
+        self.u16(u16::try_from(droplets.len()).unwrap_or(u16::MAX));
+        for droplet in droplets {
+            self.u8(droplet.liquid.tag());
+            self.u8(droplet.by);
+            self.u8(if droplet.from == NO_BODY {
+                NONE
+            } else {
+                crate::session::slot_of(droplet.from).unwrap_or(NONE)
+            });
+            for axis in droplet.position {
+                self.i32(axis);
+            }
+            for axis in droplet.velocity {
+                self.u16(i16::try_from(axis).unwrap_or_default().cast_unsigned());
+            }
+            self.u32(droplet.volume);
+            self.u16(droplet.age);
+        }
+        let blobs = &pools.blobs[..pools.blobs.len().min(usize::from(u16::MAX))];
+        self.u16(u16::try_from(blobs.len()).unwrap_or(u16::MAX));
+        for blob in blobs {
+            for axis in blob.position {
+                self.i32(axis);
+            }
+            for axis in blob.velocity {
+                self.u16(i16::try_from(axis).unwrap_or_default().cast_unsigned());
+            }
+            for axis in blob.slope {
+                self.u16(axis.cast_unsigned());
+            }
+            self.u32(blob.fuel);
+            self.u32(blob.acid);
+            self.u8(blob.fire);
+            self.u8(blob.by);
+        }
+    }
     fn mount(&mut self, at: RawMount) {
         self.u8(at.parent);
         self.u8(at.socket);
@@ -502,7 +557,6 @@ impl Out {
                 Load::Drum(n) => (5, n),
                 Load::Refilling { missing, left } => (10 + missing, left),
                 Load::Acid(t) => (6 + (t >> 8) as u8, t as u8),
-                Load::Flushing(t) => (8 + (t >> 8) as u8, t as u8),
                 Load::Reloading(t) => (2, t),
                 Load::Laser { ticks, locked } => (if locked { 4 } else { 3 }, ticks),
             };
@@ -611,6 +665,49 @@ impl Out {
 struct In<'a>(&'a [u8]);
 
 impl In<'_> {
+    /// Inverse of `Out::liquids`.
+    fn liquids(&mut self) -> Result<crate::liquids::Pools, WireError> {
+        use crate::liquids::{Blob, Droplet, Liquid, NO_BODY, Pools};
+        let mut pools = Pools::default();
+        for _ in 0..self.u16()? {
+            let liquid =
+                Liquid::from_tag(self.u8()?).ok_or(WireError::Malformed("unknown liquid"))?;
+            let by = self.u8()?;
+            let from = match self.u8()? {
+                NONE => NO_BODY,
+                slot => crate::session::body_of(slot),
+            };
+            let position = [self.i32()?, self.i32()?, self.i32()?];
+            let mut velocity = [0i32; 3];
+            for axis in &mut velocity {
+                *axis = i32::from(self.u16()?.cast_signed());
+            }
+            pools.droplets.push(Droplet {
+                liquid,
+                by,
+                from,
+                position,
+                velocity,
+                volume: self.u32()?,
+                age: self.u16()?,
+            });
+        }
+        for _ in 0..self.u16()? {
+            let position = [self.i32()?, self.i32()?, self.i32()?];
+            let velocity = [self.u16()?, self.u16()?].map(|axis| i32::from(axis.cast_signed()));
+            let slope = [self.u16()?, self.u16()?].map(u16::cast_signed);
+            pools.blobs.push(Blob {
+                position,
+                velocity,
+                slope,
+                fuel: self.u32()?,
+                acid: self.u32()?,
+                fire: self.u8()?,
+                by: self.u8()?,
+            });
+        }
+        Ok(pools)
+    }
     fn mount(&mut self) -> Result<RawMount, WireError> {
         Ok(RawMount {
             parent: self.u8()?,
@@ -701,8 +798,9 @@ impl In<'_> {
                     missing: tag - 10,
                     left: value,
                 },
-                6 | 7 if (1..300).contains(&ticks) => Load::Acid(ticks),
-                8 | 9 if (1..=301).contains(&ticks) => Load::Flushing(ticks),
+                6 | 7 if (1..=crate::liquids::ACID_TANK_TICKS).contains(&ticks) => {
+                    Load::Acid(ticks)
+                }
                 1 if (1..RIFLE_MAG).contains(&value) => Load::Magazine(value),
                 2 if (1..=RELOAD_TICKS).contains(&value) => Load::Reloading(value),
                 3 | 4 if (1..=LASER_LIMIT).contains(&value) => Load::Laser {
@@ -1218,6 +1316,12 @@ fn encode_event(out: &mut Out, event: &Event) {
                 out.u16(moved);
             }
         }
+        Event::Refueled { slot, by, fuel } => {
+            out.u8(21);
+            out.u8(slot);
+            out.u8(by);
+            out.u32(fuel);
+        }
     }
 }
 
@@ -1334,6 +1438,11 @@ fn decode_event(input: &mut In<'_>) -> Result<Event, WireError> {
             slot: input.u8()?,
             from: input.u8()?,
             rounds: input.rounds()?,
+        },
+        21 => Event::Refueled {
+            slot: input.u8()?,
+            by: input.u8()?,
+            fuel: input.u32()?,
         },
         _ => return Err(WireError::Malformed("unknown event")),
     })
@@ -1463,6 +1572,8 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
             }
             None => out.u8(NONE),
         }
+        out.u32(fighter.soak);
+        out.u16(fighter.burning);
         match &fighter.robot {
             Some(robot) => {
                 out.u8(1);
@@ -1482,11 +1593,7 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         out.vec3(pellet.to);
         out.u8(u8::from(pellet.launched));
     }
-    out.u8(count(snapshot.acid.len()));
-    for &(at, normal) in snapshot.acid.iter().take(255) {
-        out.vec3(at);
-        out.vec3(normal);
-    }
+    out.liquids(&snapshot.liquids);
     out.u8(count(snapshot.pickups.len()));
     for pickup in snapshot.pickups.iter().take(usize::from(u8::MAX)) {
         for axis in [pickup.center.x, pickup.center.y, pickup.center.z] {
@@ -1639,6 +1746,8 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 destruct_in: None,
                 unsteady: 0,
                 resupply: None,
+                soak: 0,
+                burning: 0,
                 robot: None,
             };
             fighter.configured = match input.u8()? {
@@ -1721,6 +1830,11 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                     served: input.u16()?,
                 }),
             };
+            fighter.soak = input.u32()?;
+            if fighter.soak > crate::liquids::SOAK_MAX {
+                return Err(WireError::Malformed("soaked past the most a robot holds"));
+            }
+            fighter.burning = input.u16()?;
             fighter.robot = match input.u8()? {
                 0 => None,
                 1 => Some(input.robot(fighter.slot, fighter.build)?),
@@ -1755,9 +1869,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             })
         })
         .collect::<Result<Vec<_>, WireError>>()?;
-    let acid = (0..input.u8()?)
-        .map(|_| Ok((input.vec3()?, input.vec3()?)))
-        .collect::<Result<Vec<_>, WireError>>()?;
+    let liquids = input.liquids()?;
     let pickups = (0..input.u8()?)
         .map(|_| {
             Ok(PickupState {
@@ -1885,7 +1997,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         fighters,
         rockets,
         pellets,
-        acid,
+        liquids,
         pickups,
         drops,
         salvage,

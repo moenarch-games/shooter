@@ -335,6 +335,15 @@ impl Arena {
                 center: Vec3i::new(1_000, DECK_TOP, 1_400),
                 module: ArenaModule::Thrusters,
             },
+            // The acid sprayers on the floor by the stage, one a side.
+            ModulePad {
+                center: Vec3i::new(-600, 0, 300),
+                module: ArenaModule::AcidSprayer,
+            },
+            ModulePad {
+                center: Vec3i::new(600, 0, -300),
+                module: ArenaModule::AcidSprayer,
+            },
         ];
         // In the booth's open corner, between its two doorways.
         let north_repairs = [Vec3i::new(1_100, 0, -1_100)];

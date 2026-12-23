@@ -10,6 +10,7 @@
 //! ([`crate::robots::Muzzle`]; a fighter not drawn as a robot from the stand-in gun's barrel,
 //! [`gun_pose`]).
 
+mod fluid;
 mod laser;
 
 use crate::gfx::{EmitterId, World};
@@ -42,6 +43,7 @@ pub const fn tint(weapon: Weapon) -> Vec3 {
         Weapon::PumpGun | Weapon::Shotgun => Vec3::new(1.0, 0.85, 0.3),
         Weapon::Laser => Vec3::new(1.0, 0.018, 0.095),
         Weapon::AcidSprayer => Vec3::new(0.39, 0.83, 0.095),
+        Weapon::FuelGun => Vec3::new(0.95, 0.62, 0.16),
         Weapon::Flamethrower => Vec3::new(1.0, 0.4, 0.05),
     }
 }
@@ -242,8 +244,9 @@ const WEAPONS: usize = Weapon::ALL.len();
 
 pub struct Effects {
     rail: laser::Beams,
-    film: Vec<crate::gfx::Instance>,
-    puddles: Vec<crate::gfx::InstanceId>,
+    fluid: fluid::Fluid,
+    /// Time since fire last puffed (seconds).
+    fire_clock: f32,
     beams: laser::Beams,
     tracers: laser::Beams,
     shot: laser::Beams,
@@ -280,6 +283,7 @@ const TRAIL: [(f32, f32, f32); WEAPONS] = [
     (0.1, 0.04, 0.035),
     (1.0, 0.05, 0.1),
     (0.6, 0.03, 0.08),
+    (0.055, 0.046, 0.055),
     (0.055, 0.046, 0.055),
 ];
 
@@ -346,8 +350,8 @@ impl Effects {
         });
         Self {
             rail: laser::Beams::rail(world),
-            film: crate::robots::cycle::spill(world),
-            puddles: Vec::new(),
+            fluid: fluid::Fluid::new(world),
+            fire_clock: 0.0,
             beams: laser::Beams::new(world),
             tracers: laser::Beams::tracers(world),
             shot: laser::Beams::shot(world),
@@ -400,34 +404,47 @@ impl Effects {
         self.flares.finish_tick(world);
         self.shot.finish_tick(world);
         self.streaks.clear();
-        self.acid(world, &[]);
+        self.fluid
+            .draw(world, &shooter_sim::liquids::Pools::default());
         self.decals.clear(world);
     }
 
-    /// Diff persistent surface layers against authoritative snapshots, including on join.
-    pub(crate) fn acid(&mut self, world: &mut World, patches: &[([f32; 3], [f32; 3])]) {
-        let mut used = 0;
-        for &(at, normal) in patches {
-            let at = units(at);
-            let rotation =
-                Quat::from_rotation_arc(Vec3::Y, Vec3::from(normal).normalize_or(Vec3::Y))
-                    * Quat::from_rotation_y(at.x * 2. + at.z);
-            let frame = Mat4::from_rotation_translation(rotation, at);
-            for &layer in &self.film {
-                let instance = crate::gfx::Instance {
-                    world_from_local: frame,
-                    ..layer
-                };
-                if let Some(&id) = self.puddles.get(used) {
-                    world.set_instance(id, instance);
-                } else {
-                    self.puddles.push(world.add_instance(instance));
-                }
-                used += 1;
+    /// Draws the liquids as the latest snapshot has them ([`fluid`]), with fire over every
+    /// burning blob and every burning robot (`burning`: their centres, units), puffed
+    /// about twenty times a second over `seconds`.
+    pub(crate) fn liquids(
+        &mut self,
+        world: &mut World,
+        seconds: f32,
+        pools: &shooter_sim::liquids::Pools,
+        burning: &[[f32; 3]],
+    ) {
+        self.fluid.draw(world, pools);
+        self.fire_clock += seconds;
+        if self.fire_clock < 0.05 {
+            return;
+        }
+        self.fire_clock = 0.0;
+        let mut lit = 0;
+        for (n, blob) in pools.blobs.iter().filter(|blob| blob.burning()).enumerate() {
+            let at = units(blob.position_units());
+            world.burst(self.flame, 2, Mat4::from_translation(at + Vec3::Y * 0.05));
+            // A few lights for the fire, not one a blob.
+            if lit < 6 && n % 5 == 0 {
+                self.flash(
+                    at + Vec3::Y * 0.4,
+                    tint(Weapon::Flamethrower),
+                    45_000.0,
+                    4.0,
+                    0.1,
+                );
+                lit += 1;
             }
         }
-        for id in self.puddles.drain(used..) {
-            world.remove_instance(id);
+        for &at in burning {
+            let at = units(at);
+            world.burst(self.flame, 3, Mat4::from_translation(at));
+            self.flash(at, tint(Weapon::Flamethrower), 30_000.0, 3.0, 0.1);
         }
     }
 
@@ -548,23 +565,6 @@ impl Effects {
                 } => {
                     let end = units(end);
                     let muzzle = self.muzzle_of(from);
-                    if weapon == Weapon::AcidSprayer {
-                        let span = end - muzzle;
-                        let rise = 0.019 * span.length_squared();
-                        for i in 0..96u16 {
-                            let t = f32::from(i) / 96.;
-                            let at = muzzle + span * t + Vec3::Y * (rise * t * (1. - t));
-                            world.burst(self.trail[index(weapon)], 1, Mat4::from_translation(at));
-                        }
-                        if struck {
-                            world.burst(
-                                self.muzzle[index(weapon)],
-                                4,
-                                facing(end, Vec3::from(normal)),
-                            );
-                        }
-                        continue;
-                    }
                     if weapon == Weapon::RailGun {
                         self.rail.trace(world, muzzle, end);
                     }
@@ -674,6 +674,7 @@ impl Effects {
                 | Event::RoundOver { .. }
                 | Event::ModuleTaken { .. }
                 | Event::ModuleSpent { .. }
+                | Event::Refueled { .. }
                 | Event::ModuleDropped { .. }
                 | Event::DropTaken { .. }
                 | Event::SalvageDropped { .. }

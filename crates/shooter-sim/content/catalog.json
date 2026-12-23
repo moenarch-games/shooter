@@ -77,7 +77,10 @@
     { "code": 64, "key": "weapon.energy-blade", "name": "ENERGY_BLADE", "label": "Energy blade", "kind": "weapon.energy-blade", "cells": [1, 1, 2], "sockets": "none", "mass": 8, "points": 5, "health": 60 },
     { "code": 65, "key": "weapon.shotgun", "name": "SHOTGUN", "label": "Double barrel", "kind": "weapon.shotgun", "cells": [1, 1, 2], "sockets": "none", "feeds": "shells", "magazine": { "ammo": "shells", "capacity": 16 }, "mass": 15, "points": 15, "health": 60 },
     { "code": 68, "key": "weapon.pump-gun", "name": "PUMP_GUN","asset":{"key":"weapon.shotgun"}, "label": "Pump gun", "kind": "weapon.pump-gun", "cells": [1, 1, 2], "sockets": "none", "feeds": "shells", "magazine": { "ammo": "shells", "capacity": 16 }, "mass": 15, "points": 15, "health": 60 },
-    { "code": 69, "key": "weapon.acid-sprayer", "name": "ACID_SPRAYER","asset":{"key":"weapon.shotgun"}, "label": "Acid sprayer", "kind": "weapon.acid-sprayer", "cells": [1, 1, 2], "sockets": "none", "mass": 15, "points": 15, "health": 60 },
+    { "code": 69, "key": "weapon.acid-sprayer", "name": "ACID_SPRAYER","asset":{"key":"weapon.shotgun"}, "label": "Acid sprayer", "kind": "weapon.acid-sprayer", "cells": [1, 1, 2], "sockets": "none", "mass": 15, "points": 0, "health": 90, "special": true,
+      "note": "A special weapon: it lies on the arena's acid pads and is mounted on the robot that takes it (`pickup.acid-sprayer`), never built in the workshop, so it costs no build points. It carries one sealed tank of acid (`liquids::ACID_TANK`), never refilled; an empty sprayer falls off. Its acid flies as droplets, eats through what it hits and pools on the floor (`liquids`)." },
+    { "code": 70, "key": "weapon.fuel-gun", "name": "FUEL_GUN", "asset": { "key": "weapon.flamethrower" }, "label": "Fuel gun", "kind": "weapon.fuel-gun", "cells": [1, 1, 2], "sockets": "none", "mass": 14, "points": 10, "health": 60,
+      "note": "Pumps the robot's own fuel out as a stream of droplets (`liquids`): a teammate it hits takes the fuel into its tanks, anyone else is soaked (oily feet, flammable), and fuel on the floor spreads into a slick that robots slide over and that burns. Drawn as the flamethrower until the kit models it." },
     { "code": 66, "key": "weapon.laser", "name": "LASER", "label": "Laser", "kind": "weapon.laser", "cells": [1, 1, 2], "sockets": "none", "mass": 14, "points": 15, "health": 60 },
     { "code": 67, "key": "weapon.flamethrower", "name": "FLAMETHROWER", "label": "Flamethrower", "kind": "weapon.flamethrower", "cells": [1, 1, 2], "sockets": "none", "mass": 18, "points": 15, "health": 60 }
   ],
@@ -94,10 +97,10 @@
     { "code": 5, "key": "mod.efficiency-coil", "name": "EFFICIENCY_COIL", "fits": ["energy-rifle", "rail-gun", "rocket-launcher", "shotgun"], "heavy": false, "mass": 6, "points": 5,
       "tuning": { "damage": 100, "refire": 125, "range": 100, "energy": 60 },
       "note": "Shots cost 60 % of the energy but charge a quarter slower: sustained fire on less. Code 4 was the heat sink (shooter#51), removed with heat (shooter#72); it stays retired, so an old build naming it is an unknown mod." },
-    { "code": 6, "key": "mod.reflex", "name": "REFLEX", "fits": ["energy-rifle", "rail-gun", "laser", "shotgun", "pump-gun", "rocket-launcher", "acid-sprayer", "flamethrower"], "heavy": false, "mass": 1, "points": 2,
+    { "code": 6, "key": "mod.reflex", "name": "REFLEX", "fits": ["energy-rifle", "rail-gun", "laser", "shotgun", "pump-gun", "rocket-launcher", "acid-sprayer", "flamethrower", "fuel-gun"], "heavy": false, "mass": 1, "points": 2,
       "tuning": { "damage": 100, "refire": 100, "range": 100, "energy": 100 },
       "note": "Digital reflex sight with 1.5x magnification in single-weapon mode." },
-    { "code": 7, "key": "mod.survey", "name": "SURVEY", "fits": ["energy-rifle", "rail-gun", "laser", "shotgun", "pump-gun", "rocket-launcher", "acid-sprayer", "flamethrower"], "heavy": false, "mass": 2, "points": 4,
+    { "code": 7, "key": "mod.survey", "name": "SURVEY", "fits": ["energy-rifle", "rail-gun", "laser", "shotgun", "pump-gun", "rocket-launcher", "acid-sprayer", "flamethrower", "fuel-gun"], "heavy": false, "mass": 2, "points": 4,
       "tuning": { "damage": 100, "refire": 100, "range": 100, "energy": 100 },
       "note": "Digital survey scope with 4x magnification in single-weapon mode." }
   ]

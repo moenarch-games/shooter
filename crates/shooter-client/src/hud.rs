@@ -98,6 +98,7 @@ const fn module_name(module: ArenaModule) -> &'static str {
     match module {
         ArenaModule::RailCapacitor => "Rail capacitor",
         ArenaModule::Thrusters => "Thrusters",
+        ArenaModule::AcidSprayer => "Acid sprayer",
     }
 }
 
@@ -106,6 +107,7 @@ fn uses(carried: Carried) -> String {
     let uses = match carried.module {
         ArenaModule::RailCapacitor => "rail shots",
         ArenaModule::Thrusters => "jumps",
+        ArenaModule::AcidSprayer => "tanks",
     };
     format!("{} {uses}", carried.uses_left)
 }
@@ -400,7 +402,7 @@ mod tests {
             fighters: Vec::new(),
             rockets: Vec::new(),
             pellets: Vec::new(),
-            acid: Vec::new(),
+            liquids: shooter_sim::liquids::Pools::default(),
             pickups: Vec::new(),
             drops: Vec::new(),
             salvage: Vec::new(),

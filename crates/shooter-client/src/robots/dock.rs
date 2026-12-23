@@ -35,7 +35,7 @@ pub(super) fn motion(remaining: u8) -> Motion {
 
 pub(super) struct Dock {
     pub instances: [InstanceId; 3],
-    child: usize,
+    pub(super) child: usize,
     mesh_from_socket: Mat4,
 }
 

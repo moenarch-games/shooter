@@ -247,6 +247,7 @@ pub struct Workbench {
     draft: Assembly,
     /// The catalogue part in hand: the next socket clicked takes it.
     pub hand: Option<PartTypeId>,
+    hand_mod: Option<(PartTypeId, ModId)>,
     /// How the part in hand will be turned on its socket.
     pub turn: Orientation,
     pub selected: Option<PartId>,
@@ -262,6 +263,7 @@ impl Workbench {
         Self {
             draft: build,
             hand: None,
+            hand_mod: None,
             turn: Orientation::IDENTITY,
             selected: None,
             undo: Vec::new(),
@@ -415,6 +417,10 @@ impl Workbench {
         socket: SocketId,
         turn: Orientation,
     ) -> Proposal {
+        let modification = self
+            .hand_mod
+            .filter(|(on, _)| Some(*on) == self.hand && *on == kind)
+            .map(|(_, id)| id);
         let mut candidate = self.draft.candidate();
         let free = (0..=u8::MAX).find(|id| candidate.parts.iter().all(|part| part.id != *id));
         let (yaw, pitch, roll) = turn.raw();
@@ -426,9 +432,9 @@ impl Workbench {
                 socket,
                 orientation: Orientation::canonical(yaw, pitch, roll),
             }),
-            modification: None,
+            modification,
         };
-        let footprint = BENCH.footprint(&self.draft, parent, socket, kind, None, turn);
+        let footprint = BENCH.footprint(&self.draft, parent, socket, kind, modification, turn);
         let claims = BENCH.claims(&self.draft, parent);
         let blocked = footprint
             .iter()
@@ -446,7 +452,7 @@ impl Workbench {
                         pitch,
                         roll,
                     }),
-                    modification: None,
+                    modification: modification.map(|id| id.0),
                 });
                 BENCH.validate(&candidate)
             }
@@ -591,16 +597,24 @@ impl Workbench {
             .unwrap_or(0);
         choices.rotate_left(now + 1);
         for choice in choices {
-            let mut candidate = self.draft.candidate();
-            if let Some(raw) = candidate.parts.iter_mut().find(|raw| raw.id == id.0) {
-                raw.modification = choice.map(|id| id.0);
-            }
-            if let Ok(draft) = BENCH.validate(&candidate) {
-                self.commit(draft, Some(id));
+            if self.set_mod(choice).is_ok() {
                 return Ok(choice);
             }
         }
         Err(Refusal::NoMods)
+    }
+
+    fn set_mod(&mut self, choice: Option<ModId>) -> Result<(), Refusal> {
+        let id = self.selected.ok_or(Refusal::Nothing)?;
+        let mut candidate = self.draft.candidate();
+        let raw = candidate
+            .parts
+            .iter_mut()
+            .find(|raw| raw.id == id.0)
+            .ok_or(Refusal::Nothing)?;
+        raw.modification = choice.map(|m| m.0);
+        self.commit(BENCH.validate(&candidate)?, Some(id));
+        Ok(())
     }
 }
 

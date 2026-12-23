@@ -40,6 +40,8 @@
 //! The bench stands far above the arena ([`BENCH_AT`]), the robot facing +X with its root
 //! chassis' centre there, so the match goes on unseen while the person builds.
 
+mod armory;
+pub use armory::{Demo, turret::TurretDemo};
 mod field;
 pub(crate) use field::FieldView;
 
@@ -105,6 +107,13 @@ pub enum Action {
 /// A clickable panel item.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
+    Armory,
+    Inspect(PartTypeId),
+    Configure(Option<shooter_sim::robot::ModId>),
+    TakeWeapon,
+    ApplyMod,
+    Playback,
+    Demo(Demo),
     Catalogue(PartTypeId),
     AimArm(ArmSize),
     /// Switches the robot's power, electric or combustion (shooter#130): its root chassis and
@@ -475,6 +484,7 @@ impl Layout {
     /// Every clickable item: the catalogue's, what the inspector's place shows, and Ready.
     fn targets(&self, side: Side) -> Vec<(Rect, Target)> {
         let mut targets = self.catalogue_rows();
+        targets.push((self.armory_button(), Target::Armory));
         match side {
             Side::Controls(bindings) => {
                 targets.extend(self.control_rows(bindings));
@@ -663,6 +673,8 @@ fn bench_center(build: &Assembly) -> Vec3 {
 /// The builder: the bench, the view round it and the pointer.
 #[derive(Clone, Debug)]
 pub struct Builder {
+    reaction: Option<crate::robots::Reaction>,
+    armory: Option<armory::Armory>,
     field: Option<field::Field>,
     pub bench: Workbench,
     /// The control layout for the robot on the bench ([`super::controls`]).
@@ -766,6 +778,8 @@ impl Builder {
     #[must_use]
     pub fn new(build: Assembly, stage: Stage) -> Self {
         Self {
+            reaction: None,
+            armory: None,
             field: None,
             bench: Workbench::new(build),
             controls: ControlsBench::new(build, None),
@@ -828,6 +842,11 @@ impl Builder {
     fn scale(&self) -> f32 {
         #[allow(clippy::cast_precision_loss)]
         let height = self.size.1.max(1) as f32;
+        if self.armory.is_some() {
+            #[allow(clippy::cast_precision_loss)]
+            let width = self.size.0.max(1) as f32;
+            return (height / 720.).min(width / 1030.);
+        }
         height / 720.0
     }
 
@@ -853,9 +872,20 @@ impl Builder {
             )
     }
 
+    // Centre the Armory on narrow surfaces. The scene and hit targets use
+    // the same origin as the painted controls.
+    #[allow(clippy::cast_precision_loss)]
+    fn origin(&self) -> Vec2 {
+        if self.armory.is_some() {
+            Vec2::Y * ((self.size.1 as f32 - 720. * self.scale()) * 0.5).max(0.)
+        } else {
+            Vec2::ZERO
+        }
+    }
+
     /// The pointer in layout units.
     fn pointer(&self) -> Vec2 {
-        self.pointer_pixels() / self.scale()
+        (self.pointer_pixels() - self.origin()) / self.scale()
     }
 
     /// Puts the pointer at `at` (layout units).
@@ -866,7 +896,7 @@ impl Builder {
     /// Where `at` (layout units) is in the window's pixels (the pointer's space).
     #[allow(clippy::cast_precision_loss)]
     fn window_pixels(&self, at: Vec2) -> Vec2 {
-        let pixels = at * self.scale();
+        let pixels = at * self.scale() + self.origin();
         match self.window {
             Some((width, height)) => {
                 pixels
@@ -887,12 +917,18 @@ impl Builder {
         }
     }
 
+    fn visible_targets(&self) -> Vec<(Rect, Target)> {
+        self.armory.as_ref().map_or_else(
+            || self.layout().targets(self.side()),
+            |a| a.targets(self.layout()),
+        )
+    }
+
     /// The panel item under the pointer.
     #[must_use]
     pub fn target(&self) -> Option<Target> {
         let at = self.pointer();
-        self.layout()
-            .targets(self.side())
+        self.visible_targets()
             .into_iter()
             .find(|(rect, _)| rect.contains(at))
             .map(|(_, target)| target)
@@ -912,6 +948,11 @@ impl Builder {
 
     pub fn cursor_moved(&mut self, x: f32, y: f32) {
         let at = Vec2::new(x, y);
+        if let Some(armory) = &mut self.armory {
+            armory.drag(at - self.cursor);
+            self.cursor = at;
+            return;
+        }
         if let Some((last, _)) = self.orbit {
             let moved = at - last;
             self.azimuth -= moved.x * 0.008;
@@ -1024,8 +1065,7 @@ impl Builder {
             })
             .collect();
         let targets: Vec<_> = self
-            .layout()
-            .targets(self.side())
+            .visible_targets()
             .into_iter()
             .map(|(rect, target)| {
                 let name = match target {
@@ -1061,6 +1101,10 @@ impl Builder {
 
     /// The wheel turned `lines` (positive away from the person: closer).
     pub fn wheel(&mut self, lines: f32) {
+        if let Some(a) = &mut self.armory {
+            a.zoom = (a.zoom * 0.9_f32.powf(lines)).clamp(0.55, 1.8);
+            return;
+        }
         self.zoom = (self.zoom * 0.9_f32.powf(lines)).clamp(0.4, 2.5);
     }
 
@@ -1204,6 +1248,18 @@ impl Builder {
 
     /// The left or right button `pressed` or released; Ready when it was pressed.
     pub fn mouse(&mut self, right: bool, pressed: bool) -> Option<Action> {
+        if self.armory.is_some() {
+            if pressed
+                && !right
+                && let Some(target) = self.target()
+            {
+                return self.act(target);
+            }
+            if let Some(a) = &mut self.armory {
+                a.dragging = pressed;
+            }
+            return None;
+        }
         if right {
             if pressed {
                 self.orbit = Some((self.cursor, false));
@@ -1272,7 +1328,22 @@ impl Builder {
 
     /// Does what a panel item says.
     pub fn act(&mut self, target: Target) -> Option<Action> {
+        if self.armory.is_some() {
+            self.armory_action(target);
+            return None;
+        }
         match target {
+            Target::Armory => {
+                self.orbit = None;
+                self.dragging = false;
+                self.armory = Some(armory::Armory::new(&self.bench));
+            }
+            Target::Inspect(_)
+            | Target::Configure(_)
+            | Target::ApplyMod
+            | Target::TakeWeapon
+            | Target::Demo(_)
+            | Target::Playback => {}
             Target::Power => {
                 let next = match self.bench.power() {
                     Power::Electric => Power::Combustion,
@@ -1287,6 +1358,8 @@ impl Builder {
             }
             Target::Catalogue(kind) => {
                 self.arm = None;
+                self.bench.hand_mod = None;
+                self.fits_for = None;
                 // A chassis row gives the chassis of the robot's power (shooter#130).
                 self.bench.hand = Some(with_power(kind, self.bench.power()));
                 self.bench.turn = Orientation::IDENTITY;
@@ -1483,6 +1556,9 @@ impl Builder {
         if self.field.is_some() {
             return self.field_key(code);
         }
+        if let Some(armory) = &self.armory {
+            return armory.key(code).and_then(|target| self.act(target));
+        }
         // Waiting for a binding's key: this one binds it (Escape gives up).
         if self.controls.capturing {
             if code == KeyCode::Escape {
@@ -1500,6 +1576,19 @@ impl Builder {
         }
         let sign = if self.shift { -1 } else { 1 };
         match code {
+            KeyCode::Digit6 | KeyCode::Digit7 if !self.controls_open => {
+                let cause = if code == KeyCode::Digit6 {
+                    crate::robots::Cause::Impact
+                } else {
+                    crate::robots::Cause::Acid
+                };
+                self.reaction = self
+                    .bench
+                    .selected
+                    .map(|id| crate::robots::Reaction::new(id, cause, 0.));
+                None
+            }
+            KeyCode::KeyU => self.act(Target::Armory),
             KeyCode::KeyK => self.act(Target::Controls),
             KeyCode::KeyB => self.act(Target::Builds),
             KeyCode::KeyR => self.act(Target::Rotate(Axis::Yaw, sign)),
@@ -1712,6 +1801,27 @@ impl Builder {
         seconds: f32,
     ) -> (Scene, Vec<Item>) {
         self.size = (width.max(1), height.max(1));
+        if self.armory.is_some() {
+            let layout = self.layout();
+            let scale = self.scale();
+            let hover = self.target();
+            let origin = self.origin();
+            if let Some(a) = &mut self.armory {
+                let (mut scene, mut items) = a.frame(robots, seconds, layout, scale, hover);
+                if origin.y > 0. {
+                    for item in &mut items {
+                        let at = match item {
+                            Item::Rect { position, .. } | Item::Image { position, .. } => position,
+                            Item::Glyph { pen, .. } => pen,
+                        };
+                        *at += origin;
+                    }
+                    let ratio = 1. + 2. * origin.y / (720. * scale);
+                    scene.camera.fov_y = 2. * ((scene.camera.fov_y * 0.5).tan() * ratio).atan();
+                }
+                return (scene, items);
+            }
+        }
         let draft = *self.bench.draft();
         self.controls.follow(&draft);
         let shown = self.prepare_view(None, None);
@@ -1719,6 +1829,12 @@ impl Builder {
         let scale = self.scale();
         let camera = self.camera;
         let project = move |point: Vec3| camera.screen(point);
+        self.reaction = self
+            .reaction
+            .filter(|hit| Some(hit.part) == self.bench.selected);
+        if let Some(hit) = &mut self.reaction {
+            hit.advance(seconds);
+        }
         let drawn = robots.map(|(world, robots)| {
             let view = RobotView {
                 slot: BENCH_SLOT,
@@ -1738,7 +1854,10 @@ impl Builder {
                     dead_for: None,
                 },
                 glow: 0.0,
-                parts: crate::robots::PartStates::default(),
+                parts: crate::robots::PartStates {
+                    preview: self.reaction,
+                    ..Default::default()
+                },
                 highlight: None,
             };
             robots.update(world, &[view], seconds)
@@ -1896,6 +2015,13 @@ impl Builder {
             srgb(MUTED, 1.0),
         );
         let hovered = self.target();
+        button(
+            painter,
+            layout.armory_button(),
+            "ARMORY  (U)",
+            hovered == Some(Target::Armory),
+            true,
+        );
         for (rect, target) in layout.catalogue_rows() {
             let (label, points, kind_colour, active) = match target {
                 Target::Power => (
@@ -2020,12 +2146,27 @@ impl Builder {
                 );
             painter.text(x, y, CELL, &name, srgb(ORANGE, 1.0));
             y += 22.0;
+            let modification = if self.bench.hand.is_some() {
+                self.bench
+                    .hand_mod
+                    .filter(|(on, _)| *on == kind.id)
+                    .map(|(_, m)| m)
+            } else {
+                selected.and_then(|part| part.modification)
+            }
+            .and_then(|id| BETA.modification(id));
             let [cx, cy, cz] = kind.cells;
             let mut rows = vec![
                 ("CELLS", format!("{cx} X {cy} X {cz}")),
-                ("MASS", format!("{} KG", kind.mass)),
+                (
+                    "MASS",
+                    format!("{} KG", kind.mass + modification.map_or(0, |m| m.mass)),
+                ),
                 ("HEALTH", kind.health.to_string()),
-                ("POINTS", kind.points.to_string()),
+                (
+                    "POINTS",
+                    (kind.points + modification.map_or(0, |m| m.points)).to_string(),
+                ),
             ];
             if kind.capacity > 0 || matches!(kind.kind, Kind::Chassis(_)) {
                 let root = selected.is_some_and(|part| part.mount.is_none());
@@ -2064,7 +2205,10 @@ impl Builder {
             }
             if let Some(weapon) = weapon_of(kind) {
                 #[allow(clippy::cast_precision_loss)]
-                let cost = weapon.energy() as f32 / shooter_sim::energy::MILLI as f32;
+                let cost = modification
+                    .map_or(shooter_sim::robot::Tuning::BASE, |m| m.tuning)
+                    .energy(weapon) as f32
+                    / shooter_sim::energy::MILLI as f32;
                 rows.push((
                     "SHOT",
                     format!("{cost:.1} {}", resource_text(weapon.resource())),
@@ -2082,10 +2226,14 @@ impl Builder {
             } else {
                 rows.push(("ROOT", "THE VITAL PART".to_owned()));
             }
-            if let Some(part) = selected
-                && weapon_of(kind).is_some()
-            {
-                rows.push(("MOD", part.modification.map_or("NONE", mod_name).to_owned()));
+            if weapon_of(kind).is_some() {
+                rows.push((
+                    "MOD",
+                    modification.map_or("NONE", |m| mod_name(m.id)).to_owned(),
+                ));
+            }
+            if selected.is_some() {
+                rows.push(("PREVIEW", "6 DAMAGE  7 ACID".to_owned()));
             }
             for (label, value) in rows {
                 painter.text(x, y, SMALL, label, srgb(MUTED, 1.0));
@@ -2484,9 +2632,10 @@ impl Builder {
 /// The part types the catalogue lists: every one but the combustion chassis, which the
 /// electric chassis' rows give while the power switch says combustion ([`Target::Power`]).
 fn catalogue_parts() -> impl Iterator<Item = &'static PartType> {
+    // A special weapon is found in a match, never built ([`PartType::special`]).
     BETA.parts
         .iter()
-        .filter(|kind| kind.kind != Kind::Chassis(Power::Combustion))
+        .filter(|kind| kind.kind != Kind::Chassis(Power::Combustion) && !kind.special)
 }
 
 /// What a chassis of `power` drives on, in the inspector.
@@ -2672,8 +2821,8 @@ mod tests {
 
     #[test]
     fn new_guns_and_bazooka_mount_forward_on_the_long_arm() {
-        use shooter_sim::robot::parts::{ACID_SPRAYER, PUMP_GUN, ROCKET_LAUNCHER};
-        for gun in [PUMP_GUN, ACID_SPRAYER, ROCKET_LAUNCHER] {
+        use shooter_sim::robot::parts::{FUEL_GUN, PUMP_GUN, ROCKET_LAUNCHER};
+        for gun in [PUMP_GUN, FUEL_GUN, ROCKET_LAUNCHER] {
             let session = walker_with_gun(ArmSize::Large, gun.id);
             assert_eq!(
                 session
@@ -3033,6 +3182,26 @@ mod tests {
         builder.bench.load(shooter_sim::robot::ARMORY);
         assert!(!builder.can_ready());
         assert_eq!(builder.key(KeyCode::Enter), None);
+    }
+
+    #[test]
+    fn preview_hits_follow_selection_without_editing_the_workshop_build() {
+        let mut builder = drawn(Stage::Workshop);
+        for (id, key, cause) in [
+            (5, KeyCode::Digit6, crate::robots::Cause::Impact),
+            (2, KeyCode::Digit7, crate::robots::Cause::Acid),
+        ] {
+            builder.bench.selected = Some(PartId(id));
+            builder.key(key);
+            builder.frame(None, 1280, 720, 0.1);
+            let hit = builder.reaction.unwrap();
+            assert_eq!((hit.part, hit.cause), (PartId(id), cause));
+            builder.bench.selected = Some(PartId(0));
+            builder.frame(None, 1280, 720, 0.);
+            assert!(builder.reaction.is_none());
+        }
+        assert_eq!(*builder.bench.draft(), STANDARD);
+        assert_eq!(builder.bench.history(), (false, false));
     }
 
     #[test]

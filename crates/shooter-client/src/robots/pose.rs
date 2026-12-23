@@ -237,10 +237,29 @@ impl Animation {
     }
 }
 
+/// One model isolated on the Armory stand. The socket remains fixed while
+/// the weapon travels along its normal and the collar locks or releases.
+#[derive(Clone, Copy, Debug)]
+pub struct Exhibit {
+    pub part: PartId,
+    /// An isolated stand overrides the mount. A turret keeps the arm pose.
+    pub frame: Option<Mat4>,
+    pub remaining: u8,
+    pub broken_for: Option<f32>,
+    pub ignited: bool,
+    pub restart: bool,
+}
+
 /// Per-part state from the authoritative match: where its bodies are, lost parts and damaged
 /// armor.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PartStates<'a> {
+    /// Isolate one part on a display stand, retaining its skin, cycle and attachments.
+    pub exhibit: Option<Exhibit>,
+    pub reactions: &'a [super::Reaction],
+    pub preview: Option<super::Reaction>,
+    /// Seconds since direct destruction, excluding severed but intact parts.
+    pub breaks: &'a [(PartId, f32)],
     /// Arena surface for visual suspension and foot placement during play.
     pub terrain: Option<&'a shooter_sim::physics::World>,
     /// Magazine and thermal states by mounted part.
@@ -257,6 +276,24 @@ pub struct PartStates<'a> {
     pub detached: &'a [(PartId, Mat4)],
     /// Parts drawn in their damaged variant, where the kit has one.
     pub damaged: &'a [PartId],
+}
+
+impl PartStates<'_> {
+    pub(super) fn worn(&self, id: PartId) -> bool {
+        self.damaged.contains(&id) || self.preview.is_some_and(|hit| hit.part == id)
+    }
+
+    pub(super) fn broken_for(&self, id: PartId) -> Option<f32> {
+        self.exhibit
+            .filter(|e| e.part == id)
+            .and_then(|e| e.broken_for)
+            .or_else(|| {
+                self.breaks
+                    .iter()
+                    .find(|(part, _)| *part == id)
+                    .map(|(_, age)| *age)
+            })
+    }
 }
 
 /// One part as drawn this frame.
@@ -444,6 +481,27 @@ fn rest_frame(model: &Model, state: &RobotState, animation: Animation) -> Mat4 {
     world_from_robot
 }
 
+// A short compression and a damped return. Travel is local to the mount, so
+// the attachment and emitter follow it even when the wrist turns during firing.
+fn recoil(weapon: Weapon, age: f32, refire: f32) -> Mat4 {
+    let (travel, lift, settle) = match weapon {
+        Weapon::EnergyRifle => (0.046, 0.063, 0.115_f32),
+        Weapon::Shotgun => (0.032, 0.078, 0.23),
+        Weapon::PumpGun => (0.023, 0.049, 0.16),
+        Weapon::RailGun => (0.038, 0.028, 0.32),
+        _ => return Mat4::IDENTITY,
+    };
+    let duration = settle.min(refire);
+    if age >= duration || duration <= 0. {
+        return Mat4::IDENTITY;
+    }
+    let phase = age / duration;
+    let compression = ramp(phase, 0., 0.13) - ramp(phase, 0.13, 0.76);
+    let recovery = ramp(phase, 0.52, 0.76) - ramp(phase, 0.76, 1.);
+    let kick = compression - 0.065 * recovery;
+    Mat4::from_translation(Vec3::NEG_Y * (travel * kick)) * Mat4::from_rotation_x(-lift * kick)
+}
+
 pub(super) fn ramp(t: f32, start: f32, end: f32) -> f32 {
     let x = ((t - start) / (end - start)).clamp(0., 1.);
     x * x * (3. - 2. * x)
@@ -504,7 +562,7 @@ impl Dock {
 
 enum ArmMotion {
     Cassette(f32),
-    Clip(Vec3, f32),
+    Clip(Vec3, f32, Option<super::cycle::Feed>),
 }
 
 /// Convert the absolute link poses to the kit's skinning palettes.
@@ -532,32 +590,34 @@ fn dock_arm(
     let frame = bases[elbow] * link.robot_from_local;
     let inverse = frame.inverse();
     let pitch = |i: usize| angle_about(inverse * bases[i] * link.robot_from_local, Vec3::X);
-    let dock = match motion {
+    // Turn away from the other arm and cancel tracking at contact.
+    let mut swivel = Mat4::IDENTITY;
+    let mut turn_back = |turn: f32| {
+        let neutral = bases[rotor] * link.robot_from_local;
+        let yaw = angle_about(neutral.inverse() * frame, Vec3::Y);
+        let side = if link.robot_from_local.w_axis.z > 0. {
+            -1.
+        } else {
+            1.
+        };
+        swivel = Mat4::from_rotation_y((side * std::f32::consts::PI - yaw) * turn);
+    };
+    let mut dock = match motion {
         ArmMotion::Cassette(t) => {
-            // Swing outwards on a twin mount. Cancel the live tracking yaw
-            // during contact so the port remains fixed to the chassis.
-            let neutral = bases[rotor] * link.robot_from_local;
-            let yaw = angle_about(neutral.inverse() * frame, Vec3::Y);
-            let side = if link.robot_from_local.w_axis.z > 0. {
-                -1.
-            } else {
-                1.
-            };
-            let turn = ramp(t, 0., 0.34) * (1. - ramp(t, 0.66, 1.));
-            let swivel = Mat4::from_rotation_y((side * std::f32::consts::PI - yaw) * turn);
-            let mut dock = Dock::at(t, short, pitch(wrist), pitch(gun));
-            dock.lower = swivel * dock.lower;
-            dock.link = swivel * dock.link;
-            dock.forearm = swivel * dock.forearm;
-            dock.seat = swivel * dock.seat;
-            dock
+            turn_back(ramp(t, 0., 0.34) * (1. - ramp(t, 0.66, 1.)));
+            Dock::at(t, short, pitch(wrist), pitch(gun))
         }
-        ArmMotion::Clip(angles, tracking) => {
+        ArmMotion::Clip(mut angles, tracking, feed) => {
+            if let Some(feed) = feed.filter(|_| !short) {
+                turn_back(ramp(feed.travel, 0., 0.82));
+                angles = feed.fold(angles);
+            }
             let a = angles.x;
             let b = angles.y + tracking * pitch(wrist);
             let c = angles.z + tracking * pitch(gun);
             let tilt = if model.parts[gun].kind == Kind::Weapon(Weapon::RocketLauncher) {
-                0.17f32.atan2(0.14) * (-angles.z / std::f32::consts::FRAC_PI_2).clamp(0., 1.)
+                0.17f32.atan2(0.14)
+                    * ((-angles.z - 0.13) / (std::f32::consts::FRAC_PI_2 - 0.13)).clamp(0., 1.)
             } else {
                 0.
             };
@@ -577,6 +637,10 @@ fn dock_arm(
             }
         }
     };
+    dock.lower = swivel * dock.lower;
+    dock.link = swivel * dock.link;
+    dock.forearm = swivel * dock.forearm;
+    dock.seat = swivel * dock.seat;
     let joint = |i: usize, name: &str| kit.entries[model.parts[i].entry].rig.as_ref()?.joint(name);
     {
         let local = inverse * bases[rotor] * model.parts[rotor].robot_from_local;
@@ -730,7 +794,7 @@ pub fn pose(
                         model,
                         kit,
                         index,
-                        ArmMotion::Clip(sample.angles, sample.tracking),
+                        ArmMotion::Clip(sample.angles, sample.tracking, sample.feed),
                         &mut bases,
                         &mut palettes,
                     );
@@ -761,6 +825,14 @@ pub fn pose(
             Some(world) => world * part.robot_from_local,
             None => bases[index] * part.robot_from_local,
         };
+        if let Some(exhibit) = parts.exhibit {
+            if part.id == exhibit.part {
+                world_from_local = exhibit.frame.unwrap_or(world_from_local)
+                    * Mat4::from_translation(Vec3::Y * super::dock::motion(exhibit.remaining).gap);
+            } else if exhibit.frame.is_some() {
+                world_from_local = super::draw::HIDDEN;
+            }
+        }
         if let (Some(world), Some(roll), None) = (parts.terrain, &part.roll, lost[index]) {
             // Each wheel travels independently. A track rests on the higher
             // of its two road-wheel contacts. Keep its tread out of the ramp.
@@ -784,14 +856,15 @@ pub fn pose(
                 .clamp(-0.08, 0.08);
             world_from_local.w_axis.y += lift;
         }
-        if part.kind == Kind::Weapon(Weapon::EnergyRifle) && lost[index].is_none() {
+        if let Kind::Weapon(weapon) = part.kind
+            && lost[index].is_none()
+            && parts.broken_for(part.id).is_none()
+        {
             let age = state.since_shot(Instance {
                 part: part.id,
-                weapon: Weapon::EnergyRifle,
+                weapon,
             });
-            let kick = (1. - age / 0.115).clamp(0., 1.).powi(2);
-            world_from_local *= Mat4::from_translation(Vec3::NEG_Y * (0.058 * kick))
-                * Mat4::from_rotation_x(-0.066 * kick);
+            world_from_local *= recoil(weapon, age, part.refire);
         }
         if let Some((mut locals, reach)) = weapons[index].take() {
             let entry = part.entry;
@@ -817,8 +890,13 @@ pub fn pose(
                         // A fixed mount cycles its own catch without breaking contact.
                         let t =
                             1. - f32::from(left) / f32::from(shooter_sim::weapons::RELOAD_TICKS);
-                        locals[joint].translation.x -=
-                            0.008 * (ramp(t, 0., 0.22) - ramp(t, 0.78, 1.));
+                        // Extract the empty cassette, rotate through the exchange,
+                        // then seat the charged one with a short spring catch.
+                        let lift = ramp(t, 0.07, 0.36) - ramp(t, 0.64, 0.89);
+                        let catch = ramp(t, 0.89, 0.94) - ramp(t, 0.94, 1.);
+                        locals[joint].translation.x -= 0.081 * lift + 0.006 * catch;
+                        locals[joint].rotation *=
+                            Quat::from_rotation_x(std::f32::consts::TAU * ramp(t, 0.31, 0.69));
                     }
                 }
                 let palette = rig.palette_of(&locals);
@@ -864,7 +942,21 @@ pub fn pose(
         .iter()
         .map(|modification| {
             let weapon = &posed[modification.part];
-            let entry = model.parts[modification.part].entry;
+            let host = &model.parts[modification.part];
+            // The replacement rail cycle is centred on the bearing and has
+            // 605 mm rails. Only the visible fittings use its casing dimensions.
+            // Keep the kit muzzle above in the simulation's coordinate system.
+            if host.kind == Kind::Weapon(Weapon::RailGun) {
+                let mut mount = modification.anchor.frame();
+                mount.w_axis = if modification.muzzle.is_some() {
+                    Vec3::Y * 0.59
+                } else {
+                    Vec3::new(-0.078, 0.102, 0.)
+                }
+                .extend(1.);
+                return weapon.world_from_local * mount;
+            }
+            let entry = host.entry;
             let at = kit.entries[entry]
                 .rig
                 .as_ref()
@@ -901,6 +993,23 @@ fn anchored(rig: &Rig, palette: &[Mat4], anchor: &super::kit::Anchor) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recoil_starts_on_aim_and_settles_before_the_next_shot() {
+        for gun in [
+            Weapon::Shotgun,
+            Weapon::PumpGun,
+            Weapon::EnergyRifle,
+            Weapon::RailGun,
+        ] {
+            for delay in [0.066, 0.9] {
+                assert_eq!(recoil(gun, 0., delay), Mat4::IDENTITY);
+                assert!(recoil(gun, 0.012, delay).w_axis.y < 0.);
+                assert_eq!(recoil(gun, delay, delay), Mat4::IDENTITY);
+                assert_eq!(recoil(gun, f32::INFINITY, delay), Mat4::IDENTITY);
+            }
+        }
+    }
 
     #[test]
     fn suspension_only_follows_nearby_ground() {

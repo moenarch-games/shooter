@@ -76,7 +76,7 @@ const fn fire_cue(weapon: Weapon) -> &'static str {
         Weapon::EnergyBlade => "weapon.energyBlade",
         Weapon::PumpGun | Weapon::Shotgun => "weapon.shotgun",
         Weapon::Laser => "weapon.laser",
-        Weapon::AcidSprayer | Weapon::Flamethrower => "weapon.flamethrower",
+        Weapon::AcidSprayer | Weapon::FuelGun | Weapon::Flamethrower => "weapon.flamethrower",
     }
 }
 
@@ -227,6 +227,7 @@ impl Sounds {
                 | Event::RoundOver { .. }
                 | Event::ModuleTaken { .. }
                 | Event::ModuleSpent { .. }
+                | Event::Refueled { .. }
                 | Event::ModuleDropped { .. }
                 | Event::DropTaken { .. }
                 | Event::SalvageDropped { .. }
@@ -283,12 +284,7 @@ impl Sounds {
                     {
                         self.cue("shotgun.slide", None, now_ms)
                     }
-                    (Load::Flushing(a), Load::Flushing(b)) if a > 240 && b <= 240 => {
-                        self.cue("arm.dock", None, now_ms)
-                    }
-                    (Load::Flushing(_) | Load::Refilling { .. }, Load::Ready) => {
-                        self.cue("arm.catch", None, now_ms)
-                    }
+                    (Load::Refilling { .. }, Load::Ready) => self.cue("arm.catch", None, now_ms),
                     _ => {}
                 }
             }

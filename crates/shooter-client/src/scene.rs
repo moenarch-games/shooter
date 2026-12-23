@@ -471,15 +471,18 @@ pub(crate) const fn module_tint(module: ArenaModule) -> Vec3 {
     match module {
         ArenaModule::RailCapacitor => tint(Weapon::RailGun),
         ArenaModule::Thrusters => tint(Weapon::Grapple),
+        ArenaModule::AcidSprayer => tint(Weapon::AcidSprayer),
     }
 }
 
 fn pickup_meshes(module: ArenaModule) -> Vec<(MeshData, StandardMaterial)> {
     let file = gltf::Gltf::from_slice(include_bytes!("../assets/pickups.glb"))
         .expect("embedded arena pickups");
-    let mesh = file
-        .meshes()
-        .find(|mesh| mesh.name() == Some(module.key()))
+    // A pickup the file has no model of (the acid sprayer's pad) is drawn as the weapon
+    // class's, in its own colour.
+    let named = |key: &str| file.meshes().find(|mesh| mesh.name() == Some(key));
+    let mesh = named(module.key())
+        .or_else(|| named(ArenaModule::RailCapacitor.key()))
         .expect("missing pickup");
     mesh.primitives()
         .map(|p| {
@@ -598,7 +601,7 @@ pub struct FighterView {
 const CABLE_WIDTH: f32 = 0.025;
 
 /// A unit-length cable stretched from `from` to `to` (metres).
-fn cable_pose(from: Vec3, to: Vec3) -> Mat4 {
+pub(crate) fn cable_pose(from: Vec3, to: Vec3) -> Mat4 {
     let span = to - from;
     let rotation = Quat::from_rotation_arc(Vec3::Z, span.normalize_or(Vec3::Z));
     Mat4::from_scale_rotation_translation(

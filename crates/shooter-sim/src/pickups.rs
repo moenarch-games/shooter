@@ -86,10 +86,15 @@ pub enum ArenaModule {
     /// Movement class: every jump leaves at
     /// [`THRUSTER_JUMP_UNITS_PER_SECOND`].
     Thrusters,
+    /// Weapon class, a special weapon: taking it mounts an acid sprayer with its sealed tank on
+    /// the robot ([`crate::robot::PartType::special`]) instead of being carried: on a free
+    /// forward socket, else in place of the held weapon, as salvage mounts
+    /// ([`crate::salvage::plan`]). A robot that cannot mount it, or already has one, leaves it.
+    AcidSprayer,
 }
 
 impl ArenaModule {
-    pub const ALL: [Self; 2] = [Self::RailCapacitor, Self::Thrusters];
+    pub const ALL: [Self; 3] = [Self::RailCapacitor, Self::Thrusters, Self::AcidSprayer];
 
     /// Its stable data ID.
     #[must_use]
@@ -97,6 +102,7 @@ impl ArenaModule {
         match self {
             Self::RailCapacitor => "pickup.rail-capacitor",
             Self::Thrusters => "pickup.thrusters",
+            Self::AcidSprayer => "pickup.acid-sprayer",
         }
     }
 
@@ -106,6 +112,7 @@ impl ArenaModule {
         match self {
             Self::RailCapacitor => 0,
             Self::Thrusters => 1,
+            Self::AcidSprayer => 2,
         }
     }
 
@@ -117,7 +124,7 @@ impl ArenaModule {
     #[must_use]
     pub const fn class(self) -> Class {
         match self {
-            Self::RailCapacitor => Class::Weapon,
+            Self::RailCapacitor | Self::AcidSprayer => Class::Weapon,
             Self::Thrusters => Class::Movement,
         }
     }
@@ -140,12 +147,22 @@ impl ArenaModule {
         }
     }
 
+    /// The special weapon taking it mounts, if it is one: then it is mounted, never carried.
+    #[must_use]
+    pub const fn mounts(self) -> Option<crate::robot::PartType> {
+        match self {
+            Self::AcidSprayer => Some(crate::robot::parts::ACID_SPRAYER),
+            Self::RailCapacitor | Self::Thrusters => None,
+        }
+    }
+
     /// The uses a freshly collected module holds.
     #[must_use]
     pub const fn uses(self) -> u8 {
         match self {
             Self::RailCapacitor => RAIL_CAPACITOR_SHOTS,
             Self::Thrusters => THRUSTER_JUMPS,
+            Self::AcidSprayer => 1,
         }
     }
 
@@ -166,7 +183,7 @@ impl ArenaModule {
     pub const fn jump_velocity(self) -> i32 {
         match self {
             Self::Thrusters => THRUSTER_JUMP_SUBUNITS_PER_TICK,
-            Self::RailCapacitor => JUMP_VELOCITY_SUBUNITS_PER_TICK,
+            Self::RailCapacitor | Self::AcidSprayer => JUMP_VELOCITY_SUBUNITS_PER_TICK,
         }
     }
 }

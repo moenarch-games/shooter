@@ -117,7 +117,12 @@ fn the_catalog_is_consistent_and_its_sockets_number_each_cell_once() {
             "robot."
         };
         assert!(part.key.starts_with(prefix), "{}", part.key);
-        assert!(part.points > 0 && part.mass > 0, "{}", part.key);
+        // A special weapon is never built, so it costs nothing.
+        assert!(
+            (part.points > 0 || part.special) && part.mass > 0,
+            "{}",
+            part.key
+        );
         assert!(part.cells.iter().all(|&cells| cells > 0), "{}", part.key);
         // Every socket names one cell of one face, and back.
         for socket in 0..part.socket_count() {

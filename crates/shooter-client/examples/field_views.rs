@@ -30,7 +30,7 @@ fn main() -> Result<(), String> {
     let mut game = Game::staged(map);
     let mut items = scene.items();
     items[1].at = items[0].at;
-    game.stage(scene.feet, scene.yaw, &items, false)?;
+    game.stage(scene.feet, scene.yaw, &items, false, None)?;
     let mut app = App::offscreen_with(
         Some(game),
         if detail {
