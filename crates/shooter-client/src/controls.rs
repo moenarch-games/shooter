@@ -1193,6 +1193,10 @@ pub struct Look {
 /// Radians per mouse count.
 pub const MOUSE_SENSITIVITY: f32 = 0.0022;
 const STICK_DEADZONE: f32 = 0.15;
+/// How long (seconds) turning time no motion used stays available. Mouse and touch events reach
+/// some frames and not others; without it a display faster than its mouse would lose the empty
+/// frames' share of the turn rate.
+const LOOK_SPARE_SECONDS: f32 = 0.05;
 const PITCH_LIMIT: f32 = 89.0 * std::f32::consts::PI / 180.0;
 
 /// Signed mouse and touch motion in radians since the last frame.
@@ -1200,6 +1204,8 @@ const PITCH_LIMIT: f32 = 89.0 * std::f32::consts::PI / 180.0;
 pub(crate) struct LookInput {
     right: f32,
     down: f32,
+    /// Turning time (seconds) recent frames left unused, for yaw and pitch.
+    spare: [f32; 2],
 }
 
 impl LookInput {
@@ -1224,7 +1230,9 @@ impl Look {
     }
 
     /// Consume this frame's motion once. Limit signed deltas before wrapping yaw
-    /// so a fast swipe cannot reverse direction or spill into the next frame.
+    /// so a fast swipe cannot reverse direction or spill into the next frame. The limit is
+    /// `rate` over this frame and the time recent ones left unused ([`LOOK_SPARE_SECONDS`]), so
+    /// the top speed is the same however input events fall on frames.
     pub(crate) fn advance(
         &mut self,
         input: &mut LookInput,
@@ -1241,14 +1249,21 @@ impl Look {
         };
         let yaw_step = rate * seconds;
         let pitch_step = yaw_step * 0.5;
-        let LookInput { right, down } = std::mem::take(input);
+        let LookInput { right, down, spare } = std::mem::take(input);
         let right = right + shape(pads.axes[standard::RIGHT_X]) * yaw_step;
         let down = down + shape(pads.axes[standard::RIGHT_Y]) * pitch_step;
+        // The motion within the time its axis has, and the time that leaves.
+        let limit = |wanted: f32, spare: f32, rate: f32| {
+            let most = rate * (spare + seconds);
+            let turned = wanted.clamp(-most, most);
+            let left = (most - turned.abs()) / rate;
+            (turned, left.clamp(0., LOOK_SPARE_SECONDS))
+        };
+        let (right, spare_yaw) = limit(right, spare[0], rate);
+        let (down, spare_pitch) = limit(down, spare[1], rate * 0.5);
+        input.spare = [spare_yaw, spare_pitch];
         if right != 0. || down != 0. {
-            self.turn(
-                right.clamp(-yaw_step, yaw_step),
-                down.clamp(-pitch_step, pitch_step),
-            );
+            self.turn(right, down);
         }
     }
 
@@ -1706,6 +1721,48 @@ mod tests {
         assert!(stopped.yaw < 1. && stopped.pitch > 0.);
         view.advance(&mut input, &PadState::default(), Look::rate(None), 1. / 60.);
         assert_eq!(view, stopped);
+    }
+
+    #[test]
+    fn turn_speed_does_not_depend_on_how_input_events_fall_on_frames() {
+        // A second's sweep faster than the limit, with an event on every frame or every few.
+        for (hz, every) in [(60_u16, 1), (120, 2), (144, 3), (240, 4)] {
+            let mut look = Look::new(0.0);
+            let mut input = LookInput::default();
+            let mut turned = 0.0;
+            for frame in 1..=hz {
+                if frame % every == 0 {
+                    input.mouse_scaled(500., 0., 1.);
+                }
+                let before = look.yaw;
+                look.advance(
+                    &mut input,
+                    &PadState::default(),
+                    Look::rate(None),
+                    1.0 / f32::from(hz),
+                );
+                turned += (before - look.yaw).rem_euclid(std::f32::consts::TAU);
+            }
+            let turned = turned.to_degrees();
+            assert!((turned - 180.0).abs() < 0.5, "{hz} fps: {turned}");
+        }
+    }
+
+    #[test]
+    fn a_rest_saves_up_only_a_moment_of_turning() {
+        let mut look = Look::new(3.0);
+        let mut input = LookInput::default();
+        let mut frame = |look: &mut Look, counts: f64| {
+            input.mouse_scaled(counts, 0., 1.);
+            let rate = Look::rate(None);
+            look.advance(&mut input, &PadState::default(), rate, 1. / 60.);
+        };
+        for _ in 0..120 {
+            frame(&mut look, 0.);
+        }
+        frame(&mut look, 5_000.);
+        let most = Look::rate(None) * (LOOK_SPARE_SECONDS + 1. / 60.);
+        assert!((3.0 - look.yaw - most).abs() < 1e-4, "{}", look.yaw);
     }
 
     #[test]
