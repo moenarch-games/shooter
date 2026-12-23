@@ -1,28 +1,33 @@
 //! Reduces every embedded mesh to what a player can see, whatever Blender exported.
 //!
 //! An authored chassis carries up to 32,000 triangles: every bevel and rivet segment, nearly half
-//! of them inside the shell. Here each rigid piece loses what no direction outside it sees, then
-//! collapses edges while the surface, its shading and its colours stay close. Flat markings
-//! (numbers, labels) are thinner than that tolerance and keep their outline. A piece still over
-//! [`budget`] fails the build: raise neither limit for one asset, simplify the asset.
+//! of them inside the shell. Each rigid piece here collapses edges while its surface, shading and
+//! colours stay close, then loses what no direction outside it sees. Thin markings (labels,
+//! stripes) keep their outline. A piece still over [`budget`] fails the build: simplify the
+//! asset, don't raise the limits for it.
 use meshopt::{SimplifyOptions, simplify_with_attributes_and_locks_decoder};
 
 type V3 = [f32; 3];
 
-/// How far the surface may move (metres): two or three pixels on the player's own robot at 1440p.
-const ERROR: f32 = 0.006;
-/// The same for a flat marking.
-const FLAT_ERROR: f32 = 0.0005;
+/// How far the surface may move, as a share of the piece's longest side: a barrel has to stay as
+/// round for its size as a chassis does.
+const ERROR: f32 = 0.0075;
+/// Below this (metres) nothing is won: a pixel on the player's own robot at 1440p.
+const LEAST_ERROR: f32 = 0.002;
+/// Connected parts thinner than this share of the tolerance are markings.
+const THIN: f32 = 0.35;
+/// How far a marking may move (metres).
+const FLAT_ERROR: f32 = 0.0004;
 /// What a change of normal or colour counts for, against moving by the mesh's extent.
-const SHADING: f32 = 0.1;
+const SHADING: f32 = 0.05;
 /// Directions a piece is looked at from, and the pixels across each view.
 const VIEWS: usize = 96;
 const PIXELS: usize = 640;
 
-/// The most triangles a piece may keep: 4,500 for a metre of its longest side.
+/// The most triangles a piece may keep: 5,000 for a metre of its longest side, and 400.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 pub fn budget(positions: &[V3]) -> usize {
-    (extent(positions) * 4500.) as usize + 150
+    (extent(positions) * 5000.) as usize + 400
 }
 
 /// A reduced mesh over its source's vertices.
@@ -41,17 +46,13 @@ impl Near {
         colors: &[V3],
         source: &[u32],
     ) -> Self {
-        let visible = visible(positions, source);
-        let (flat, solid) = markings(positions, normals, &visible);
-        let mut indices = simplify(positions, normals, colors, &solid, ERROR);
+        let (flat, solid) = markings(positions, source);
+        let mut indices = simplify(positions, normals, colors, &solid, tolerance(positions));
         indices.extend(simplify(positions, normals, colors, &flat, FLAT_ERROR));
-        // Smaller than the tolerance: keep what is seen of it.
+        // Last, so that the edges collapsed above belong to closed surfaces and open no seam.
+        let mut indices = visible(positions, &indices);
         if indices.is_empty() {
-            indices = if visible.is_empty() {
-                source.to_vec()
-            } else {
-                visible
-            };
+            indices = source.to_vec();
         }
         let budget = budget(positions);
         assert!(
@@ -118,6 +119,10 @@ fn bounds(positions: &[V3]) -> [V3; 2] {
         })
 }
 
+fn tolerance(positions: &[V3]) -> f32 {
+    (extent(positions) * ERROR).max(LEAST_ERROR)
+}
+
 fn extent(positions: &[V3]) -> f32 {
     let [low, high] = bounds(positions);
     sub(high, low).into_iter().fold(0., f32::max)
@@ -147,14 +152,13 @@ fn simplify(
         &vec![false; positions.len()],
         0,
         error,
-        SimplifyOptions::ErrorAbsolute | SimplifyOptions::Permissive | SimplifyOptions::Sparse,
+        SimplifyOptions::ErrorAbsolute | SimplifyOptions::Permissive,
         None,
     )
 }
 
-/// Splits `indices` into flat markings and everything else, by connected pieces: a marking faces
-/// one way all over.
-fn markings(positions: &[V3], normals: &[V3], indices: &[u32]) -> (Vec<u32>, Vec<u32>) {
+/// Splits `indices` into thin markings and everything else, by connected parts.
+fn markings(positions: &[V3], indices: &[u32]) -> (Vec<u32>, Vec<u32>) {
     // Hard edges split vertices, so vertices join where they lie.
     let mut at = std::collections::HashMap::new();
     let mut parent: Vec<usize> = (0..positions.len())
@@ -175,19 +179,24 @@ fn markings(positions: &[V3], normals: &[V3], indices: &[u32]) -> (Vec<u32>, Vec
         let a = root(&mut parent, a);
         parent[c] = a;
     }
-    let mut facing: std::collections::HashMap<usize, (V3, bool)> = std::collections::HashMap::new();
-    for triangle in triangles {
-        for &i in triangle {
-            let normal = normals[i as usize];
-            let (first, flat) = facing
-                .entry(root(&mut parent, i as usize))
-                .or_insert((normal, true));
-            *flat &= dot(*first, normal) > 0.995;
-        }
+    let mut pieces: std::collections::HashMap<usize, Vec<V3>> = std::collections::HashMap::new();
+    for &i in triangles.as_flattened() {
+        let points = pieces.entry(root(&mut parent, i as usize)).or_default();
+        points.push(positions[i as usize]);
     }
+    // Thinner than the tolerance along some axis: it would sink into what it marks.
+    let limit = tolerance(positions);
+    let thin: std::collections::HashMap<usize, bool> = pieces
+        .into_iter()
+        .map(|(piece, points)| {
+            let [low, high] = bounds(&points);
+            let thinnest = sub(high, low).into_iter().fold(f32::MAX, f32::min);
+            (piece, thinnest < limit * THIN)
+        })
+        .collect();
     let (flat, solid) = triangles
         .iter()
-        .partition::<Vec<&[u32; 3]>, _>(|t| facing[&root(&mut parent, t[0] as usize)].1);
+        .partition::<Vec<&[u32; 3]>, _>(|t| thin[&root(&mut parent, t[0] as usize)]);
     let join = |t: Vec<&[u32; 3]>| t.into_iter().flatten().copied().collect();
     (join(flat), join(solid))
 }
@@ -225,8 +234,8 @@ fn visible(positions: &[V3], indices: &[u32]) -> Vec<u32> {
         .collect()
 }
 
-/// Marks what view `view` sees: draws the piece's depth from there, then tests points of every
-/// triangle, so slivers between pixels count too.
+/// Marks what view `view` sees: every triangle in front at some pixel (one mostly covered still
+/// shows its rim), and every one with a point in front, so slivers between pixels count too.
 #[allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
@@ -262,8 +271,8 @@ fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut [bool]
         })
         .collect();
     let area = |[a, b, c]: [V3; 3]| (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-    let mut depth = vec![f32::MIN; PIXELS * PIXELS];
-    for triangle in triangles {
+    let mut front = vec![(f32::MIN, usize::MAX); PIXELS * PIXELS];
+    for (id, triangle) in triangles.iter().enumerate() {
         let t = triangle.map(|i| points[i as usize]);
         let whole = area(t);
         if whole.abs() < 1e-6 {
@@ -283,10 +292,18 @@ fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut [bool]
                     area([t[0], t[1], p]) / whole,
                 ];
                 if w.iter().all(|&w| w >= 0.) {
-                    let at = &mut depth[y * PIXELS + x];
-                    *at = at.max(w[0] * t[0][2] + w[1] * t[1][2] + w[2] * t[2][2]);
+                    let depth = w[0] * t[0][2] + w[1] * t[1][2] + w[2] * t[2][2];
+                    let at = &mut front[y * PIXELS + x];
+                    if depth > at.0 {
+                        *at = (depth, id);
+                    }
                 }
             }
+        }
+    }
+    for &(_, id) in &front {
+        if let Some(seen) = seen.get_mut(id) {
+            *seen = true;
         }
     }
     // A pixel's depth is its centre's: allow for a slope across it.
@@ -303,7 +320,7 @@ fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut [bool]
                 let p: V3 = std::array::from_fn(|k| {
                     (w[0] * t[0][k] + w[1] * t[1][k] + w[2] * t[2][k]) / sum
                 });
-                p[2] + slack >= depth[p[1] as usize * PIXELS + p[0] as usize]
+                p[2] + slack >= front[p[1] as usize * PIXELS + p[0] as usize].0
             });
     }
 }

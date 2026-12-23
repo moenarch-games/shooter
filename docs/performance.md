@@ -811,11 +811,16 @@ Every robot shell and weapon clip under `crates/shooter-client/assets` is
 simplified when the client is built ([near.rs](../crates/shooter-client/build/near.rs)).
 The exported files stay as authored. For each rigid piece the build
 
-1. drops triangles that no direction outside it sees, from either side,
-2. collapses edges while the surface moves less than 6 mm and its shading and
-   colours stay close, keeping flat markings such as numbers to 0.5 mm,
-3. fails if the piece is still over 4,500 triangles for a metre of its longest
-   side, plus 150.
+1. collapses edges while the surface moves less than 0.75% of the piece's
+   longest side (at least 2 mm) and its shading and colours stay close, with
+   0.4 mm for thin markings such as labels,
+2. drops triangles that no direction outside it sees, from either side,
+3. fails if the piece is still over 5,000 triangles for a metre of its longest
+   side, plus 400.
+
+Keep that order. Dropping hidden faces first leaves open edges that tear as they
+collapse. After changing a limit, render `robot_gallery` and look at `rifle.ppm`,
+which shows a gun far closer than a match does.
 
 Art that is not simplified here (pickups and halls) is held to the same budget
 as exported. A new GLB in `assets/` is checked without registering it. When the

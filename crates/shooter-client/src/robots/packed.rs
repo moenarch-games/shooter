@@ -172,9 +172,9 @@ mod tests {
             let budget = if key.starts_with("robot.chassis.") {
                 3_500
             } else if key.ends_with(".cycle") {
-                2_600
+                5_500
             } else {
-                1_200
+                2_700
             };
             assert!(*baked <= budget, "{key}: {baked} triangles");
         }
