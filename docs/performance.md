@@ -818,6 +818,12 @@ The exported files stay as authored. For each rigid piece the build
 3. fails if the piece is still over 5,000 triangles for a metre of its longest
    side, plus 400.
 
+Model the silhouette and paint the rest. Numbers, panel lines, stripes, rivets
+and small bevels belong in the colour texture and the normal map. Over half the
+triangles of the first authored chassis were rivets and bolts. This step is a
+safety net for exported geometry and cannot turn detail into a texture: raised
+markings a few millimetres high can sink into the simplified panel behind them.
+
 Keep that order. Dropping hidden faces first leaves open edges that tear as they
 collapse. After changing a limit, render `robot_gallery` and look at `rifle.ppm`,
 which shows a gun far closer than a match does.
