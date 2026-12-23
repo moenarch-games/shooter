@@ -1324,8 +1324,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   reserved origin `salvage::STATION_STOCK` until collected, mounted or reeled in.
   Restock empty positions on the shared 30-second tick and reset on round start.
   Maps with fuel stations issue half a tank and full batteries. At one quarter
-  remaining, the minimap highlights the nearest relevant station and bots may
-  detour along short open routes. Check new layouts with the station collection,
+  remaining, bots may detour along short open routes. The minimap that pointed
+  people to the nearest station is out for now (owner, 2026-12-23). Check new layouts with the station collection,
   spawn clearance and round restart tests in `tests/resupply.rs`.
 - **Bot response** (2026-12-19, provisional). Walkers check both lateral routes at each
   strafe decision using their own movement radius. At 85 chassis HP or less they prefer

@@ -20,7 +20,6 @@ mod halls;
 pub mod hud;
 pub mod interpolation;
 pub mod menu;
-mod minimap;
 pub mod net;
 pub mod overlay;
 pub mod prefs;
@@ -552,7 +551,7 @@ pub(crate) mod web {
     }
 
     /// The page's touch controls this frame (`window.shooterTouch`, [`crate::touch`]); the look
-    /// pad's drag is taken (reset on the page).
+    /// pad's drag and the taps since the last are taken (reset on the page).
     pub fn touch() -> crate::touch::Frame {
         use js_sys::Reflect;
         let Some(state) = web_sys::window()
@@ -571,6 +570,9 @@ pub(crate) mod web {
         let look = [number("lookX"), number("lookY")];
         let _ = Reflect::set(&state, &"lookX".into(), &0.into());
         let _ = Reflect::set(&state, &"lookY".into(), &0.into());
+        let tapped = number("tapped");
+        let _ = Reflect::set(&state, &"tapped".into(), &0.into());
+        let bits = |held: f64| held.clamp(0.0, f64::from(u32::MAX)) as u32;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         crate::touch::Frame {
             on: Reflect::get(&state, &"on".into())
@@ -579,7 +581,26 @@ pub(crate) mod web {
                 .unwrap_or(false),
             stick: [number("stickX"), number("stickY")].map(|axis| axis.clamp(-1.0, 1.0) as f32),
             look,
-            held: number("held").clamp(0.0, f64::from(u32::MAX)) as u32,
+            held: bits(number("held")) | bits(tapped),
+            inset: Reflect::has(&state, &"insetLeft".into())
+                .unwrap_or(false)
+                .then(|| number("insetLeft") as f32),
+        }
+    }
+
+    /// `window.shooterTouchHud(<json>)`: what the touch controls offer now
+    /// ([`crate::touch::readout`]).
+    pub fn publish_touch(json: &str) {
+        use js_sys::Reflect;
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if let (Ok(show), Ok(value)) = (
+            Reflect::get(&window, &"shooterTouchHud".into()),
+            js_sys::JSON::parse(json),
+        ) && let Some(show) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&show)
+        {
+            let _ = show.call1(&window, &value);
         }
     }
 
