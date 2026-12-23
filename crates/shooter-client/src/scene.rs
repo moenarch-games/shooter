@@ -198,11 +198,7 @@ fn build_inner(
     };
     module_pads(world, arena, &mut instances);
     stations(world, arena, &mut instances);
-    DrawnArena {
-        placed,
-        instances,
-        minimap: crate::minimap::Map::new(arena, hall),
-    }
+    DrawnArena { placed, instances }
 }
 
 /// A resupply station's colour (shooter#129): energy cyan, fuel amber, ammunition red.
@@ -393,7 +389,6 @@ impl ZoneMarker {
 /// other instance it added, so that it can be taken out again (the main menu's live view
 /// changes arenas, and a match after it is on another, shooter#154).
 pub struct DrawnArena {
-    pub(crate) minimap: crate::minimap::Map,
     pub placed: Option<Placed>,
     instances: Vec<InstanceId>,
 }

@@ -88,8 +88,8 @@ pub struct Frame {
     /// The held buttons' [`bit`]s.
     pub held: u32,
     /// On a touch device, also while it is not playing: what a notch or rounded corner takes of
-    /// the screen's width on the left and right.
-    pub insets: Option<[f32; 2]>,
+    /// the screen's width on the left.
+    pub inset: Option<f32>,
 }
 
 impl Frame {
@@ -143,7 +143,7 @@ pub struct Touch {
     on: bool,
     keys: Vec<KeyCode>,
     held: u32,
-    insets: Option<[f32; 2]>,
+    inset: Option<f32>,
 }
 
 /// What the page's match controls show, as JSON: the buttons that do something now
@@ -169,10 +169,10 @@ pub fn readout(vitals: Option<&crate::overlay::Vitals>, offers: u32) -> String {
 }
 
 impl Touch {
-    /// The screen's insets on a touch device ([`Frame::insets`]).
+    /// The screen's left inset on a touch device ([`Frame::inset`]).
     #[must_use]
-    pub const fn insets(&self) -> Option<[f32; 2]> {
-        self.insets
+    pub const fn inset(&self) -> Option<f32> {
+        self.inset
     }
 
     /// Whether the touch controls were playing at the last frame.
@@ -219,7 +219,7 @@ impl Touch {
             edit: held & !self.held & bit::EDIT != 0,
         };
         self.on = frame.on;
-        self.insets = frame.insets;
+        self.inset = frame.inset;
         self.keys = keys;
         self.held = held;
         changes

@@ -265,7 +265,7 @@
       }
       #touch-bar {
         position: absolute;
-        right: calc(env(safe-area-inset-right) + 124px);
+        right: calc(env(safe-area-inset-right) + 14px);
         top: calc(env(safe-area-inset-top) + 8px);
         display: flex;
         gap: 8px;
@@ -278,7 +278,7 @@
       }
       #touch-more {
         position: absolute;
-        right: calc(env(safe-area-inset-right) + 124px);
+        right: calc(env(safe-area-inset-right) + 14px);
         top: calc(env(safe-area-inset-top) + 56px);
         display: grid;
         gap: 6px;
@@ -558,12 +558,10 @@
         document.body.setAttribute("data-touch", "");
         // What a notch takes of the width, for the HUD the game draws.
         const probe = document.createElement("i");
-        probe.style.cssText = "position:fixed;visibility:hidden;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)";
+        probe.style.cssText = "position:fixed;visibility:hidden;padding-left:env(safe-area-inset-left)";
         document.body.append(probe);
         const measure = () => {
-          const { paddingLeft, paddingRight } = getComputedStyle(probe);
-          touchState.insetLeft = parseFloat(paddingLeft) / innerWidth;
-          touchState.insetRight = parseFloat(paddingRight) / innerWidth;
+          touchState.insetLeft = parseFloat(getComputedStyle(probe).paddingLeft) / innerWidth;
         };
         measure();
         addEventListener("resize", measure);

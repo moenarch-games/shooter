@@ -26,7 +26,7 @@ heavy --gpu target/debug/examples/menu_views /tmp/menu split cargo
 
 The end galleries are three metres above the floor. Four 12 m ramps meet two rear walks. The outer catwalks connect them to the central bridge. In the simulation, `connect_end_courts` opens the rail at each junction, places the kit pieces and adjusts waypoints before building collision. Another layout needs the same bridge height, landing and rail positions or its own connections. Check the underpass at view 8 and the ramp entry at view 9. The base Blender manifest does not include these gameplay additions.
 
-The minimap is north-up. The white marker follows your robot and view. Amber ramps have a white mark at the high end. Cyan decks brighten above ground. Stations and active modules use their world colours. Timed-out pads dim and the control point follows its holder. Broken cover follows the shared snapshot. Enemy locations are hidden. The altitude label is a two-band estimate, so jumping can also change it.
+The HUD had a minimap until 23 December 2026. It was north-up. The white marker follows your robot and view. Amber ramps have a white mark at the high end. Cyan decks brighten above ground. Stations and active modules use their world colours. Timed-out pads dim and the control point follows its holder. Broken cover follows the shared snapshot. Enemy locations are hidden. The altitude label is a two-band estimate, so jumping can also change it.
 
 ## Surface finish
 
@@ -34,7 +34,7 @@ Run from Shooter with Blender 5.3 and a sibling Asset Tooling checkout. The bake
 
 ```sh
 heavy --gpu "$BLENDER" -b --factory-startup --python-exit-code 1 -P scripts/arena-finish.py -- ../asset-tooling
-cargo test --locked -p shooter-client --lib -- finish:: minimap::
+cargo test --locked -p shooter-client --lib -- finish::
 ```
 
 The two-channel masks include filtered levels down to 4 pixels per cell. They affect base colour, roughness and metallic response once before upload. The material is shared across all five Practice maps. Repeat the bake and inspect those maps when changing the pinned atlas. The surface pass adds no texture bindings.

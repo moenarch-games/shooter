@@ -20,7 +20,6 @@ mod halls;
 pub mod hud;
 pub mod interpolation;
 pub mod menu;
-mod minimap;
 pub mod net;
 pub mod overlay;
 pub mod prefs;
@@ -583,9 +582,9 @@ pub(crate) mod web {
             stick: [number("stickX"), number("stickY")].map(|axis| axis.clamp(-1.0, 1.0) as f32),
             look,
             held: bits(number("held")) | bits(tapped),
-            insets: Reflect::has(&state, &"insetLeft".into())
+            inset: Reflect::has(&state, &"insetLeft".into())
                 .unwrap_or(false)
-                .then(|| [number("insetLeft"), number("insetRight")].map(|i| i as f32)),
+                .then(|| number("insetLeft") as f32),
         }
     }
 

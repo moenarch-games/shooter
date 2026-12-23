@@ -425,7 +425,7 @@ pub fn match_items(
         );
         painter.text(centre - width / 2.0, y + 7.0, 2.0, label, srgb(PALE, 1.0));
     }
-    // Keep the rate away from the top-centre row of phone controls and the minimap.
+    // Keep the rate away from the top-centre row of phone controls.
     if let Some(rate) = fps {
         let cell = painter.snap_cell(2.2);
         let width = text_width(rate, cell);

@@ -3154,30 +3154,18 @@ impl App {
             .and_then(|mark| view.project(pivot, mark.at, width, height));
         self.overlay.paired = self.controls.keymap().paired();
         #[cfg(target_arch = "wasm32")]
-        let insets = self.touch.insets();
+        let inset = self.touch.inset();
         #[cfg(not(target_arch = "wasm32"))]
-        let insets: Option<[f32; 2]> = None;
+        let inset: Option<f32> = None;
         #[allow(clippy::cast_precision_loss)]
-        let [inset_left, inset_right] = insets.map_or([0.0; 2], |insets| {
-            insets.map(|share| share * width as f32 * 720.0 / height.max(1) as f32)
-        });
-        self.overlay.touch = insets.map(|_| inset_left);
+        let inset = inset.map(|share| share * width as f32 * 720.0 / height.max(1) as f32);
+        self.overlay.touch = inset;
         ui.extend(self.overlay.draw(vitals.as_ref(), width, height, seconds));
-        if let (Some(arena), Some(state)) = (&self.arena, game.snapshot()) {
-            #[allow(clippy::cast_precision_loss)]
-            let screen = render_engine::glam::vec2(
-                (width as f32) - inset_right * height as f32 / 720.0,
-                height as f32,
-            );
-            arena
-                .minimap
-                .draw(&mut ui, screen, pivot, view.forward, state, me);
-        }
         if let Some(control) = &control {
             ui.extend(crate::overlay::control_point(control, mine, width, height));
         }
         #[cfg(target_arch = "wasm32")]
-        if insets.is_some() {
+        if inset.is_some() {
             use crate::touch::bit;
             let carries = |weapon| {
                 vitals.as_ref().is_some_and(|v: &crate::overlay::Vitals| {
@@ -3216,7 +3204,7 @@ impl App {
             ui.extend(repair_panel(repair, height));
         }
         // On a touch device the page has the time and the button.
-        if let Some(ticks) = respawn_in.filter(|_| insets.is_none()) {
+        if let Some(ticks) = respawn_in.filter(|_| inset.is_none()) {
             ui.extend(death_prompt(
                 f32::from(u16::try_from(ticks).unwrap_or(u16::MAX)) / f32::from(TICK_HZ),
                 width,
@@ -3225,7 +3213,7 @@ impl App {
         }
         // The page's touch button when the touch controls play, else the bound key.
         #[cfg(target_arch = "wasm32")]
-        let touching = insets.is_some();
+        let touching = inset.is_some();
         #[cfg(not(target_arch = "wasm32"))]
         let touching = false;
         let destruct_label = self.controls.key_label(crate::controls::SELF_DESTRUCT);
@@ -3273,26 +3261,22 @@ impl App {
         if let (Some(me), Some(snapshot), Some(vitals)) =
             (me.filter(|me| me.alive), snapshot, vitals.as_ref())
         {
-            ui.extend(
-                self.combat.draw(
-                    crate::overlay::combat::Frame {
-                        me,
-                        snapshot,
-                        vitals,
-                        view,
-                        pivot,
-                        world: game.world(),
-                        aim: self.overlay.aim,
-                        intent: self.sent,
-                        rebuild: (!touching).then_some(&salvage_label),
-                        diagram: insets
-                            .map_or([0.; 2], |_| [inset_left + 259., -471.])
-                            .into(),
-                        size: (width, height),
-                    },
-                    seconds,
-                ),
-            );
+            ui.extend(self.combat.draw(
+                crate::overlay::combat::Frame {
+                    me,
+                    snapshot,
+                    vitals,
+                    view,
+                    pivot,
+                    world: game.world(),
+                    aim: self.overlay.aim,
+                    intent: self.sent,
+                    rebuild: (!touching).then_some(&salvage_label),
+                    diagram: inset.map_or([0.; 2], |inset| [inset + 259., -471.]).into(),
+                    size: (width, height),
+                },
+                seconds,
+            ));
         }
         if let Some((resource, state)) = resupply_here {
             ui.extend(crate::overlay::resupply_prompt(
@@ -3317,7 +3301,7 @@ impl App {
             height,
             leave,
             // The page's score line has its place while a touch device plays.
-            label.filter(|_| insets.is_none() || leave.is_some()),
+            label.filter(|_| inset.is_none() || leave.is_some()),
             lowered.as_deref().or(self.fps.label.as_deref()),
         ));
         if let Some(handling) = tuning {

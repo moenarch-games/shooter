@@ -1083,10 +1083,7 @@ Each station also offers a full-health weapon. Find lasers at charging stations,
 flamethrowers at fuel stops and shotguns at ammunition stations. On the outer
 lane the charging stations offer rail guns and ammunition stations offer rocket
 launchers. These weapons use the same pickup, magnet and rebuild controls as
-salvage. Empty locations restock together every 30 seconds. A white dot inside
-a station marker means the weapon is available. When a connected store reaches
-25% or less, the minimap circles the nearest relevant station and gives its
-straight-line distance.
+salvage. Empty locations restock together every 30 seconds.
 
 Holding X (the touch bar's Resupply button; rebindable as `robot.resupply`) within its reach
 refills a tick at a time: 30 electricity or 120 fuel a second, or one round of every type the
