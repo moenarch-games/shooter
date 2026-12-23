@@ -1300,7 +1300,8 @@ a colon and the joint name. The Workshop's rotor and first hinge use matched
 bends the longer legs between the simulated hip and ankle while preserving the foot pose.
 In matches the client selects [simpler meshes for distant robots](docs/performance.md#robot-detail)
 on every graphics preset. Small locked connectors use one mesh even on the local robot.
-Close inspection, installation and the Workshop retain full detail.
+Close inspection, installation and the Workshop use the closer mesh, which the build
+[simplifies from the exported one](docs/performance.md#robot-detail) and holds to a triangle budget.
 These visual changes leave collision, mounting and aim unchanged.
 
 **Robot movement in a match**. Every living robot moves through the arena as one upright
