@@ -925,3 +925,23 @@ the same bake. For a separate glTF replacement, register the file in
 and append any runtime extras after the imported geometry. Run
 `cargo test --locked -p shooter-client --lib distant` with the kits present
 to check joint coverage and triangle budgets, including repeated clip pieces.
+
+## Sun shadow casters
+
+On Standard each sun cascade redraws every batch it can see, so one batch can
+cost five draws a frame. Before optimising a mesh, count its draws per cascade
+with `--boundary` (`sunPasses`, `sunObjects`) next to `glDraws`.
+
+- A part whose bounds are under two shadow texels casts nothing in that
+  cascade (`min_caster_texels` in [scene.rs](../crates/shooter-client/src/scene.rs)).
+  The limit scales with the cascade, so a robot's bolts still cast up close.
+- Add flat floor markings, aim marks and light effects with
+  `World::add_shadowless_mesh`.
+- Share a material between copies that look alike. Two materials with the
+  same values are two batches in every pass.
+- An instance parked under the floor is still inside the far cascade. Use
+  `Actors::place_or_drop` for what stays hidden for a whole life. Rockets and
+  blades keep their batch, so the first shot does not have to create it.
+
+Compare captures of the same scripted frame after changing any of these. A
+missing shadow shows first where a small part meets a wall or the floor.

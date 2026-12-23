@@ -134,6 +134,16 @@ const fn swapped(half: Vec3) -> Vec3 {
 /// The greybox jump pads' and module pads' plates (metres).
 const PAD_THICKNESS: f32 = 0.02;
 
+/// A square plate reaching `reach` metres each way, flat on the floor. It lies within its own
+/// shadow's reach, so it casts none: every caster costs a draw in each sun cascade.
+fn floor_plate(world: &mut World, reach: f32) -> MeshId {
+    world.add_shadowless_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
+        reach * 2.0,
+        PAD_THICKNESS,
+        reach * 2.0,
+    ))))
+}
+
 /// Uploads the arena and retains its instances in `world`: they are drawn every frame. A
 /// kit-built map (one with placements) is drawn from the arena kit when `art` is there, else
 /// (the kit unavailable) and on the greybox maps as boxes; the module pads on every map.
@@ -216,11 +226,9 @@ const BEACON_NITS: f32 = 3_000.0;
 fn stations(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
     #[allow(clippy::cast_precision_loss)]
     let reach = shooter_sim::resupply::REACH_UNITS as f32 * METRES_PER_UNIT;
-    let plate = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
-        reach * 2.0,
-        PAD_THICKNESS,
-        reach * 2.0,
-    ))));
+    let plate = floor_plate(world, reach);
+    // One pair of materials per resource, so that a map's stations draw in batches.
+    let mut finishes = std::collections::BTreeMap::new();
     let post = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
         BEACON_WIDTH,
         BEACON_HEIGHT,
@@ -236,8 +244,12 @@ fn stations(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
             continue;
         }
         let rgb = station_tint(station.resource);
-        let floor = material(world, (rgb * 0.35).to_array(), 0.5);
-        let glow = world.add_material(&glowing(rgb, BEACON_NITS));
+        let (floor, glow) = *finishes.entry(station.resource).or_insert_with(|| {
+            (
+                material(world, (rgb * 0.35).to_array(), 0.5),
+                world.add_material(&glowing(rgb, BEACON_NITS)),
+            )
+        });
         let center = metres(station.center);
         instances.push(world.add_instance(Instance {
             mesh: plate,
@@ -296,7 +308,7 @@ impl ZoneMarker {
         let radius = zone.radius as f32 * METRES_PER_UNIT;
         #[allow(clippy::cast_precision_loss)]
         let length = std::f32::consts::TAU * radius / ZONE_SEGMENTS as f32 * 0.6;
-        let plate = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
+        let plate = world.add_shadowless_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
             0.14,
             PAD_THICKNESS,
             length,
@@ -467,7 +479,7 @@ fn greybox(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
         let half = Vec3::new(pad.half[0] as f32, 0.0, pad.half[1] as f32) * METRES_PER_UNIT;
         let size = Vec3::new(half.x * 2.0, PAD_THICKNESS, half.z * 2.0);
         let center = metres(pad.center) + Vec3::Y * (PAD_THICKNESS / 2.0);
-        let mesh = world.add_mesh(&MeshData::shape(Shape::Cuboid(size)));
+        let mesh = world.add_shadowless_mesh(&MeshData::shape(Shape::Cuboid(size)));
         instances.push(world.add_instance(Instance {
             mesh,
             material: pad_material,
@@ -483,14 +495,13 @@ fn module_pads(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>
     // the module itself floats over the plate while it is there ([`Actors`]).
     #[allow(clippy::cast_precision_loss)]
     let reach = REACH_UNITS as f32 * METRES_PER_UNIT;
-    let plate = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
-        reach * 2.0,
-        PAD_THICKNESS,
-        reach * 2.0,
-    ))));
+    let plate = floor_plate(world, reach);
+    let mut finishes = std::collections::BTreeMap::new();
     for pad in &arena.module_pads {
-        let rgb = module_tint(pad.module);
-        let material = material(world, (rgb * 0.3).to_array(), 0.4);
+        let material = *finishes.entry(pad.module).or_insert_with(|| {
+            let rgb = module_tint(pad.module);
+            material(world, (rgb * 0.3).to_array(), 0.4)
+        });
         instances.push(world.add_instance(Instance {
             mesh: plate,
             material,
@@ -743,7 +754,8 @@ impl Actors {
             BLADE_LENGTH,
         ))));
         let blade_material = world.add_material(&glowing(tint(Weapon::EnergyBlade), 8_000.0));
-        let marker_mesh = world.add_mesh(&MeshData::shape(Shape::Sphere {
+        // The aim marks are a HUD drawn in the world: they cast no shadow.
+        let marker_mesh = world.add_shadowless_mesh(&MeshData::shape(Shape::Sphere {
             radius: RETICLE_RADIUS,
             sectors: 8,
             stacks: 6,
@@ -762,7 +774,7 @@ impl Actors {
         let blocked = marker(Vec3::new(1.0, 0.1, 0.05));
         // Each gun's mark, smaller: green on the target, red blocked, amber where a mount that
         // cannot point at the target sends the shot.
-        let gun_mark_mesh = world.add_mesh(&MeshData::shape(Shape::Sphere {
+        let gun_mark_mesh = world.add_shadowless_mesh(&MeshData::shape(Shape::Sphere {
             radius: GUN_MARK_RADIUS,
             sectors: 8,
             stacks: 6,
@@ -823,6 +835,29 @@ impl Actors {
                 world_from_local: at,
                 skin: None,
             },
+        );
+    }
+
+    /// As [`Self::place`], leaving `instance` out of the frame while `at` is [`HIDDEN`]: under
+    /// the floor it would still draw in the far sun cascade. For what stays hidden as long as
+    /// its fighter is a robot. What comes and goes in a fight keeps its batch.
+    fn place_or_drop(
+        world: &mut World,
+        instance: InstanceId,
+        mesh: MeshId,
+        material: MaterialId,
+        at: Mat4,
+    ) {
+        world.set_instance_visible(
+            instance,
+            Instance {
+                mesh,
+                material,
+                world_from_local: at,
+                skin: None,
+            },
+            at != HIDDEN,
+            Vec3::ONE,
         );
     }
 
@@ -920,7 +955,7 @@ impl Actors {
                 }
                 None => (HIDDEN, HIDDEN, self.gun_materials[0]),
             };
-            Self::place(
+            Self::place_or_drop(
                 world,
                 instances.body,
                 self.fighter_mesh,
@@ -935,7 +970,7 @@ impl Actors {
                 blade_pose(fighter_eye, view.forward, swing)
             });
             let gun_at = if swinging.is_some() { HIDDEN } else { gun_at };
-            Self::place(world, instances.gun, self.gun_mesh, gun_material, gun_at);
+            Self::place_or_drop(world, instances.gun, self.gun_mesh, gun_material, gun_at);
             Self::place(
                 world,
                 instances.blade,
@@ -1276,6 +1311,9 @@ pub fn frame(
             color: lighting.sun_color,
             illuminance: lighting.sun_illuminance,
             shadows: Some(SunShadows {
+                // A part this small covers a few filtered texels at most. In the far cascade it
+                // is half the draws of a full match.
+                min_caster_texels: 2.0,
                 // Far enough to cover the greybox yard's 76 m from corner to corner, and most
                 // of the drydock's 80 m from a camera on its floor.
                 max_distance: 110.0,
@@ -1307,13 +1345,13 @@ pub fn frame(
 
 #[cfg(test)]
 mod tests {
-    use super::{Lighting, frame};
+    use super::{InstanceId, Lighting, World, frame};
     use render_engine::glam::Vec3;
     use shooter_sim::MapId;
 
     #[test]
     fn changing_the_zone_holder_only_updates_the_marker_colors() {
-        use super::{World, ZoneMarker};
+        use super::ZoneMarker;
         use shooter_sim::control::{ControlPoint, Holder, zone_of};
 
         let mut world = World::engine(render_engine::world::World::mirrored());
@@ -1330,6 +1368,82 @@ mod tests {
         assert_eq!(commands[0]["emissive"], serde_json::json!([300, 750, 1500]));
         let _unchanged = ZoneMarker::follow(marker, &mut world, Some(&point));
         assert_eq!(world.world.mirror_changes(&[]).commands, "[]");
+    }
+
+    /// Batches the mirrored `world` draws: distinct (mesh, material) pairs of `instances`.
+    fn batches(world: &World, instances: &[InstanceId]) -> usize {
+        let pairs: std::collections::HashSet<_> = instances
+            .iter()
+            .map(|&id| {
+                let instance = world.instance(id);
+                (instance.mesh, instance.material)
+            })
+            .collect();
+        pairs.len()
+    }
+
+    #[test]
+    fn floor_plates_share_finishes_and_cast_no_shadow() {
+        let mut arena = MapId::Drydock.arena();
+        // The kit's own station housings replace the plates of the stations they stand on.
+        arena.placements.clear();
+        assert!(arena.stations.len() > 3);
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut placed = Vec::new();
+        super::stations(&mut world, &arena, &mut placed);
+        assert_eq!(placed.len(), arena.stations.len() * 2);
+        for pair in placed.chunks(2) {
+            assert!(!world.casts_shadow(pair[0]), "the plate");
+            assert!(world.casts_shadow(pair[1]), "the beacon's post");
+        }
+        let resources: std::collections::HashSet<_> = arena
+            .stations
+            .iter()
+            .map(|station| station.resource)
+            .collect();
+        assert_eq!(batches(&world, &placed), resources.len() * 2);
+
+        arena.module_pads.extend_from_within(..);
+        let mut pads = Vec::new();
+        super::module_pads(&mut world, &arena, &mut pads);
+        let modules: std::collections::HashSet<_> =
+            arena.module_pads.iter().map(|pad| pad.module).collect();
+        assert!(!pads.is_empty());
+        assert_eq!(batches(&world, &pads), modules.len());
+        assert!(pads.iter().all(|&pad| !world.casts_shadow(pad)));
+    }
+
+    #[test]
+    fn a_robots_stand_in_body_leaves_the_frame() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut actors = super::Actors::new(&mut world);
+        let robot = super::FighterView {
+            center: Some(Vec3::Y),
+            eye_above_center: 0.7,
+            forward: Vec3::NEG_Z,
+            health: 1.0,
+            glow: 0.0,
+            held: shooter_sim::Weapon::ALL[0],
+            hook: None,
+            swing: None,
+            slot: 0,
+            robot: true,
+            grapple_from: None,
+        };
+        actors.update(&mut world, &[robot; 12], &[], &[], &[], None);
+        assert_eq!(actors.fighters.len(), 12);
+        for fighter in &actors.fighters {
+            assert!(!world.is_drawn(fighter.body));
+            assert!(!world.is_drawn(fighter.gun));
+        }
+        // Without the kit a fighter is a body and a gun again.
+        let plain = super::FighterView {
+            robot: false,
+            ..robot
+        };
+        actors.update(&mut world, &[plain], &[], &[], &[], None);
+        assert!(world.is_drawn(actors.fighters[0].body));
+        assert!(world.is_drawn(actors.fighters[0].gun));
     }
 
     #[test]
