@@ -1165,6 +1165,7 @@ impl Menu {
             }
             Target::Graphics(graphics) => {
                 self.prefs.graphics = graphics;
+                self.prefs.graphics_chosen = true;
                 self.save();
             }
             Target::Advanced => self.advanced = !self.advanced,
@@ -2379,6 +2380,10 @@ mod tests {
             assert_eq!(Menu::new(store.clone()).prefs.graphics, Graphics::Potato);
             click(&mut menu, Target::Graphics(Graphics::Standard));
             assert_eq!(Prefs::load(store.as_ref()).graphics, Graphics::Standard);
+            assert!(
+                Prefs::load(store.as_ref()).graphics_chosen,
+                "Standard was picked"
+            );
             click(&mut menu, Target::Advanced);
             for (rect, target) in menu.targets() {
                 if let Target::Graphics(graphics) = target {

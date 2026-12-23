@@ -158,6 +158,15 @@ impl Graphics {
         }
     }
 
+    /// The next cheaper preset, if there is one.
+    pub const fn lower(self) -> Option<Self> {
+        match self {
+            Self::Standard => Some(Self::Balanced),
+            Self::Balanced => Some(Self::Potato),
+            Self::Potato => None,
+        }
+    }
+
     /// Full-size presets share the same render targets, shaders and screen effects.
     pub const fn full_resolution(self) -> bool {
         matches!(self, Self::Standard | Self::Balanced)
@@ -187,6 +196,9 @@ const CUSTOM: &str = "custom";
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Prefs {
     pub graphics: Graphics,
+    /// The person picked [`Self::graphics`] in Settings. Until then it is the default, which a
+    /// slow WebGL match lowers for the session ([`crate::app`]) without saving it.
+    pub graphics_chosen: bool,
     /// The name they play under online ([`shooter_sim::names::sanitize`]d); none: the host
     /// shows "Player N".
     pub name: Option<String>,
@@ -209,6 +221,7 @@ impl Default for Prefs {
     fn default() -> Self {
         Self {
             graphics: Graphics::default(),
+            graphics_chosen: false,
             name: None,
             sensitivity: SENSITIVITY_DEFAULT,
             keys: Keymap::default(),
@@ -227,12 +240,15 @@ impl Prefs {
         let custom = store
             .read(CUSTOM_HANDLING)
             .and_then(|text| Handling::parse(&text));
+        let graphics = match store.read(GRAPHICS).as_deref().map(str::trim) {
+            Some("standard") => Some(Graphics::Standard),
+            Some("balanced") => Some(Graphics::Balanced),
+            Some("potato") => Some(Graphics::Potato),
+            _ => None,
+        };
         Self {
-            graphics: match store.read(GRAPHICS).as_deref() {
-                Some("balanced") => Graphics::Balanced,
-                Some("potato") => Graphics::Potato,
-                _ => Graphics::Standard,
-            },
+            graphics: graphics.unwrap_or_default(),
+            graphics_chosen: graphics.is_some(),
             name: store
                 .read(NAME)
                 .and_then(|name| shooter_sim::names::sanitize(&name)),
@@ -269,11 +285,11 @@ impl Prefs {
     pub fn save(&self, store: &dyn PrefStore) -> Result<(), String> {
         store.write(
             GRAPHICS,
-            match self.graphics {
-                Graphics::Standard => None,
-                Graphics::Balanced => Some("balanced"),
-                Graphics::Potato => Some("potato"),
-            },
+            self.graphics_chosen.then_some(match self.graphics {
+                Graphics::Standard => "standard",
+                Graphics::Balanced => "balanced",
+                Graphics::Potato => "potato",
+            }),
         )?;
         store.write(NAME, self.name.as_deref())?;
         store.write(KEYS, self.keys.text().as_deref())?;
@@ -330,6 +346,26 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphics_lowered_for_a_session_are_not_saved_until_picked() {
+        let store = MemoryPrefs::default();
+        let mut prefs = Prefs::load(&store);
+        prefs.graphics = Graphics::Potato;
+        prefs.step_sensitivity(1);
+        prefs.save(&store).unwrap();
+        let restarted = Prefs::load(&store);
+        assert_eq!(restarted.graphics, Graphics::Standard);
+        assert!(!restarted.graphics_chosen);
+        for graphics in [Graphics::Standard, Graphics::Balanced, Graphics::Potato] {
+            prefs.graphics = graphics;
+            prefs.graphics_chosen = true;
+            prefs.save(&store).unwrap();
+            let restarted = Prefs::load(&store);
+            assert_eq!(restarted.graphics, graphics);
+            assert!(restarted.graphics_chosen);
+        }
+    }
 
     #[test]
     fn preferences_come_back_from_their_store_and_default_without_one() {

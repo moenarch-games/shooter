@@ -594,7 +594,7 @@ async function graphicsSettings(touch) {
       target.samples === 1 && target.size.every((n) => n === size);
     check(observed.shadows === cascades && (webgl || mapsOnly),
       `${name} uses ${cascades} cascades and keeps the full-size scene targets`, observed);
-    check(observed.saved === (name === "Balanced" ? "balanced" : null), `${name} persists`, observed);
+    check(observed.saved === name.toLowerCase(), `${name} persists`, observed);
     if (name === "Balanced") await shoot("balanced-settings");
   }
   await press("Potato");

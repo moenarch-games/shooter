@@ -136,6 +136,9 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   skip bloom, ambient occlusion and multisampling. The selection is saved immediately. While
   **Preparing graphics** is visible, the game keeps drawing at the previous quality as native
   workers or WebGPU compile the new pipelines. You can change your mind during the switch.
+  Until you pick a preset, a WebGL 2 match that averages under 27 FPS for four seconds steps down
+  from Standard to Balanced and then to Potato, and says so on screen. This lasts until you
+  reload the page. Picking any preset, Standard included, turns it off for good.
   Physics still runs at 60 ticks per second. **Avg FPS** in Settings and during play
   counts frames over the last completed sampling window of at least one second.
 - **Settings** also keeps your online name and look sensitivity (mouse and touch). Preferences

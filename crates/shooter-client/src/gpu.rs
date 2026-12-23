@@ -354,6 +354,14 @@ impl Gpu {
         self.size
     }
 
+    /// Whether the WebGL 2 fallback draws, which costs far more CPU time than WebGPU or native.
+    pub(crate) fn is_webgl(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        return matches!(self.output, Output::WebGl { .. });
+        #[cfg(not(target_arch = "wasm32"))]
+        false
+    }
+
     pub(crate) fn graphics(&self) -> Graphics {
         self.graphics
     }

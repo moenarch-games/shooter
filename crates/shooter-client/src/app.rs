@@ -219,6 +219,7 @@ pub struct App {
     started: Instant,
     last_frame: Instant,
     fps: FrameRate,
+    slowdown: Slowdown,
     trace: Option<crate::trace::Trace>,
     /// Seconds not yet simulated.
     accumulator: f32,
@@ -451,6 +452,7 @@ impl App {
             started: now,
             last_frame: now,
             fps: FrameRate::default(),
+            slowdown: Slowdown::default(),
             trace: crate::trace::Trace::requested(),
             accumulator: 0.0,
             previous_center: center,
@@ -1249,6 +1251,7 @@ impl App {
             started: now,
             last_frame: now,
             fps: FrameRate::default(),
+            slowdown: Slowdown::default(),
             trace: crate::trace::Trace::requested(),
             accumulator: 0.0,
             previous_center: center,
@@ -2351,10 +2354,36 @@ impl App {
     fn frame(&mut self) {
         let now = Instant::now();
         let elapsed = now - self.last_frame;
-        self.fps.record(elapsed.as_secs_f64());
+        let window = self.fps.record(elapsed.as_secs_f64());
         let seconds = elapsed.as_secs_f32().min(0.25);
+        self.lower_slow_graphics(window, seconds);
         self.last_frame = now;
         self.advance(now, seconds);
+    }
+
+    /// Steps the graphics down while a WebGL match stays slow, for people who have not picked a
+    /// preset. For this session only: nothing is saved, and Settings overrides it for good.
+    fn lower_slow_graphics(&mut self, window: Option<f64>, seconds: f32) {
+        self.slowdown.shown = (self.slowdown.shown - seconds).max(0.0);
+        let playing = self.game.is_some() && self.builder.is_none();
+        if !playing
+            || self.menu.prefs.graphics_chosen
+            || !self.gpu.as_ref().is_some_and(Gpu::is_webgl)
+        {
+            self.slowdown.windows = 0;
+            return;
+        }
+        let Some(rate) = window else { return };
+        if self.slowdown.stays_slow(rate)
+            && let Some(lower) = self.menu.prefs.graphics.lower()
+        {
+            crate::log(&format!(
+                "{rate:.0} FPS: graphics lowered to {}",
+                lower.name()
+            ));
+            self.menu.prefs.graphics = lower;
+            self.slowdown.shown = Slowdown::NOTICE_SECONDS;
+        }
     }
 
     /// `seconds` of play: the ticks they hold, then the drawing. False once the match fails.
@@ -3222,12 +3251,16 @@ impl App {
                 height,
             ));
         }
+        let lowered = (self.slowdown.shown > 0.0).then(|| {
+            let name = self.menu.prefs.graphics.name();
+            format!("Slow frame rate: graphics now {name}")
+        });
         ui.extend(crate::menu::match_items(
             width,
             height,
             leave,
             label,
-            self.fps.label.as_deref(),
+            lowered.as_deref().or(self.fps.label.as_deref()),
         ));
         if let Some(handling) = tuning {
             ui.extend(self.panel.items(width, height, handling, pointer));
@@ -3284,7 +3317,8 @@ struct FrameRate {
 }
 
 impl FrameRate {
-    fn record(&mut self, elapsed: f64) {
+    /// Counts a frame, and gives the average of a window it completes.
+    fn record(&mut self, elapsed: f64) -> Option<f64> {
         self.seconds += elapsed;
         self.intervals += 1;
         if self.seconds >= 1.0 {
@@ -3293,7 +3327,40 @@ impl FrameRate {
             self.label = Some(format!("Avg FPS {rate:.0}"));
             self.seconds = 0.0;
             self.intervals = 0;
+            return Some(rate);
         }
+        None
+    }
+}
+
+/// How long a match has been slow ([`App::lower_slow_graphics`]).
+#[derive(Default)]
+struct Slowdown {
+    /// Slow windows in a row.
+    windows: u8,
+    /// Seconds the notice stays up.
+    shown: f32,
+}
+
+impl Slowdown {
+    /// Slower than this is slow. Below 30, where battery savers cap a browser that keeps up.
+    const FPS: f64 = 27.0;
+    /// Enough windows of a second to outlast a match's first frames or a switch of preset.
+    const WINDOWS: u8 = 4;
+    const NOTICE_SECONDS: f32 = 6.0;
+
+    /// Whether a window at `rate` makes it slow for long enough, which starts the count again.
+    fn stays_slow(&mut self, rate: f64) -> bool {
+        self.windows = if rate < Self::FPS {
+            self.windows + 1
+        } else {
+            0
+        };
+        let slow = self.windows >= Self::WINDOWS;
+        if slow {
+            self.windows = 0;
+        }
+        slow
     }
 }
 
@@ -3697,6 +3764,27 @@ mod tests {
         assert_eq!(rate.average, Some(2.0));
         rate.record(1.25);
         assert_eq!(rate.average, Some(0.8));
+    }
+
+    #[test]
+    fn only_a_lasting_slowdown_lowers_the_graphics_one_step_at_a_time() {
+        use crate::prefs::Graphics;
+        let mut slowdown = super::Slowdown::default();
+        let mut play = |rates: &[f64]| {
+            rates
+                .iter()
+                .filter(|&&rate| slowdown.stays_slow(rate))
+                .count()
+        };
+        assert_eq!(play(&[14.0, 14.0, 14.0, 60.0]), 0, "a hitch passes");
+        assert_eq!(play(&[29.4; 20]), 0, "a 30 FPS cap is not slow");
+        assert_eq!(play(&[0.2, 60.0, 60.0]), 0, "a tab in the background");
+        assert_eq!(play(&[14.0; 4]), 1);
+        assert_eq!(play(&[20.0; 3]), 0, "the lower preset gets its own time");
+        assert_eq!(play(&[20.0]), 1);
+        assert_eq!(Graphics::Standard.lower(), Some(Graphics::Balanced));
+        assert_eq!(Graphics::Balanced.lower(), Some(Graphics::Potato));
+        assert_eq!(Graphics::Potato.lower(), None);
     }
 
     use shooter_sim::robot::{ARMORY, HEAVY, STANDARD};
