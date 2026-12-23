@@ -152,13 +152,19 @@ pub fn directory(bundle: Bundle) -> std::path::PathBuf {
         Bundle::Locomotion => "SHOOTER_LOCOMOTION_KIT",
         Bundle::Arena => "SHOOTER_ARENA_KIT",
     };
+    kit_directory(variable, bundle.directory())
+}
+
+/// `$variable`, else the workspace's `target/name`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn kit_directory(variable: &str, name: &str) -> std::path::PathBuf {
     std::env::var_os(variable).map_or_else(
         || {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("..")
                 .join("..")
                 .join("target")
-                .join(bundle.directory())
+                .join(name)
         },
         std::path::PathBuf::from,
     )
@@ -287,6 +293,18 @@ mod web {
         Ok(bytes)
     }
 
+    /// The files of the release tar at `url`, checked against its pinned SHA-256.
+    pub(crate) async fn archive(url: &str, pin: &str) -> Result<Files, String> {
+        let tar = body(url).await?;
+        let hash = digest(&tar).await;
+        if hash != pin {
+            return Err(format!(
+                "kit: {url} has SHA-256 {hash}, pinned {pin} (rebuild with scripts/build-web.sh)"
+            ));
+        }
+        untar(&tar)
+    }
+
     /// Fetches each kit's release tar from `base` (a URL ending in `/`, or empty for the page's
     /// directory) and its kit directory, checks it against its pin and takes the files its
     /// manifest's plan lists: `bundles`, one load.
@@ -296,14 +314,7 @@ mod web {
         let mut total = 0;
         for &bundle in bundles {
             let url = format!("{base}{}/kit.tar", bundle.directory());
-            let tar = body(&url).await?;
-            let (hash, pin) = (digest(&tar).await, pinned_tar(bundle));
-            if hash != pin {
-                return Err(format!(
-                    "robot kit: {url} has SHA-256 {hash}, pinned {pin} (rebuild with scripts/build-web.sh)"
-                ));
-            }
-            let mut entries = untar(&tar)?;
+            let mut entries = archive(&url, &pinned_tar(bundle)).await?;
             let manifest = entries
                 .remove("manifest.json")
                 .ok_or_else(|| format!("robot kit: {url} has no manifest"))?;
@@ -315,6 +326,8 @@ mod web {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::archive;
 #[cfg(target_arch = "wasm32")]
 pub use web::fetch;
 

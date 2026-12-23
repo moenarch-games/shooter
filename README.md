@@ -492,7 +492,7 @@ replays; `physics` checks rays and robot support on broken cover.
 every placeable broken ([docs/captures/60](docs/captures/60)).
 
 ```sh
-scripts/fetch-robot-kit.sh                 # the pinned robot, weapons, locomotion and arena kits into target/*-kit
+scripts/fetch-robot-kit.sh                 # the pinned robot, weapons, locomotion, arena and sound kits into target/*-kit
 cargo run -p shooter-client --release      # native window, practice
 scripts/build-web.sh                       # browser build (and the kit) into web/dist (WebGPU and WebGL 2)
 python3 -m http.server -d web/dist
@@ -1315,6 +1315,14 @@ can strafe, sprint, jump and lean to aim. The animated joints follow the moving 
 Shots still hit individual parts where they appear. Losing locomotion reduces speed, and losing
 all of it leaves the chassis on the ground without powered movement. Snapshots carry the root
 motion, joint poses, lost parts and gait clock so clients can resume prediction.
+
+**Sounds** (`shooter_client::sound_kit`, #357). Weapons, impacts, steps and reloads play the CC0
+recordings of asset-tooling's `shooter-sounds` release, pinned by SHA-256
+(`assets/sound-kit.pin.json`) and fetched with the other kits into `target/sound-kit`
+(`$SHOOTER_SOUND_KIT` names another). A cue with several recordings plays them in turn. The cues,
+their priorities, cooldowns and voice limits are `audio.rs`'s, each with a generated tone: the
+tones play while the browser fetches the recordings, when the kit cannot be loaded, and in place of
+any recording that does not decode. Settings → Credits names who recorded them.
 
 **Robot models** (`shooter_client::robots`, #54). Both clients draw every fighter as its validated
 build from three asset-tooling kits: `shooter-combat-robot` (the chassis, beams, hinge, rotor,
