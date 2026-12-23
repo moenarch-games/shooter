@@ -235,6 +235,10 @@ fn main() -> Result<(), String> {
         "the developer connection is under Advanced",
     )?;
     run.shoot("settings")?;
+    run.click("Credits")?;
+    run.frames(2)?;
+    run.shoot("credits")?;
+    run.click("Back")?;
     // Controls (shooter#74): the salvage rebound to H, kept, then the defaults back.
     run.click("Controls")?;
     run.click("Rebind:robot.salvage")?;

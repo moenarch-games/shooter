@@ -28,6 +28,7 @@ pub mod public;
 pub mod repair_menu;
 pub mod robots;
 pub mod scene;
+pub mod sound_kit;
 pub mod touch;
 mod trace;
 pub mod tuning;
