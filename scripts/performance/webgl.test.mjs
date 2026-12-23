@@ -60,7 +60,7 @@ test("WebGL counts every mirror upload and splits the draw across the WASM frame
     counters.mirrorBatch(8, { commands: 3, rows: 2, batches: 0, drops: 1, uploadBytes: 0, ms: 1 });
     advance(1);
     mark();
-    for (const stage of ["boundsMs", "sceneMs", "particlesMs", "lightingMs", "presetMs", "hudMs"]) {
+    for (const stage of ["sceneMs", "particlesMs", "lightingMs", "presetMs", "hudMs"]) {
       advance(stage === "lightingMs" ? 4 : 0.5);
       mark(stage);
     }
@@ -84,7 +84,7 @@ test("WebGL counts every mirror upload and splits the draw across the WASM frame
   assert.equal(phases.startup.webgl.sunPasses.max, 2);
   assert.equal(phases.startup.webgl.sunObjects.max, 5);
   assert.equal(phases.live.webgl.sunObjects.mean, 0);
-  assert.equal(all.webgl.boundsMs.mean, 0.5);
+  assert.equal(all.webgl.sceneMs.mean, 0.5);
   assert.equal(all.webgl.rows.max, 2);
   assert.equal(all.webgl.drops.max, 1);
   delete rows[0].webgl.hudMs;
@@ -121,7 +121,7 @@ test("worker draw stages stay with the dispatch across phases and a drain", () =
     mark("resizeMs");
     counters.mirrorBatch(8, batch);
     mark();
-    for (const stage of ["boundsMs", "sceneMs", "particlesMs", "lightingMs", "presetMs", "hudMs"]) {
+    for (const stage of ["sceneMs", "particlesMs", "lightingMs", "presetMs", "hudMs"]) {
       if (stage === "lightingMs") advance(ms);
       mark(stage);
     }

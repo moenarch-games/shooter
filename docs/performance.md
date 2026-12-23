@@ -584,7 +584,7 @@ jq '.runs[] | [.frames[] | select(.phase == "first-fire")] | max_by(.workerMs)
   with `glDraws` and triangles. Run `burst` with `--boundary` on the page
   and with `--render-worker`. Expect four passes at Standard startup,
   usually three in motion, one or two on Balanced and zero on Potato.
-- The other stages cover canvas resize, skinned bounds, scene parsing and
+- The other stages cover canvas resize, scene parsing and
   setup, particle steps, the lighting render call, synchronous preset
   preparation and HUD painting. Asynchronous shader completion can land in
   a later frame. These elapsed times include driver waits and probe overhead.
@@ -904,22 +904,24 @@ Installation, highlights and Workshop views always use the detailed pieces.
 Check the collar during the salvage animation when changing this path.
 Only combine pieces whose transforms coincide in the resting pose.
 
-The rigid connectors share one material across fighters. Each instance
-carries the fighter's paint and hit flash, including the moving pieces during
-installation. This also keeps WebGL 2 from switching the same material between
-instanced connectors and skinned legs on every frame. Reuse this path for
-opaque rigid pieces that differ only by a colour multiplier. Keep separate
-materials for different textures or emissive effects. Compare draw counts,
-buffer writes and the colours of two fighters when only one takes a hit.
+Fighters share their materials (`Finishes` in `robots/draw.rs`). Each copy
+carries the fighter's paint and hit flash as its tint, on rigid and posed parts
+alike. Parts with glowing detail take one finish per kit material and hit
+brightness (nine levels including rest). A posed part gets a finish apart from
+the rigid ones, which keeps WebGL 2 from switching one material between two
+shaders on every frame. A new part uses this path automatically. Keep separate
+materials for different textures or emissive effects, such as the rifle's
+magazine display. Compare draw counts, buffer writes and the colours of two
+fighters when only one takes a hit, and verify the repair highlight and
+Workshop ghost replace the tint and restore it on deselection.
 
-Rigid robot parts use the same per-instance paint. Chassis with the same
-mesh share a finish even during a hit. Parts with glowing detail share one
-finish per kit material and hit brightness (nine levels including rest).
-A new painted part with no rig uses this path automatically. Verify the
-repair highlight and Workshop ghost replace the tint and restore it on
-deselection. When measuring a new batch, group draws by mesh, material
-and skin first. Check both the number of draws saved and any additional
-triangles submitted at the edge of the view.
+Every copy of a posed part (legs, joints, wheels, tracks and guns) is one draw
+too. The engine keeps all joints in one texture and each copy names its own, so
+a full match has as many batches as one fighter of the same build.
+`a_full_match_draws_each_posed_part_once` checks this. Give fighters nothing of
+their own that is part of a batch, such as a material. When measuring a new
+batch, group draws by mesh and material first. Check both the number of draws
+saved and any additional triangles submitted at the edge of the view.
 
 WebGL 2 groups copies of a mesh for drawing. One visible gun can keep a
 whole batch in view. In Potato matches, before sending updates to JavaScript,
