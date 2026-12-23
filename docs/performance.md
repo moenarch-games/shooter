@@ -807,6 +807,26 @@ fixture against the original symptom, then rerun the game journey after changing
 
 ## Robot detail
 
+Every robot shell and weapon clip under `crates/shooter-client/assets` is
+simplified when the client is built ([near.rs](../crates/shooter-client/build/near.rs)).
+The exported files stay as authored. For each rigid piece the build
+
+1. drops triangles that no direction outside it sees, from either side,
+2. collapses edges while the surface moves less than 6 mm and its shading and
+   colours stay close, keeping flat markings such as numbers to 0.5 mm,
+3. fails if the piece is still over 4,500 triangles for a metre of its longest
+   side, plus 150.
+
+Art that is not simplified here (pickups and halls) is held to the same budget
+as exported. A new GLB in `assets/` is checked without registering it. When the
+build stops on a model, simplify that model in Blender or register it with
+`castings` in `build.rs`. The limits apply to every asset, so don't raise them
+for one. The kits from asset-tooling have their own budgets in its release files.
+
+```sh
+cargo test --locked -p shooter-client --lib embedded_art -- --nocapture  # triangles as exported and as drawn
+```
+
 Run the release Pages build with the emulated phone viewport to check the
 first firefight and the full battle. The nightly WebGL 2 profile already
 runs the shorter `burst` check with SwiftShader.
@@ -838,8 +858,8 @@ Use the `battle` journey to compare the same 540 scripted frames after startup
 on WebGPU and WebGL 2. Compare GPU time where available, draw calls, Wasm
 capacity and the largest mirror batch. Splitting instances by detail can add
 draws even as the GPU processes fewer triangles. Check foes while aiming and
-moving, including a change of zoom. The Workshop always uses full detail.
-The local fighter keeps full detail except for small locked connectors.
+moving, including a change of zoom. The Workshop and
+the local fighter always use the closer mesh except for small locked connectors.
 
 In a match, `robots/detail.rs` estimates pixels per metre at each fighter's
 depth from vertical field of view and scaled render height. Below 60 pixels
@@ -919,8 +939,8 @@ transforms stay byte-for-byte identical. The downloaded kits still use their
 original formats.
 
 Run `cargo test --locked -p shooter-client --lib embedded_art -- --nocapture`
-to compare the decoded meshes and clips with the source files and check that
-the packed total stays below half the original size. For the Pages download,
+to check that every baked vertex, joint name and clip sample comes from the
+source files and that the packed total stays below half the original size. For the Pages download,
 build with `scripts/build-web.sh --pages` and compare both the size of
 `web/dist/shooter_client_bg.wasm` and `gzip -6c web/dist/shooter_client_bg.wasm | wc -c`
 across builds. Measure first frame separately with the `startup` journey.

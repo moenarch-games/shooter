@@ -236,16 +236,15 @@ mod tests {
         let kit = crate::robots::load::read().unwrap();
         let shells = crate::robots::kit::shells(&kit).unwrap();
         for (key, full) in shells {
-            if full.indices.len() < 3000 {
+            // Light enough up close to serve at any distance.
+            if full.indices.len() < 900 {
                 continue;
             }
             let mesh = compact(&key, &full).unwrap();
-            let budget = if key.starts_with("dock.") {
-                240
-            } else if key.starts_with("robot.chassis.") {
-                3300
+            let budget = if key.starts_with("robot.chassis.") {
+                1300
             } else {
-                1900
+                500
             };
             let triangles = mesh.indices.len() / 3;
             assert!((1..=budget).contains(&triangles), "{key}: {triangles}");

@@ -68,29 +68,48 @@ mod tests {
     use super::*;
     use crate::robots::kit::static_mesh;
 
-    // Compare every float bit (including signed zero) and index in draw order.
-    fn same(a: &MeshData, b: &MeshData) {
-        macro_rules! field {
-            ($field:ident) => {
-                assert!(
-                    a.$field
-                        .iter()
-                        .map(|v| v.to_array().map(f32::to_bits))
-                        .eq(b.$field.iter().map(|v| v.to_array().map(f32::to_bits))),
-                    "different {}",
-                    stringify!($field)
-                );
-            };
+    /// Every baked vertex is one of the source's, to the float bit (signed zero included): the
+    /// bake drops vertices and triangles, and moves none. Returns the triangles of both.
+    fn reduced(source: &MeshData, baked: &MeshData) -> [usize; 2] {
+        fn keys(mesh: &MeshData) -> Vec<Vec<u32>> {
+            let mut keys = vec![Vec::new(); mesh.positions.len()];
+            macro_rules! field {
+                ($field:ident) => {
+                    assert!([0, mesh.positions.len()].contains(&mesh.$field.len()));
+                    for (key, v) in keys.iter_mut().zip(&mesh.$field) {
+                        key.extend(v.to_array().map(f32::to_bits));
+                    }
+                };
+            }
+            field!(positions);
+            field!(normals);
+            field!(uvs);
+            field!(colors);
+            field!(tangents);
+            keys
         }
-        field!(positions);
-        field!(normals);
-        field!(uvs);
-        field!(colors);
-        field!(tangents);
-        assert!(a.indices == b.indices);
+        let known: std::collections::HashSet<_> = keys(source).into_iter().collect();
+        assert!(keys(baked).iter().all(|key| known.contains(key)));
+        assert!(!baked.indices.is_empty());
+        assert!(
+            baked
+                .indices
+                .iter()
+                .all(|&i| (i as usize) < baked.positions.len())
+        );
+        assert!(baked.indices.len() <= source.indices.len());
+        [source.indices.len() / 3, baked.indices.len() / 3]
     }
 
-    fn check_panel(bytes: &[u8], packed: &mut Reader<'_>) {
+    type Counts = std::collections::BTreeMap<String, [usize; 2]>;
+
+    fn tally(counts: &mut Counts, key: &str, triangles: [usize; 2]) {
+        let total = counts.entry(key.to_owned()).or_default();
+        total[0] += triangles[0];
+        total[1] += triangles[1];
+    }
+
+    fn check_panel(_: &str, bytes: &[u8], packed: &mut Reader<'_>, counts: &mut Counts) {
         let file = gltf::Gltf::from_slice(bytes).unwrap();
         for mesh in file.meshes() {
             assert_eq!(packed.name(), mesh.name().unwrap());
@@ -98,19 +117,20 @@ mod tests {
             for primitive in mesh.primitives() {
                 let original =
                     static_mesh(&primitive, Mat4::IDENTITY, |_| file.blob.as_deref()).unwrap();
-                same(&original, &packed.panel());
+                let key = mesh.name().unwrap().split(':').next().unwrap();
+                tally(counts, key, reduced(&original, &packed.panel()));
             }
         }
     }
 
-    fn check_clip(bytes: &[u8], packed: &mut Reader<'_>) {
+    fn check_clip(name: &str, bytes: &[u8], packed: &mut Reader<'_>, counts: &mut Counts) {
         let mut source = Reader(bytes);
         let count = source.count();
         assert_eq!(packed.count(), count);
         for _ in 0..count {
             let (original, glow) = source.mesh();
             let (piece, emissive) = packed.packed_piece();
-            same(&original, &piece);
+            tally(counts, name, reduced(&original, &piece));
             assert_eq!(
                 glow.to_array().map(f32::to_bits),
                 emissive.to_array().map(f32::to_bits)
@@ -124,7 +144,8 @@ mod tests {
     }
 
     #[test]
-    fn embedded_art_preserves_every_vertex_joint_name_and_clip_sample() {
+    fn embedded_art_drops_triangles_and_keeps_joint_names_and_clip_samples() {
+        let mut counts = Counts::new();
         let mut total = 0;
         let mut stored = 0;
         for path in std::fs::read_dir("assets").unwrap() {
@@ -139,10 +160,23 @@ mod tests {
             let source = std::fs::read(&path).unwrap();
             let packed = std::fs::read(output).unwrap();
             let mut reader = Reader(&packed);
-            check(&source, &mut reader);
+            check(name, &source, &mut reader, &mut counts);
             assert!(reader.0.is_empty(), "unread bytes in {name}");
             total += source.len();
             stored += packed.len();
+        }
+        for (key, [source, baked]) in &counts {
+            println!("{source:6} -> {baked:6} triangles {key}");
+            // The build holds each piece to a budget by its size (build/near.rs). These are the
+            // totals of a part's pieces.
+            let budget = if key.starts_with("robot.chassis.") {
+                3_500
+            } else if key.ends_with(".cycle") {
+                2_600
+            } else {
+                1_200
+            };
+            assert!(*baked <= budget, "{key}: {baked} triangles");
         }
         println!("embedded meshes and clips use {stored} of {total} source bytes");
         assert!(

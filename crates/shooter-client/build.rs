@@ -1,11 +1,14 @@
-//! Pack the embedded meshes and bake alternate index buffers on the host.
+//! Reduce and pack the embedded meshes and bake alternate index buffers on the host.
 //! Both detail levels reference the same vertices in source order.
 #[path = "src/robots/cycle_data.rs"]
 mod cycle_data;
+#[path = "build/near.rs"]
+mod near;
 #[path = "build/packed.rs"]
 mod packed;
 
 use meshopt::{SimplifyOptions, simplify_decoder};
+use near::Near;
 use packed::Bake;
 use std::{collections::BTreeMap, env, fmt::Write, fs, path::PathBuf};
 
@@ -18,19 +21,13 @@ struct Casting {
 
 impl Casting {
     fn append(&mut self, key: &str, positions: &[[f32; 3]], indices: &[u32]) {
-        // A locked dock spans about 50–60 pixels when it switches.
-        // Allow its tiny bevels a larger relative error than the body panels.
-        let (ratio, error) = if key.starts_with("dock.") {
-            (30, 0.04)
-        } else {
-            (10, 0.02)
-        };
-        let target = (indices.len() / (3 * ratio)).max(48) * 3;
+        // At the switch a body is about 50 pixels tall, and so is a locked dock.
+        let target = (indices.len() / 9).max(48) * 3;
         let reduced = simplify_decoder(
             indices,
             positions,
             target.min(indices.len()),
-            error,
+            0.04,
             SimplifyOptions::Permissive | SimplifyOptions::Prune,
             None,
         );
@@ -65,31 +62,71 @@ fn castings(path: &str) -> BTreeMap<String, Casting> {
             let reader = primitive.reader(|_| Some(bytes));
             let positions: Vec<_> = reader.read_positions().unwrap().collect();
             let indices: Vec<_> = reader.read_indices().unwrap().into_u32().collect();
+            let normals: Vec<_> = reader.read_normals().unwrap().collect();
+            let uvs: Vec<_> = reader
+                .read_tex_coords(0)
+                .into_iter()
+                .flat_map(|uv| uv.into_f32())
+                .collect();
+            let tangents: Vec<_> = reader.read_tangents().into_iter().flatten().collect();
+            let colors: Vec<_> = reader.read_colors(0).unwrap().into_rgba_f32().collect();
+            let paint: Vec<_> = colors.iter().map(|&[r, g, b, _]| [r, g, b]).collect();
+            let near = Near::new(name, &positions, &normals, &paint, &indices);
+            let positions = near.pick(&positions);
             packed.vectors(positions.iter().copied());
-            packed.vectors(reader.read_normals().unwrap());
-            packed.vectors(
-                reader
-                    .read_tex_coords(0)
-                    .into_iter()
-                    .flat_map(|uv| uv.into_f32()),
-            );
-            packed.vectors(reader.read_tangents().into_iter().flatten());
-            packed.vectors(reader.read_colors(0).unwrap().into_rgba_f32());
-            packed.indices(&indices);
-            casting.append(key, &positions, &indices);
+            packed.vectors(near.pick(&normals));
+            packed.vectors(near.pick(&uvs));
+            packed.vectors(near.pick(&tangents));
+            packed.vectors(near.pick(&colors));
+            packed.indices(&near.indices);
+            casting.append(key, &positions, &near.indices);
         }
     }
     packed.write(path.rsplit('/').next().unwrap());
     result
 }
 
+/// Art the client reads as exported ships every triangle, so it has to be within budget already.
+fn check_exported(folder: &str, baked: &[&str]) {
+    println!("cargo:rerun-if-changed={folder}");
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        let name = path.to_str().unwrap();
+        if path.extension().is_none_or(|ext| ext != "glb") || baked.contains(&name) {
+            continue;
+        }
+        let file = gltf::Gltf::open(&path).expect("exported GLB");
+        for primitive in file.meshes().flat_map(|mesh| mesh.primitives()) {
+            let reader = primitive.reader(|_| file.blob.as_deref());
+            let positions: Vec<_> = reader.read_positions().unwrap().collect();
+            let triangles = reader.read_indices().unwrap().into_u32().count() / 3;
+            let budget = near::budget(&positions);
+            assert!(
+                triangles <= budget,
+                "{name} has a piece of {triangles} triangles, over its budget of {budget}. \
+                 Bake it with castings() or simplify it (docs/performance.md, Robot detail)."
+            );
+        }
+    }
+}
+
 fn main() {
-    let mut meshes = castings("assets/shells.glb");
     // As in robots::kit::shells, dedicated weapons replace the original panels.
-    meshes.extend(castings("assets/energy-rifle.glb"));
-    meshes.extend(castings("assets/laser.glb"));
-    // The saddle is appended to the wrist at both detail levels.
-    castings("assets/arm-seat.glb");
+    let baked = [
+        "assets/shells.glb",
+        "assets/energy-rifle.glb",
+        "assets/laser.glb",
+    ];
+    let mut meshes = BTreeMap::new();
+    for path in baked {
+        meshes.extend(castings(path));
+    }
+    // Its key is the hinge it sits on. The saddle is appended to the wrist at both detail levels.
+    let seat = "assets/arm-seat.glb";
+    castings(seat);
+    let baked: Vec<_> = baked.into_iter().chain([seat]).collect();
+    check_exported("assets", &baked);
+    check_exported("assets/halls", &[]);
     // Each animated gun piece has its own rigid transform.
     println!("cargo:rerun-if-changed=assets");
     for entry in fs::read_dir("assets").unwrap() {
@@ -116,14 +153,16 @@ fn main() {
             for value in emissive {
                 packed.bytes(&value.to_le_bytes());
             }
+            let near = Near::new(&key, &positions, &normals, &colors, &indices);
+            let positions = near.pick(&positions);
             packed.vectors(positions.iter().copied());
-            packed.vectors(normals);
-            packed.vectors(colors);
-            packed.indices(&indices);
+            packed.vectors(near.pick(&normals));
+            packed.vectors(near.pick(&colors));
+            packed.indices(&near.indices);
             meshes
                 .entry(key.clone())
                 .or_default()
-                .append(&key, &positions, &indices);
+                .append(&key, &positions, &near.indices);
         }
         // Keep attachment indices and every sampled transform byte-for-byte.
         packed.bytes(reader.0);
@@ -133,7 +172,8 @@ fn main() {
         "fn reduced_indices(key: &str) -> Option<(usize, &'static [u16])> { match key {\n",
     );
     for (key, mesh) in meshes {
-        if (mesh.source_indices >= 3000 || key.contains(".cycle:") && mesh.source_indices >= 900)
+        // Below 300 triangles one mesh serves at every distance.
+        if (mesh.source_indices >= 900 || key.starts_with("dock."))
             && mesh.indices.len() < mesh.source_indices
         {
             writeln!(
