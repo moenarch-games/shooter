@@ -18,6 +18,7 @@ fn main() {
     let far = args.next().expect("model-shapes OUT FAR MODEL...");
     let mut far = std::io::BufWriter::new(std::fs::File::create(far).unwrap());
     let [mut before, mut after, mut distant] = [0; 3];
+    let mut over = Vec::new();
     for path in args {
         let name = std::path::Path::new(&path).file_name().unwrap();
         for piece in pieces(&path, name.to_str().unwrap()) {
@@ -28,13 +29,17 @@ fn main() {
                 &piece.lights(),
                 &piece.indices,
             );
+            let budget = shape::budget(&piece.positions);
+            if body.len() / 3 > budget {
+                over.push(piece.name.clone());
+            }
             before += piece.indices.len() / 3;
             after += body.len() / 3;
             println!(
                 "{:6} -> {:5} of {:5} triangles  {}",
                 piece.indices.len() / 3,
                 body.len() / 3,
-                shape::budget(&piece.positions),
+                budget,
                 piece.name
             );
             piece.write(&mut out, &body).unwrap();
@@ -53,6 +58,13 @@ fn main() {
     out.flush().unwrap();
     far.flush().unwrap();
     println!("{before} -> {after} triangles, {distant} far away");
+    if !over.is_empty() {
+        eprintln!(
+            "Over budget even at the coarsest: {}. Simplify them in Blender (docs/performance.md, Models).",
+            over.join(", ")
+        );
+        std::process::exit(1);
+    }
 }
 
 #[derive(Default)]

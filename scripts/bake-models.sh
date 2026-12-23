@@ -34,10 +34,10 @@ grep -E "^(bake|atlas|unwrapped|[0-9]+ pieces)" "$work/blender.log"
 
 # Colour bands little under ETC1S. A normal map bands badly, so it takes the better, larger format
 # at half the size: 1.1 MB for 3.7, and the difference does not show on the robots.
-ktx create --format R8G8B8_SRGB --assign-tf srgb --generate-mipmap --encode basis-lz --clevel 4 --qlevel 200 \
+ktx create --format R8G8B8_SRGB --assign-tf srgb --generate-mipmap --encode basis-lz --clevel 4 --qlevel 255 \
   "$work/colour.png" "$assets/models-colour.ktx2"
 ktx create --format R8G8B8_UNORM --assign-tf linear --width 1024 --height 1024 --generate-mipmap --normalize --encode uastc --uastc-quality 2 \
-  --uastc-rdo --uastc-rdo-l 1.5 --zstd 20 "$work/normal.png" "$assets/models-normal.ktx2"
+  --uastc-rdo --uastc-rdo-l 3 --zstd 20 "$work/normal.png" "$assets/models-normal.ktx2"
 cp "$work/models.bin" "$assets/models.bin"
 cp "$work/far.bin" "$assets/models-far.bin"
 (cd art/models && sha256sum -- *) >"$assets/models.lock"

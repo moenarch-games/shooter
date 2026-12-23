@@ -16,7 +16,9 @@ type V3 = [f32; 3];
 const ERROR: f32 = 0.009;
 const LEAST_ERROR: f32 = 0.0022;
 const COARSEST: f32 = 2.6;
-/// How far a light may move (metres). Lights keep their shape: they shine by triangle.
+/// Lights shine by triangle, so they keep closer to their shape: they may move this share of what
+/// the body may, and at least (metres).
+const LIGHT: f32 = 0.5;
 const LIGHT_ERROR: f32 = 0.0008;
 /// Connected parts shorter than this share of the piece, or this many metres, are texture.
 const SMALL: f32 = 0.055;
@@ -27,6 +29,8 @@ const FLAT: f32 = 0.75;
 const FAR_ERROR: f32 = 0.03;
 /// What a change of normal or colour counts for there, against moving by the piece's size.
 const FAR_SHADING: f32 = 0.05;
+/// But a part longer than this share of the piece is part of its outline.
+const SPAN: f32 = 0.6;
 /// Directions a piece is looked at from, and the pixels across each view.
 const VIEWS: usize = 96;
 const PIXELS: usize = 640;
@@ -141,27 +145,14 @@ fn attempt(
             found.retain(|part| part.solid(positions, tolerance));
         }
         for part in found {
-            // A plate thinner than the tolerance would fold inside out.
+            // A plate thinner than the tolerance can fold inside out. Risk it only over budget.
+            let most = tolerance.min(part.thickness / 3. * coarser.powi(3));
             let error = if light == 0 {
-                tolerance.min(part.thickness / 3. * coarser)
+                most
             } else {
-                LIGHT_ERROR
+                LIGHT_ERROR.max(most * LIGHT)
             };
-            let reduced = simplify_decoder(
-                &part.indices,
-                positions,
-                0,
-                error,
-                SimplifyOptions::ErrorAbsolute
-                    | SimplifyOptions::Permissive
-                    | SimplifyOptions::Prune,
-                None,
-            );
-            out.extend(if reduced.is_empty() {
-                part.indices
-            } else {
-                reduced
-            });
+            out.extend(collapsed(positions, part.indices, error));
         }
     }
     // Last, so that the edges collapsed above belong to closed surfaces and open no seam.
@@ -182,6 +173,25 @@ fn attempt(
     out
 }
 
+/// `indices` with edges collapsed within `error` metres, or less where nothing would be left.
+fn collapsed(positions: &[V3], indices: Vec<u32>, mut error: f32) -> Vec<u32> {
+    for _ in 0..6 {
+        let reduced = simplify_decoder(
+            &indices,
+            positions,
+            0,
+            error,
+            SimplifyOptions::ErrorAbsolute | SimplifyOptions::Permissive | SimplifyOptions::Prune,
+            None,
+        );
+        if !reduced.is_empty() {
+            return reduced;
+        }
+        error *= 0.6;
+    }
+    indices
+}
+
 /// Triangles that hang together.
 struct Part {
     /// Their places in the piece, and their corners.
@@ -198,8 +208,10 @@ impl Part {
             .iter()
             .map(|&i| positions[i as usize])
             .collect();
-        let small = (extent(positions) * SMALL).max(LEAST_SMALL);
-        extent(&points) > small && self.thickness > tolerance * FLAT
+        let [whole, own] = [extent(positions), extent(&points)];
+        let small = (whole * SMALL).max(LEAST_SMALL);
+        // A rail or a blade is flat too, but it reaches across the piece.
+        own > whole * SPAN || own > small && self.thickness > tolerance * FLAT
     }
 }
 
@@ -417,5 +429,90 @@ fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut [bool]
                 });
                 p[2] + slack >= front[p[1] as usize * PIXELS + p[0] as usize].0
             });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Boxes as an exporter writes them: each face its own four corners. Low and high corner of each.
+    fn boxes(sides: &[[V3; 2]]) -> (Vec<V3>, Vec<V3>, Vec<u32>) {
+        let (mut positions, mut normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
+        for sides in sides {
+            for axis in 0..3 {
+                for side in 0..2 {
+                    let base = u32::try_from(positions.len()).unwrap();
+                    for (u, v) in [(0, 0), (1, 0), (1, 1), (0, 1)] {
+                        let mut corner = [0.; 3];
+                        corner[axis] = sides[side][axis];
+                        corner[(axis + 1) % 3] = sides[u][(axis + 1) % 3];
+                        corner[(axis + 2) % 3] = sides[v][(axis + 2) % 3];
+                        positions.push(corner);
+                        let mut normal = [0.; 3];
+                        normal[axis] = if side == 1 { 1. } else { -1. };
+                        normals.push(normal);
+                    }
+                    let turn = |t: [u32; 3]| {
+                        if side == 1 { t } else { [t[0], t[2], t[1]] }
+                    };
+                    indices.extend(turn([0, 1, 2]).map(|i| base + i));
+                    indices.extend(turn([0, 2, 3]).map(|i| base + i));
+                }
+            }
+        }
+        (positions, normals, indices)
+    }
+
+    fn body(sides: &[[V3; 2]]) -> (Vec<V3>, Vec<u32>) {
+        let (positions, normals, source) = boxes(sides);
+        let lights = vec![0; positions.len()];
+        let body = reduce(&positions, &normals, &lights, &source);
+        (positions, body)
+    }
+
+    #[test]
+    fn what_is_inside_or_only_a_detail_goes_and_the_outline_stays() {
+        let shell = [[0., 0., 0.], [0.4, 0.8, 0.4]];
+        let inside = [[0.1, 0.1, 0.1], [0.3, 0.7, 0.3]];
+        let bolt = [[0.4, 0.4, 0.2], [0.41, 0.42, 0.22]];
+        let stripe = [[0.4, 0.1, 0.1], [0.402, 0.3, 0.12]];
+        let (positions, body) = body(&[shell, inside, bolt, stripe]);
+        assert_eq!(body.len() / 3, 12, "the shell alone");
+        let [low, high] = bounds(
+            &body
+                .iter()
+                .map(|&i| positions[i as usize])
+                .collect::<Vec<_>>(),
+        );
+        assert_eq!([low, high], shell);
+    }
+
+    #[test]
+    fn a_long_flat_rail_is_part_of_the_outline() {
+        let block = [[0., 0., 0.], [0.1, 0.05, 0.05]];
+        let rail = [[0., 0.06, 0.], [0.9, 0.061, 0.03]];
+        let (positions, body) = body(&[block, rail]);
+        let points: Vec<_> = body.iter().map(|&i| positions[i as usize]).collect();
+        assert!(extent(&points) > 0.89, "{}", extent(&points));
+    }
+
+    #[test]
+    fn thin_plates_keep_their_front_outside() {
+        let plate = [[0., 0., 0.], [0.3, 0.3, 0.002]];
+        let post = [[0.1, 0.1, 0.002], [0.2, 0.2, 0.3]];
+        let boxes = [plate, post];
+        let (positions, body) = body(&boxes);
+        assert!(!body.is_empty());
+        for triangle in body.as_chunks::<3>().0 {
+            let [a, b, c] = triangle.map(|i| positions[i as usize]);
+            let facing = cross(sub(b, a), sub(c, a));
+            // Four corners a face, six faces a box: away from the middle of its own box is out.
+            let [low, high] = boxes[triangle[0] as usize / 24];
+            let out: V3 =
+                std::array::from_fn(|k| (a[k] + b[k] + c[k]) / 3. - (low[k] + high[k]) / 2.);
+            let authored = dot(facing, out);
+            assert!(authored > 0., "{triangle:?} is inside out");
+        }
     }
 }

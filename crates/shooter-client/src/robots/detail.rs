@@ -276,7 +276,7 @@ mod tests {
             let mesh = compact(&key, &full).unwrap();
             let [near, far] = [&full, &mesh].map(|mesh| mesh.indices.len() / 3);
             println!("{near:5} -> {far:5} triangles far away {key}");
-            assert!(far > 0 && far * 2 <= near, "{key}: {far} of {near}");
+            assert!(far > 0 && far * 4 <= near * 3, "{key}: {far} of {near}");
             assert!(mesh.positions.len() < full.positions.len(), "{key}");
             assert_eq!(mesh.normals.len(), mesh.positions.len());
             assert_eq!(mesh.colors.len(), mesh.positions.len());

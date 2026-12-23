@@ -18,9 +18,9 @@ import bpy
 import numpy as np
 
 # Texels across the atlas, between islands, and rays per texel (bakes run at this many times the size).
-SIZE, MARGIN, SAMPLES = 2048, 3, 4
+SIZE, MARGIN, SAMPLES = 2048, 4, 4
 # Guns are held up to the eye and carry lettering: their texels are this many times finer.
-GUN_SCALE = 1.7
+GUN_SCALE = 2.3
 # Body edges sharper than this stay hard; anything softer is rounded by the baked normals.
 SHARP = np.radians(50)
 # Faces turned less than this from each other share an island.
