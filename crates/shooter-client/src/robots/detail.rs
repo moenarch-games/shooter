@@ -1,15 +1,15 @@
 //! Match detail follows projected size, including aim zoom. Both renderers
 //! reuse the same skin, pose and material when an instance changes mesh.
+use super::cycle_data::Reader;
 use crate::{
     camera,
     gfx::{Instance, InstanceId, MeshId, World},
 };
 use render_engine::{
-    glam::{Mat4, Vec3},
+    glam::{Mat4, Vec2, Vec3, Vec4},
     mesh::MeshData,
 };
-
-include!(concat!(env!("OUT_DIR"), "/castings.rs"));
+use std::{collections::HashMap, sync::LazyLock};
 
 #[derive(Clone, Copy)]
 pub(crate) struct View {
@@ -193,37 +193,70 @@ fn gather<T: Copy>(values: &[T], kept: &[usize]) -> Vec<T> {
     kept.iter().map(|&i| values[i]).collect()
 }
 
+/// The coarser bodies of robots far away, by part or clip piece: for each of its rigid pieces the
+/// indices of the near one and the body.
+static FAR: LazyLock<HashMap<&'static str, Vec<(usize, MeshData)>>> = LazyLock::new(|| {
+    let mut data = Reader(include_bytes!(concat!(env!("OUT_DIR"), "/far.packed")));
+    let mut bodies = HashMap::new();
+    while !data.0.is_empty() {
+        let key = data.name();
+        let pieces = (0..data.count())
+            .map(|_| (data.count(), data.far()))
+            .collect();
+        bodies.insert(key, pieces);
+    }
+    bodies
+});
+
+/// What part `key`, drawn up close as `data`, is drawn as far away.
 pub(super) fn compact(key: &str, data: &MeshData) -> Option<MeshData> {
-    let (source_count, reduced) = reduced_indices(key)?;
-    let mut remap = vec![u32::MAX; data.positions.len()];
+    let mut far = MeshData::default();
+    let mut at = 0;
+    for (near, body) in FAR.get(key)? {
+        let mut body = body.clone();
+        if !data.joints.is_empty() {
+            // Rigid pieces turn with one joint each.
+            let joint = data.joints[data.indices[at] as usize];
+            far.joints.extend(vec![joint; body.positions.len()]);
+            far.weights.extend(vec![Vec4::X; body.positions.len()]);
+        }
+        if data.uvs.is_empty() {
+            body.uvs.clear();
+        } else {
+            body.uvs.resize(body.positions.len(), Vec2::ZERO);
+        }
+        super::kit::append(&mut far, body);
+        at += near;
+    }
+    // Wrist saddles and the folded rotor's reload port were appended to the models. Keep those
+    // triangles at both levels.
+    let mut place = HashMap::new();
     let mut kept = Vec::new();
-    // Wrist saddles and the folded rotor's reload port are appended after
-    // importing the GLB. Keep those triangles intact at both levels.
-    let indices = reduced
+    let indices = data.indices[at..]
         .iter()
-        .copied()
-        .map(u32::from)
-        .chain(data.indices[source_count..].iter().copied())
-        .map(|index| {
-            let i = index as usize;
-            if remap[i] == u32::MAX {
-                remap[i] = u32::try_from(kept.len()).unwrap();
-                kept.push(i);
-            }
-            remap[i]
+        .map(|&index| {
+            *place.entry(index).or_insert_with(|| {
+                kept.push(index as usize);
+                u32::try_from(kept.len() - 1).unwrap()
+            })
         })
         .collect();
-    Some(MeshData {
-        indices,
-        positions: gather(&data.positions, &kept),
-        normals: gather(&data.normals, &kept),
-        uvs: gather(&data.uvs, &kept),
-        tangents: gather(&data.tangents, &kept),
-        colors: gather(&data.colors, &kept),
-        joints: gather(&data.joints, &kept),
-        weights: gather(&data.weights, &kept),
-        ..Default::default()
-    })
+    far.joints.extend(gather(&data.joints, &kept));
+    far.weights.extend(gather(&data.weights, &kept));
+    super::kit::append(
+        &mut far,
+        MeshData {
+            indices,
+            positions: gather(&data.positions, &kept),
+            normals: gather(&data.normals, &kept),
+            uvs: gather(&data.uvs, &kept),
+            uvs_1: gather(&data.uvs_1, &kept),
+            tangents: gather(&data.tangents, &kept),
+            colors: gather(&data.colors, &kept),
+            ..Default::default()
+        },
+    );
+    Some(far)
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

@@ -5,7 +5,7 @@ pub use texture::TextureUpload;
 
 use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
 pub use render_engine::material::AlphaMode;
-use render_engine::material::TextureData;
+use render_engine::material::{TextureData, UvChannel};
 use render_engine::mesh::MeshData;
 use render_engine::particles::Emitter;
 use render_engine::world as engine;
@@ -86,6 +86,9 @@ pub struct StandardMaterial {
     pub blend_shadow_alpha_cutoff: f32,
     pub double_sided: bool,
     pub unlit: bool,
+    /// The colour and relief baked for the mesh, on its second set of texture coordinates. Takes
+    /// the place of the base colour texture and the normal map.
+    pub baked: Option<[TextureId; 2]>,
 }
 
 impl Default for StandardMaterial {
@@ -106,6 +109,7 @@ impl Default for StandardMaterial {
             blend_shadow_alpha_cutoff: engine.blend_shadow_alpha_cutoff,
             double_sided: engine.double_sided,
             unlit: engine.unlit,
+            baked: None,
         }
     }
 }
@@ -190,16 +194,28 @@ impl World {
 
     fn material(&mut self, m: &StandardMaterial) -> render_engine::material::StandardMaterial {
         self.has_double_sided_blend |= m.double_sided && m.alpha_mode == AlphaMode::Blend;
+        let baked = m.baked.map(|maps| maps.map(|id| self.texture(Some(id))));
+        let channel = if baked.is_some() {
+            UvChannel::Uv1
+        } else {
+            UvChannel::Uv0
+        };
+        let [color, normal] = baked.unwrap_or([
+            self.texture(m.base_color_texture),
+            self.texture(m.normal_map_texture),
+        ]);
         render_engine::material::StandardMaterial {
             base_color: m.base_color,
-            base_color_texture: self.texture(m.base_color_texture),
+            base_color_texture: color,
+            base_color_channel: channel,
             emissive: m.emissive,
             emissive_texture: self.texture(m.emissive_texture),
             metallic: m.metallic,
             perceptual_roughness: m.perceptual_roughness,
             metallic_roughness_texture: self.texture(m.metallic_roughness_texture),
             reflectance: m.reflectance,
-            normal_map_texture: self.texture(m.normal_map_texture),
+            normal_map_texture: normal,
+            normal_map_channel: channel,
             occlusion_texture: self.texture(m.occlusion_texture),
             alpha_mode: m.alpha_mode,
             blend_shadow_alpha_cutoff: m.blend_shadow_alpha_cutoff,

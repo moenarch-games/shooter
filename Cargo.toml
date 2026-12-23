@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/shooter-sim", "crates/shooter-server", "crates/shooter-client"]
+members = ["crates/model-shapes", "crates/shooter-sim", "crates/shooter-server", "crates/shooter-client"]
 resolver = "3"
 
 [workspace.package]

@@ -43,23 +43,45 @@ impl<'a> Reader<'a> {
                     .normalize_or(Vec3::Y)
             }),
             uvs: self.vectors(Vec2::from_array),
+            uvs_1: self.vectors(Vec2::from_array),
             tangents: self.vectors(Vec4::from_array),
-            colors: self.vectors(Vec4::from_array),
             indices: self.indices().map(u32::from).collect(),
             ..Default::default()
         }
+        .painted()
     }
 
     pub(super) fn packed_piece(&mut self) -> (MeshData, Vec3) {
         let emissive = Vec3::from_array(self.xyz());
-        let mesh = MeshData {
+        (self.panel(), emissive)
+    }
+
+    /// A body for robots far away: painted in its vertices, on the atlas' plain white.
+    pub(super) fn far(&mut self) -> MeshData {
+        let mut mesh = MeshData {
             positions: self.vectors(Vec3::from_array),
             normals: self.vectors(Vec3::from_array),
             colors: self.vectors(|v| Vec3::from_array(v).extend(1.)),
+            uvs: self.vectors(Vec2::from_array),
             indices: self.indices().map(u32::from).collect(),
             ..Default::default()
         };
-        (mesh, emissive)
+        mesh.uvs_1 = vec![super::kit::MODELS_WHITE; mesh.positions.len()];
+        mesh.tangents = vec![Vec4::X; mesh.positions.len()];
+        mesh
+    }
+}
+
+/// The atlas carries a baked model's colours. Parts the client builds itself have theirs in the
+/// vertices, so every mesh of a robot has both.
+trait Painted {
+    fn painted(self) -> Self;
+}
+
+impl Painted for MeshData {
+    fn painted(mut self) -> Self {
+        self.colors = vec![Vec4::ONE; self.positions.len()];
+        self
     }
 }
 
@@ -67,121 +89,109 @@ impl<'a> Reader<'a> {
 mod tests {
     use super::*;
     use crate::robots::kit::static_mesh;
+    use std::collections::BTreeMap;
 
-    /// Every baked vertex is one of the source's, to the float bit (signed zero included): the
-    /// bake drops vertices and triangles, and moves none. Returns the triangles of both.
-    fn reduced(source: &MeshData, baked: &MeshData) -> [usize; 2] {
-        fn keys(mesh: &MeshData) -> Vec<Vec<u32>> {
-            let mut keys = vec![Vec::new(); mesh.positions.len()];
-            macro_rules! field {
-                ($field:ident) => {
-                    assert!([0, mesh.positions.len()].contains(&mesh.$field.len()));
-                    for (key, v) in keys.iter_mut().zip(&mesh.$field) {
-                        key.extend(v.to_array().map(f32::to_bits));
-                    }
-                };
-            }
-            field!(positions);
-            field!(normals);
-            field!(uvs);
-            field!(colors);
-            field!(tangents);
-            keys
+    /// Triangles as authored and as baked, by part or clip.
+    type Counts = BTreeMap<String, [usize; 2]>;
+
+    /// The bake is a body of `source`: inside its bounds, painted from the atlas all over.
+    fn check(name: &str, source: &MeshData, baked: &MeshData, counts: &mut Counts) {
+        let count = baked.positions.len();
+        for (what, len) in [
+            ("normals", baked.normals.len()),
+            ("atlas coordinates", baked.uvs_1.len()),
+            ("tangents", baked.tangents.len()),
+            ("colours", baked.colors.len()),
+        ] {
+            assert_eq!(len, count, "{name}: {what}");
         }
-        let known: std::collections::HashSet<_> = keys(source).into_iter().collect();
-        assert!(keys(baked).iter().all(|key| known.contains(key)));
-        assert!(!baked.indices.is_empty());
+        assert!(baked.uvs.is_empty() || baked.uvs.len() == count, "{name}");
+        assert!(!baked.indices.is_empty(), "{name}");
         assert!(
-            baked
-                .indices
-                .iter()
-                .all(|&i| (i as usize) < baked.positions.len())
+            baked.indices.iter().all(|&i| (i as usize) < count),
+            "{name}"
         );
-        assert!(baked.indices.len() <= source.indices.len());
-        [source.indices.len() / 3, baked.indices.len() / 3]
-    }
-
-    type Counts = std::collections::BTreeMap<String, [usize; 2]>;
-
-    fn tally(counts: &mut Counts, key: &str, triangles: [usize; 2]) {
-        let total = counts.entry(key.to_owned()).or_default();
-        total[0] += triangles[0];
-        total[1] += triangles[1];
-    }
-
-    fn check_panel(_: &str, bytes: &[u8], packed: &mut Reader<'_>, counts: &mut Counts) {
-        let file = gltf::Gltf::from_slice(bytes).unwrap();
-        for mesh in file.meshes() {
-            assert_eq!(packed.name(), mesh.name().unwrap());
-            assert_eq!(packed.count(), mesh.primitives().len());
-            for primitive in mesh.primitives() {
-                let original =
-                    static_mesh(&primitive, Mat4::IDENTITY, |_| file.blob.as_deref()).unwrap();
-                let key = mesh.name().unwrap().split(':').next().unwrap();
-                tally(counts, key, reduced(&original, &packed.panel()));
-            }
-        }
-    }
-
-    fn check_clip(name: &str, bytes: &[u8], packed: &mut Reader<'_>, counts: &mut Counts) {
-        let mut source = Reader(bytes);
-        let count = source.count();
-        assert_eq!(packed.count(), count);
-        for _ in 0..count {
-            let (original, glow) = source.mesh();
-            let (piece, emissive) = packed.packed_piece();
-            tally(counts, name, reduced(&original, &piece));
-            assert_eq!(
-                glow.to_array().map(f32::to_bits),
-                emissive.to_array().map(f32::to_bits)
+        let bounds = |mesh: &MeshData| {
+            mesh.positions
+                .iter()
+                .fold([Vec3::MAX, Vec3::MIN], |[low, high], &p| {
+                    [low.min(p), high.max(p)]
+                })
+        };
+        let [[low, high], [from, to]] = [bounds(source), bounds(baked)];
+        let slack = Vec3::splat(0.001);
+        assert!(
+            from.cmpge(low - slack).all() && to.cmple(high + slack).all(),
+            "{name} grew: {from} to {to} from {low} to {high}"
+        );
+        // Small parts are texture, so an end may draw in, but not the piece as a whole.
+        let kept = (to - from).max_element() / (high - low).max_element();
+        assert!(kept > 0.85, "{name} shrank to {kept:.2} of its length");
+        for (i, uv) in baked.uvs_1.iter().enumerate() {
+            assert!(
+                uv.cmpge(Vec2::ZERO).all() && uv.cmple(Vec2::ONE).all(),
+                "{name}: {uv}"
+            );
+            let tangent = baked.tangents[i];
+            assert!(
+                tangent.w.abs() == 1. && (tangent.truncate().length() - 1.).abs() < 0.01,
+                "{name}: tangent {tangent}"
             );
         }
-        assert!(
-            packed.0 == source.0,
-            "attachments or animation samples changed"
-        );
-        packed.take(source.0.len());
+        let total = counts.entry(name.to_owned()).or_default();
+        total[0] += source.indices.len() / 3;
+        total[1] += baked.indices.len() / 3;
     }
 
     #[test]
-    fn embedded_art_drops_triangles_and_keeps_joint_names_and_clip_samples() {
+    fn baked_models_cover_every_authored_piece_and_keep_its_motion() {
         let mut counts = Counts::new();
-        let mut total = 0;
         let mut stored = 0;
-        for path in std::fs::read_dir("assets").unwrap() {
+        let mut models = 0;
+        for path in std::fs::read_dir("../../art/models").unwrap() {
             let path = path.unwrap().path();
-            let name = path.file_name().unwrap().to_str().unwrap();
-            let output = std::path::Path::new(env!("OUT_DIR")).join(format!("{name}.packed"));
-            let check = match path.extension().and_then(|ext| ext.to_str()) {
-                Some("cycle") => check_clip,
-                Some("glb") if output.exists() => check_panel,
-                _ => continue,
-            };
+            let file = path.file_name().unwrap().to_str().unwrap();
             let source = std::fs::read(&path).unwrap();
-            let packed = std::fs::read(output).unwrap();
-            let mut reader = Reader(&packed);
-            check(name, &source, &mut reader, &mut counts);
-            assert!(reader.0.is_empty(), "unread bytes in {name}");
-            total += source.len();
+            let packed = std::path::Path::new(env!("OUT_DIR")).join(format!("{file}.packed"));
+            let packed = std::fs::read(packed).unwrap();
             stored += packed.len();
+            models += 1;
+            let mut packed = Reader(&packed);
+            if file.ends_with(".cycle") {
+                let mut source = Reader(&source);
+                let count = source.count();
+                assert_eq!(packed.count(), count);
+                for _ in 0..count {
+                    let (mesh, glow) = source.mesh();
+                    let (piece, emissive) = packed.packed_piece();
+                    assert_eq!(glow, emissive);
+                    check(file, &mesh, &piece, &mut counts);
+                }
+                assert!(packed.0 == source.0, "{file}: its motion changed");
+                continue;
+            }
+            let gltf = gltf::Gltf::from_slice(&source).unwrap();
+            for mesh in gltf.meshes() {
+                let name = mesh.name().unwrap();
+                assert_eq!(packed.name(), name);
+                assert_eq!(packed.count(), mesh.primitives().len());
+                for primitive in mesh.primitives() {
+                    let mesh =
+                        static_mesh(&primitive, Mat4::IDENTITY, |_| gltf.blob.as_deref()).unwrap();
+                    let part = name.split(':').next().unwrap();
+                    check(part, &mesh, &packed.panel(), &mut counts);
+                }
+            }
+            assert!(packed.0.is_empty(), "unread bytes in {file}");
         }
-        for (key, [source, baked]) in &counts {
-            println!("{source:6} -> {baked:6} triangles {key}");
-            // The build holds each piece to a budget by its size (build/near.rs). These are the
-            // totals of a part's pieces.
-            let budget = if key.starts_with("robot.chassis.") {
-                3_500
-            } else if key.ends_with(".cycle") {
-                5_500
-            } else {
-                2_700
-            };
-            assert!(*baked <= budget, "{key}: {baked} triangles");
+        assert!(models > 0);
+        for (name, [source, baked]) in &counts {
+            println!("{source:6} -> {baked:5} triangles {name}");
         }
-        println!("embedded meshes and clips use {stored} of {total} source bytes");
-        assert!(
-            stored > 0 && stored * 2 < total,
-            "{stored} of {total} source bytes"
-        );
+        let [source, baked] = counts
+            .values()
+            .fold([0; 2], |sum, count| [sum[0] + count[0], sum[1] + count[1]]);
+        println!("{source} -> {baked} triangles, {stored} bytes embedded");
+        assert!(baked * 6 < source);
     }
 }

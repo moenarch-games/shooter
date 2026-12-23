@@ -63,6 +63,7 @@ shooter-server = { path = "../shooter-server" }
 wtransport = { workspace = true, features = ["self-signed"] }
 
 [build-dependencies]
-# Bake distant robot geometry on the host. No simplifier in the game or Wasm.
+# Pack the baked models on the host (build.rs). No simplifier in the game or Wasm.
 gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "allow_empty_texture"] }
 meshopt = "0.7.0"
+sha2 = "0.11.1"

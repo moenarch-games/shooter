@@ -1612,6 +1612,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "model-shapes"
+version = "0.1.0"
+dependencies = [
+ "gltf",
+ "meshopt",
+]
+
+[[package]]
 name = "naga"
 version = "30.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
