@@ -7,7 +7,8 @@ and their weapons and mods from its weapons kit. The robot beta (modular robots,
 arenas; Atlas D1.i46.1 and D2.i46.\*, tracker #45) is integrated; its acceptance (#63, evidence in
 `docs/captures/63/README.md`) still waits on the owner's visual review (#54).
 Describe shipped behaviour as it is until a feature lands. Read `README.md`, the Decision Atlas
-(`docs/decisions/atlas.md`) and `.conventions/index.md` before a task. Follow Decisions; ask the owner only an open Question
+(`docs/decisions/atlas.md`) and the shared conventions that cover the change (`coding-tooling conventions resolve` lists them;
+no copy is kept here) before a task. Follow Decisions; ask the owner only an open Question
 that materially changes the task.
 
 ## Layout
