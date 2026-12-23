@@ -63,6 +63,8 @@ pub(crate) struct Frame<'a> {
     pub aim: Option<Vec2>,
     pub intent: Intent,
     pub rebuild: Option<&'a str>,
+    /// How far the robot's diagram stands from its corner (layout units).
+    pub diagram: Vec2,
     pub size: (u32, u32),
 }
 
@@ -510,7 +512,11 @@ impl Combat {
         let aim = frame.aim.map_or(Vec2::new(mid, 360.), |at| at / scale);
         self.nearby(&mut p, &frame, screen);
         self.belt(&mut p, screen, frame.rebuild);
+        let first = p.quads.len();
         self.condition(&mut p, frame.me);
+        for item in &mut p.quads[first..] {
+            item.shift(frame.diagram * scale);
+        }
         if self.supplies.left > 0. {
             message(
                 &mut p,

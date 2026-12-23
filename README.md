@@ -178,11 +178,13 @@ shot, and `SHOOTER_MENU_PLAY_SHOT=1` has the browser click into the match first.
 **On a phone or tablet.** The Pages build plays on a touch screen with a WebGPU browser (current
 Chrome on Android, Safari on iOS 26), best in landscape: the page shows touch controls instead of
 the keyboard help (`?touch=1` forces them, `?touch=0` keeps them off). The left thumb drags a move
-stick wherever it lands, dragging the rest of the screen (or Fire, All and Hook while held)
-looks, and buttons stand in for fire, jump, sprint (a toggle), crouch, the energy blade, the
-grapple, the weapon cycle, precision aim (Aim, a toggle: the view zooms and turrets track the
-reticle), every gun at once (All, the layout's middle-button group), the scores, field repair
-and Edit Robot; ❚❚ pauses. The page keeps what they hold
+stick wherever it lands and sprints when it pushes forward past the ring. Dragging the rest of the
+screen (or Fire, All and Hook while held) looks. Around Fire are jump, precision aim (Aim, a
+toggle: the view zooms and turrets track the reticle), the grapple, the energy blade, crouch and
+every gun at once (All, the layout's middle-button group). A card for each gun switches to it.
+Pick up, Rebuild, Resupply, Repair and Edit Robot show only while they do something, as the client
+tells the page (`window.shooterTouchHud`); ⋯ has the scores and self-destruct and ❚❚ pauses. The
+drawn health moves to the top left, clear of the thumbs and a notch. The page keeps what they hold
 in `window.shooterTouch` and the client presses the same keys and mouse buttons a keyboard and
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
 new. In the builder a finger is the left mouse button (tap Ready to start).
