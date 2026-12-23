@@ -840,8 +840,10 @@ one. asset-tooling's kits have their own budgets in its release files.
 - `crates/model-shapes` is step 1 and step 3, `scripts/bake-models.py` step 2.
 - Lights on guns read a strip by their first texture coordinates and shine by
   triangle, so they stay geometry. The atlas is on the second set.
-- Every model shares the atlas. Adding many thins it for all: check that the
-  bake reports about half of it covered, and raise `SIZE` before detail blurs.
+- Every model shares the atlas. A quick first bake finds the detail: lettering gets
+  more texels, plain and mostly hidden faces fewer, slivers one flat colour.
+- Adding many models thins the atlas for all. Look at the back of your own robot in
+  a match, enlarged: it is what a player sees most, and blurs before anything else.
 
 ```sh
 cargo test --locked -p shooter-client --lib baked_models -- --nocapture  # triangles as authored and as baked

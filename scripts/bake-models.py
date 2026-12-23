@@ -23,6 +23,11 @@ SIZE, MARGIN, SAMPLES = 2048, 4, 4
 SCOUT = 4
 # Texels go where they show something: an island's edge may be this many times the common density, or less.
 FINEST, COARSEST = 3.0, 0.3
+# An island smaller than this many texels across, or showing less than this share, is one flat colour. Thousands of
+# slivers between panels would otherwise fill the atlas with their margins.
+SLIVER, GLIMPSE = 5, 0.06
+# The flat colours: squares of this many texels in the strip the white block leaves free along the top.
+SWATCH = 8
 # Guns are held up to the eye. A damaged chassis is seen in a fight, not looked at.
 GUN_SCALE, DAMAGED_SCALE = 1.4, 0.7
 # Body edges sharper than this stay hard; anything softer is rounded by the baked normals.
@@ -134,14 +139,15 @@ def unwrap(low):
     bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def pack(low, margin):
-    """Packs the islands at their relative sizes and leaves the corner for the white block."""
+def pack(low, margin, faces=None):
+    """Packs the islands (of `faces`, or all) at their relative sizes, clear of the white block and the swatches."""
+    low.data.polygons.foreach_set("select", np.ones(len(low.data.polygons), bool) if faces is None else faces)
     bpy.ops.object.select_all(action="DESELECT")
     low.select_set(True)
     bpy.context.view_layer.objects.active = low
     low.data.uv_layers.active = low.data.uv_layers["atlas"]
+    bpy.context.tool_settings.mesh_select_mode = (False, False, True)
     bpy.ops.object.mode_set(mode="EDIT")
-    bpy.ops.mesh.select_all(action="SELECT")
     bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.pack_islands(margin_method="FRACTION", margin=margin, rotate=True, rotate_method="CARDINAL", shape_method="CONCAVE")
     bpy.ops.object.mode_set(mode="OBJECT")
@@ -214,7 +220,35 @@ def allot(low, colour, normal, known):
     centre = np.column_stack([np.bincount(island, uv[..., k].mean(axis=1), count) / np.bincount(island, None, count) for k in (0, 1)])
     moved = centre[island][:, None] + (uv - centre[island][:, None]) * scale[island][:, None, None]
     low.data.uv_layers["atlas"].data.foreach_set("uv", moved.astype(np.float32).ravel())
-    print(f"{count} islands, texels from {scale.min():.2f} to {scale.max():.2f} of the common density")
+    # What each island will measure, going by how the scouting atlas came out.
+    corners = moved * SIZE
+    a, b = corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+    texels = np.bincount(island, np.abs(a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0]) / 2, count)
+    flat = (np.sqrt(texels) < SLIVER) | (share < GLIMPSE)
+    # The mean colour of a sliver, to the nearest of as many as the strip holds.
+    middle = np.clip((uv.mean(axis=1) * size).astype(int), 0, size - 1)
+    paint = colour[middle[:, 1], middle[:, 0]]
+    means = np.column_stack([np.bincount(island, area * paint[:, k], count) / whole for k in range(3)])
+    room = (SIZE - WHITE) // SWATCH - 1
+    steps = 32
+    while True:
+        shades, shade = np.unique(np.round(means[flat] * steps), axis=0, return_inverse=True)
+        if len(shades) <= room:
+            break
+        steps *= 0.8
+    swatch = np.zeros(count, int)
+    swatch[flat] = shade.ravel()
+    print(f"{count} islands, {flat.sum()} of them slivers in {len(shades)} flat colours, "
+          f"texels from {scale.min():.2f} to {scale.max():.2f} of the common density")
+    return flat[island], swatch[island], shades / steps
+
+
+def swatches(low, sliver, swatch):
+    """Points the slivers at their colours."""
+    uv = coordinates(low).reshape(-1, 3, 2)
+    at = np.column_stack([(swatch + 0.5) * SWATCH / SIZE, np.full(len(swatch), 1 - SWATCH / 2 / SIZE)])
+    uv[sliver] = at[sliver][:, None]
+    low.data.uv_layers["atlas"].data.foreach_set("uv", uv.astype(np.float32).ravel())
 
 
 def bake(kind, image, low, highs, cage, ray, clear=False):
@@ -248,10 +282,14 @@ def corners(low):
     for name in ("lights", "atlas"):
         layers[name] = np.empty(count * 2, np.float32)
         data.uv_layers[name].data.foreach_get("uv", layers[name])
+    # A flat colour has no direction on the atlas.
+    tangents = tangents.reshape(-1, 3)
+    tangents[np.linalg.norm(tangents, axis=1) < 0.5] = (1, 0, 0)
+    signs[signs == 0] = 1
     piece = np.empty(len(data.polygons), np.int32)
     data.attributes["piece"].data.foreach_get("value", piece)
     return (positions.reshape(-1, 3)[vertices], normals.reshape(-1, 3), layers["lights"].reshape(-1, 2),
-            layers["atlas"].reshape(-1, 2), np.column_stack([tangents.reshape(-1, 3), signs]), np.repeat(piece, 3))
+            layers["atlas"].reshape(-1, 2), np.column_stack([tangents, signs]), np.repeat(piece, 3))
 
 
 def save(values, path, color):
@@ -368,11 +406,15 @@ def main():
         return normal, colour, known
 
     normal, colour, known = baked(SIZE // SCOUT)
-    allot(low, colour, normal, known)
-    pack(low, MARGIN / SIZE)
+    sliver, swatch, shades = allot(low, colour, normal, known)
+    pack(low, MARGIN / SIZE, ~sliver)
+    swatches(low, sliver, swatch)
     normal, colour, _ = baked(SIZE)
     normal, colour = normal * 0.5 + 0.5, np.clip(colour, 0, 1)
     normal[-WHITE:, -WHITE:], colour[-WHITE:, -WHITE:] = (0.5, 0.5, 1.0), 1.0
+    for index, shade in enumerate(shades):
+        column = slice(index * SWATCH, (index + 1) * SWATCH)
+        normal[-SWATCH:, column], colour[-SWATCH:, column] = (0.5, 0.5, 1.0), np.clip(shade, 0, 1)
     out.mkdir(parents=True, exist_ok=True)
     save(normal, out / "normal.png", False)
     save(colour, out / "colour.png", True)
