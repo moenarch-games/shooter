@@ -73,8 +73,9 @@ const phone = physical || !!values.phone;
 const swiftshader = !!values.swiftshader;
 // Full headless Chromium on Linux can lose the first adapter when it
 // initializes the display surface. Keep WebGPU/ANGLE on the requested adapter.
+// WebGL on hardware composites on the GPU, as in a player's browser.
 const args = graphicsArgs(renderer, swiftshader);
-if (binary === "chromium" && process.platform === "linux" && !(swiftshader && renderer === "webgpu")) {
+if (binary === "chromium" && process.platform === "linux" && renderer === (swiftshader ? "webgl2" : "webgpu")) {
   args.push("--disable-gpu-compositing");
 }
 const softwareCompositing = args.includes("--disable-gpu-compositing");
@@ -268,7 +269,7 @@ try {
     for (let i = 0; i < repeats; i++) {
       const run = await sample(workload, i + 1);
       const environment = { browser: browser.version(),
-        ...(device ? { ...device.environment, ...run.screen } : { binary, softwareCompositing,
+        ...(device ? { ...device.environment, ...run.screen } : { binary, softwareCompositing, args,
           os: os.platform(), release: os.release(),
           arch: os.arch(), cpu: os.cpus()[0]?.model, threads: os.cpus().length }),
         adapter: run.adapter, node: process.version,

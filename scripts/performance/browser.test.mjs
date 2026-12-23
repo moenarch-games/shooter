@@ -23,6 +23,9 @@ test("hardware, WebGL software and non-Linux WebGPU keep their own backends", ()
     assert.ok(hardware.includes("--use-angle=vulkan"));
     assert.ok(!hardware.some((arg) => arg.includes("swiftshader")));
   }
+  // The feature composites in software and reads every WebGL frame back.
+  assert.ok(graphicsArgs("webgpu", false, "linux").includes("--enable-features=Vulkan"));
+  assert.ok(!graphicsArgs("webgl2", false, "linux").includes("--enable-features=Vulkan"));
   const webgl = graphicsArgs("webgl2", true, "linux");
   assert.ok(webgl.includes("--use-angle=swiftshader"));
   assert.ok(!webgl.some((arg) => arg.includes("vulkan")));
