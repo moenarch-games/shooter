@@ -30,7 +30,7 @@ run() {
 cargo build --release --locked -p model-shapes
 target/release/model-shapes "$work/shapes.bin" "$work/far.bin" "${models[@]}"
 run scripts/bake-models.py -- "$tooling" "$work/shapes.bin" "$work"
-grep -E "^(bake|atlas|unwrapped|[0-9]+ pieces)" "$work/blender.log"
+grep -E "^(bake|atlas|[0-9]+ (pieces|islands))" "$work/blender.log"
 
 # Colour bands little under ETC1S. A normal map bands badly, so it takes the better, larger format
 # at half the size: 1.1 MB for 3.7, and the difference does not show on the robots.

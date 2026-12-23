@@ -321,7 +321,7 @@ fn visible(positions: &[V3], indices: &[u32]) -> Vec<u32> {
                 scope.spawn(move || {
                     let mut seen = vec![false; triangles.len()];
                     for view in (thread..VIEWS).step_by(threads) {
-                        look(positions, triangles, view, &mut seen);
+                        look(positions, triangles, view, &mut Seen::Any(&mut seen));
                     }
                     seen
                 })
@@ -341,6 +341,31 @@ fn visible(positions: &[V3], indices: &[u32]) -> Vec<u32> {
         .collect()
 }
 
+/// For each triangle of a body, how much of it shows from outside, all directions together: 1 for
+/// an outer face, little for one mostly covered by others. The bake spends its texels by it.
+pub fn shown(positions: &[V3], indices: &[u32]) -> Vec<f32> {
+    let triangles = indices.as_chunks::<3>().0;
+    let mut pixels = vec![[0u32; 2]; triangles.len()];
+    for view in 0..VIEWS {
+        look(positions, triangles, view, &mut Seen::Pixels(&mut pixels));
+    }
+    #[allow(clippy::cast_precision_loss)]
+    let share = |[front, all]: [u32; 2]| front as f32 / all.max(1) as f32;
+    // Every face is hidden from half of all directions by the piece itself.
+    pixels
+        .into_iter()
+        .map(|p| (share(p) * 2.).min(1.))
+        .collect()
+}
+
+/// What to note of a view.
+enum Seen<'a> {
+    /// Whether a triangle shows at all.
+    Any(&'a mut [bool]),
+    /// Pixels where it is in front, and where it is.
+    Pixels(&'a mut [[u32; 2]]),
+}
+
 /// Marks what view `view` sees: every triangle in front at some pixel (one mostly covered still
 /// shows its rim), and every one with a point in front, so slivers between pixels count too.
 #[allow(
@@ -348,7 +373,7 @@ fn visible(positions: &[V3], indices: &[u32]) -> Vec<u32> {
     clippy::cast_precision_loss,
     clippy::cast_sign_loss
 )]
-fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut [bool]) {
+fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut Seen<'_>) {
     let [low, high] = bounds(positions);
     let middle: V3 = std::array::from_fn(|k| (low[k] + high[k]) / 2.);
     let across = dot(sub(high, low), sub(high, low)).sqrt().max(1e-4);
@@ -400,6 +425,9 @@ fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut [bool]
                 ];
                 if w.iter().all(|&w| w >= 0.) {
                     let depth = w[0] * t[0][2] + w[1] * t[1][2] + w[2] * t[2][2];
+                    if let Seen::Pixels(pixels) = seen {
+                        pixels[id][1] += 1;
+                    }
                     let at = &mut front[y * PIXELS + x];
                     if depth > at.0 {
                         *at = (depth, id);
@@ -408,6 +436,17 @@ fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut [bool]
             }
         }
     }
+    let seen = match seen {
+        Seen::Any(seen) => seen,
+        Seen::Pixels(pixels) => {
+            for &(_, id) in &front {
+                if let Some(pixels) = pixels.get_mut(id) {
+                    pixels[0] += 1;
+                }
+            }
+            return;
+        }
+    };
     for &(_, id) in &front {
         if let Some(seen) = seen.get_mut(id) {
             *seen = true;
@@ -415,7 +454,7 @@ fn look(positions: &[V3], triangles: &[[u32; 3]], view: usize, seen: &mut [bool]
     }
     // A pixel's depth is its centre's: allow for a slope across it.
     let slack = 2. / scale;
-    for (triangle, seen) in triangles.iter().zip(seen) {
+    for (triangle, seen) in triangles.iter().zip(seen.iter_mut()) {
         let t = triangle.map(|i| points[i as usize]);
         if *seen {
             continue;

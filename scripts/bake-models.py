@@ -19,8 +19,12 @@ import numpy as np
 
 # Texels across the atlas, between islands, and rays per texel (bakes run at this many times the size).
 SIZE, MARGIN, SAMPLES = 2048, 4, 4
-# Guns are held up to the eye and carry lettering: their texels are this many times finer.
-GUN_SCALE = 2.3
+# The first bake, which only finds out where the detail is, runs at this share of the size.
+SCOUT = 4
+# Texels go where they show something: an island's edge may be this many times the common density, or less.
+FINEST, COARSEST = 3.0, 0.3
+# Guns are held up to the eye. A damaged chassis is seen in a fight, not looked at.
+GUN_SCALE, DAMAGED_SCALE = 1.4, 0.7
 # Body edges sharper than this stay hard; anything softer is rounded by the baked normals.
 SHARP = np.radians(50)
 # Faces turned less than this from each other share an island.
@@ -49,7 +53,8 @@ def read(path):
         positions, normals, colors = (take("<f4", count * 3).reshape(-1, 3) for _ in range(3))
         uvs = take("<f4", int(take("<u4", 1)[0]) * 2).reshape(-1, 2)
         source, body = (take("<u4", int(take("<u4", 1)[0])).reshape(-1, 3) for _ in range(2))
-        pieces.append(dict(name=name, emissive=emissive, positions=positions, normals=normals, colors=colors, uvs=uvs,
+        shown = take("<f4", len(body))
+        pieces.append(dict(shown=shown, name=name, emissive=emissive, positions=positions, normals=normals, colors=colors, uvs=uvs,
                            source=source, body=body))
     return pieces
 
@@ -92,6 +97,7 @@ def body(piece, index, place):
     columns = piece["uvs"][used][triangles.ravel()] if len(piece["uvs"]) else np.zeros((triangles.size, 2), np.float32)
     lights.data.foreach_set("uv", columns.ravel())
     data.attributes.new("piece", "INT", "FACE").data.foreach_set("value", np.full(len(triangles), index, np.int32))
+    data.attributes.new("shown", "FLOAT", "FACE").data.foreach_set("value", piece["shown"])
     bm = bmesh.new()
     bm.from_mesh(data)
     bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=2e-5)
@@ -125,8 +131,90 @@ def unwrap(low):
     bpy.ops.uv.smart_project(angle_limit=ISLAND, margin_method="FRACTION", island_margin=0, area_weight=0.0, scale_to_bounds=False)
     bpy.ops.uv.select_all(action="SELECT")
     bpy.ops.uv.average_islands_scale()
-    bpy.ops.uv.pack_islands(margin_method="FRACTION", margin=MARGIN / SIZE, rotate=True, rotate_method="CARDINAL", shape_method="CONCAVE")
     bpy.ops.object.mode_set(mode="OBJECT")
+
+
+def pack(low, margin):
+    """Packs the islands at their relative sizes and leaves the corner for the white block."""
+    bpy.ops.object.select_all(action="DESELECT")
+    low.select_set(True)
+    bpy.context.view_layer.objects.active = low
+    low.data.uv_layers.active = low.data.uv_layers["atlas"]
+    bpy.ops.object.mode_set(mode="EDIT")
+    bpy.ops.mesh.select_all(action="SELECT")
+    bpy.ops.uv.select_all(action="SELECT")
+    bpy.ops.uv.pack_islands(margin_method="FRACTION", margin=margin, rotate=True, rotate_method="CARDINAL", shape_method="CONCAVE")
+    bpy.ops.object.mode_set(mode="OBJECT")
+    uv = coordinates(low)
+    low.data.uv_layers["atlas"].data.foreach_set("uv", (uv * (1 - (WHITE + MARGIN) / SIZE)).ravel())
+
+
+def coordinates(low):
+    uv = np.empty(len(low.data.loops) * 2, np.float32)
+    low.data.uv_layers["atlas"].data.foreach_get("uv", uv)
+    return uv.reshape(-1, 2)
+
+
+def islands(low):
+    """Each face's island: faces that share an edge's coordinates."""
+    uv = np.round(coordinates(low) * 1e6).astype(np.int64)
+    vertices = np.empty(len(uv), np.int32)
+    low.data.loops.foreach_get("vertex_index", vertices)
+    _, corner = np.unique(np.column_stack([vertices, uv]), axis=0, return_inverse=True)
+    corner = corner.reshape(-1, 3)
+    parent = np.arange(corner.max() + 1)
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for a, b, c in corner:
+        a, b, c = root(a), root(b), root(c)
+        parent[b] = parent[c] = a
+        parent[root(c)] = root(a)
+    _, island = np.unique([root(a) for a in corner[:, 0]], return_inverse=True)
+    return island
+
+
+def allot(low, colour, normal, known):
+    """Sizes each island by what the scouting bake found on it and how much of it shows. An island's detail is how far
+    its texels are from their neighbourhood's mean: a plain panel has none, lettering a lot."""
+    size = colour.shape[0]
+
+    def blur(values):
+        total = sum(np.roll(values, (dy, dx), (0, 1)) for dy in range(-2, 3) for dx in range(-2, 3))
+        return total / 25
+
+    rough = np.abs(colour - blur(colour)).sum(axis=-1) + 0.35 * np.abs(normal - blur(normal)).sum(axis=-1)
+    island = islands(low)
+    count = island.max() + 1
+    uv = coordinates(low).reshape(-1, 3, 2)
+    shown, area = np.empty(len(island), np.float32), np.empty(len(island), np.float32)
+    low.data.attributes["shown"].data.foreach_get("value", shown)
+    low.data.polygons.foreach_get("area", area)
+    # Look at points all over each face.
+    total, seen = np.zeros(count), np.zeros(count)
+    steps = 12
+    for i in range(steps):
+        for j in range(steps - i):
+            a, b = (i + 1 / 3) / steps, (j + 1 / 3) / steps
+            at = uv[:, 0] * (1 - a - b) + uv[:, 1] * a + uv[:, 2] * b
+            x, y = (np.clip((at[:, k] * size).astype(int), 0, size - 1) for k in (0, 1))
+            weight = area * shown * known[y, x]
+            total += np.bincount(island, weight * rough[y, x], count)
+            seen += np.bincount(island, weight, count)
+    whole = np.maximum(np.bincount(island, area, count), 1e-12)
+    detail = total / np.maximum(seen, 1e-12)
+    common = np.average(detail, weights=seen)
+    share = np.bincount(island, area * shown, count) / whole
+    scale = np.clip(np.sqrt(detail / common), COARSEST, FINEST) * np.sqrt(np.clip(share, 0.05, 1))
+    scale = np.maximum(scale, COARSEST / 2)
+    centre = np.column_stack([np.bincount(island, uv[..., k].mean(axis=1), count) / np.bincount(island, None, count) for k in (0, 1)])
+    moved = centre[island][:, None] + (uv - centre[island][:, None]) * scale[island][:, None, None]
+    low.data.uv_layers["atlas"].data.foreach_set("uv", moved.astype(np.float32).ravel())
+    print(f"{count} islands, texels from {scale.min():.2f} to {scale.max():.2f} of the common density")
 
 
 def bake(kind, image, low, highs, cage, ray, clear=False):
@@ -183,7 +271,16 @@ def main():
     bpy.ops.wm.read_factory_settings(use_empty=True)
     global PAINT
     PAINT = paint()
-    pieces = read(shapes)
+    every = read(shapes)
+    # Copies of a piece at another place (a gun's shells) share one bake.
+    pieces, first, copies = [], {}, []
+    for piece in every:
+        low = piece["positions"].min(axis=0)
+        looks = b"".join(np.round(values, 4).tobytes() for values in (piece["positions"] - low, piece["colors"], piece["uvs"])) + piece["source"].tobytes()
+        if looks not in first:
+            first[looks] = len(pieces)
+            pieces.append(piece)
+        copies.append((first[looks], low))
 
     # Each piece stands in a cell of its own, far enough apart that no ray reaches a neighbour.
     lows, groups, places = [], {}, []
@@ -191,7 +288,7 @@ def main():
         points = piece["positions"]
         middle = (points.min(axis=0) + points.max(axis=0)) / 2
         gun = "weapon." in piece["name"] or ".cycle" in piece["name"]
-        scale = GUN_SCALE if gun else 1.0
+        scale = GUN_SCALE if gun else DAMAGED_SCALE if "damaged" in piece["name"] else 1.0
         cell = np.array([index % 12, index // 12, 0], np.float32) * 4
 
         def place(p, middle=middle, scale=scale, cell=cell):
@@ -210,15 +307,8 @@ def main():
                 "value", np.full(len(low.data.polygons), int(low in groups.get(True, ([],))[0]), np.int32))
         bpy.ops.object.join()
     low = lows[0]
-    started = time.time()
     unwrap(low)
-    print(f"unwrapped in {time.time() - started:.0f} s")
-    atlas = low.data.uv_layers["atlas"].data
-    uv = np.empty(len(atlas) * 2, np.float32)
-    atlas.foreach_get("uv", uv)
-    # Leave the corner for the white block.
-    uv = uv.reshape(-1, 2) * (1 - (WHITE + MARGIN) / SIZE)
-    atlas.foreach_set("uv", uv.ravel())
+    pack(low, MARGIN / SIZE)
 
     material = bpy.data.materials.new("bake")
     material.use_nodes = True
@@ -230,50 +320,57 @@ def main():
     scene = bpy.context.scene
     scene.render.engine = "CYCLES"
     scene.cycles.device, scene.cycles.use_denoising, scene.cycles.seed = "CPU", False, 0
-    images = {name: helpers["blank"](name, SIZE, data) for name, data in (("own", True), ("facing", True), ("normal", True), ("colour", False))}
-    bake("NORMAL", images["own"], low, [], 0, 0)
-    covered = helpers["pixels"](images["own"])[..., 3] > 0.5
 
-    gun_faces = np.empty(len(low.data.polygons), np.int32)
-    low.data.attributes["gun"].data.foreach_get("value", gun_faces)
-    for gun, (_, highs) in groups.items():
-        # The other group's faces are taken out of a copy, so its texels stay untouched.
-        part = low.copy()
-        part.data = low.data.copy()
-        bpy.context.collection.objects.link(part)
-        bm = bmesh.new()
-        bm.from_mesh(part.data)
-        bm.faces.ensure_lookup_table()
-        bmesh.ops.delete(bm, geom=[bm.faces[i] for i in np.nonzero(gun_faces != int(gun))[0]], context="FACES")
-        bm.to_mesh(part.data)
-        bm.free()
-        part.data.set_sharp_from_angle(angle=SHARP)
-        cage, ray = helpers["reach"](part, highs)
-        # What stands proud of the body is all within its tolerance and the small parts' height.
-        cage, ray = min(max(cage, 0.012), 0.03), min(max(ray, 0.03), 0.06)
-        print(f"bake {'guns' if gun else 'robots'}: cage {cage * 1000:.1f} mm, reach {ray * 1000:.1f} mm")
-        bake("NORMAL", images["normal"], part, highs, cage, ray)
-        for kind in ("facing", "colour"):
-            emitter = PAINT.copy()
-            helpers["emitting"](emitter, kind)
-            for high in highs:
-                high.data.materials[0] = emitter
-            bake("EMIT", images[kind], part, highs, cage, ray)
-            for high in highs:
-                high.data.materials[0] = PAINT
-        bpy.data.objects.remove(part)
+    def baked(size):
+        images = {name: helpers["blank"](name, size, data) for name, data in (("own", True), ("facing", True), ("normal", True), ("colour", False))}
+        bake("NORMAL", images["own"], low, [], 0, 0)
+        covered = helpers["pixels"](images["own"])[..., 3] > 0.5
 
-    # A ray that misses, or meets the authored mesh from inside, says nothing: the body's own surface stands in.
-    pixels = {name: helpers["pixels"](image) for name, image in images.items()}
-    inside = (pixels["facing"][..., 3] > 0.5) & (pixels["facing"][..., 0] > 0.5)
-    hit = covered & (pixels["normal"][..., 3] > 0.5) & ~inside
-    normal = np.where(hit[..., None], pixels["normal"][..., :3], np.float32([0.5, 0.5, 1.0])) * 2 - 1
-    normal = helpers["fill"](normal.astype(np.float32), covered)
-    normal /= np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-6)
-    known = covered & (pixels["colour"][..., 3] > 0.5) & ~inside
-    colour = helpers["fill"](pixels["colour"][..., :3].copy(), known)
-    print(f"atlas {covered.mean():.0%} covered, {1 - hit.sum() / covered.sum():.2%} of it missed")
+        gun_faces = np.empty(len(low.data.polygons), np.int32)
+        low.data.attributes["gun"].data.foreach_get("value", gun_faces)
+        for gun, (_, highs) in groups.items():
+            # The other group's faces are taken out of a copy, so its texels stay untouched.
+            part = low.copy()
+            part.data = low.data.copy()
+            bpy.context.collection.objects.link(part)
+            bm = bmesh.new()
+            bm.from_mesh(part.data)
+            bm.faces.ensure_lookup_table()
+            bmesh.ops.delete(bm, geom=[bm.faces[i] for i in np.nonzero(gun_faces != int(gun))[0]], context="FACES")
+            bm.to_mesh(part.data)
+            bm.free()
+            part.data.set_sharp_from_angle(angle=SHARP)
+            cage, ray = helpers["reach"](part, highs)
+            # What stands proud of the body is all within its tolerance and the small parts' height.
+            cage, ray = min(max(cage, 0.012), 0.03), min(max(ray, 0.03), 0.06)
+            print(f"bake {'guns' if gun else 'robots'}: cage {cage * 1000:.1f} mm, reach {ray * 1000:.1f} mm")
+            bake("NORMAL", images["normal"], part, highs, cage, ray)
+            for kind in ("facing", "colour"):
+                emitter = PAINT.copy()
+                helpers["emitting"](emitter, kind)
+                for high in highs:
+                    high.data.materials[0] = emitter
+                bake("EMIT", images[kind], part, highs, cage, ray)
+                for high in highs:
+                    high.data.materials[0] = PAINT
+            bpy.data.objects.remove(part)
 
+        # A ray that misses, or meets the authored mesh from inside, says nothing: the body's own surface stands in.
+        pixels = {name: helpers["pixels"](image) for name, image in images.items()}
+        inside = (pixels["facing"][..., 3] > 0.5) & (pixels["facing"][..., 0] > 0.5)
+        hit = covered & (pixels["normal"][..., 3] > 0.5) & ~inside
+        normal = np.where(hit[..., None], pixels["normal"][..., :3], np.float32([0.5, 0.5, 1.0])) * 2 - 1
+        normal = helpers["fill"](normal.astype(np.float32), covered)
+        normal /= np.maximum(np.linalg.norm(normal, axis=-1, keepdims=True), 1e-6)
+        known = covered & (pixels["colour"][..., 3] > 0.5) & ~inside
+        colour = helpers["fill"](pixels["colour"][..., :3].copy(), known)
+        print(f"atlas {covered.mean():.0%} covered, {1 - hit.sum() / covered.sum():.2%} of it missed")
+        return normal, colour, known
+
+    normal, colour, known = baked(SIZE // SCOUT)
+    allot(low, colour, normal, known)
+    pack(low, MARGIN / SIZE)
+    normal, colour, _ = baked(SIZE)
     normal, colour = normal * 0.5 + 0.5, np.clip(colour, 0, 1)
     normal[-WHITE:, -WHITE:], colour[-WHITE:, -WHITE:] = (0.5, 0.5, 1.0), 1.0
     out.mkdir(parents=True, exist_ok=True)
@@ -284,9 +381,10 @@ def main():
     position, normals, lights, uv, tangents, owner = corners(low)
     total = 0
     with open(out / "models.bin", "wb") as file:
-        for index, piece in enumerate(pieces):
+        for piece, (index, at) in zip(every, copies):
             mine = owner == index
             middle, scale, cell = places[index]
+            middle = middle + at - pieces[index]["positions"].min(axis=0)
             rows = np.column_stack([(position[mine] - cell) / scale + middle, normals[mine],
                                     lights[mine], uv[mine][:, :1], 1 - uv[mine][:, 1:], tangents[mine]]).astype("<f4")
             # Positions to 10 micrometres, directions to a tenth of a degree, coordinates to an eighth of a texel.
@@ -304,7 +402,7 @@ def main():
             file.write(struct.pack("<I", len(first)) + rows[first[seen]].tobytes())
             file.write(struct.pack("<I", len(order)) + rank[order].astype("<u4").tobytes())
             total += len(order) // 3
-    print(f"{len(pieces)} pieces, {total} triangles")
+    print(f"{len(every)} pieces, {len(pieces)} of them different, {total} triangles")
 
 
 if __name__ == "__main__":

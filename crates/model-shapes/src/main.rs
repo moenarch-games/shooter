@@ -43,6 +43,9 @@ fn main() {
                 piece.name
             );
             piece.write(&mut out, &body).unwrap();
+            for shown in shape::shown(&piece.positions, &body) {
+                out.write_all(&shown.to_le_bytes()).unwrap();
+            }
             let Piece {
                 positions,
                 normals,
