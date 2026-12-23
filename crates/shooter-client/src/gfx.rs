@@ -258,6 +258,12 @@ impl World {
         self.add_mesh_with_shadows(mesh, engine::ShadowCasting::NONE)
     }
 
+    /// A mesh whose sun shadow a simpler one of the same place casts.
+    pub(crate) fn add_mesh_with_shadow_of(&mut self, mesh: &MeshData, shadow: &MeshData) -> MeshId {
+        let caster = self.world.add_mesh(shadow);
+        self.add_mesh_with_shadows(mesh, engine::ShadowCasting::proxy(caster))
+    }
+
     /// Update a fixed mesh without resending its indices, UVs and other static attributes.
     pub(crate) fn set_mesh_positions_normals(
         &mut self,

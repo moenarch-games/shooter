@@ -13,7 +13,8 @@ use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, World};
 use crate::robots::draw::material;
 use crate::robots::kit::KitData;
 use crate::scene::METRES_PER_UNIT;
-use render_engine::glam::{Mat4, Quat, Vec3};
+use render_engine::glam::{Mat4, Quat, Vec3, Vec4};
+use render_engine::mesh::MeshData;
 use shooter_sim::Arena;
 use shooter_sim::arena_kit::{Module, Placement, Turn, Variant};
 use shooter_sim::scenery::PlaceableState;
@@ -21,6 +22,71 @@ use std::collections::HashMap;
 
 /// The floor plates' size (metres): the kit's 2 m grid.
 const FLOOR_TILE: f32 = 2.0;
+
+/// The modules that are boxes to the sun: their collision boxes cast their shadow, a dozen
+/// triangles for a wall's 670, and every sun cascade draws every one of them again. With each
+/// how deep in its box the drawn surface lies (metres, from its low and high sides). A box that
+/// stood out would shade the module's own face, and one drawn in at a joint would let light
+/// through between two walls, so these are the kit's own measures: the test below takes them.
+const BOXES: [(Module, [Vec3; 2]); 13] = {
+    const FACES: Vec3 = Vec3::new(0.0, 0.0, 0.04);
+    const POST: Vec3 = Vec3::new(0.02, 0.0, 0.02);
+    const EDGE: Vec3 = Vec3::new(0.03, 0.0, 0.03);
+    // A deck's box reaches below its underside.
+    const DECK: [Vec3; 2] = [Vec3::new(0.03, 0.15, 0.03), EDGE];
+    [
+        (Module::Floor, [Vec3::ZERO; 2]),
+        (Module::Wall, [FACES; 2]),
+        (Module::WallHalf, [FACES; 2]),
+        (Module::WallTall, [FACES; 2]),
+        (Module::WallTallUpper, [FACES; 2]),
+        (Module::WallCorner, [POST; 2]),
+        (Module::WallCornerTall, [POST; 2]),
+        (Module::WallCornerTallUpper, [POST; 2]),
+        (Module::Doorway, [FACES; 2]),
+        (Module::Crate, [Vec3::splat(0.02); 2]),
+        (Module::Platform, DECK),
+        (Module::PlatformHalf, DECK),
+        (Module::HullDeck, [Vec3::ZERO; 2]),
+    ]
+};
+
+/// What `module` casts its sun shadow with, if its boxes do.
+fn shadow_boxes(module: Module) -> Option<MeshData> {
+    let (_, [low, high]) = BOXES.into_iter().find(|(boxed, _)| *boxed == module)?;
+    let mut mesh = MeshData::default();
+    for proxy in module.proxies() {
+        #[allow(clippy::cast_precision_loss)]
+        let metres = |v: [i32; 3]| Vec3::from(v.map(|x| x as f32)) * METRES_PER_UNIT;
+        let (center, half) = (metres(proxy.center), metres(proxy.half));
+        let (from, to) = (center - half + low, center + half - high);
+        for axis in 0..3 {
+            for (side, at) in [(-1.0, from), (1.0, to)] {
+                let mut normal = Vec3::ZERO;
+                normal[axis] = side;
+                let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+                let corner = |a: Vec3, b: Vec3| {
+                    let mut corner = at;
+                    corner[u] = a[u];
+                    corner[v] = b[v];
+                    corner
+                };
+                crate::scene::quad(
+                    &mut mesh,
+                    [
+                        corner(from, from),
+                        corner(to, from),
+                        corner(to, to),
+                        corner(from, to),
+                    ],
+                    normal,
+                    Vec4::ONE,
+                );
+            }
+        }
+    }
+    Some(mesh)
+}
 
 /// The arena kit in the GPU's world.
 pub struct ArenaArt {
@@ -81,7 +147,12 @@ impl ArenaArt {
                     format!("arena kit: no {} {}", module.key(), variant.bundle())
                 })?;
                 let entry = &mut kit.entries[index];
-                let mesh = world.add_mesh(&std::mem::take(&mut entry.mesh));
+                let mesh = std::mem::take(&mut entry.mesh);
+                let boxes = shadow_boxes(module).filter(|_| variant == Variant::Intact);
+                let mesh = match boxes {
+                    Some(boxes) => world.add_mesh_with_shadow_of(&mesh, &boxes),
+                    None => world.add_mesh(&mesh),
+                };
                 meshes.insert((module, variant), (mesh, materials[entry.material]));
             }
         }
@@ -271,4 +342,85 @@ pub fn dressing(half_size: i32) -> Vec<Placement> {
         }
     }
     out
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    /// How far `from` is from `mesh` along `toward`.
+    fn distance(mesh: &MeshData, from: Vec3, toward: Vec3) -> f32 {
+        mesh.indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .filter_map(|triangle| {
+                let [a, b, c] = triangle.map(|i| mesh.positions[i as usize]);
+                let (ab, ac) = (b - a, c - a);
+                let p = toward.cross(ac);
+                let det = ab.dot(p);
+                let s = from - a;
+                let q = s.cross(ab);
+                let (u, v, d) = (s.dot(p) / det, toward.dot(q) / det, ac.dot(q) / det);
+                (det.abs() > 1e-9 && u >= 0. && v >= 0. && u + v <= 1. && d > 0.).then_some(d)
+            })
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    /// The boxes lie just under what is drawn: never outside it, where they would shade it, and
+    /// nowhere much deeper, where its shadow would shrink. The underside of a module that stands
+    /// on something is not drawn, and nothing sees its shadow.
+    #[test]
+    fn shadow_boxes_lie_just_under_the_drawn_surface() {
+        const STEPS: u8 = 14;
+        let kit = crate::robots::load::read_arena().unwrap();
+        for (module, _) in BOXES {
+            let mesh = &kit.entries[kit.entry(module.key(), "default").unwrap()].mesh;
+            let boxes = shadow_boxes(module).unwrap();
+            assert!(
+                boxes.indices.len() * 2 < mesh.indices.len(),
+                "{} saves nothing",
+                module.key()
+            );
+            for face in boxes.indices.as_chunks::<6>().0 {
+                let corners = face.map(|i| boxes.positions[i as usize]);
+                let normal = boxes.normals[face[0] as usize];
+                if normal.y < 0. {
+                    continue;
+                }
+                let low = corners.into_iter().fold(Vec3::MAX, Vec3::min);
+                let high = corners.into_iter().fold(Vec3::MIN, Vec3::max);
+                let mut gaps = Vec::new();
+                for i in 0..STEPS {
+                    for j in 0..STEPS {
+                        let part = |k: u8| (f32::from(k) + 0.5) / f32::from(STEPS);
+                        // One of the three is flat, so either part serves it.
+                        let share = if normal.x == 0. {
+                            Vec3::new(part(i), part(j), part(j))
+                        } else {
+                            Vec3::new(0., part(i), part(j))
+                        };
+                        let at = low + (high - low) * share;
+                        // Outward from the box, how much of the module is in the way.
+                        gaps.push(0.3 - distance(mesh, at + normal * 0.3, -normal));
+                    }
+                }
+                gaps.sort_by(f32::total_cmp);
+                let [deepest, middle] = [gaps[gaps.len() / 50], gaps[gaps.len() / 2]];
+                assert!(
+                    // A bevel at a joint, about a texel of the nearest cascade.
+                    deepest > -0.015,
+                    "{}: a face toward {normal} stands {:.0} mm out",
+                    module.key(),
+                    -deepest * 1000.
+                );
+                assert!(
+                    middle < 0.021,
+                    "{}: a face toward {normal} lies {:.0} mm in",
+                    module.key(),
+                    middle * 1000.
+                );
+            }
+        }
+    }
 }
