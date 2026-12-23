@@ -466,6 +466,11 @@ impl World {
     }
 
     #[cfg(test)]
+    pub(crate) fn is_drawn(&self, id: InstanceId) -> bool {
+        self.instances.get(id.0).unwrap().0.is_some()
+    }
+
+    #[cfg(test)]
     pub(crate) fn casts_shadow(&self, id: InstanceId) -> bool {
         self.rendered_instance(id).shadow.casts
     }
