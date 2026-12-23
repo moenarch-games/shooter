@@ -2,6 +2,12 @@
 // swap chain. A SwiftShader adapter alone can lose the device on the first draw.
 export function graphicsArgs(renderer, software, platform = process.platform) {
   const args = ["--enable-unsafe-webgpu", "--disable-gpu-watchdog"];
+  // The Vulkan feature makes headless Chromium composite in software. It then
+  // reads every WebGL frame back on the page's main thread. ANGLE reaches the
+  // same Vulkan driver without the feature.
+  if (!software && renderer === "webgl2") {
+    return [...args, "--use-angle=vulkan", "--ignore-gpu-blocklist", "--enable-gpu-rasterization"];
+  }
   if (!software) return [...args, "--enable-features=Vulkan", "--use-angle=vulkan"];
   if (renderer === "webgl2") return [...args, "--use-angle=swiftshader"];
   args.push("--use-webgpu-adapter=swiftshader");

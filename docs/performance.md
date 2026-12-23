@@ -47,10 +47,16 @@ contain all those samples. Unexpected locked camera motion disqualifies a
 desktop match report from comparisons. Only the `input` journey deliberately
 moves the locked mouse during `pointer-burst`.
 
-On Linux the full browser uses software compositing outside SwiftShader WebGPU
+On Linux the full browser uses software compositing for hardware WebGPU
 to avoid losing the first adapter during headless display setup. Check the recorded
 adapter for the GPU that actually drew the game. Comparisons require matching
 browser binaries and compositing settings even when version numbers agree.
+
+Hardware WebGL composites on the GPU. Until 23 December 2026 it also ran with
+software compositing, where the page waits for each frame to be read back
+(`GLES2::ReadPixels` in a browser trace, about 27 ms a frame on Standard with
+`--cpu 4`). That time falls outside `workMs` but inside the frame interval, so
+collect a new baseline before comparing WebGL frame rates with older reports.
 Android uses the connected phone's Chrome.
 
 Use `switch-match` to check whether a faster switch moved work to match entry or
