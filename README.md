@@ -214,11 +214,10 @@ lets the first firefight on the Drydock reuse the initial shaders. Larger counts
 
 The WebGL 2 mirror batches matching rigid parts across the entire arena to reduce draw calls.
 The camera can draw extra instances in a visible batch, while shadow passes still cull its
-instances individually. For animated meshes, the adapter bounds the current pose using the
-mirror's mesh-local joint matrices so each camera and shadow view can skip it independently.
-New skinned parts use the same path. After building, `node --test web/webgl.test.mjs` checks
-the shipped adapter against the bundled Three.js, including moving joints, offscreen shadow
-casters, camera turns and lights near the screen edge.
+instances individually. Posed parts batch in the same way. The engine bounds each batch around the
+poses it holds, so a camera or shadow view can skip it. After building, `node --test
+web/webgl.test.mjs` checks the shipped adapter against the bundled Three.js, including the
+opening shaders and lights near the screen edge.
 
 To try rendering off the browser's main thread, open
 `?renderer=webgl2&renderWorker=1`. This experimental option runs the 3D scene

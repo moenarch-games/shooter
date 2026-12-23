@@ -48,7 +48,6 @@ export async function initialize(canvas, hud) {
     paintHud: hudPainter(hud.getContext("2d"), mirror),
     camera: new three.PerspectiveCamera(), emitters: [],
     lightSlots: pointLightSlots(three),
-    updateBounds: skinBounds(three),
     profiling: new URLSearchParams(location.search).has("frames"),
   };
 }
@@ -106,27 +105,6 @@ export function pointLightSlots(three) {
   };
 }
 
-// The mirror supplies mesh-local joint matrices and an unposed geometry sphere.
-// Enclose each joint's transformed box. Every weighted blend remains inside
-// their union's bounding box, even for joints with nonuniform scale.
-export function skinBounds(three) {
-  const rest = new three.Box3();
-  const joint = new three.Box3();
-  const posed = new three.Box3();
-  return (root) => {
-    for (const mesh of root.children) {
-      if (!mesh.isSkinnedMesh) continue;
-      mesh.geometry.boundingSphere.getBoundingBox(rest);
-      posed.makeEmpty();
-      for (const bone of mesh.skeleton.bones) {
-        posed.union(joint.copy(rest).applyMatrix4(bone.matrixWorld));
-      }
-      posed.getBoundingSphere(mesh.boundingSphere ??= new three.Sphere());
-      mesh.frustumCulled = true;
-    }
-  };
-}
-
 export function import_texture(id, width, height, srgb, levels) {
   if (remote) return remote.importTexture(id, width, height, srgb, levels);
   const start = lane.counters?.webglDraw && performance.now();
@@ -143,7 +121,7 @@ export function upload(commands, data) {
 }
 
 // Match the mirror's shader variants without drawing or uploading a placeholder.
-// The menu camera can cull both the glowing instances and skinned kit parts
+// The menu camera can cull both the glowing instances and the posed kit parts
 // until Practice moves the camera or changes the arena.
 function matchScene({ three, engine }) {
   const scene = new three.Scene();
@@ -162,7 +140,10 @@ function matchScene({ three, engine }) {
     baseColorTexture: texture, normalMapTexture: texture,
     emissiveTexture: texture, metallicRoughnessTexture: texture, doubleSided: true,
   });
-  scene.add(new three.SkinnedMesh(geometry, kit));
+  // The mirror draws every copy of a posed part at once, tinted like the rest.
+  const limbs = new engine.SkinnedInstances(geometry, kit, 1, new engine.JointPalette());
+  limbs.setColorAt(0, new three.Color());
+  scene.add(limbs);
   return scene;
 }
 
@@ -250,8 +231,6 @@ export function draw(commands, data, sceneJson, items, size, scale, fullResoluti
   mark?.("resizeMs");
   upload(commands, data);
   mark?.(); // WorldMirror already times every upload, including textures before draw.
-  lane.updateBounds(mirror.root);
-  mark?.("boundsMs");
   const frame = JSON.parse(sceneJson);
   const firstFrame = !lane.lighting;
   lane.lighting ??= new engine.Lighting(lane.luts, world.sceneLightingOptions(frame));
