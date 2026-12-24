@@ -166,9 +166,8 @@ try {
   state = await settle();
   const free = state.sockets.filter((s) => s.part === 0 && s.fits);
   check(free.length > 0, "the root chassis has fitting sockets in view", state);
-  // The socket nearest the middle of the screen among them.
-  const middle = [640, 360];
-  free.sort((a, b) => Math.hypot(a.at[0] - middle[0], a.at[1] - middle[1]) - Math.hypot(b.at[0] - middle[0], b.at[1] - middle[1]));
+  // The lowest among them: clear of the guns above, with room to turn.
+  free.sort((a, b) => b.at[1] - a.at[1]);
   const socket = free[0];
   await hover(socket.at);
   state = await until(
@@ -257,7 +256,15 @@ try {
   await until((s) => s.hand === "robot.battery", "a click takes the battery in hand");
   await hover([640, 60]);
   state = await settle();
-  const blocked = state.sockets.find((s) => s.part === 0 && !s.fits);
+  // Left to itself it turns to fit; turned by hand it keeps that turn on every socket. The view
+  // went round to the back for it: on round to the crowded front.
+  await page.keyboard.press("KeyR");
+  let blocked;
+  for (let step = 0; step < 42 && !blocked; step += 1) {
+    await page.keyboard.press("ArrowRight");
+    state = await settle();
+    blocked = state.sockets.find((s) => s.part === 0 && !s.fits);
+  }
   check(blocked, "a seen socket of the chassis the battery does not fit", state);
   await hover(blocked.at);
   state = await until(

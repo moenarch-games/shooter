@@ -138,6 +138,8 @@ async function open(options) {
     // With SHOOTER_MENU_PUBLIC=1 Play Online asks the deployed public host.
     const allowed =
       url.startsWith(`http://127.0.0.1:${port}/`) ||
+      // The page's own memory (a texture worker's), no request at all.
+      url.startsWith(`blob:http://127.0.0.1:${port}/`) ||
       (publicHost && (url.startsWith(publicHost) || url.startsWith(pages))) ||
       (privateHost && url.startsWith(`${privateHost}/`));
     if (!allowed) foreign.push(url);

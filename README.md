@@ -959,7 +959,8 @@ the same envelope, its name the save that held exactly the readied build and lay
 none), kept with the preferences rather than among the saves, so deleting or overwriting a save
 never changes what plays; reading it back also applies the beta catalog's full verdict (the
 build points too). [Captures](docs/captures/155/).
-`cargo run -p shooter-client --release --example builder_views -- <dir>` renders the bench
+`cargo run -p shooter-client --release --example builder_views -- <dir>` (`<dir> phone`: the phone
+layout, `field_views -- <dir> phone` Reassemble's; [captures](docs/captures/workshop/)) renders the bench
 (before the match, a part being placed, snapping on a crowded face, a part turned about each
 axis, a refused placement, a turned parent, a part selected again, a selected weapon, the
 controls panel, the saved builds panel, an over-budget build, a build between lives) offscreen;
