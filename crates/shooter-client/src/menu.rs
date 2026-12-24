@@ -18,7 +18,8 @@
 //!   created on one of Practice's arenas with the fighters chosen, or joined with a room code; if
 //!   it cannot, the page says why.
 //! - **Settings**: graphics, name and look sensitivity ([`crate::prefs`]), and
-//!   under the advanced developer connection a hosted match's URL and certificate to join.
+//!   under the advanced developer connection a hosted match's URL and certificate to join; its
+//!   Credits page names who made the sounds, the kits and the font.
 //!
 //! The menu decides nothing about matches: it hands back a [`Choice`] the app starts with the
 //! existing practice session, builder and connection.
@@ -223,6 +224,8 @@ pub enum Screen {
     Main,
     Practice,
     Settings,
+    /// Who made the sounds and the rest, a page of Settings (shooter#357).
+    Credits,
     /// Settings' rebound controls (shooter#74).
     Controls,
     /// Private Match (shooter#157): Practice's arenas and fighters, created on the public host, or
@@ -269,6 +272,8 @@ pub enum Target {
     Url,
     Certificate,
     Connect,
+    /// Settings' Credits page.
+    Credits,
     /// Settings' Controls page.
     Controls,
     /// Rebinds an action, by its index in [`REBINDABLE`]: the next key or button pressed.
@@ -482,6 +487,31 @@ const CARD_GAP: f32 = 20.0;
 const ROW_HEIGHT: f32 = 36.0;
 const FIELD_HEIGHT: f32 = 44.0;
 
+/// The packs the pinned `shooter-sounds` clips are made of and their authors, all CC0-1.0, as
+/// the release's descriptor names them.
+pub const SOUND_CREDITS: [(&str, &str); 7] = [
+    ("Sci-Fi Sounds", "Kenney (www.kenney.nl)"),
+    ("Impact Sounds", "Kenney (www.kenney.nl)"),
+    ("Interface Sounds", "Kenney (www.kenney.nl)"),
+    ("RPG Audio", "Kenney (www.kenney.nl)"),
+    ("RPG Sound Pack", "artisticdude"),
+    ("Gun reload sounds (shotguncock)", "SpringySpringo"),
+    ("Catching fire", "themightyglider"),
+];
+
+/// The Credits page: each heading's works and who made them.
+const CREDITS: [(&str, &[(&str, &str)]); 3] = [
+    ("Sounds (CC0)", &SOUND_CREDITS),
+    (
+        "Robots, weapons and arenas",
+        &[("asset-tooling", "github.com/moritzbrantner/asset-tooling")],
+    ),
+    (
+        "Font (SIL Open Font License 1.1)",
+        &[("Barlow Semi Condensed", "The Barlow Project Authors")],
+    ),
+];
+
 /// The main page's entries, top to bottom.
 const ENTRIES: [Target; 5] = [
     Target::PlayOnline,
@@ -580,7 +610,7 @@ impl Menu {
     pub fn backdrop(&self) -> MapId {
         match self.screen {
             Screen::Practice | Screen::Private => PRACTICE_MAPS[self.selected],
-            Screen::Main | Screen::Settings | Screen::Controls => PLAY_ONLINE_MAP,
+            Screen::Main | Screen::Settings | Screen::Controls | Screen::Credits => PLAY_ONLINE_MAP,
         }
     }
 
@@ -813,7 +843,13 @@ impl Menu {
                     Rect::new(faster.x + 170.0, faster.y, 48.0, 48.0),
                     Target::Faster,
                 ));
-                targets.push((rows.control(2, 340.0), Target::Controls));
+                // Credits shares the row: the rows fill a phone's height.
+                let keys = rows.control(2, (rows.room - 124.0).min(340.0));
+                targets.push((keys, Target::Controls));
+                targets.push((
+                    Rect::new(keys.x + keys.width + 12.0, keys.y, 112.0, keys.height),
+                    Target::Credits,
+                ));
                 let row = rows.control(3, 380.0);
                 let width = (row.width - 16.0) / 3.0;
                 let mut x = row.x;
@@ -833,6 +869,7 @@ impl Menu {
                 }
                 targets
             }
+            Screen::Credits => vec![(self.back(), Target::Back)],
             Screen::Controls => {
                 let mut targets = vec![(self.back(), Target::Back)];
                 targets.extend(
@@ -1057,7 +1094,7 @@ impl Menu {
                 Screen::Practice => self.act(Target::Start),
                 Screen::Private if self.code.is_empty() => self.act(Target::CreatePrivate),
                 Screen::Private => self.act(Target::JoinPrivate),
-                Screen::Settings | Screen::Controls => None,
+                Screen::Settings | Screen::Controls | Screen::Credits => None,
             },
             KeyCode::ArrowLeft if self.practising() => {
                 self.act(Target::Map(self.selected.saturating_sub(1)))
@@ -1128,8 +1165,10 @@ impl Menu {
                 }));
             }
             Target::Settings => self.open(Screen::Settings),
-            // Controls is a page of Settings.
-            Target::Back if self.screen == Screen::Controls => self.open(Screen::Settings),
+            // Controls and Credits are pages of Settings.
+            Target::Back if matches!(self.screen, Screen::Controls | Screen::Credits) => {
+                self.open(Screen::Settings);
+            }
             Target::Back => self.open(Screen::Main),
             Target::Map(index) => self.selected = index.min(PRACTICE_MAPS.len() - 1),
             Target::Fewer | Target::More => {
@@ -1180,6 +1219,7 @@ impl Menu {
             Target::Advanced => self.advanced = !self.advanced,
             Target::Connect => return self.connect(),
             Target::Controls => self.open(Screen::Controls),
+            Target::Credits => self.open(Screen::Credits),
             Target::Rebind(index) => {
                 self.capturing = Some(index.min(REBINDABLE.len() - 1));
                 self.notice = None;
@@ -1364,6 +1404,7 @@ impl Menu {
             }
             Screen::Settings => self.draw_settings(&mut painter, hovered),
             Screen::Controls => self.draw_controls(&mut painter, hovered),
+            Screen::Credits => self.draw_credits(&mut painter, hovered),
         }
         let left = self.left();
         let bottom = 720.0 - 40.0;
@@ -1700,6 +1741,7 @@ impl Menu {
         for (rect, target) in self.targets() {
             let lit = hovered == Some(target);
             match target {
+                Target::Credits => button(painter, rect, "Credits", lit, false),
                 Target::Name => {
                     rows.label(painter, 0, "Name (online)");
                     self.field(
@@ -1864,6 +1906,23 @@ impl Menu {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Settings' Credits page: the recordings the sounds are made of, then the kits and the font.
+    fn draw_credits(&self, painter: &mut Painter, hovered: Option<Target>) {
+        self.shade(painter, 480.0);
+        self.header(painter, hovered, "Credits");
+        let mut y = 100.0;
+        for (heading, credits) in CREDITS {
+            painter.text(self.left(), y, 2.0, heading, srgb(ORANGE, 1.0));
+            y += 28.0;
+            for (title, author) in credits {
+                painter.text(self.left(), y, 2.0, title, srgb(PALE, 1.0));
+                painter.text(self.left(), y + 20.0, 1.6, author, srgb(MUTED, 1.0));
+                y += 44.0;
+            }
+            y += 14.0;
         }
     }
 
@@ -2514,6 +2573,25 @@ mod tests {
         assert!(Prefs::load(store.as_ref()).keys.is_default());
         // Back to Settings, then the main page.
         menu.key(KeyCode::Escape, None);
+        assert_eq!(menu.screen, Screen::Settings);
+    }
+
+    #[test]
+    fn credits_open_from_settings_and_fit_a_phone() {
+        let mut menu = Menu::new(Rc::new(MemoryPrefs::default()));
+        menu.frame(390, 844, None, None);
+        click(&mut menu, Target::Settings);
+        click(&mut menu, Target::Credits);
+        assert_eq!(menu.screen, Screen::Credits);
+        let room = menu.width() - 2.0 * menu.left();
+        for (heading, credits) in CREDITS {
+            assert!(text_width(heading, 2.0) <= room, "{heading}");
+            for (title, author) in credits {
+                assert!(text_width(title, 2.0) <= room, "{title}");
+                assert!(text_width(author, 1.6) <= room, "{author}");
+            }
+        }
+        click(&mut menu, Target::Back);
         assert_eq!(menu.screen, Screen::Settings);
     }
 

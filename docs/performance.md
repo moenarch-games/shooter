@@ -87,6 +87,10 @@ match such as `battle` still loads all clips together. Compare frame times
 in separate runs without probes, including the menu and the first frame
 that advances the simulation.
 
+The recorded clips come after the tones (`sound-kit/kit.tar`, 1.5 MB, asked for once the page
+draws). The browser decodes them off the main thread, one request a frame, in the menu and in a
+match alike.
+
 On WebGPU, `switch-match` fails if the first firing sequence creates a synchronous
 pipeline. Register new particle emitters before the menu warm-up so the renderer
 can select their variants.

@@ -18,7 +18,7 @@ physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev
 libm = "0.2.16"
 render-engine = { git = "https://github.com/moritzbrantner/render-engine.git", rev = "5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21" }
 input-bindings-core = { git = "https://github.com/moritzbrantner/input-bindings.git", rev = "561002ee94ab062f59c0d72dbca35b58734524dd" }
-game-audio = { git = "https://github.com/moritzbrantner/game-audio.git", rev = "29739b442ee0ef3aedb61a82845645ceeb8c7342" }
+game-audio = { git = "https://github.com/moritzbrantner/game-audio.git", rev = "b16dc0e39d8e4dc21412fd8d6f4b652a49ad0a63" }
 # Default features off here: native crates enable `transport` (the host and wtransport), the
 # browser build `browser-transport` (BrowserSession over the page's WebTransport).
 game-server = { git = "https://github.com/moritzbrantner/game-server.git", branch = "main", default-features = false }

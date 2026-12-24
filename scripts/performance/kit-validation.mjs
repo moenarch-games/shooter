@@ -8,7 +8,10 @@ import { serve } from "./serve.mjs";
 
 const root = path.resolve("web/dist");
 const kits = ["robot", "weapon", "locomotion", "arena"];
-const archives = await Promise.all(kits.map(async (kit) => (await stat(path.join(root, kit + "-kit/kit.tar"))).size));
+const size = async (kit) => (await stat(path.join(root, kit + "-kit/kit.tar"))).size;
+const archives = await Promise.all(kits.map(size));
+// Fetched once the game draws, so its digest may come after the checks.
+const sounds = await size("sound");
 const browser = await chromium.launch({ args: graphicsArgs("webgpu", false) });
 const server = await serve(root);
 try {
@@ -23,7 +26,7 @@ try {
           await route.fulfill({ response, body });
         });
       }
-      await page.addInitScript(({ mode, archives }) => {
+      await page.addInitScript(({ mode, archives, sounds }) => {
         if (mode === "short-mip") {
           window.Worker = class extends Worker {
             constructor(url, options) {
@@ -54,13 +57,13 @@ try {
           if (algorithm !== "SHA-256") return digest(algorithm, bytes);
           window.sizes.push(bytes.byteLength);
           if (mode === "reject") throw new Error("test blocked Web Crypto");
-          const archive = archives.includes(bytes.byteLength);
+          const archive = bytes.byteLength === sounds || archives.includes(bytes.byteLength);
           if ((mode === "wrong-archive" && archive) || (mode === "wrong-file" && !archive)) {
             return new ArrayBuffer(32);
           }
           return digest(algorithm, bytes);
         };
-      }, { mode, archives });
+      }, { mode, archives, sounds });
       const logs = [];
       page.on("console", (message) => logs.push(message.text()));
       const result = page.waitForEvent("console", (message) => mode.startsWith("wrong-") || mode === "corrupt"
@@ -77,7 +80,7 @@ try {
       } else if (mode !== "unavailable") {
         const sizes = await page.evaluate(() => window.sizes);
         for (const size of archives) assert.ok(sizes.includes(size), `missing archive digest for ${size} bytes`);
-        assert.ok(sizes.some((size) => !archives.includes(size)), "expected individual file digests");
+        assert.ok(sizes.some((size) => size !== sounds && !archives.includes(size)), "expected individual file digests");
         assert.ok(!logs.some((line) => line.includes("has SHA-256")));
       }
       if (mode === "short-mip") {

@@ -824,7 +824,7 @@ dependencies = [
 [[package]]
 name = "game-audio"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/game-audio.git?rev=29739b442ee0ef3aedb61a82845645ceeb8c7342#29739b442ee0ef3aedb61a82845645ceeb8c7342"
+source = "git+https://github.com/moritzbrantner/game-audio.git?rev=b16dc0e39d8e4dc21412fd8d6f4b652a49ad0a63#b16dc0e39d8e4dc21412fd8d6f4b652a49ad0a63"
 dependencies = [
  "js-sys",
  "kira",
@@ -3059,10 +3059,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7edef6a96b696d4e0cab5ee9ebb7ca155ed95f30a6b45bbb8b97d2727f02424"
 dependencies = [
  "lazy_static",
+ "symphonia-codec-pcm",
+ "symphonia-codec-vorbis",
  "symphonia-core",
  "symphonia-format-ogg",
  "symphonia-format-riff",
  "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-codec-pcm"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e04ba75686acbe43542fdd374571195f0530c0b7785ca25cc6840e9c6c4b6eea"
+dependencies = [
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-vorbis"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73d90b4fcf796137cc683c538282804ff9629f8ad9dbfd881fcbba331ac4e986"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
 ]
 
 [[package]]
