@@ -46,7 +46,7 @@ pub const PLAY_ONLINE_MAP: MapId = MapId::AssemblyWorks;
 /// Play Offline's fighters: the person and eleven bots, the default deathmatch's slots.
 pub const PLAY_ONLINE_FIGHTERS: u8 = DEATHMATCH_SLOTS;
 /// The maps Practice offers: small, medium and large.
-pub const PRACTICE_MAPS: [MapId; 8] = [
+pub const PRACTICE_MAPS: [MapId; 9] = [
     MapId::ProvingCell,
     MapId::AssemblyWorks,
     MapId::Drydock,
@@ -55,6 +55,7 @@ pub const PRACTICE_MAPS: [MapId; 8] = [
     MapId::Helix,
     MapId::Terminal,
     MapId::Foundry,
+    MapId::Reactor,
 ];
 
 /// A map's name for people.
@@ -71,6 +72,7 @@ pub const fn map_name(map: MapId) -> &'static str {
         MapId::Helix => "Helix",
         MapId::Terminal => "Terminal",
         MapId::Foundry => "Foundry",
+        MapId::Reactor => "Reactor",
     }
 }
 
@@ -124,19 +126,6 @@ impl MapInfo {
     pub const fn default_fighters(&self) -> u8 {
         self.most
     }
-
-    const fn class(&self) -> &'static str {
-        match self.map {
-            MapId::ProvingCell | MapId::Helix => "Small",
-            MapId::AssemblyWorks
-            | MapId::Split
-            | MapId::Cargo
-            | MapId::Terminal
-            | MapId::Foundry => "Medium",
-            MapId::Drydock => "Large",
-            MapId::Greybox | MapId::GreyboxYard => "Test",
-        }
-    }
 }
 
 /// [`PRACTICE_MAPS`]' [`MapInfo`], worked out once.
@@ -156,6 +145,7 @@ const PREVIEWS: [&[u8]; PRACTICE_MAPS.len()] = [
     include_bytes!("../assets/maps/helix.png"),
     include_bytes!("../assets/maps/terminal.png"),
     include_bytes!("../assets/maps/foundry.png"),
+    include_bytes!("../assets/maps/reactor.png"),
 ];
 
 /// The previews as textures of the frame's world.
@@ -485,6 +475,10 @@ const ENTRY_GAP: f32 = 12.0;
 const MAIN_TOP: f32 = 196.0;
 const CARD_GAP: f32 = 20.0;
 const ROW_HEIGHT: f32 = 36.0;
+/// A phone's rows, easier to hit, with the name on a line of its own.
+const TALL_ROW_HEIGHT: f32 = 56.0;
+/// The widest a card gets: its picture's height leaves two lines room above the controls.
+const CARD_WIDTH: f32 = 220.0;
 const FIELD_HEIGHT: f32 = 44.0;
 
 /// The packs the pinned `shooter-sounds` clips are made of and their authors, all CC0-1.0, as
@@ -931,43 +925,40 @@ impl Menu {
         Rect::new(self.left(), 28.0, 112.0, 40.0)
     }
 
-    /// Practice's map cards (side by side) or rows (stacked), in [`PRACTICE_MAPS`]' order.
+    /// Practice's maps in [`PRACTICE_MAPS`]' order: two lines of cards on a wide screen, else
+    /// two columns of rows, taller on a phone.
     fn cards(&self) -> Vec<Rect> {
         let left = self.left();
         let width = self.width();
-        if width >= CARDS {
-            let count = f32::from(u16::try_from(PRACTICE_MAPS.len()).unwrap());
-            let card = ((width - 2.0 * left - (count - 1.) * CARD_GAP) / count).min(340.0);
-            let height = (card - 16.0) * 9.0 / 16.0 + 112.0;
-            (0..PRACTICE_MAPS.len())
-                .map(|index| {
-                    #[allow(clippy::cast_precision_loss)]
-                    let x = left + index as f32 * (card + CARD_GAP);
-                    Rect::new(x, 96.0, card, height)
-                })
-                .collect()
+        let columns = if width >= CARDS {
+            PRACTICE_MAPS.len().div_ceil(2)
         } else {
-            let columns = if width >= NARROW { 2 } else { 1 };
-            let row = if columns == 2 {
-                (width - 2. * left - CARD_GAP) * 0.5
-            } else {
-                width - 2. * left
-            };
-            // One column of eight maps leaves a phone just room for the match's controls below.
-            let gap = if columns == 1 { 1.0 } else { 3.0 };
-            (0..PRACTICE_MAPS.len())
-                .map(|index| {
-                    #[allow(clippy::cast_precision_loss)]
-                    let y = 92.0 + (index / columns) as f32 * (ROW_HEIGHT + gap);
-                    let x = if index % columns == 0 {
-                        left
-                    } else {
-                        left + row + CARD_GAP
-                    };
-                    Rect::new(x, y, row, ROW_HEIGHT)
-                })
-                .collect()
-        }
+            2
+        };
+        let aside = if width < NARROW { 8.0 } else { CARD_GAP };
+        #[allow(clippy::cast_precision_loss)]
+        let room = (width - 2.0 * left - (columns - 1) as f32 * aside) / columns as f32;
+        // Both lines and the match's controls under them fill a screen's height.
+        let (top, wide, high, gap) = if width >= CARDS {
+            let card = room.min(CARD_WIDTH);
+            (96.0, card, (card - 16.0) * 9.0 / 16.0 + 56.0, 10.0)
+        } else if width >= NARROW {
+            (92.0, room, ROW_HEIGHT, 3.0)
+        } else {
+            (92.0, room, TALL_ROW_HEIGHT, 3.0)
+        };
+        (0..PRACTICE_MAPS.len())
+            .map(|index| {
+                #[allow(clippy::cast_precision_loss)]
+                let (column, line) = ((index % columns) as f32, (index / columns) as f32);
+                Rect::new(
+                    left + column * (wide + aside),
+                    top + line * (high + gap),
+                    wide,
+                    high,
+                )
+            })
+            .collect()
     }
 
     fn settings_rows(&self) -> SettingsRows {
@@ -1544,6 +1535,7 @@ impl Menu {
                     srgb(ORANGE, 1.0),
                 );
             }
+            let phone = self.width() < NARROW;
             let picture = if side_by_side {
                 Rect::new(
                     rect.x + 8.0,
@@ -1551,58 +1543,43 @@ impl Menu {
                     rect.width - 16.0,
                     (rect.width - 16.0) * 9.0 / 16.0,
                 )
+            } else if phone {
+                Rect::new(rect.x + 7.0, rect.y + 22.0, 50.0, 28.0)
             } else {
                 Rect::new(rect.x + 7.0, rect.y + 2.0, 57.0, 32.0)
             };
             if let Some(previews) = previews {
                 image(painter, picture, previews.textures[index]);
             }
-            let (text_x, text_y) = if side_by_side {
-                (rect.x + 16.0, picture.y + picture.height + 12.0)
-            } else {
-                (picture.x + picture.width + 10.0, rect.y + 2.0)
-            };
             let (w, h) = info.dimensions;
             let size = if w == h {
                 format!("{w} m")
             } else {
                 format!("{w} × {h} m")
             };
-            painter.text(
-                text_x,
-                text_y,
-                if side_by_side {
-                    (rect.width / 85.).min(2.15)
-                } else {
-                    1.8
-                },
-                map_name(info.map),
-                srgb(PALE, 1.0),
-            );
+            // Each line as large as it is meant to be, or as fits.
+            let mut line = |x: f32, y: f32, cell: f32, text: &str, color| {
+                let room = rect.x + rect.width - 6.0 - x;
+                let cell = cell.min(room / text_width(text, 1.0));
+                painter.text(x, y, cell, text, srgb(color, 1.0));
+            };
+            let name = map_name(info.map);
             let count = format!("{}–{} fighters", info.fewest, info.most);
+            let below = picture.y + picture.height;
+            let beside = picture.x + picture.width + 10.0;
             if side_by_side {
-                painter.text(
-                    text_x,
-                    text_y + 28.0,
-                    1.6,
-                    &format!("{} · {size}", info.class()),
-                    srgb(MUTED, 1.0),
-                );
-                painter.text(
-                    text_x,
-                    text_y + 49.0,
-                    1.8,
-                    &count,
-                    srgb(if chosen { ORANGE } else { MUTED }, 1.0),
-                );
+                let about = format!("{size} · {count}");
+                line(rect.x + 10.0, below + 7.0, 2.1, name, PALE);
+                let tint = if chosen { ORANGE } else { MUTED };
+                line(rect.x + 10.0, below + 29.0, 1.6, &about, tint);
+            } else if phone {
+                line(rect.x + 8.0, rect.y + 5.0, 1.8, name, PALE);
+                line(beside, picture.y, 1.5, &size, MUTED);
+                line(beside, picture.y + 15.0, 1.5, &count, MUTED);
             } else {
-                painter.text(
-                    text_x,
-                    text_y + 17.0,
-                    1.5,
-                    &format!("{size} · {count}"),
-                    srgb(MUTED, 1.0),
-                );
+                line(beside, rect.y + 2.0, 1.8, name, PALE);
+                let about = format!("{size} · {count}");
+                line(beside, rect.y + 19.0, 1.5, &about, MUTED);
             }
         }
         // How many fight, the person included, and Start.
@@ -2209,7 +2186,7 @@ mod tests {
 
     #[test]
     fn catalog_and_match_controls_fit_the_screen() {
-        for width in [405, 760, 960, 1220, 1280, 1920] {
+        for width in [320, 405, 760, 960, 1220, 1280, 1920] {
             let mut menu = menu();
             menu.frame(width, 720, None, None);
             for screen in [Screen::Practice, Screen::Private] {
@@ -2240,6 +2217,7 @@ mod tests {
                 (MapId::Helix, 2, 6, 6),
                 (MapId::Terminal, 4, 8, 8),
                 (MapId::Foundry, 4, 8, 8),
+                (MapId::Reactor, 4, 8, 8),
             ]
         );
         let mut menu = menu();

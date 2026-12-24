@@ -107,6 +107,20 @@ fn views(map: MapId) -> Vec<(Vec3, Vec3)> {
             // On the floor beside the line.
             (Vec3::new(4.6, 1.7, -2.), Vec3::new(-1., 1.9, -17.)),
         ],
+        MapId::Reactor => vec![
+            // From the gallery's south-west corner over the court to the core.
+            (Vec3::new(-11.6, 4.8, 11.2), Vec3::new(1., 2.4, -5.)),
+            // On the court beside the walkway.
+            (Vec3::new(-8.8, 1.8, 7.6), Vec3::new(1., 2.6, -1.5)),
+            // The north ramp to its landing, from the aisle.
+            (Vec3::new(17., 1.8, -19.6), Vec3::new(2., 2.2, -13.)),
+            // The west lift, raised, and its bridge to the gallery.
+            (Vec3::new(-15.2, 1.8, 7.), Vec3::new(-20., 2.8, -2.5)),
+            // Out on a gangway, over its open end.
+            (Vec3::new(0., 4.8, -10.8), Vec3::new(0.4, 1.4, 0.)),
+            // Along the gallery's west side to the lift.
+            (Vec3::new(-12.6, 4.8, 9.), Vec3::new(-14.5, 3.2, -6.)),
+        ],
         MapId::Split | MapId::Cargo => {
             let side = if map == MapId::Split { 17.0 } else { 19.0 };
             vec![

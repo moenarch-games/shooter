@@ -14,10 +14,12 @@
 //! ```text
 //! scripts/fetch-robot-kit.sh
 //! cargo run -p shooter-client --release --example menu_views -- [<directory>]
+//! SHOOTER_MENU_SIZE=780x1688 … menu_views -- <directory> reactor     # a phone, two pixels a point
 //! ```
 //!
 //! writes `01-menu.ppm`, `02-practice-proving-cell.ppm`, … into the directory (default
-//! `target/menu-views`). It exits non-zero on the first step that does not do what it should.
+//! `target/menu-views`), or with maps named after the directory only Practice on each and its
+//! match. It exits non-zero on the first step that does not do what it should.
 
 use shooter_client::app::App;
 use shooter_client::builder::saved::{self, MemoryBuilds, SavedBuilds};
@@ -28,7 +30,7 @@ use shooter_sim::robot::{BRAWLER, BULWARK, INTERCEPTOR, LOADOUTS, STALKER, WARDE
 use std::rc::Rc;
 use winit::keyboard::KeyCode;
 
-/// The frame's size.
+/// The frame's size (`SHOOTER_MENU_SIZE` asks for another).
 const SIZE: (u32, u32) = (1280, 720);
 
 struct Run {
@@ -160,7 +162,14 @@ fn main() -> Result<(), String> {
     // again on them (a restart), and nothing touches the machine's own.
     let prefs: Rc<dyn PrefStore> = Rc::new(MemoryPrefs::default());
     let builds: Rc<dyn SavedBuilds> = Rc::new(MemoryBuilds::default());
-    let gpu = Gpu::offscreen(SIZE.0, SIZE.1)?;
+    let (width, height) = std::env::var("SHOOTER_MENU_SIZE")
+        .ok()
+        .and_then(|size| {
+            let (width, height) = size.split_once('x')?;
+            Some((width.parse().ok()?, height.parse().ok()?))
+        })
+        .unwrap_or(SIZE);
+    let gpu = Gpu::offscreen(width, height)?;
     let mut run = Run {
         app: public(App::offscreen_with(
             None,
@@ -212,6 +221,7 @@ fn main() -> Result<(), String> {
         "helix",
         "terminal",
         "foundry",
+        "reactor",
         "drydock",
     ] {
         run.click(&format!("Map:{map}"))?;

@@ -76,6 +76,8 @@ pub const POINT_TICKS: u32 = TICK_HZ as u32;
 pub const TARGET_POINTS: u16 = 120;
 /// The zone's radius across the ground (units): 5 m. Provisional.
 pub const ZONE_RADIUS_UNITS: i32 = 500;
+/// The same on the reactor, whose core and walkway fill the first 5 m. Provisional.
+pub const REACTOR_ZONE_RADIUS_UNITS: i32 = 800;
 /// How far above the zone's base it reaches (units): 6 m, the floor and the high ground over
 /// it. Provisional.
 pub const ZONE_HEIGHT_UNITS: i32 = 600;
@@ -119,13 +121,16 @@ impl Zone {
 
 /// The zone of `map` (and of an arena outside the catalog: the middle of its floor). On the
 /// assembly works it takes in the floor round the assembly cradle and the gantry bridge's middle
-/// over it, the contested high ground; on every map it is the middle for now.
+/// over it, the contested high ground. The reactor's core fills the middle, so its zone is the
+/// court round it, moving walkway included.
 #[must_use]
 pub const fn zone_of(map: Option<MapId>) -> Zone {
-    let _ = map;
     Zone {
         base: Vec3i::new(0, 0, 0),
-        radius: ZONE_RADIUS_UNITS,
+        radius: match map {
+            Some(MapId::Reactor) => REACTOR_ZONE_RADIUS_UNITS,
+            _ => ZONE_RADIUS_UNITS,
+        },
         height: ZONE_HEIGHT_UNITS,
     }
 }

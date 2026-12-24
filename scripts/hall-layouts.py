@@ -49,8 +49,33 @@ def drop(m):
     m.block((0.95, 0.405, 0), (0.08, 0.02, 3.9), "hazard", detail=True)
 
 
+def walkway(m):
+    """A belt low enough to step onto. It has no side frames, so one can feed the next."""
+    m.ports(0, 2, 0.3)
+    m.solid((-1, 0, -1.2), (1, 0.3, 1.2), "walkable")
+    m.motion = {"surface": "body", "direction": [1, 0, 0], "speed": 1.0}
+    m.box((-1, 0, -1.2), (1, 0.282, 1.2), "gunmetal", {"+y": "grate"}, bevel=0)
+    for s in (-1, 1):
+        m.block((0, 0.15, s * 1.198), (1.8, 0.07, 0.004), "glow", detail=True)
+        m.block((0, 0.284, s * 1.13), (2, 0.004, 0.1), "hazard", bevel=0)
+    m.node = "tread"
+    for i in range(16):
+        m.block((-0.9375 + 0.125 * i, 0.29, 0), (0.041, 0.018, 2.1), "steel", bevel=0)
+
+
+def collar(m):
+    """The still floor between a reactor's core and the walkway round it."""
+    m.solid((-2.8, 0, -2.8), (2.8, 0.3, 2.8), "walkable")
+    m.box((-2.8, 0, -2.8), (2.8, 0.3, 2.8), "gunmetal", {"+y": "deck"}, bevel=0)
+    for s in (-1, 1):
+        m.block((0, 0.302, s * 2.72), (5.6, 0.004, 0.1), "yellow", bevel=0)
+        m.block((s * 2.72, 0.302, 0), (0.1, 0.004, 5.34), "yellow", bevel=0)
+
+
 hall_parts.PARTS["lift"] = ((4, 6.6, 4), lift)
 hall_parts.PARTS["drop"] = ((2, 1.46, 4), drop)
+hall_parts.PARTS["walkway"] = ((2, 0.3, 2.4), walkway)
+hall_parts.PARTS["collar"] = ((5.6, 0.305, 5.6), collar)
 
 
 def overhead(parts):
@@ -177,4 +202,69 @@ def foundry():
     return hall
 
 
-build(Path(output), [terminal(), laboratory(), foundry()], export=True)
+def round_about(quarter, key, x, z, turn=0, y=0, **moves):
+    """A part turned with its place, by quarters round the middle of the hall."""
+    for _ in range(quarter):
+        x, z = z, -x
+    return part(key, x, z, (turn + quarter) % 4, y, **moves)
+
+
+def reactor():
+    hall = plan("reactor", 48, 48, 73)
+    # Three loops round one core: a walkway that carries its riders, a gallery three metres
+    # up, and the aisle along the shield banks. The hall looks the same turned by half.
+    parts = hall["parts"]
+    parts[:] = [part("core", 0, 0), part("annulus", 0, 0, y=5.62), part("collar", 0, 0)]
+
+    def add(quarters, *args, **kw):
+        parts.extend(round_about(q, *args, **kw) for q in quarters)
+
+    every, ends, sides = range(4), (0, 2), (1, 3)
+    add(every, "pier", -2.34, -2.34)
+    for x in (-4.2, -2.2, -0.2, 1.8):
+        add(every, "walkway", x, -4, speed=2.5)
+    # The gallery: junctions at the corners, tunnels beside each middle, open bays between,
+    # and a gangway toward the core from each side to drop onto the walkway.
+    add(every, "junction", -12, -12)
+    add(every, "arcade", 0, -12)
+    for x in (-4, 4):
+        add(every, "passage", x, -12, 1)
+    for x in (-8, 8):
+        add(every, "bridge", x, -12, 1, 2.6)
+    add(every, "bridge", 0, -8, 0, 2.6)
+    # A ramp up at two sides, a lift at the other two, half a round apart. The producer's pit
+    # is under the western one.
+    add(ends, "arcade", 0, -16)
+    add(ends, "ramp-tall", 8, -16, 1)
+    for x, y, phase in ((-20, 0, 0), (20, 0.02, 0.5)):
+        parts.append(part("lift", x, 0, y=y, travel=4, dwell=3, phase=phase))
+    add(sides, "arcade", 4, -20)
+    add(sides, "bridge", 4, -16, 0, 2.6)
+    # Coolant pumps in the corners, staggered cover along the aisle and in the court.
+    add(every, "turbine", -18.4, -18.4)
+    add(every, "generator", -7.5, -19.5, 1)
+    add(every, "crate", -11, -16.4)
+    add(every, "crate", 7.7, -7.7)
+    add(ends, "rack", 9.6, -21.2, 1)
+    add(sides, "rack", 11, -20)
+    # Shield banks for walls, and the coolant mains under the roof.
+    for x in range(-22, 24, 4):
+        add(every, "shield", x, -23.56)
+    for z in range(-21, -3, 4):
+        add(every, "truss", 0, z, 1, 9.1)
+        add(every, "cables", 0, z, 1, 7.8)
+    parts.append(part("sign-sector-a", 0, -22.6, 0, 4))
+    parts.append(part("sign-sector-d", 0, 22.6, 2, 4))
+    overhead(parts)
+    return hall
+
+
+LAYOUTS = {
+    "terminal": terminal,
+    "laboratory": laboratory,
+    "foundry": foundry,
+    "reactor": reactor,
+}
+
+if __name__ == "__main__":
+    build(Path(output), [make() for make in LAYOUTS.values()], export=True)

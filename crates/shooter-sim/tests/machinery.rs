@@ -215,6 +215,55 @@ fn a_belt_carries_at_its_speed() {
     }
 }
 
+/// The Reactor's walkway is low enough to step onto, takes a resting robot all the way round the
+/// core from belt to belt, and never lets go of it on the way. Stopped, it takes nobody anywhere.
+#[test]
+fn the_walkway_circles_the_core() {
+    let lap = |arena: Arena, drive: Drive| {
+        let build = drive.build(0).unwrap_or(STANDARD);
+        let mut session = alone(arena, build, [900., 0., 60.]);
+        // From the court toward the core, up the kerb.
+        for _ in 0..6 * playtest::HZ {
+            let [x, y, z] = session.local().feet();
+            if y > 25. && x < 450. {
+                break;
+            }
+            session.tick(toward(&session, -100., 60. - z)).unwrap();
+        }
+        let feet = session.local().feet();
+        assert!(feet[1] > 25., "{drive:?} stuck at the kerb: {feet:?}");
+        let mut turned = 0.0_f32;
+        let mut ticks = 0;
+        let mut before = feet;
+        while turned.abs() < core::f32::consts::TAU && ticks < 30 * playtest::HZ {
+            session.tick(Intent::IDLE).unwrap();
+            ticks += 1;
+            let feet = session.local().feet();
+            assert!(
+                feet[1] > 25. && feet[0].abs().max(feet[2].abs()) < 520.,
+                "{drive:?} dropped after {turned} at {feet:?}"
+            );
+            let cross = before[2] * feet[0] - before[0] * feet[2];
+            let dot = before[0] * feet[0] + before[2] * feet[2];
+            turned += libm::atan2f(cross, dot);
+            before = feet;
+        }
+        (turned, ticks)
+    };
+    for drive in DRIVES {
+        let (turned, ticks) = lap(MapId::Reactor.arena(), drive);
+        println!("{drive:?}: {turned:.2} rad in {ticks} ticks");
+        assert!(
+            ticks < 30 * playtest::HZ,
+            "{drive:?} came {turned} rad round"
+        );
+    }
+    let mut still = MapId::Reactor.arena();
+    still.machinery.belts.clear();
+    let (turned, _) = lap(still, Drive::Legs);
+    assert!(turned.abs() < 0.2, "{turned}");
+}
+
 /// A client resuming from a snapshot mid-ride goes on exactly as the host does, with its own
 /// clock started at another time. Without the host's clock it does not.
 #[test]
@@ -303,48 +352,59 @@ fn a_client_predicts_a_ride_exactly() {
 #[test]
 #[ignore = "seeded bot matches, run in release"]
 fn bots_use_the_lifts() {
-    let mut total = 0;
-    for (drive, seed) in [
-        (Drive::Legs, 71),
-        (Drive::Legs, 15),
-        (Drive::Mixed, 71),
-        (Drive::Mixed, 92),
-    ] {
-        let mut session = Session::on_map(
-            MapId::Foundry,
-            Rules {
-                slots: 8,
-                handling: playtest::handling(),
-                ..Rules::deathmatch(seed)
-            },
-        )
-        .unwrap();
-        for slot in 0..8 {
-            if let Some(build) = drive.build(slot) {
-                session.rebuild(slot, build).unwrap();
-            }
-        }
-        let mut boarded = [false; 8];
-        let (mut up, mut roofs, mut line) = (0, 0, 0);
-        for _ in 0..120 * playtest::HZ {
-            session.step().unwrap();
-            for (slot, fighter) in session.fighters.iter().enumerate() {
-                let [x, y, z] = fighter.feet();
-                let shaft = (x.abs() - 1600.).abs() < 159. && z.abs() < 200.;
-                if !fighter.alive() || !shaft {
-                    boarded[slot] = false;
-                } else if y < 5. {
-                    boarded[slot] = true;
-                } else if y > 295. && boarded[slot] {
-                    boarded[slot] = false;
-                    up += 1;
+    for map in [MapId::Foundry, MapId::Reactor] {
+        let mut total = 0;
+        for (drive, seed) in [
+            (Drive::Legs, 71),
+            (Drive::Legs, 15),
+            (Drive::Mixed, 71),
+            (Drive::Mixed, 92),
+        ] {
+            let mut session = Session::on_map(
+                map,
+                Rules {
+                    slots: 8,
+                    handling: playtest::handling(),
+                    ..Rules::deathmatch(seed)
+                },
+            )
+            .unwrap();
+            for slot in 0..8 {
+                if let Some(build) = drive.build(slot) {
+                    session.rebuild(slot, build).unwrap();
                 }
-                roofs += u32::from(fighter.alive() && y > 295. && z < -250.);
-                line += u32::from(fighter.alive() && (95. ..110.).contains(&y) && x.abs() < 120.);
             }
+            let shaft = session.arena.machinery.lifts[0].boxes[0].0.x.abs() as f32;
+            let belts = session.arena.machinery.belts.clone();
+            let mut boarded = [false; 8];
+            let (mut up, mut above, mut carried) = (0, 0, 0);
+            for _ in 0..120 * playtest::HZ {
+                session.step().unwrap();
+                for (slot, fighter) in session.fighters.iter().enumerate() {
+                    let [x, y, z] = fighter.feet();
+                    let inside = (x.abs() - shaft).abs() < 159. && z.abs() < 200.;
+                    if !fighter.alive() || !inside {
+                        boarded[slot] = false;
+                    } else if y < 5. {
+                        boarded[slot] = true;
+                    } else if y > 295. && boarded[slot] {
+                        boarded[slot] = false;
+                        up += 1;
+                    }
+                    above += u32::from(fighter.alive() && y > 295. && !inside);
+                    let on = |belt: &shooter_sim::machinery::Belt| {
+                        (x - belt.center.x as f32).abs() <= belt.half[0] as f32
+                            && (z - belt.center.z as f32).abs() <= belt.half[1] as f32
+                            && (y - belt.center.y as f32).abs() < 5.
+                    };
+                    carried += u32::from(fighter.alive() && belts.iter().any(on));
+                }
+            }
+            println!(
+                "{map} {drive:?} {seed}: {up} rides up, {above} ticks upstairs, {carried} on belts"
+            );
+            total += up;
         }
-        println!("{drive:?} {seed}: {up} rides up, {roofs} ticks on the roofs, {line} on the line");
-        total += up;
+        assert!(total > 0, "{map}");
     }
-    assert!(total > 0);
 }

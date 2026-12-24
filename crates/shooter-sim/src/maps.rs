@@ -44,6 +44,7 @@ pub enum MapId {
     Helix,
     Terminal,
     Foundry,
+    Reactor,
 }
 
 /// The players a map is laid out for, inclusive. A recommendation for whoever sets up a
@@ -90,10 +91,13 @@ impl MapId {
     /// A Blender hall with a shared module scene and its collision export.
     #[must_use]
     pub const fn is_hall(self) -> bool {
-        matches!(self, Self::Helix | Self::Terminal | Self::Foundry)
+        matches!(
+            self,
+            Self::Helix | Self::Terminal | Self::Foundry | Self::Reactor
+        )
     }
     /// Every catalogued map.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Greybox,
         Self::GreyboxYard,
         Self::AssemblyWorks,
@@ -104,6 +108,7 @@ impl MapId {
         Self::Helix,
         Self::Terminal,
         Self::Foundry,
+        Self::Reactor,
     ];
     /// The map a match is played on when none is chosen.
     pub const DEFAULT: Self = Self::GreyboxYard;
@@ -122,6 +127,7 @@ impl MapId {
             Self::Helix => "helix",
             Self::Terminal => "terminal",
             Self::Foundry => "foundry",
+            Self::Reactor => "reactor",
         }
     }
 
@@ -139,6 +145,7 @@ impl MapId {
             Self::Helix => 8,
             Self::Terminal => 9,
             Self::Foundry => 10,
+            Self::Reactor => 11,
         }
     }
 
@@ -163,7 +170,7 @@ impl MapId {
             // 12 slots (practice, a host that sets none), only crowded.
             Self::ProvingCell | Self::Helix => Capacity { min: 2, max: 6 },
             // Large: from an 8-player match to the default 12, two spawn points to spare.
-            Self::Split | Self::Cargo | Self::Terminal | Self::Foundry => {
+            Self::Split | Self::Cargo | Self::Terminal | Self::Foundry | Self::Reactor => {
                 Capacity { min: 4, max: 8 }
             }
             Self::Drydock => Capacity { min: 8, max: 12 },
@@ -186,6 +193,7 @@ impl MapId {
             Self::Helix => crate::halls::LABORATORY.width,
             Self::Terminal => crate::halls::TERMINAL.width,
             Self::Foundry => crate::halls::FOUNDRY.width,
+            Self::Reactor => crate::halls::REACTOR.width,
             _ => depth,
         };
         (width, depth)
@@ -214,6 +222,7 @@ impl MapId {
             Self::Helix => crate::halls::helix(),
             Self::Terminal => crate::halls::terminal(),
             Self::Foundry => crate::halls::foundry(),
+            Self::Reactor => crate::halls::reactor(),
         })
     }
 }

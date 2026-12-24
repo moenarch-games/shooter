@@ -173,6 +173,14 @@ pub fn interior_view(map: MapId, seconds: f32) -> Option<(Vec3, Vec3)> {
             ),
             Vec3::new(0., 1.9, -18.),
         )),
+        MapId::Reactor => Some((
+            Vec3::new(
+                -11.6 + 0.9 * (seconds * 0.15).cos(),
+                4.8,
+                11.2 + 0.7 * (seconds * 0.18).cos(),
+            ),
+            Vec3::new(1., 2.4, -5.),
+        )),
         _ => None,
     }
 }
@@ -1244,6 +1252,21 @@ impl Lighting {
                 }),
                 ..Self::ASSEMBLY_WORKS
             },
+            MapId::Reactor => Self {
+                sun_direction: Vec3::new(0., -1., 0.2),
+                sun_color: Vec3::new(0.88, 1., 0.96),
+                sun_illuminance: 52000.,
+                ambient_color: Vec3::new(0.8, 0.96, 1.),
+                ambient_brightness: 9000.,
+                mist: Some((Vec3::new(0.09, 0.2, 0.2), 0.004)),
+                haze: Some(Haze {
+                    color: Vec3::new(0.2, 0.46, 0.46),
+                    start: 20.,
+                    end: 90.,
+                    density: 0.35,
+                }),
+                ..Self::ASSEMBLY_WORKS
+            },
             MapId::Cargo => Self {
                 mist: Some((Vec3::new(0.29, 0.165, 0.095), 0.009)),
                 sun_direction: Vec3::new(0., -1., -1.06),
@@ -1476,6 +1499,8 @@ mod tests {
             MapId::Cargo,
             MapId::Terminal,
             MapId::Helix,
+            MapId::Foundry,
+            MapId::Reactor,
         ]
         .map(Lighting::of);
         for (index, lighting) in kit.iter().enumerate() {

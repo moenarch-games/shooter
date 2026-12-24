@@ -184,16 +184,19 @@ def collision(data, layout):
             )
         if slope := item.get("slope"):
             foot, top = [world(item["sockets"][slope[k]]) for k in ("from", "to")]
-            if foot[0] != top[0] or foot[2] <= top[2] or foot[1] >= top[1]:
-                raise ValueError("Expected northbound ascent")
+            run = [round(100 * (b - a)) for a, b in zip(foot, top)]
+            if run[1] <= 0 or (run[0] == 0) == (run[2] == 0):
+                raise ValueError("Expected an ascent along one axis")
+            wide = round(50 * slope["width"])
             ramps.append(
                 (
                     [round(50 * (a + b)) for a, b in zip(foot, top)],
                     [
-                        round(50 * slope["width"]),
-                        round(50 * (top[1] - foot[1])),
-                        round(50 * (foot[2] - top[2])),
+                        abs(run[0]) // 2 or wide,
+                        run[1] // 2,
+                        abs(run[2]) // 2 or wide,
                     ],
+                    ("Pos" if sum(run[::2]) > 0 else "Neg") + ("X" if run[0] else "Z"),
                 )
             )
     if len(ramps) != 2 or len(boxes) + len(ramps) > STATICS:
@@ -210,12 +213,13 @@ def pack(source):
         geometry(source, layout)
         boxes, ramps, lifts, belts = collision(data, layout)
         text += f"pub(crate) const {layout['theme'].upper()}: Hall = Hall {{\n    width: {layout['width']}, depth: {layout['depth']},\n"
-        for name, items in [("blocks", boxes), ("ramps", ramps)]:
-            text += (
-                f"    {name}: &[\n"
-                + "".join(f"        ({c}, {h}),\n" for c, h in items)
-                + "    ],\n"
-            )
+        text += "    blocks: &[\n"
+        text += "".join(f"        ({c}, {h}),\n" for c, h in boxes)
+        text += "    ],\n    ramps: &[\n"
+        text += "".join(
+            f"        ({c}, {h}, RampRise::{rises}),\n" for c, h, rises in ramps
+        )
+        text += "    ],\n"
         text += "    lifts: &[\n"
         for cars, rise, travel, dwell, phase in lifts:
             cars = ", ".join(f"({c}, {h})" for c, h in cars)

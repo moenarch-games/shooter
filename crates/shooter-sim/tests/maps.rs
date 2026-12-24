@@ -711,7 +711,12 @@ fn gallery_routes_and_spawns() {
 
 #[test]
 fn hall_routes_and_supplies() {
-    for map in [MapId::Helix, MapId::Terminal, MapId::Foundry] {
+    for map in [
+        MapId::Helix,
+        MapId::Terminal,
+        MapId::Foundry,
+        MapId::Reactor,
+    ] {
         // Lifts stand at their lower stops, as a robot that boards one finds them.
         let mut arena = map.arena();
         for lift in &mut arena.machinery.lifts {
@@ -748,5 +753,32 @@ fn hall_routes_and_supplies() {
                 "{map} isolated {station:?}"
             );
         }
+    }
+}
+
+/// The reactor treats both teams alike: whatever stands on one side stands on the other, turned
+/// by half round the core.
+#[test]
+fn the_reactor_is_the_same_from_both_ends() {
+    let arena = MapId::Reactor.arena();
+    let turned = |at: Vec3i| Vec3i::new(-at.x, at.y, -at.z);
+    let near = |a: Vec3i, b: Vec3i| {
+        (a.x - b.x).abs() <= 1 && (a.y - b.y).abs() <= 2 && (a.z - b.z).abs() <= 1
+    };
+    // The shell has the producer's pit under one lift only.
+    for piece in (arena.pieces.iter()).filter(|p| p.center().y - p.half().y > -20) {
+        assert!(
+            arena.pieces.iter().any(|other| {
+                near(other.center(), turned(piece.center())) && near(other.half(), piece.half())
+            }),
+            "{piece:?}"
+        );
+    }
+    let points = arena.bot_points();
+    let pads = arena.module_pads.iter().map(|pad| pad.center);
+    let stations = arena.stations.iter().map(|station| station.center);
+    let all: Vec<Vec3i> = points.into_iter().chain(pads).chain(stations).collect();
+    for at in &all {
+        assert!(all.contains(&turned(*at)), "{at:?}");
     }
 }

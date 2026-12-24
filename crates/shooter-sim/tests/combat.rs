@@ -47,6 +47,7 @@ fn control() {
         MapId::Helix,
         MapId::Terminal,
         MapId::Foundry,
+        MapId::Reactor,
     ] {
         let mut ticks = [0_u32; 4];
         for seed in [31, 71, 101] {
@@ -149,7 +150,12 @@ fn hall_tracks_cross_from_either_ramp() {
 #[test]
 #[ignore = "seeded hall traversal, run in release"]
 fn hall_bots_leave_starts_and_engage() {
-    for map in [MapId::Helix, MapId::Terminal, MapId::Foundry] {
+    for map in [
+        MapId::Helix,
+        MapId::Terminal,
+        MapId::Foundry,
+        MapId::Reactor,
+    ] {
         for drive in [Drive::Legs, Drive::Mixed] {
             let run = playtest(map, zone::<1200>, map.capacity().max, drive, 71, 45);
             report(&format!("{map} {drive:?}"), &run);

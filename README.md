@@ -398,10 +398,17 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
 - `foundry` (40 × 56 m, 4–8 recommended) runs. Two freight lifts, half a round apart, open the
   passage roofs north of the ramps. A second crossing joins the roofs in front of the furnace
   and drops onto the casting line, which carries its riders back to the control point.
+- `reactor` (48 × 48 m, 4–8 recommended) is three loops round one core. A walkway low enough to
+  step onto carries its riders round it, a gallery rings the court 3 m up, and an aisle follows
+  the shield walls. Ramps climb to the gallery from two sides and lifts from the other two. Each
+  side has a gangway to drop off toward the walkway. The hall looks the same turned by half, so
+  both teams meet the same map. Its control zone is the court round the core, with a radius of 8 m
+  instead of 5.
 
-All three appear in Practice and private rooms. Each has 12 starts including two upstairs, a
-rail capacitor on the crossing, thrusters on the floor (the Foundry's lie on its furnace
-crossing) and five resupply stations with the game's usual salvage. The recommendations are
+All four appear in Practice and private rooms. Each has 12 starts including two upstairs and
+five or six resupply stations with the game's usual salvage. Helix, Terminal and Foundry have a
+rail capacitor on the crossing and thrusters on the floor (the Foundry's lie on its furnace
+crossing). The Reactor has two of each on its gallery. The recommendations are
 provisional. Two ramps provide permanent access. Helix and Terminal keep their freight lift
 parked at ground level.
 
@@ -409,7 +416,9 @@ parked at ground level.
 alone, so the host, replays and predicting clients agree on it with nothing on the wire: a
 client takes the clock from the snapshot's tick. Its car is one solid column down to the pit,
 so nobody is ever under it. Whoever stands on a deck or a belt is carried before its own move
-is swept. A rising deck draws in a rider who overhangs its open ends. Bots wait for a ride.
+is swept. A rising deck draws in a rider who overhangs its open ends. Bots wait for a ride. A
+belt that ends at another's side hands its rider over: the corners of the Reactor's walkway
+work that way.
 
 **Rebuild the hall maps.** Use Blender 5.3 with
 [Asset Tooling at d2589dca](https://github.com/moritzbrantner/asset-tooling/tree/d2589dca)
@@ -424,21 +433,24 @@ cargo test --locked --release -p shooter-sim --test maps --test combat -- hall_ 
 cargo test --locked --release -p shooter-sim --test machinery -- --include-ignored
 cargo test --locked -p shooter-client --lib halls
 cargo build --locked -p shooter-client --example arena_views
-for map in helix terminal foundry; do
+for map in helix terminal foundry reactor; do
   heavy --gpu target/debug/examples/arena_views "$map" "target/$map"
   heavy --gpu target/debug/examples/arena_views "$map" crates/shooter-client/assets/maps thumbnail
 done
 cargo build --locked -p shooter-client --example menu_views
-heavy --gpu target/debug/examples/menu_views target/hall-matches helix terminal foundry
+heavy --gpu target/debug/examples/menu_views target/hall-matches helix terminal foundry reactor
 ```
 
-Edit the route cuts and cover in `scripts/hall-layouts.py`. Inspect the three scenes in
+Edit the route cuts and cover in `scripts/hall-layouts.py`. Inspect the four scenes in
 `target/hall-source/Hall.blend`. The packer checks the scene transforms against Hall.json,
 keeps the near meshes and instances, and replaces embedded textures with the existing arena
 atlas and per-surface KTX2 tiles. Commit the packed scenes and tiles together with the generated
-`hall_data.rs` and previews. The game uses centimetres, a continuous ground plane and two
-northbound slopes. A different slope direction requires extending the importer and traversal
-checks. A part placed with `travel`, `dwell` and `phase`, or with a belt's `speed`, runs in the
+`hall_data.rs` and previews. Blender numbers its meshes across all halls, so a new hall renames
+those in the older GLBs: restore an older GLB when only its names differ. The game uses
+centimetres, a continuous ground plane and two slopes, each along one axis. In `halls.rs`
+`match_floor` places a mirrored hall with a crossing between its ramps. `arena` places any other,
+mirrored or turned by half.
+A part placed with `travel`, `dwell` and `phase`, or with a belt's `speed`, runs in the
 game: the packer reads what moves from the module's `motion`, and `moving_parts_follow` checks
 the drawn cars and treads against the simulation. `machinery_ride` films a ride. The part's
 module must be `lift`, whose car has a skirt, since a `freight` car shows the open shaft below

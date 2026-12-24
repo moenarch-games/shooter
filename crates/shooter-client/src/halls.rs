@@ -12,6 +12,7 @@ pub(crate) struct Halls {
     laboratory: OnceCell<Vec<Part>>,
     terminal: OnceCell<Vec<Part>>,
     foundry: OnceCell<Vec<Part>>,
+    reactor: OnceCell<Vec<Part>>,
 }
 
 /// One module's mesh where it is placed, and what moves it.
@@ -80,6 +81,7 @@ impl Halls {
             MapId::Helix => (&self.laboratory, assets!("laboratory")),
             MapId::Terminal => (&self.terminal, assets!("terminal")),
             MapId::Foundry => (&self.foundry, assets!("foundry")),
+            MapId::Reactor => (&self.reactor, assets!("reactor")),
             _ => unreachable!("only hall maps"),
         };
         cache.get_or_init(|| data.upload(world, metal, &map.arena_template().machinery))
@@ -186,10 +188,11 @@ fn baked_walkways_match_physics() {
         (MapId::Helix, assets!("laboratory")),
         (MapId::Terminal, assets!("terminal")),
         (MapId::Foundry, assets!("foundry")),
+        (MapId::Reactor, assets!("reactor")),
     ] {
         let scene = gltf::Gltf::from_slice(data.scene).unwrap();
         let arena = map.arena();
-        let mut slopes = Vec::new();
+        let mut slopes = std::collections::BTreeSet::new();
         for placement in scene.default_scene().unwrap().nodes() {
             if !placement.name().unwrap().ends_with("-ramp-tall") {
                 continue;
@@ -206,27 +209,28 @@ fn baked_walkways_match_physics() {
             let foot = socket(".foot");
             let top = socket(".top");
             let mid = (foot + top) * 0.5;
-            let ramp = arena
-                .pieces
-                .iter()
-                .find(|p| matches!(p, Piece::Ramp { .. }) && (p.center().x < 0) == (mid.x < 0.))
-                .unwrap();
             #[allow(clippy::cast_precision_loss)]
             let metres = |v: shooter_sim::physics::Vec3i| {
                 Vec3::new(v.x as f32, v.y as f32, v.z as f32) * 0.01
             };
-            assert!(mid.distance(metres(ramp.center())) < 0.01);
-            assert!(
-                (top - foot)
-                    .abs()
-                    .distance(metres(ramp.half()) * Vec3::new(0., 2., 2.))
-                    < 0.01
-            );
-            slopes.push(ramp.center().x);
+            let (index, half, rises) = (arena.pieces.iter().enumerate())
+                .find_map(|(index, piece)| match *piece {
+                    Piece::Ramp {
+                        center,
+                        half,
+                        rises,
+                    } if mid.distance(metres(center)) < 0.01 => Some((index, half, rises)),
+                    _ => None,
+                })
+                .expect("a slope where the ramp is drawn");
+            // It climbs the way the drawn ramp does, over the same run.
+            #[allow(clippy::cast_precision_loss)]
+            let [x, z] = rises.direction().map(|v| v as f32);
+            let climb = metres(half) * Vec3::new(2. * x, 2., 2. * z);
+            assert!((top - foot).distance(climb) < 0.01, "{map}: {foot} {top}");
+            slopes.insert(index);
         }
-        slopes.sort_unstable();
         assert_eq!(slopes.len(), 2);
-        assert!(slopes[0] < 0 && slopes[1] > 0);
         for (index, bytes) in data.surface.iter().enumerate() {
             let tile = crate::robots::kit::decode_texture(bytes, index == 0, 0).unwrap();
             assert_eq!((tile.width, tile.height, tile.levels.len()), (512, 512, 10));
