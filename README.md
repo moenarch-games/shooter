@@ -182,12 +182,15 @@ stick wherever it lands and sprints when it pushes forward past the ring. Draggi
 screen (or Fire, All and Hook while held) looks. Around Fire are jump, precision aim (Aim, a
 toggle: the view zooms and turrets track the reticle), the grapple, the energy blade, crouch and
 every gun at once (All, the layout's middle-button group). A card for each gun switches to it.
-Pick up, Rebuild, Resupply, Repair and Edit Robot show only while they do something, as the client
-tells the page (`window.shooterTouchHud`); ⋯ has the scores and self-destruct and ❚❚ pauses. The
+Pick up, Reassemble, Resupply, Repair and Edit Robot show only while they do something, as the client
+tells the page (`window.shooterTouchHud`); ⋯ has Reassemble at any time, the scores and
+self-destruct, and ❚❚ pauses. The
 drawn health moves to the top left, clear of the thumbs and a notch. The page keeps what they hold
 in `window.shooterTouch` and the client presses the same keys and mouse buttons a keyboard and
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
-new. In the builder a finger is the left mouse button (tap Ready to start).
+new. The Workshop and Reassemble have their own phone layout (below, **Robot builder** and **Live
+rebuilding**): while reassembling, the left thumb keeps the move stick. Held upright, a phone is asked
+to turn; a tap there turns it where the browser allows it.
 
 **Pages build and startup.** `scripts/build-web.sh --pages` omits WebAssembly debug names.
 Leave off `--pages` to keep function names for profiling. The Pages workflow caches Cargo
@@ -551,7 +554,7 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 (no air jump or slide since #133, Atlas D2.i133.2), Shift sprints, C crouches, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
-**Self-destruct**); G opens live rebuilding and selects the nearest loose part in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
+**Self-destruct**); G opens live rebuilding with what is in your bag or in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
 **Resupply stations**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
@@ -865,9 +868,10 @@ main menu's Robot Workshop opens it with no match (Done makes the build active a
 edit, both returning to the menu; #154, #155; its help says Enter: Done there), and a
 directly started match (`--connect` / `--map`, `?connect=` / `?map=`) opens on it: nothing plays
 (and online nothing connects) until you press Ready. The robot stands in the middle, drawn from the kits as in the match, with its sockets
-marked; the part catalogue (every part and weapon with its build points, each chassis size once
-under a power switch that makes the robot electric or combustion, its root swapped in place, #130)
-and the presets to start from (two to a row) are on the left: the `standard` build and five
+marked. On the left a tab for each group of parts (Robots, Body, Moving, Weapons, Power, Gear; keys 1
+to 6) opens a drawer with their pictures and build points, each chassis size once under a switch
+that makes the robot electric or fuelled, its root swapped in place (#130). Robots holds your saves
+and the presets to start from: the `standard` build and five
 armored roles (#183, [captures](docs/captures/183/), `robot_gallery`'s `presets.ppm`):
 `interceptor` (the rover's four wheels, a rapid-cycler SMG, blade and grapple, plates front and
 back), `bulwark` (the mini-tank's tracks, rail gun, SMG and blade beside a front plate, a back
@@ -885,38 +889,45 @@ the assembly works; fights are slow (1 to 5 kills), as for the other non-legged 
 The dog uses the interim leg drive; the rover and mini-tank steer differentially on their own
 actuators (#169, [captures](docs/captures/169/): each in the Workshop, made active and in a
 practice match, from `menu_views`); the steer-car steers its rear wheels on its servos (#170,
-below). The component inspector is on
-the right (the selected part, or the part in hand: cells, mass, health, points, electricity or fuel
-stored, a chassis' drive, what a generator makes at the robot's rate, motor, the electricity or fuel
-a shot costs, its turn in degrees and its mod), and the budget along the bottom: build points and
-parts against their limits, the robot's power, mass, electricity, fuel and the generators' output,
-whether the build is valid (or the rule it breaks), and, in orange, what its powertrain cannot
-supply ("drive: combustion needs an engine", "part 9 needs a fuel tank"): advice only, the build
-stays valid. Drag a part from the catalogue onto a socket, or click it and click sockets to place
-copies; the sockets it fits light up (sockets hidden behind other parts are not shown). The
+below). On the right is the part in hand or selected: what it is for, its figures (a gun's damage, range,
+rate and cost with its mod), its mods as buttons and what can be done with it. With neither it shows
+the whole robot: health, weight, electricity, recharge, fuel and weapons. The points used, and what
+the part being placed would add, are along the top with Undo, Redo, Mirror, Controls and Done. What
+a build breaks, or what its powertrain cannot supply ("drive: combustion needs an engine"), is said
+over the robot's feet: the latter is advice only, the build stays valid.
+
+Click a part and it shows where it fits best (`builder::placing`): guns up front and high, legs and
+wheels low and outside, plates in front, supplies behind, beside its like on the other side. It
+faces the way it works on every mount, read off the shipped builds, so a gun on a flank still points
+forward. The view turns to it. Enter or Place puts it there; or click any lit mount to place a copy, or
+drag the part from its card. Sockets hidden behind other parts are not shown. The
 socket under the pointer is the cell of the face the pointer is over, found by a ray from the
 camera through the pointer into the parts' boxes (#124), so crowded faces, cells beside a taken
 footprint, large parts and turned parents resolve to the cell actually under it; over a part
 without sockets, or just off the robot, the pointer snaps to the nearest lit socket. That socket
-previews the part there turned as it is in hand, with its real geometry, its box and the cells
+previews the part with its real geometry, its box and the cells
 its footprint reserves (the simulation's own footprint), or, if the rules refuse it, the box
-and footprint in red, the cell another part holds and that part marked and the reason (for a
-taken cell, which part is in the way and to turn the part or pick a free socket). What a click
-commits is the build the preview showed. Click a part to select it. R, T and F turn the part in
+and footprint in red, the cell another part holds and that part marked and the reason. What a click
+commits is the build the preview showed. Mirror (N) puts a new part on both sides at once, one edit.
+
+Click a part to select it, then V or drag it to move it, with all it carries, to another mount; C takes
+another like it in hand; M cycles a weapon's mods; X or Delete removes it and what hangs from it (never
+the root chassis: with a chassis in hand "Start with it" starts over). R, T and F turn the part in
 hand (or, with nothing in hand, the selected part) about its socket's normal, pitch and roll
 axes by the step, a quarter turn (G steps to an eighth, then about a degree, and back; Shift
 turns back, Ctrl a degree whatever the step; exact either way). The root chassis turns too, in
 the robot's frame and everything on it with it (#73, Atlas D2.i73.1): pitched a quarter turn a
 chassis lies along the robot as an animal's body (the `hound` fixture: the 40 × 40 × 80 chassis on
-four legs), while forward, the aim and the controls stay the robot's. M cycles a weapon's mods, X or
-Delete removes a part and what hangs from it (never the root chassis: "new frame" starts over
-from a chassis in hand), Z undoes an edit and Y or Shift+Z redoes it (back to the exact build),
-Escape cancels a drag, drops what is in hand or deselects, right drag or the arrow keys turn the
-view, the wheel zooms. A pitched or rolled part stays seated on the face it attaches to (#124):
+four legs), while forward, the aim and the controls stay the robot's. Z undoes an edit and Y or
+Shift+Z redoes it (back to the exact build), Escape cancels a drag, drops what is in hand or
+deselects. Drag beside the robot, right drag or the arrow keys turn the
+view, the wheel zooms, and up close the view follows the selected part. A pitched or rolled part
+stays seated on the face it attaches to (#124):
 it turns about its first cell and rests its lowest corner on the face, and it reserves the cells
 of the face it lies over (an SMG pitched a quarter lies across two cells and takes both; turned
 a degree it keeps to its own), the simulation's one rule for the preview, the hitboxes, the
-bodies and the drawing alike (wire 30, replay format 23). A drop the rules refuse keeps the part in hand. A further chassis mounts
+bodies and the drawing alike (wire 30, replay format 23). A drop the rules refuse keeps the part in
+hand. A further chassis mounts
 on a socket like any part, so frames of several cuboids build up. Every edit goes through the
 simulation's one validation path: an edit that breaks a structural rule (a taken cell, a mod
 that does not fit, the part ceiling) is refused with the reason, and only the build points may
@@ -928,18 +939,26 @@ browser keeps Ctrl+T, so the fine pitch step there is G's).
 When your robot is destroyed, the respawn counts down as before, with "[B] Edit Robot" on
 screen: B opens the builder on the build you come back as and holds the respawn, at no time
 limit, even across a round's start, until you press Ready and the host shows the build
-configured (an input flag, `Intent::edit`; a lost connection lets go of it). While alive there
-is no rebuilding. In the browser the page hides its own overlays while the builder is open. Not
+configured (an input flag, `Intent::edit`; a lost connection lets go of it). While alive, Reassemble
+changes the robot with what it finds (below, **Live rebuilding**). In the browser the page hides its own overlays while the builder is open. Not
 in the builder yet: typed exact angles
 and a testing chamber (post-beta).
 
+**On a phone** a screen lower than 560 CSS pixels gets the same panels with finger-sized buttons, laid
+out 400 units high (`builder::view::panels`), clear of a notch; the controls panel stays on the
+desktop. A tap is a click, except that a tap on a lit mount moves the preview there and a second tap,
+or Place, places it (`builder::view::touch`). A finger scrolls the drawer up and down, carries a part
+out of it sideways and turns the view anywhere else; two zoom. A second tap on the open tab folds the
+drawer away. The parts' pictures (`assets/parts.png`) are rendered from the kits by
+`scripts/part-pictures.sh`: run it after adding a part or preset or changing a model.
+
 **Saved builds** (`shooter_client::builder::saved`, #140). In the builder, before the match,
-between lives and in the Workshop, B (or Builds) opens the builds panel in the inspector's place: type a name
-(letters, digits, `-`, Space for `_`, up to 16; Backspace erases) and press Enter or Save to save
+between lives and in the Workshop, the Robots tab (B) keeps them: type a name
+(letters, digits, `-`, Space for `_`, up to 16; Backspace erases; a phone asks for it) and press Enter
+or Save to save
 the build on the bench with its control layout (the build's preset if you kept it). A name
-already saved asks first: Save again (Overwrite?) to write over it. Click a listed save and Load
-puts it on the bench (one edit: Z takes it back), or Delete removes it on a second press. Escape
-or Back closes the panel. A save is a versioned envelope (magic `SHBD`, format version, name, the
+already saved asks first: Save again (Overwrite?) to write over it. Click a listed save to put it
+on the bench (one edit: Z takes it back); Delete removes it on a second press. A save is a versioned envelope (magic `SHBD`, format version, name, the
 build in the simulation's wire encoding, `shooter_sim::wire::encode_build`, and the layout in
 `encode_bindings`), kept as hex text. Loading puts the save through the bench's validation (every
 rule but the build-point ceiling, so a build over budget saved while you were working on it comes
@@ -955,7 +974,8 @@ the same envelope, its name the save that held exactly the readied build and lay
 none), kept with the preferences rather than among the saves, so deleting or overwriting a save
 never changes what plays; reading it back also applies the beta catalog's full verdict (the
 build points too). [Captures](docs/captures/155/).
-`cargo run -p shooter-client --release --example builder_views -- <dir>` renders the bench
+`cargo run -p shooter-client --release --example builder_views -- <dir>` (`<dir> phone`: the phone
+layout, `field_views -- <dir> phone` Reassemble's; [captures](docs/captures/workshop/)) renders the bench
 (before the match, a part being placed, snapping on a crowded face, a part turned about each
 axis, a refused placement, a turned parent, a part selected again, a selected weapon, the
 controls panel, the saved builds panel, an over-budget build, a build between lives) offscreen;
@@ -1115,33 +1135,38 @@ They can defend a station while refilling. Values are provisional (Atlas Q2.i123
 `--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
-**Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Rebuild on touch,
+**Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Reassemble on touch,
 rebindable as `robot.salvage`) while alive. The camera swings around to face your robot
-in the arena. Keep driving with WASD while you build. Right-drag or drag empty space
-to orbit independently of steering, and scroll to zoom. Press G or Escape to ease back
+in the arena. Keep driving with WASD or the move stick while you build. Drag beside the robot
+to orbit independently of steering, and scroll or pinch to zoom. Press G, Escape or Done to ease back
 to your previous aim. The match continues and you can take damage.
 
+- What the robot had when it set out and has lost is named at the top and outlined where it was. With
+  any of it in your bag or in reach, **V** (Put everything back) mounts all of it where it was, one
+  part after the other.
 - Walk within 1.5 m of a dropped weapon. The nearest available one gets a green
   outline and a hint with its remaining health and the current pickup binding.
   Press **B** or tap **Pick up** to collect it. With a full bag, use **G** or
-  **Rebuild** to fit it directly. Destroyed weapons still leave no pickup.
+  **Reassemble** to fit it directly. Destroyed weapons still leave no pickup.
   The bag holds six parts. Carried parts keep their health and modifications,
   never expire and contribute nothing to the robot until installed. Death or
   leaving the slot releases them. B still opens Edit Robot while dead.
 - A short chime and a 2.5-second notice confirm the part, mod, health and slot.
   The new slot pulses green. Press **G** then its **number** immediately and
   choose a lit socket. Removing a part leaves the other numbers alone. New
-  pickups take the first free slot. Dim cards have no fit in the starting
-  orientation. Try rotating the part or freeing a mount.
+  pickups take the first free slot. Dim cards fit nowhere as they face by
+  themselves. Try rotating the part or freeing a mount.
 - **G** opens the bar with carried parts first, followed by nearby floor parts
-  you can still fit directly. **Q / E** cycle across pages, **1–6** select a
-  visible card, and Tab advances a page. Click a mount or drag a card onto it.
+  you can still fit directly, with their pictures and health. **Q / E** cycle across pages, **1–6**
+  select a visible card, and Tab advances a page. A picked part shows where the robot lost one like
+  it, else on the best free mount, facing the way it works. **V** or Enter mounts it there; a click on
+  another lit mount or a card dragged onto one mounts it there instead.
   R, Y and F rotate yaw, pitch and roll. Shift reverses rotation and Ctrl
   makes a fine adjustment. Right-click clears the selection.
-- **C** switches between mounting and detaching. In detach mode click a leaf
-  part to store it, then choose its next mount. The chassis stays attached.
-  A full bag prevents detaching. **T** drops the selected carried part at
-  your feet for anyone to take. Up to 16 dropped items last 30 seconds each. Station stock has its own allowance.
+- There are no modes: click a part of the robot to see its health and **C** (Take off) puts it in the
+  bag, outermost parts first. The chassis stays attached. A full bag prevents it. **T** drops the
+  selected carried part at your feet for anyone to take. Up to 16 dropped items last 30 seconds each.
+  Station stock has its own allowance.
 - Removal is immediate. A new part slides in and locks over 0.6 seconds (36 ticks).
   On chassis, beams, rails and adapters the collar turns 45° over the incoming
   tabs before it pulls the part flush. Only the collar turns, preserving the chosen orientation.

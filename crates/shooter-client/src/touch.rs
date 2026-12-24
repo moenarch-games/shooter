@@ -90,6 +90,8 @@ pub struct Frame {
     /// On a touch device, also while it is not playing: what a notch or rounded corner takes of
     /// the screen's width on the left.
     pub inset: Option<f32>,
+    /// The same on the right.
+    pub inset_right: f32,
 }
 
 impl Frame {
@@ -144,6 +146,7 @@ pub struct Touch {
     keys: Vec<KeyCode>,
     held: u32,
     inset: Option<f32>,
+    inset_right: f32,
 }
 
 /// What the page's match controls show, as JSON: the buttons that do something now
@@ -173,6 +176,12 @@ impl Touch {
     #[must_use]
     pub const fn inset(&self) -> Option<f32> {
         self.inset
+    }
+
+    /// The screen's insets left and right, none off a touch device.
+    #[must_use]
+    pub fn insets(&self) -> [f32; 2] {
+        [self.inset.unwrap_or(0.0), self.inset_right]
     }
 
     /// Whether the touch controls were playing at the last frame.
@@ -220,6 +229,7 @@ impl Touch {
         };
         self.on = frame.on;
         self.inset = frame.inset;
+        self.inset_right = frame.inset_right;
         self.keys = keys;
         self.held = held;
         changes

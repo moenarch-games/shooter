@@ -584,7 +584,7 @@ pub fn action_registry() -> ActionRegistry {
             vec![key("Backspace"), pad_button(standard::BACK)],
         ),
         (COLLECT, "Pick up a part", vec![key("KeyB")]),
-        (SALVAGE, "Rebuild and equip nearby parts", vec![key("KeyG")]),
+        (SALVAGE, "Reassemble the robot", vec![key("KeyG")]),
         (RESUPPLY, "Resupply at a station (hold)", vec![key("KeyX")]),
     ];
     ActionRegistry {

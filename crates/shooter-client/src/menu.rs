@@ -180,12 +180,13 @@ impl Previews {
     }
 }
 
-/// A PNG (RGB or RGBA, 8 bits) as an sRGB texture.
-fn decode(bytes: &[u8]) -> Result<TextureData, String> {
+/// A PNG (RGB, RGBA or a palette, 8 bits) as an sRGB texture.
+pub(crate) fn decode(bytes: &[u8]) -> Result<TextureData, String> {
     let failed = |error: png::DecodingError| format!("a map preview: {error}");
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .map_err(failed)?;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    // A palette becomes the colours it stands for.
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().map_err(failed)?;
     let mut buffer = vec![
         0;
         reader

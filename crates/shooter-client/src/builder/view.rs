@@ -1,36 +1,44 @@
 //! The builder on screen, the same natively and in the browser: the robot on the bench drawn from
 //! the kits ([`crate::robots`]) in the middle, its sockets and the selected part's or the
-//! previewed part's box and footprint marked over it, and around it the drawn panels
-//! ([`crate::overlay`]'s painter): the part catalogue and the named loadouts to start from on
-//! the left, the component inspector on the right, and the budget, the validation status and
-//! Ready along the bottom.
+//! previewed part's box and footprint marked over it, and around it the panels ([`panels`]): the
+//! parts by group with their pictures, the part in hand or selected with what can be done with
+//! it, and the build points, undo and Ready along the top.
 //!
-//! **Mouse.** Drag a part from the catalogue onto a socket, or click it to take it in hand and
-//! click sockets to place copies. The sockets it fits light up. The socket under the pointer is
-//! found by a ray from the camera through the pointer ([`Builder::pick`]): the first part box it
-//! meets, and the socket cell of that box's face it meets (so a crowded face, a cell beside a
-//! taken footprint, a large part and a turned parent all resolve to the cell actually under the
-//! pointer, and sockets behind other parts are never taken); where the ray meets no socket face
-//! (over a part with no sockets, or just off the robot), the nearest lit socket within a few
-//! pixels. The socket under the pointer previews the part there turned as it is in hand: its
-//! real geometry, its box and the cells its footprint reserves, or, if the rules refuse it, its
-//! box and footprint in red, the cells another part holds marked, and the reason. Click a part
-//! on the robot to select it. Right drag (or the arrow keys) turns the view round the robot, the
-//! wheel zooms; a right click drops what is in hand.
+//! **Taking and placing.** A part taken from the drawer goes on the best free socket for it as a
+//! preview ([`super::placing`]), turned to face the way it works, and the view swings there: Place
+//! (Enter) puts it there, any other lit socket moves the preview. With the mouse the socket under
+//! the pointer previews the part and a click places a copy; a part can also be dragged from the
+//! drawer onto its socket. The socket under the pointer is found by a ray from the camera through
+//! the pointer ([`Builder::pick`]): the first part box it meets, and the socket cell of that box's
+//! face it meets (so a crowded face, a cell beside a taken footprint, a large part and a turned
+//! parent all resolve to the cell actually under the pointer, and sockets behind other parts are
+//! never taken); where the ray meets no socket face, the nearest lit socket within a few pixels.
+//! The preview is the part's real geometry, its box and the cells its footprint reserves, or, if
+//! the rules refuse it, its box and footprint in red, the cells another part holds marked, and
+//! the reason. Mirror places a second one on the robot's other side.
+//!
+//! **Editing.** Click a part on the robot to select it: move it (or drag it) to another socket
+//! with everything on it, turn it, copy it, pick its mod, remove it.
+//!
+//! **Fingers.** A tap is a click, except that a tap on a lit socket only moves the preview there
+//! (a second tap on it, or Place, places it): a finger hides what it touches. A finger scrolls
+//! the drawer up and down and drags a part out of it sideways, turns the view anywhere else, and
+//! two zoom.
 //!
 //! **Keys.** R, T and F turn the part in hand (or, with nothing in hand, the selected part) about
 //! its socket's normal, pitch and roll axes by the step (G changes it: a quarter turn, an eighth,
-//! about a degree; Shift turns back, Ctrl a degree whatever the step); M changes a weapon's mod,
-//! Delete removes the selected part and what hangs from it, Z undoes and Shift+Z or Y redoes,
-//! Escape cancels a drag, drops what is in hand or deselects, Enter is Ready. In the Workshop
+//! about a degree; Shift turns back, Ctrl a degree whatever the step); V moves, C copies, M
+//! changes a weapon's mod, N mirrors, Delete removes the selected part and what hangs from it, Z
+//! undoes and Shift+Z or Y redoes, 1 to 6 open a tab, Escape cancels a drag, drops what is in
+//! hand or deselects, Enter places what is previewed, else is Ready. In the Workshop
 //! (shooter#155) Ready is Done, which makes the build active, and Escape with nothing to let go of
-//! is Back; the key help says so.
+//! is Back.
 //!
-//! **Saved builds** (shooter#140). B (or BUILDS) opens the builds panel in the inspector's place
-//! ([`super::saved`]): letters, digits, `-` and Space type the name, Backspace erases, Enter or
-//! SAVE saves the build and its control layout (a name already saved waits for a second press
-//! to overwrite), a click on a listed save picks it, LOAD puts it on the bench (one edit undo
-//! takes back) and DELETE removes it on a second press. Escape or BACK closes the panel.
+//! **Saved builds** (shooter#140). The first tab (B) keeps and lists them
+//! ([`super::saved`]): letters, digits, `-` and Space type the name (a phone asks for it), Enter
+//! or Save saves the build and its control layout (a name already saved waits for a second press
+//! to overwrite), a listed one goes on the bench (one edit undo takes back) and Delete removes it
+//! on a second press.
 //!
 //! **Pointer geometry.** The pointer arrives in the window's pixels and the frame is drawn in
 //! the surface's ([`Builder::resize`] tells the builder the window's size): in the browser both
@@ -41,22 +49,28 @@
 //! chassis' centre there, so the match goes on unseen while the person builds.
 
 mod field;
+mod panels;
+mod touch;
 pub(crate) use field::FieldView;
+pub use panels::{Tab, arm_alone, supply_line, workshop_builds};
+pub use touch::Finger;
 
 use super::controls::{ControlsBench, gait_name, mode_name, output_name, source_name};
+use super::pictures::Pictures;
 use super::saved::{self, Confirm, SavedBuilds, Shelf};
 use super::{
-    Axis, BENCH, FINE, Proposal, Refusal, Step, Workbench, degrees, describe, part_name, weapon_of,
-    with_power,
+    Axis, BENCH, FINE, Proposal, Refusal, Step, Workbench, degrees, describe, part_name, placing,
+    weapon_of, with_power,
 };
 use crate::camera::FOV_Y;
 use crate::gfx::World;
 use crate::overlay::palette::{GRAPHITE, MUTED, OLIVE, ORANGE, PALE, RED, STEEL};
-use crate::overlay::{Painter, mod_name, srgb, text_width};
+use crate::overlay::{Painter, mod_name, prose_width, srgb, text_width};
 use crate::robots::track::rest_frame;
 use crate::robots::{RobotState, RobotView, Robots};
 use crate::scene::{self, METRES_PER_UNIT};
 use crate::ui::Item;
+use panels::{Look, pill};
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::scene::Scene;
 use shooter_sim::aim::{AimArm, ArmSize};
@@ -65,9 +79,10 @@ use shooter_sim::energy::{Pool, Resource};
 use shooter_sim::mechanics::{Placement, placement_of, placements, sockets};
 use shooter_sim::robot::parts::{HINGE, ROTOR};
 use shooter_sim::robot::{
-    Assembly, BETA, CELL_MM, Kind, LOADOUTS, MAX_PARTS, Orientation, PartId, PartType, PartTypeId,
-    Power, SocketId,
+    Assembly, BETA, CELL_MM, Kind, LOADOUTS, MAX_PARTS, ModId, Orientation, PartId, PartType,
+    PartTypeId, Power, SocketId,
 };
+use std::rc::Rc;
 use winit::keyboard::KeyCode;
 
 /// Where the bench's robot has its root chassis' centre (metres): far above every arena.
@@ -105,6 +120,8 @@ pub enum Action {
 /// A clickable panel item.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
+    /// Opens a tab of the drawer (a second press on a low screen folds it away).
+    Tab(Tab),
     Catalogue(PartTypeId),
     AimArm(ArmSize),
     /// Switches the robot's power, electric or combustion (shooter#130): its root chassis and
@@ -113,46 +130,62 @@ pub enum Target {
     Loadout(usize),
     /// A new robot from the chassis in hand.
     NewFrame,
+    /// Puts the part in hand where it is previewed.
+    Place,
+    /// Lets go of what is in hand or selected.
+    Cancel,
+    /// Takes the selected part, with what hangs from it, to another socket.
+    Move,
+    /// Another of the selected part in hand.
+    Copy,
+    /// New parts go on both sides of the robot.
+    Mirror,
     Rotate(Axis, i32),
     /// The next rotation step.
     Step,
+    /// The next mod that fits.
     Mod,
+    SetMod(Option<ModId>),
     Remove,
     Undo,
     Redo,
     Ready,
     /// Back to the main menu (the Workshop's).
     Back,
-    /// Opens or closes the controls panel in the inspector's place.
+    /// Opens or closes the controls panel in the right panel's place.
     Controls,
     /// A binding's row in the controls panel.
     Binding(usize),
     /// The controls panel's buttons.
     Edit(ControlEdit),
-    /// Opens or closes the builds panel in the inspector's place.
+    /// The saved builds' tab, ready to type a name, or back to the tab before.
     Builds,
-    /// A saved build's row in the builds panel.
+    /// The name to save under.
+    Name,
+    /// A saved build's row: puts it on the bench.
     Saved(usize),
-    /// The builds panel's buttons.
+    /// The saved builds' buttons.
     Shelf(ShelfEdit),
+    /// Live rebuild: a place in the bag.
+    Bag(usize),
+    /// Live rebuild: the selected part goes in the bag.
+    TakeOff,
+    /// Live rebuild: the bag's selected part goes on the floor.
+    Discard,
+    /// Live rebuild: every part the robot lost and the person has goes back.
+    PutBack,
+    /// Live rebuild: the next parts in reach.
+    Page,
+    /// Back to the match.
+    Leave,
 }
 
-/// What a builds panel button does ([`super::saved::Shelf`]).
+/// What a saved builds button does ([`super::saved::Shelf`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShelfEdit {
     Save,
     Load,
     Delete,
-}
-
-/// What the inspector's place shows.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Side {
-    Parts,
-    /// The controls panel, with this many bindings.
-    Controls(usize),
-    /// The builds panel, with this many saves.
-    Builds(usize),
 }
 
 /// What a controls panel button does to the layout ([`super::controls::ControlsBench`]).
@@ -176,7 +209,7 @@ pub enum ControlEdit {
     Gait,
 }
 
-/// A rectangle in layout units (720 high).
+/// A rectangle in layout units ([`Builder::units_high`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rect {
     pub x: f32,
@@ -203,304 +236,6 @@ impl Rect {
     }
 }
 
-/// Layout units.
-const MARGIN: f32 = 16.0;
-const CATALOGUE_WIDTH: f32 = 248.0;
-const INSPECTOR_WIDTH: f32 = 272.0;
-const BAR_HEIGHT: f32 = 92.0;
-const ROW: f32 = 18.0;
-/// A catalogue or loadout row: tighter than [`ROW`], its text's height, so every catalogue part
-/// and loadout fits above the bar at 720 lines (shooter#182: with the demolition charge).
-const CATALOGUE_ROW: f32 = 12.0;
-
-/// The paired build is a workshop choice alongside the match's role presets.
-fn workshop_loadout(index: usize) -> (&'static str, Assembly) {
-    if index == LOADOUTS.len() {
-        ("Twin SMG", shooter_sim::robot::TWIN_SMG)
-    } else {
-        LOADOUTS[index]
-    }
-}
-const CELL: f32 = 2.0;
-/// The font cell of the smaller text: a glyph cell snaps to whole pixels, so below 2 it reads no
-/// smaller at 720 lines; it stays one name for the lines that would shrink first.
-const SMALL: f32 = 2.0;
-/// A line of text.
-const LINE: f32 = 18.0;
-const READY_WIDTH: f32 = 196.0;
-const BACK_WIDTH: f32 = 120.0;
-/// The inspector's key help at its foot.
-const HELP: [&str; 7] = [
-    "SHIFT+KEY: TURN BACK",
-    "CTRL+KEY: 1 DEGREE",
-    "Z UNDO, Y REDO",
-    "RIGHT DRAG: VIEW",
-    "WHEEL: ZOOM",
-    "ESC: CANCEL, DROP",
-    "ENTER: READY",
-];
-/// The Workshop's (shooter#155): Enter is Done, and Escape with nothing to let go of is Back.
-const WORKSHOP_HELP: [&str; 7] = [
-    "SHIFT+KEY: TURN BACK",
-    "CTRL+KEY: 1 DEGREE",
-    "Z UNDO, Y REDO",
-    "RIGHT DRAG: VIEW",
-    "WHEEL: ZOOM",
-    "ESC: CANCEL, DROP, BACK",
-    "ENTER: DONE",
-];
-#[allow(clippy::cast_precision_loss)]
-const HELP_HEIGHT: f32 = HELP.len() as f32 * LINE + 8.0;
-/// The binding rows the controls panel shows.
-const CONTROL_ROWS: usize = 14;
-/// The saves the builds panel lists, from this far down it.
-const SHELF_ROWS: usize = 20;
-const SHELF_TOP: f32 = 146.0;
-
-/// The panels for a frame `width` units wide.
-struct Layout {
-    catalogue: Rect,
-    inspector: Rect,
-    bar: Rect,
-    /// The Workshop's Back button, left of Ready.
-    back: bool,
-}
-
-impl Layout {
-    fn of(width: f32) -> Self {
-        let bar = Rect::new(
-            MARGIN,
-            720.0 - MARGIN - BAR_HEIGHT,
-            width - 2.0 * MARGIN,
-            BAR_HEIGHT,
-        );
-        let top = MARGIN;
-        let height = bar.y - 8.0 - top;
-        Self {
-            catalogue: Rect::new(MARGIN, top, CATALOGUE_WIDTH, height),
-            inspector: Rect::new(
-                width - MARGIN - INSPECTOR_WIDTH,
-                top,
-                INSPECTOR_WIDTH,
-                height,
-            ),
-            bar,
-            back: false,
-        }
-    }
-
-    /// The Workshop's Back button: left of Ready, as tall.
-    fn back(&self) -> Rect {
-        let ready = self.ready();
-        Rect::new(
-            ready.x - BACK_WIDTH - 10.0,
-            ready.y,
-            BACK_WIDTH,
-            ready.height,
-        )
-    }
-
-    /// The power switch's row, each catalogue part's (a chassis once a size: the switch picks
-    /// its power, shooter#130), then the loadouts', two to a row.
-    fn catalogue_rows(&self) -> Vec<(Rect, Target)> {
-        let x = self.catalogue.x + 6.0;
-        let width = self.catalogue.width - 12.0;
-        let mut rows = Vec::new();
-        let mut y = self.catalogue.y + 26.0;
-        rows.push((Rect::new(x, y, width, CATALOGUE_ROW), Target::Power));
-        y += CATALOGUE_ROW;
-        for kind in catalogue_parts() {
-            if kind.id == ROTOR.id {
-                for size in [ArmSize::Small, ArmSize::Large] {
-                    rows.push((Rect::new(x, y, width, CATALOGUE_ROW), Target::AimArm(size)));
-                    y += CATALOGUE_ROW;
-                }
-            }
-            rows.push((
-                Rect::new(x, y, width, CATALOGUE_ROW),
-                Target::Catalogue(kind.id),
-            ));
-            y += CATALOGUE_ROW;
-        }
-        // The loadouts' heading (6 below the last part, 14 high) and 2 more (shooter#181: the
-        // battery cell's row still fits above the bar at 720 lines).
-        y += 22.0;
-        let half = width / 2.0;
-        for index in 0..=LOADOUTS.len() {
-            #[allow(clippy::cast_precision_loss)]
-            let column = (index % 2) as f32;
-            rows.push((
-                Rect::new(x + column * half, y, half, CATALOGUE_ROW),
-                Target::Loadout(index),
-            ));
-            if index % 2 == 1 {
-                y += CATALOGUE_ROW;
-            }
-        }
-        rows
-    }
-
-    /// Where the loadouts' heading is.
-    fn loadouts_heading(&self) -> f32 {
-        self.catalogue.y + 26.0 + CATALOGUE_ROW * (catalogue_parts().count() + 3) as f32 + 6.0
-    }
-
-    /// The inspector's buttons.
-    fn buttons(&self) -> Vec<(Rect, Target)> {
-        let x = self.inspector.x + 10.0;
-        let half = (self.inspector.width - 26.0) / 2.0;
-        let mut y = self.inspector.y + 250.0;
-        let mut buttons = Vec::new();
-        let rows = [
-            (Target::Rotate(Axis::Yaw, -1), Target::Rotate(Axis::Yaw, 1)),
-            (
-                Target::Rotate(Axis::Pitch, -1),
-                Target::Rotate(Axis::Pitch, 1),
-            ),
-            (
-                Target::Rotate(Axis::Roll, -1),
-                Target::Rotate(Axis::Roll, 1),
-            ),
-            (Target::Step, Target::NewFrame),
-            (Target::Mod, Target::Remove),
-            (Target::Undo, Target::Redo),
-        ];
-        for (left, right) in rows {
-            buttons.push((Rect::new(x, y, half, 24.0), left));
-            buttons.push((Rect::new(x + half + 6.0, y, half, 24.0), right));
-            y += 28.0;
-        }
-        buttons.push((Rect::new(x, y, half, 24.0), Target::Controls));
-        buttons.push((Rect::new(x + half + 6.0, y, half, 24.0), Target::Builds));
-        buttons
-    }
-
-    /// The builds panel's name field.
-    fn name_field(&self) -> Rect {
-        Rect::new(
-            self.inspector.x + 10.0,
-            self.inspector.y + 30.0,
-            self.inspector.width - 20.0,
-            24.0,
-        )
-    }
-
-    /// The builds panel's buttons, in pairs under the name field.
-    fn builds_buttons(&self) -> Vec<(Rect, Target)> {
-        let x = self.inspector.x + 10.0;
-        let half = (self.inspector.width - 26.0) / 2.0;
-        let y = self.inspector.y + 62.0;
-        vec![
-            (Rect::new(x, y, half, 24.0), Target::Shelf(ShelfEdit::Save)),
-            (
-                Rect::new(x + half + 6.0, y, half, 24.0),
-                Target::Shelf(ShelfEdit::Load),
-            ),
-            (
-                Rect::new(x, y + 28.0, half, 24.0),
-                Target::Shelf(ShelfEdit::Delete),
-            ),
-            (
-                Rect::new(x + half + 6.0, y + 28.0, half, 24.0),
-                Target::Builds,
-            ),
-        ]
-    }
-
-    /// The builds panel's rows (the first [`SHELF_ROWS`] of `count` saves).
-    fn builds_rows(&self, count: usize) -> Vec<(Rect, Target)> {
-        let x = self.inspector.x + 6.0;
-        let width = self.inspector.width - 12.0;
-        (0..count.min(SHELF_ROWS))
-            .map(|index| {
-                #[allow(clippy::cast_precision_loss)]
-                let y = self.inspector.y + SHELF_TOP + ROW * index as f32;
-                (Rect::new(x, y, width, ROW), Target::Saved(index))
-            })
-            .collect()
-    }
-
-    /// The controls panel's binding rows (the first [`CONTROL_ROWS`] of `count`).
-    fn control_rows(&self, count: usize) -> Vec<(Rect, Target)> {
-        let x = self.inspector.x + 6.0;
-        let width = self.inspector.width - 12.0;
-        (0..count.min(CONTROL_ROWS))
-            .map(|index| {
-                #[allow(clippy::cast_precision_loss)]
-                let y = self.inspector.y + 58.0 + ROW * index as f32;
-                (Rect::new(x, y, width, ROW), Target::Binding(index))
-            })
-            .collect()
-    }
-
-    /// The controls panel's buttons: the gait at the top, the edits in pairs at the foot, and
-    /// the way back to the parts.
-    fn control_buttons(&self) -> Vec<(Rect, Target)> {
-        let x = self.inspector.x + 10.0;
-        let full = self.inspector.width - 20.0;
-        let half = (self.inspector.width - 26.0) / 2.0;
-        let mut buttons = vec![(
-            Rect::new(x, self.inspector.y + 28.0, full, 22.0),
-            Target::Edit(ControlEdit::Gait),
-        )];
-        let mut y = self.inspector.y + 58.0 + ROW * CONTROL_ROWS as f32 + 30.0;
-        for (left, right) in [
-            (ControlEdit::Preset, ControlEdit::Add),
-            (ControlEdit::Key, ControlEdit::Mouse),
-            (ControlEdit::Mode, ControlEdit::Output),
-            (ControlEdit::Invert, ControlEdit::Delete),
-            (ControlEdit::Weaker, ControlEdit::Stronger),
-            (ControlEdit::Part, ControlEdit::FlipPart),
-        ] {
-            buttons.push((Rect::new(x, y, half, 24.0), Target::Edit(left)));
-            buttons.push((
-                Rect::new(x + half + 6.0, y, half, 24.0),
-                Target::Edit(right),
-            ));
-            y += 28.0;
-        }
-        buttons.push((Rect::new(x, y, full, 24.0), Target::Controls));
-        buttons
-    }
-
-    fn ready(&self) -> Rect {
-        Rect::new(
-            self.bar.x + self.bar.width - READY_WIDTH - 10.0,
-            self.bar.y + 10.0,
-            READY_WIDTH,
-            self.bar.height - 20.0,
-        )
-    }
-
-    /// Every clickable item: the catalogue's, what the inspector's place shows, and Ready.
-    fn targets(&self, side: Side) -> Vec<(Rect, Target)> {
-        let mut targets = self.catalogue_rows();
-        match side {
-            Side::Controls(bindings) => {
-                targets.extend(self.control_rows(bindings));
-                targets.extend(self.control_buttons());
-            }
-            Side::Builds(saves) => {
-                targets.extend(self.builds_rows(saves));
-                targets.extend(self.builds_buttons());
-            }
-            Side::Parts => targets.extend(self.buttons()),
-        }
-        targets.push((self.ready(), Target::Ready));
-        if self.back {
-            targets.push((self.back(), Target::Back));
-        }
-        targets
-    }
-
-    /// Whether `at` is on a panel (not on the blueprint).
-    fn on_panel(&self, at: Vec2) -> bool {
-        [self.catalogue, self.inspector, self.bar]
-            .iter()
-            .any(|panel| panel.contains(at))
-    }
-}
-
 /// A socket as drawn this frame.
 #[derive(Clone, Copy, Debug)]
 struct Spot {
@@ -521,6 +256,8 @@ const HALF_CELL: f32 = CELL_MM as f32 / 2_000.0;
 /// How far (layout units) from a lit socket the pointer still snaps to it when its ray meets no
 /// socket face.
 const SNAP_REACH: f32 = 14.0;
+/// The same for a finger.
+const FINGER_REACH: f32 = 34.0;
 
 /// A part's box in the world (metres).
 #[derive(Clone, Copy, Debug)]
@@ -612,9 +349,9 @@ struct Camera {
 }
 
 impl Camera {
-    /// At `eye` looking at `target`, on a `size` frame.
+    /// At `eye` looking at `target`, on a `size` frame `units_high` layout units high.
     #[allow(clippy::cast_precision_loss)]
-    fn new(eye: Vec3, target: Vec3, size: (u32, u32)) -> Self {
+    fn new(eye: Vec3, target: Vec3, size: (u32, u32), units_high: f32) -> Self {
         let back = (eye - target).normalize_or(Vec3::Z);
         let right = Vec3::Y.cross(back).normalize_or(Vec3::X);
         let size = Vec2::new(size.0.max(1) as f32, size.1.max(1) as f32);
@@ -625,7 +362,7 @@ impl Camera {
             back,
             focal: 1.0 / (0.5 * FOV_Y).tan(),
             size,
-            scale: size.y / 720.0,
+            scale: size.y / units_high,
         }
     }
 
@@ -660,19 +397,37 @@ fn bench_center(build: &Assembly) -> Vec3 {
     BENCH_AT - rest_frame(build, Vec3::ZERO, Vec3::X).w_axis.truncate()
 }
 
+/// Where the part in hand is previewed until it is placed, and the turn it takes there if it is
+/// not the one the socket suggests.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Pin {
+    part: PartId,
+    socket: SocketId,
+    turn: Option<Orientation>,
+}
+
+/// What the sockets' fits were worked out for.
+type FitsFor = (
+    Assembly,
+    Option<PartTypeId>,
+    Orientation,
+    Option<ArmSize>,
+    bool,
+    Option<PartId>,
+);
+
 /// The builder: the bench, the view round it and the pointer.
 #[derive(Clone, Debug)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct Builder {
     field: Option<field::Field>,
     pub bench: Workbench,
     /// The control layout for the robot on the bench ([`super::controls`]).
     pub controls: ControlsBench,
-    /// The controls panel is open in the inspector's place.
+    /// The controls panel is open in the right panel's place.
     pub controls_open: bool,
-    /// The saved builds ([`super::saved`]) and whether their panel is open in the inspector's
-    /// place.
+    /// The saved builds ([`super::saved`]).
     pub shelf: Shelf,
-    pub builds_open: bool,
     pub stage: Stage,
     /// The build Ready sent, until the match shows it configured (the host accepted it).
     pub ready: Option<Assembly>,
@@ -680,20 +435,61 @@ pub struct Builder {
     pub notice: Option<String>,
     /// How far a rotation key turns.
     pub step: Step,
+    /// The drawer's tab, whether it is open, and how far each tab is scrolled.
+    tab: Tab,
+    tab_before: Tab,
+    drawer: bool,
+    scroll: [f32; Tab::ALL.len()],
+    /// The keys type the name to save under.
+    naming: bool,
+    pictures: Option<Rc<Pictures>>,
     /// The pointer (the window's pixels), the window's size (the pointer's space, once known)
     /// and the frame's size (the drawn surface's pixels).
     cursor: Vec2,
     window: Option<(u32, u32)>,
     size: (u32, u32),
-    /// The placement under the pointer in the last frame.
+    /// The window's pixels per CSS pixel, and the shares of its width a notch takes left and
+    /// right.
+    density: f32,
+    insets: [f32; 2],
+    /// The person points with fingers, and what those on the screen are doing.
+    fingers: bool,
+    touches: touch::Touches,
+    /// The panel item under the mouse in the last frame.
+    hover: Option<Target>,
+    /// The placement previewed in the last frame.
     proposal: Option<Proposal>,
+    pinned: Option<Pin>,
+    /// The next frame pins the part in hand on the best socket for it, and turns the view there.
+    seek: bool,
+    face_pin: bool,
+    /// The part in hand turns by itself to face the way it works on each socket.
+    auto: bool,
+    /// The turn it takes on each socket then.
+    places: Vec<((PartId, SocketId), Orientation)>,
+    mirror: bool,
+    /// The part in hand is this one of the robot's, on its way to another socket.
+    moving: Option<PartId>,
     /// The view round the robot: radians about +Y from +X, radians up, and a zoom factor.
     azimuth: f32,
     elevation: f32,
     zoom: f32,
-    /// The right button held: the pointer where the orbit last was, and whether it moved.
+    /// Where the view is turning to by itself.
+    swing: Option<(f32, f32)>,
+    /// Where the robot is on the frame (-1 to 1 each way): the middle of the room it has.
+    centre: Option<Vec2>,
+    /// How far the view is from the robot (metres), on its way to where the zoom puts it.
+    distance: Option<f32>,
+    /// How far off its middle the view looks at the robot (metres), up close.
+    aside: Vec3,
+    /// The time since the last frame.
+    seconds: f32,
+    /// A button held to turn the view: the pointer where the orbit last was, and whether it
+    /// moved.
     orbit: Option<(Vec2, bool)>,
-    /// A catalogue part being dragged (the left button held since it was pressed on its row).
+    /// The button went down on the selected part, there: dragging moves it.
+    grab: Option<(Vec2, PartId)>,
+    /// A part being dragged (the left button held since it was pressed on its card).
     dragging: bool,
     arm: Option<ArmSize>,
     shift: bool,
@@ -706,7 +502,7 @@ pub struct Builder {
     preview_frame: Mat4,
     /// Which sockets the part in hand fits: for the bench state it was worked out for.
     fits: Vec<bool>,
-    fits_for: Option<(Assembly, Option<PartTypeId>, Orientation, Option<ArmSize>)>,
+    fits_for: Option<FitsFor>,
 }
 
 /// Keep the straight-ahead mounting pose identical on the bench and in the bag.
@@ -743,23 +539,13 @@ pub(crate) fn fits_now(
     item: &shooter_sim::salvage::Salvage,
 ) -> bool {
     let (build, damage) = shooter_sim::salvage::connected(build, damage);
-    sockets(&build).into_iter().any(|spot| {
-        let (yaw, pitch, roll) =
-            mount_turn(&build, spot.part, item.kind, Orientation::IDENTITY).raw();
-        shooter_sim::salvage::mount_at(
-            &build,
-            &damage,
-            item,
-            shooter_sim::robot::RawMount {
-                parent: spot.part.0,
-                socket: spot.socket.0,
-                yaw,
-                pitch,
-                roll,
-            },
-        )
-        .is_some()
-    })
+    let fits = |parent, socket, turn| {
+        let turn = mount_turn(&build, parent, item.kind, turn);
+        let at = field::raw_mount(parent, socket, turn);
+        shooter_sim::salvage::mount_at(&build, &damage, item, at).map(|_| turn)
+    };
+    let (_, best) = placing::survey(&build, &sockets(&build), item.kind, fits);
+    best.is_some()
 }
 
 impl Builder {
@@ -771,19 +557,42 @@ impl Builder {
             controls: ControlsBench::new(build, None),
             controls_open: false,
             shelf: Shelf::new(saved::platform()),
-            builds_open: false,
             stage,
             ready: None,
             notice: None,
             step: Step::default(),
+            tab: Tab::default(),
+            tab_before: Tab::default(),
+            drawer: true,
+            scroll: [0.0; Tab::ALL.len()],
+            naming: false,
+            pictures: None,
             cursor: Vec2::ZERO,
             window: None,
             size: (1280, 720),
+            density: 1.0,
+            insets: [0.0; 2],
+            fingers: false,
+            touches: touch::Touches::default(),
+            hover: None,
             proposal: None,
+            pinned: None,
+            seek: false,
+            face_pin: false,
+            auto: false,
+            places: Vec::new(),
+            mirror: false,
+            moving: None,
             azimuth: 0.55,
             elevation: 0.3,
             zoom: 1.0,
+            swing: None,
+            centre: None,
+            distance: None,
+            aside: Vec3::ZERO,
+            seconds: 0.0,
             orbit: None,
+            grab: None,
             dragging: false,
             arm: None,
             shift: false,
@@ -792,7 +601,7 @@ impl Builder {
             parts: Vec::new(),
             eye: Vec3::ZERO,
             preview_frame: Mat4::from_translation(BENCH_AT),
-            camera: Camera::new(Vec3::X, Vec3::ZERO, (1280, 720)),
+            camera: Camera::new(Vec3::X, Vec3::ZERO, (1280, 720), 720.0),
             fits: Vec::new(),
             fits_for: None,
         }
@@ -809,35 +618,27 @@ impl Builder {
     /// The builder keeping its saved builds in `store` (by default this client's,
     /// [`saved::platform`]).
     #[must_use]
-    pub fn with_store(mut self, store: std::rc::Rc<dyn SavedBuilds>) -> Self {
+    pub fn with_store(mut self, store: Rc<dyn SavedBuilds>) -> Self {
         self.shelf = Shelf::new(store);
         self
     }
 
-    /// What the inspector's place shows.
-    fn side(&self) -> Side {
-        if self.builds_open {
-            Side::Builds(self.shelf.names.len())
-        } else if self.controls_open {
-            Side::Controls(self.controls.layout().bindings.len())
-        } else {
-            Side::Parts
-        }
+    /// The builder with the parts' pictures, for a person pointing with fingers or not.
+    #[must_use]
+    pub fn with_look(mut self, pictures: Option<Rc<Pictures>>, fingers: bool) -> Self {
+        self.pictures = pictures;
+        self.fingers = fingers;
+        self
+    }
+
+    pub(crate) fn show_pictures(&mut self, pictures: Option<Rc<Pictures>>) {
+        self.pictures = pictures;
     }
 
     fn scale(&self) -> f32 {
         #[allow(clippy::cast_precision_loss)]
         let height = self.size.1.max(1) as f32;
-        height / 720.0
-    }
-
-    fn layout(&self) -> Layout {
-        #[allow(clippy::cast_precision_loss)]
-        let width = self.size.0 as f32 / self.scale();
-        Layout {
-            back: self.stage == Stage::Workshop,
-            ..Layout::of(width)
-        }
+        height / self.units_high()
     }
 
     /// The pointer in the frame's pixels: the window's pixels scaled onto the drawn surface.
@@ -887,15 +688,31 @@ impl Builder {
         }
     }
 
+    /// The window has `density` pixels to a CSS pixel, and a notch or rounded corner takes
+    /// `insets` of its width on the left and right.
+    pub const fn screen(&mut self, density: f32, insets: [f32; 2]) {
+        self.density = density.max(0.1);
+        self.insets = insets;
+    }
+
+    /// Whether the person points with fingers: there is no hovering, and no keys to name.
+    const fn fingers_play(&self) -> bool {
+        self.fingers
+    }
+
     /// The panel item under the pointer.
     #[must_use]
     pub fn target(&self) -> Option<Target> {
         let at = self.pointer();
-        self.layout()
-            .targets(self.side())
+        self.targets()
             .into_iter()
             .find(|(rect, _)| rect.contains(at))
             .map(|(_, target)| target)
+    }
+
+    /// The panel item under the mouse in the last frame.
+    const fn hovered(&self) -> Option<Target> {
+        self.hover
     }
 
     /// Whether Ready may be pressed: the build is valid and nothing is waiting on the host.
@@ -912,15 +729,21 @@ impl Builder {
 
     pub fn cursor_moved(&mut self, x: f32, y: f32) {
         let at = Vec2::new(x, y);
+        // A mouse moves with nothing pressed.
+        if self.touches.none() && at != self.cursor {
+            self.fingers = false;
+        }
+        if let Some((from, part)) = self.grab
+            && from.distance(at) > 6.0 * self.density
+        {
+            self.grab = None;
+            self.orbit = None;
+            self.start_move(part);
+            self.dragging = true;
+        }
         if let Some((last, _)) = self.orbit {
             let moved = at - last;
-            self.azimuth -= moved.x * 0.008;
-            let (low, high) = if self.field.is_some() {
-                (-1.35, 1.35)
-            } else {
-                (-0.2, 0.75)
-            };
-            self.elevation = (self.elevation + moved.y * 0.006).clamp(low, high);
+            self.turn_view(moved);
             self.orbit = Some((at, moved.length() > 0.0 || self.orbit.is_some_and(|o| o.1)));
         }
         if self.field.is_some() && self.cursor.distance_squared(at) > 1. {
@@ -932,11 +755,36 @@ impl Builder {
         self.cursor = at;
     }
 
+    /// Turns the view as a drag by `moved` (the window's pixels) does.
+    fn turn_view(&mut self, moved: Vec2) {
+        let moved = moved / self.density;
+        self.swing = None;
+        self.azimuth -= moved.x * 0.008;
+        let (low, high) = self.tilt();
+        self.elevation = (self.elevation + moved.y * 0.006).clamp(low, high);
+    }
+
+    /// How far down and up the view may tilt: under the robot too, where its legs go.
+    const fn tilt(&self) -> (f32, f32) {
+        if self.field.is_some() {
+            (-1.35, 1.35)
+        } else {
+            (-0.9, 1.2)
+        }
+    }
+
     /// Turns the view to `azimuth` radians round the robot from its front (toward its right)
     /// and `elevation` radians up.
     pub const fn look_from(&mut self, azimuth: f32, elevation: f32) {
         self.azimuth = azimuth;
         self.elevation = elevation;
+        self.swing = None;
+    }
+
+    /// Where the last frame was seen from, and a point it looked at.
+    #[must_use]
+    pub fn view_line(&self) -> (Vec3, Vec3) {
+        (self.eye, self.eye - self.camera.back)
     }
 
     /// Puts the pointer on the first socket, seen in the last frame, that the part in hand fits;
@@ -975,6 +823,21 @@ impl Builder {
     #[must_use]
     pub const fn proposal(&self) -> Option<&Proposal> {
         self.proposal.as_ref()
+    }
+
+    /// Where the last frame showed the robot's guns (layout units), clear of what is in front of
+    /// them.
+    fn guns_in_sight(&self) -> Vec<Vec2> {
+        let build = self.bench.draft();
+        self.parts
+            .iter()
+            .filter(|part| BETA.instance(build, part.part).is_some())
+            .filter(|part| {
+                self.first_hit((part.centre - self.eye).normalize_or_zero())
+                    .is_some_and(|(hit, _)| hit.part == part.part)
+            })
+            .filter_map(|part| self.camera.screen(part.centre))
+            .collect()
     }
 
     /// What the builder shows after the last frame, as JSON, for scripted checks of a real
@@ -1024,8 +887,7 @@ impl Builder {
             })
             .collect();
         let targets: Vec<_> = self
-            .layout()
-            .targets(self.side())
+            .targets()
             .into_iter()
             .map(|(rect, target)| {
                 let name = match target {
@@ -1053,14 +915,25 @@ impl Builder {
             "notice": self.notice,
             "proposal": proposal,
             "ready": self.ready.is_some(),
+            "tab": format!("{:?}", self.tab),
+            "compact": self.compact(),
+            "fingers": self.fingers,
+            "mirror": self.mirror,
+            "moving": self.moving.map(|id| id.0),
+            "guns": self.guns_in_sight().into_iter().map(at).collect::<Vec<_>>(),
             "sockets": sockets,
             "targets": targets,
         })
         .to_string()
     }
 
-    /// The wheel turned `lines` (positive away from the person: closer).
+    /// The wheel turned `lines` (positive away from the person): over the drawer it scrolls, else
+    /// the view comes closer.
     pub fn wheel(&mut self, lines: f32) {
+        if self.over_drawer() {
+            self.scroll_by(-lines * 60.0);
+            return;
+        }
         self.zoom = (self.zoom * 0.9_f32.powf(lines)).clamp(0.4, 2.5);
     }
 
@@ -1085,22 +958,41 @@ impl Builder {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    fn on_panel(&self) -> bool {
-        if self.field.is_some() {
-            let p = self.pointer();
-            p.y < 65. || p.y >= 548.
+    /// How far from a lit socket (layout units) the pointer still snaps to it.
+    const fn reach(&self) -> f32 {
+        if self.fingers {
+            FINGER_REACH
         } else {
-            self.layout().on_panel(self.pointer())
+            SNAP_REACH
         }
+    }
+
+    /// The nearest socket the part in hand fits, within reach of the pointer.
+    fn nearest_lit(&self) -> Option<Spot> {
+        let at = self.pointer();
+        self.spots
+            .iter()
+            .zip(&self.fits)
+            .filter(|(spot, fits)| **fits && spot.visible)
+            .map(|(spot, _)| (spot, spot.at.distance(at)))
+            .filter(|(_, distance)| *distance < self.reach())
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(spot, _)| *spot)
     }
 
     /// The socket under the pointer, while a part is in hand, whether the part fits it or not:
     /// the socket cell the pointer's ray meets on the first part box it meets; where that is no
     /// socket face (a part without sockets there, or nothing), the nearest lit socket within
-    /// [`SNAP_REACH`] of the pointer.
+    /// [`Self::reach`] of the pointer. A finger is too blunt for a cell: it means the nearest lit
+    /// socket first.
     fn pick(&self) -> Option<Spot> {
         if self.bench.hand.is_none() || self.on_panel() {
             return None;
+        }
+        if self.fingers
+            && let Some(spot) = self.nearest_lit()
+        {
+            return Some(spot);
         }
         let direction = self.pointer_ray();
         if let Some((part, distance)) = self.first_hit(direction) {
@@ -1120,15 +1012,7 @@ impl Builder {
                 return Some(*spot);
             }
         }
-        let at = self.pointer();
-        self.spots
-            .iter()
-            .zip(&self.fits)
-            .filter(|(spot, fits)| **fits && spot.visible)
-            .map(|(spot, _)| (spot, spot.at.distance(at)))
-            .filter(|(_, distance)| *distance < SNAP_REACH)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(spot, _)| *spot)
+        self.nearest_lit()
     }
 
     /// The part under the pointer, the nearest along the view.
@@ -1140,14 +1024,18 @@ impl Builder {
             .map(|(part, _)| part.part)
     }
 
-    /// One preview and undo step for the arm joints. Saving, damage and
-    /// control presets all see the same parts as a hand-built arm.
-    fn held_proposal(&self, parent: PartId, socket: SocketId) -> Option<Proposal> {
+    /// The part in hand on `socket` of `parent` turned `turn`: one preview and undo step also for
+    /// the arm joints, so saving, damage and control presets all see the same parts as a
+    /// hand-built arm.
+    fn held(&self, parent: PartId, socket: SocketId, turn: Orientation) -> Option<Proposal> {
         let kind = self.bench.hand?;
         // The hinge's cap faces up. Lay the gun across it, pointing forward at
         // rest so the full pitch range is usable on both sides of the horizon.
         let draft = self.bench.draft();
-        let turn = mount_turn(draft, parent, kind, self.bench.turn);
+        let turn = mount_turn(draft, parent, kind, turn);
+        if let Some(moving) = self.moving {
+            return self.bench.propose_move(moving, parent, socket, turn);
+        }
         let mut proposal = self.bench.propose(kind, parent, socket, turn);
         if let Some(field) = &self.field {
             let item = field.nearby.iter().find(|i| Some(i.id) == field.selected)?;
@@ -1187,19 +1075,127 @@ impl Builder {
         Some(proposal)
     }
 
-    /// Places the part in hand on the previewed socket.
-    fn place_at(&mut self, spot: Spot) -> bool {
-        let Some(proposal) = self.held_proposal(spot.part, spot.socket) else {
-            return false;
+    /// What placing the part in hand on `socket` of `parent` would do: turned the way it was
+    /// pinned there, the way it works there, or as the person turned it, with its twin on the
+    /// other side if the bench mirrors and there is room.
+    fn held_proposal(&self, parent: PartId, socket: SocketId) -> Option<Proposal> {
+        self.bench.hand?;
+        let pinned = self
+            .pinned
+            .filter(|pin| pin.part == parent && pin.socket == socket)
+            .and_then(|pin| pin.turn)
+            // On an arm the turn is the arm's to give.
+            .filter(|_| AimArm::at(self.bench.draft(), parent).is_none());
+        let turn = match pinned {
+            Some(turn) => turn,
+            None if self.auto => self
+                .places
+                .iter()
+                .find(|(place, _)| *place == (parent, socket))
+                .map_or(Orientation::IDENTITY, |(_, turn)| *turn),
+            None => self.bench.turn,
         };
-        let placed = self.bench.commit_proposal(&proposal);
+        let mut proposal = self.held(parent, socket, turn)?;
+        if self.mirror
+            && self.field.is_none()
+            && self.moving.is_none()
+            && let Ok(build) = proposal.verdict
+            && let Some((parent, socket, turn)) = placing::twin(&build, proposal.part.id)
+        {
+            let mut other = self.clone_bench();
+            other.bench.set_draft(build);
+            // A twin the rules refuse stays away: the part itself still goes on.
+            if AimArm::at(&build, parent).is_none()
+                && let Some(twin) = other.held(parent, socket, turn)
+                && twin.verdict.is_ok()
+            {
+                proposal.verdict = twin.verdict;
+            }
+        }
+        Some(proposal)
+    }
+
+    /// A builder with only what [`Self::held`] looks at.
+    fn clone_bench(&self) -> Self {
+        let mut other = Self::new(*self.bench.draft(), self.stage);
+        other.bench = self.bench.clone();
+        other.arm = self.arm;
+        other
+    }
+
+    /// Whether what is previewed may be placed.
+    fn placeable(&self) -> bool {
+        self.proposal
+            .as_ref()
+            .is_some_and(|proposal| proposal.verdict.is_ok())
+    }
+
+    /// Places the part in hand where it is previewed; the reason if the rules refuse it.
+    fn place(&mut self, proposal: &Proposal) -> bool {
+        if self.field.is_some() {
+            return self.order_mount(proposal);
+        }
+        let placed = self.bench.commit_proposal(proposal);
         let done = placed.is_ok();
         self.refused(placed);
-        if done && self.arm.is_some() {
-            self.notice =
-                Some("Mount a weapon on the hinge. Walker arms track automatically.".to_owned());
+        if done {
+            self.pinned = None;
+            if self.arm.is_some() {
+                self.notice = Some("Now put a weapon on top of the arm".to_owned());
+            }
         }
         done
+    }
+
+    /// Places the part in hand on `spot`.
+    fn place_at(&mut self, spot: Spot) -> bool {
+        self.held_proposal(spot.part, spot.socket)
+            .is_some_and(|proposal| self.place(&proposal))
+    }
+
+    /// Nothing in hand any more; a part on the move is where it was.
+    fn let_go(&mut self) {
+        self.bench.hand = None;
+        self.pinned = None;
+        self.seek = false;
+        self.auto = false;
+        self.arm = None;
+        self.dragging = false;
+        if let Some(moving) = self.moving.take() {
+            self.bench.selected = Some(moving);
+        }
+    }
+
+    /// Takes a new part in hand: the next frame shows it where it fits best.
+    fn take(&mut self, kind: PartTypeId) {
+        self.let_go();
+        self.bench.take(kind);
+        self.bench.turn = Orientation::IDENTITY;
+        self.bench.selected = None;
+        self.auto = true;
+        self.seek = true;
+        self.zoom = self.zoom.max(1.0);
+        self.dragging = true;
+        self.notice = None;
+    }
+
+    fn start_move(&mut self, id: PartId) {
+        let Some(part) = self.bench.draft().part(id).copied() else {
+            return;
+        };
+        if part.mount.is_none() {
+            self.notice = Some(Refusal::Root.to_string());
+            return;
+        }
+        self.let_go();
+        self.bench.take(part.kind);
+        self.bench.turn = Orientation::IDENTITY;
+        self.bench.selected = None;
+        self.moving = Some(id);
+        self.auto = true;
+        // All of the robot, to choose from.
+        self.zoom = self.zoom.max(1.0);
+        self.notice = None;
     }
 
     /// The left or right button `pressed` or released; Ready when it was pressed.
@@ -1210,44 +1206,28 @@ impl Builder {
             } else if let Some((_, moved)) = self.orbit.take()
                 && !moved
             {
-                self.bench.hand = None;
-                if self.field.is_some() {
-                    self.field_select(usize::MAX);
-                }
-            }
-            return None;
-        }
-        if self.field.is_some() {
-            if !pressed && self.orbit.take().is_some() {
-                return None;
-            }
-            if pressed {
-                if !self.on_panel()
-                    && self.first_hit(self.pointer_ray()).is_none()
-                    && self.pick().is_none()
-                {
-                    self.orbit = Some((self.cursor, false));
-                    return None;
-                }
-                self.dragging =
-                    (0..field::PAGE).any(|n| self.field_card(n).contains(self.pointer()));
-                return self.field_click();
-            }
-            if std::mem::take(&mut self.dragging) && self.bench.hand.is_some() && !self.on_panel() {
-                return self.field_click();
+                self.act(Target::Cancel);
             }
             return None;
         }
         if !pressed {
+            self.grab = None;
+            self.orbit = None;
             // A drop places one copy; a refused drop keeps the part in hand (the notice says
             // why) to turn it or try another socket; a drop off the robot puts it back.
             if std::mem::take(&mut self.dragging) {
-                if let Some(spot) = self.pick() {
+                if self.on_panel() {
+                    // Only clicked: it shows where it fits best.
+                    self.face_pin = true;
+                } else if let Some(spot) = self.pick() {
                     if self.place_at(spot) {
-                        self.bench.hand = None;
+                        self.let_go_placed();
                     }
-                } else if !self.on_panel() {
-                    self.bench.hand = None;
+                } else {
+                    self.let_go();
+                    if self.field.is_some() {
+                        self.act(Target::Cancel);
+                    }
                 }
             }
             return None;
@@ -1259,20 +1239,56 @@ impl Builder {
             return None;
         }
         if let Some(spot) = self.pick() {
-            self.place_at(spot);
+            if self.place_at(spot) && self.moving.is_some() {
+                self.let_go_placed();
+            }
         } else if let Some(part) = self.hovered_part() {
-            self.bench.hand = None;
-            self.bench.selected = Some(part);
-            self.notice = None;
+            if self.bench.hand.is_none() && self.bench.selected == Some(part) {
+                self.grab = self.field.is_none().then_some((self.cursor, part));
+            }
+            self.orbit = self.grab.is_none().then_some((self.cursor, false));
+            self.select(part);
         } else {
+            self.orbit = Some((self.cursor, false));
             self.bench.selected = None;
         }
         None
     }
 
+    /// The hand is empty and what was placed stays selected.
+    fn let_go_placed(&mut self) {
+        // In a match it stays in hand until the match has taken it.
+        if self.field.is_some() {
+            return;
+        }
+        let placed = self.moving.take().or(self.bench.selected);
+        self.let_go();
+        self.bench.selected = placed;
+    }
+
+    fn select(&mut self, part: PartId) {
+        self.let_go();
+        if self.field.is_some() {
+            self.field_select(usize::MAX);
+        }
+        self.bench.selected = Some(part);
+        self.notice = None;
+    }
+
     /// Does what a panel item says.
+    #[allow(clippy::too_many_lines)]
     pub fn act(&mut self, target: Target) -> Option<Action> {
+        if !matches!(
+            target,
+            Target::Name | Target::Builds | Target::Saved(_) | Target::Shelf(_)
+        ) {
+            self.naming = false;
+        }
         match target {
+            Target::Tab(tab) => {
+                self.drawer = !(self.compact() && self.drawer && self.tab == tab);
+                self.open(tab);
+            }
             Target::Power => {
                 let next = match self.bench.power() {
                     Power::Electric => Power::Combustion,
@@ -1286,17 +1302,15 @@ impl Builder {
                 self.arm = Some(size);
             }
             Target::Catalogue(kind) => {
-                self.arm = None;
-                // A chassis row gives the chassis of the robot's power (shooter#130).
-                self.bench.hand = Some(with_power(kind, self.bench.power()));
-                self.bench.turn = Orientation::IDENTITY;
-                self.bench.selected = None;
-                self.dragging = true;
-                self.notice = None;
+                // A chassis card gives the chassis of the robot's power (shooter#130).
+                self.take(with_power(kind, self.bench.power()));
             }
             Target::Loadout(index) => {
-                self.bench.load(workshop_loadout(index).1);
-                self.notice = None;
+                if let Some(&(_, build)) = workshop_builds().get(index) {
+                    self.let_go();
+                    self.bench.load(build);
+                    self.notice = None;
+                }
             }
             Target::NewFrame => {
                 let chassis = self
@@ -1312,26 +1326,76 @@ impl Builder {
                 self.refused(made);
                 if missing {
                     self.notice = Some("take a chassis from the catalogue first".to_owned());
+                } else {
+                    self.let_go();
                 }
+            }
+            Target::Place => {
+                let proposal = self.proposal.clone()?;
+                // Exactly what was previewed, on the bench as it is now.
+                let proposal = self.held_proposal(proposal.parent(), proposal.socket())?;
+                if self.place(&proposal) {
+                    self.let_go_placed();
+                }
+            }
+            Target::Cancel => {
+                let held = self.bench.hand.is_some();
+                self.let_go();
+                if self.field.is_some() {
+                    self.field_select(usize::MAX);
+                }
+                if !held {
+                    self.bench.selected = None;
+                }
+                self.notice = None;
+            }
+            Target::Move => match self.bench.selected {
+                Some(id) => self.start_move(id),
+                None => self.refused(Err::<(), _>(Refusal::Nothing)),
+            },
+            Target::Copy => {
+                if let Some(id) = self.bench.selected {
+                    let kind = self.bench.draft().part(id)?.kind;
+                    self.take(kind);
+                    self.bench.take_copy(id);
+                    self.dragging = false;
+                    self.face_pin = true;
+                }
+            }
+            Target::Mirror => {
+                self.mirror = !self.mirror;
+                self.notice = Some(
+                    if self.mirror {
+                        "Mirror on: new parts go on both sides"
+                    } else {
+                        "Mirror off"
+                    }
+                    .to_owned(),
+                );
             }
             Target::Rotate(axis, sign) => {
                 let step = if self.ctrl { FINE } else { self.step.angle() };
-                let turned = self.bench.rotate(axis, sign * i32::from(step));
-                self.refused(turned);
+                self.turn_hand(axis, sign * i32::from(step));
             }
             Target::Step => {
                 self.step = self.step.next();
             }
             Target::Undo => {
+                self.let_go();
                 let undone = self.bench.undo();
                 self.refused(undone);
             }
             Target::Redo => {
+                self.let_go();
                 let redone = self.bench.redo();
                 self.refused(redone);
             }
             Target::Mod => {
                 let changed = self.bench.cycle_mod();
+                self.refused(changed);
+            }
+            Target::SetMod(choice) => {
+                let changed = self.bench.set_mod(choice);
                 self.refused(changed);
             }
             Target::Remove => {
@@ -1341,6 +1405,9 @@ impl Builder {
             Target::Back => return Some(Action::Back),
             Target::Ready => {
                 if !self.can_ready() {
+                    if self.ready.is_none() {
+                        self.notice = self.bench.check().err().map(|error| error.to_string());
+                    }
                     return None;
                 }
                 let build = self.bench.check().ok()?;
@@ -1354,25 +1421,36 @@ impl Builder {
             }
             Target::Controls => {
                 self.controls_open = !self.controls_open;
-                self.builds_open = false;
                 self.controls.capturing = false;
                 self.notice = None;
             }
             Target::Builds => {
-                self.builds_open = !self.builds_open;
                 self.controls.capturing = false;
-                self.shelf.confirm = None;
-                self.notice = None;
-                if self.builds_open {
+                if self.builds_open() && (self.naming || self.fingers) {
+                    self.naming = false;
+                    let before = self.tab_before;
+                    self.open(before);
+                } else {
+                    self.drawer = true;
                     self.controls_open = false;
-                    self.notice = self.shelf.refresh().err();
+                    self.open(Tab::Builds);
+                    self.naming = !self.fingers;
                 }
             }
+            Target::Name => self.ask_name(),
             Target::Saved(index) => {
                 self.shelf.select(index);
-                self.notice = None;
+                self.edit_shelf(ShelfEdit::Load);
             }
-            Target::Shelf(edit) => self.edit_shelf(edit),
+            Target::Shelf(edit) => {
+                if edit == ShelfEdit::Save && self.shelf.name.is_empty() {
+                    self.ask_name();
+                    if self.shelf.name.is_empty() {
+                        return None;
+                    }
+                }
+                self.edit_shelf(edit);
+            }
             Target::Binding(index) => {
                 self.controls.selected = Some(index);
                 self.controls.capturing = false;
@@ -1382,8 +1460,74 @@ impl Builder {
                 let edited = self.edit_controls(edit);
                 self.refused(edited);
             }
+            Target::Bag(_)
+            | Target::TakeOff
+            | Target::Discard
+            | Target::PutBack
+            | Target::Page
+            | Target::Leave => return self.field_act(target),
         }
         None
+    }
+
+    /// Turns the part in hand, starting from how it is previewed, or the selected part.
+    fn turn_hand(&mut self, axis: Axis, steps: i32) {
+        if self.bench.hand.is_some() && self.auto {
+            let shown = self
+                .proposal
+                .as_ref()
+                .and_then(|proposal| proposal.part.mount);
+            if let Some(mount) = shown
+                && AimArm::at(self.bench.draft(), mount.parent).is_none()
+            {
+                self.bench.turn = mount.orientation;
+            }
+            self.auto = false;
+        }
+        if let Some(pin) = &mut self.pinned {
+            pin.turn = None;
+        }
+        let turned = self.bench.rotate(axis, steps);
+        self.refused(turned);
+    }
+
+    /// Whether the saved builds' tab is open.
+    #[must_use]
+    pub fn builds_open(&self) -> bool {
+        self.drawer && self.tab == Tab::Builds
+    }
+
+    fn open(&mut self, tab: Tab) {
+        if self.tab != tab {
+            self.tab_before = self.tab;
+        }
+        self.tab = tab;
+        self.notice = None;
+        if tab == Tab::Builds {
+            self.shelf.confirm = None;
+            self.notice = self.shelf.refresh().err();
+        }
+    }
+
+    /// The name to save under: typed in place, or asked for by a phone's page.
+    fn ask_name(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if self.fingers {
+            if let Some(name) = crate::web::prompt("Name this robot", &self.shelf.name) {
+                self.shelf.name.clear();
+                for c in name.trim().chars() {
+                    self.shelf.type_char(match c {
+                        ' ' => '_',
+                        c => c.to_ascii_uppercase(),
+                    });
+                }
+            }
+            return;
+        }
+        self.naming = true;
+        if self.shelf.name.is_empty() {
+            self.notice = Some("Type a name, then Enter".to_owned());
+        }
     }
 
     /// A builds panel button: saves the bench's build with its layout (none while it is the
@@ -1494,11 +1638,25 @@ impl Builder {
             }
             return None;
         }
-        // The builds panel takes the keys for the name.
-        if self.builds_open {
+        // The name to save under takes the keys.
+        if self.naming {
             return self.shelf_key(code);
         }
         let sign = if self.shift { -1 } else { 1 };
+        let tab = match code {
+            KeyCode::Digit1 => Some(0),
+            KeyCode::Digit2 => Some(1),
+            KeyCode::Digit3 => Some(2),
+            KeyCode::Digit4 => Some(3),
+            KeyCode::Digit5 => Some(4),
+            KeyCode::Digit6 => Some(5),
+            _ => None,
+        };
+        if let Some(tab) = tab {
+            self.drawer = true;
+            self.open(Tab::ALL[tab]);
+            return None;
+        }
         match code {
             KeyCode::KeyK => self.act(Target::Controls),
             KeyCode::KeyB => self.act(Target::Builds),
@@ -1506,64 +1664,143 @@ impl Builder {
             KeyCode::KeyT => self.act(Target::Rotate(Axis::Pitch, sign)),
             KeyCode::KeyF => self.act(Target::Rotate(Axis::Roll, sign)),
             KeyCode::KeyG => self.act(Target::Step),
+            KeyCode::KeyV => self.act(Target::Move),
+            KeyCode::KeyC => self.act(Target::Copy),
+            KeyCode::KeyN => self.act(Target::Mirror),
             KeyCode::KeyZ if self.shift => self.act(Target::Redo),
             KeyCode::KeyZ => self.act(Target::Undo),
             KeyCode::KeyY => self.act(Target::Redo),
             KeyCode::KeyM => self.act(Target::Mod),
             KeyCode::Delete | KeyCode::Backspace | KeyCode::KeyX => self.act(Target::Remove),
+            KeyCode::Enter | KeyCode::NumpadEnter if self.placeable() => self.act(Target::Place),
             KeyCode::Enter | KeyCode::NumpadEnter => self.act(Target::Ready),
             // Cancels a drag (nothing is placed when the button comes up), else drops what is in
             // hand, else deselects.
             KeyCode::Escape => {
                 let idle =
                     !self.dragging && self.bench.hand.is_none() && self.bench.selected.is_none();
-                self.dragging = false;
-                if self.bench.hand.take().is_none() {
-                    self.bench.selected = None;
-                }
-                self.notice = None;
+                self.act(Target::Cancel);
                 // With nothing to let go of, the Workshop's Escape is Back.
                 (idle && self.stage == Stage::Workshop).then_some(Action::Back)
             }
             KeyCode::ArrowLeft | KeyCode::KeyA => {
-                self.azimuth += 0.15;
+                self.turn_view(Vec2::new(-19.0, 0.0) * self.density);
                 None
             }
             KeyCode::ArrowRight | KeyCode::KeyD => {
-                self.azimuth -= 0.15;
+                self.turn_view(Vec2::new(19.0, 0.0) * self.density);
                 None
             }
             KeyCode::ArrowUp | KeyCode::KeyW => {
-                self.elevation = (self.elevation + 0.1).min(0.75);
+                self.turn_view(Vec2::new(0.0, 17.0) * self.density);
                 None
             }
             KeyCode::ArrowDown | KeyCode::KeyS => {
-                self.elevation = (self.elevation - 0.1).max(-0.2);
+                self.turn_view(Vec2::new(0.0, -17.0) * self.density);
                 None
             }
             _ => None,
         }
     }
 
-    /// Works out which sockets the part in hand fits, when the bench changed.
+    /// Works out which sockets the part in hand fits, and how it stands on each, when the bench
+    /// changed; pins a part just taken on the best of them.
     fn refresh_fits(&mut self, spots: &[shooter_sim::mechanics::SocketSpot]) {
         let key = (
             *self.bench.draft(),
             self.bench.hand,
             self.bench.turn,
             self.arm,
+            self.auto,
+            self.moving,
         );
         if self.fits_for == Some(key) && self.fits.len() == spots.len() {
             return;
         }
-        self.fits = spots
-            .iter()
-            .map(|spot| {
-                self.held_proposal(spot.part, spot.socket)
-                    .is_some_and(|p| p.verdict.is_ok())
-            })
-            .collect();
         self.fits_for = Some(key);
+        self.places.clear();
+        let Some(kind) = self.bench.hand.filter(|_| self.auto) else {
+            self.fits = spots
+                .iter()
+                .map(|spot| {
+                    self.held(spot.part, spot.socket, self.bench.turn)
+                        .is_some_and(|p| p.verdict.is_ok())
+                })
+                .collect();
+            return;
+        };
+        let draft = *self.bench.draft();
+        let (places, best) = placing::survey(&draft, spots, kind, |parent, socket, turn| {
+            let proposal = self.held(parent, socket, turn)?;
+            proposal.verdict.ok()?;
+            Some(proposal.part.mount?.orientation)
+        });
+        self.fits = places.iter().map(|(_, fits)| *fits).collect();
+        self.places = spots
+            .iter()
+            .zip(&places)
+            .map(|(spot, (turn, _))| ((spot.part, spot.socket), *turn))
+            .collect();
+        if std::mem::take(&mut self.seek) {
+            self.pinned = self.lost_place().or_else(|| {
+                best.map(|index| Pin {
+                    part: spots[index].part,
+                    socket: spots[index].socket,
+                    turn: None,
+                })
+            });
+        }
+    }
+
+    /// Turns the view by itself so the pinned socket faces it.
+    fn face_the_pin(&mut self) {
+        let Some(spot) = self.pinned.and_then(|pin| self.spot(pin.part, pin.socket)) else {
+            return;
+        };
+        self.face_pin = false;
+        if spot.normal.dot((self.eye - spot.world).normalize_or_zero()) > 0.35 {
+            return;
+        }
+        let flat = Vec2::new(spot.normal.x, spot.normal.z);
+        self.swing = Some(if flat.length() > 0.3 {
+            let toward = spot.normal.z.atan2(spot.normal.x);
+            let off = wrap_angle(self.azimuth - toward);
+            (
+                toward + if off < 0.0 { -0.5 } else { 0.5 },
+                self.elevation.clamp(0.1, 0.5),
+            )
+        } else if spot.normal.y > 0.0 {
+            (self.azimuth, 0.75)
+        } else {
+            (self.azimuth, -0.5)
+        });
+    }
+
+    /// The view on its way to where it turns by itself.
+    fn swing(&mut self) {
+        let Some((azimuth, elevation)) = self.swing else {
+            return;
+        };
+        let share = if self.seconds > 0.0 {
+            1.0 - (-9.0 * self.seconds).exp()
+        } else {
+            1.0
+        };
+        let turn = wrap_angle(azimuth - self.azimuth);
+        self.azimuth += turn * share;
+        self.elevation += (elevation - self.elevation) * share;
+        if turn.abs() < 0.01 && (elevation - self.elevation).abs() < 0.01 {
+            self.swing = None;
+        }
+    }
+
+    /// The room the robot has on the frame.
+    fn stage_rect(&self) -> Rect {
+        if self.field.is_some() {
+            self.field_stage()
+        } else {
+            self.layout().stage()
+        }
     }
 
     /// One projection for drawing and picking. On the bench the robot is
@@ -1610,11 +1847,43 @@ impl Builder {
             |(low, high), corner| (low.min(corner), high.max(corner)),
         );
         let mut target = (low + high) / 2.0;
-        if frames.is_some() {
+        if frames.is_some() && !self.compact() {
             target.y -= (high.y - low.y) * 0.10;
         }
+        // Far enough that the robot fits the room between the panels.
+        let stage = self.stage_rect();
+        let high_units = self.units_high();
+        #[allow(clippy::cast_precision_loss)]
+        let wide_units = self.size.0 as f32 / self.scale();
+        let share = (stage.height.min(stage.width * 1.5) / high_units).clamp(0.3, 1.0);
         let reach = ((high - low).length() / 2.0).max(0.3);
-        let distance = (reach * 1.9 + 0.35) * self.zoom;
+        let near = if self.compact() || self.field.is_some() {
+            0.76
+        } else {
+            0.86
+        };
+        let ease = if self.seconds > 0.0 {
+            1.0 - (-8.0 * self.seconds).exp()
+        } else {
+            1.0
+        };
+        let distance = (reach * 1.9 + 0.35) * self.zoom * (near / share);
+        let distance = self
+            .distance
+            .map_or(distance, |now| now + (distance - now) * ease);
+        self.distance = Some(distance);
+        // Up close the view follows the part being worked on, else a zoom only ever shows the
+        // robot's middle.
+        let subject = self
+            .bench
+            .selected
+            .or(self.pinned.map(|pin| pin.part))
+            .and_then(|id| parts.iter().find(|part| part.part == id))
+            .map_or(target, |part| part.centre);
+        let aside = (subject - target) * ((1.0 - self.zoom) * 1.8).clamp(0.0, 1.0);
+        self.aside += (aside - self.aside) * ease;
+        target += self.aside;
+        self.swing();
         // Orbit about world up so a leaning or toppling robot never rolls the view.
         let azimuth = self.azimuth;
         let direction = Vec3::new(
@@ -1630,7 +1899,26 @@ impl Builder {
             desired.y = desired.y.max(floor + 0.18);
         }
         self.eye = world.map_or(desired, |world| field::unobstructed(world, target, desired));
-        self.camera = Camera::new(self.eye, target, self.size);
+        // The robot in the middle of its room: the whole view slides, it does not turn.
+        let middle = Vec2::new(
+            (stage.x + stage.width / 2.0) / wide_units * 2.0 - 1.0,
+            1.0 - (stage.y + stage.height / 2.0) / high_units * 2.0,
+        );
+        let ease = if self.seconds > 0.0 {
+            1.0 - (-12.0 * self.seconds).exp()
+        } else {
+            1.0
+        };
+        let centre = self
+            .centre
+            .map_or(middle, |centre| centre + (middle - centre) * ease);
+        self.centre = Some(centre);
+        let straight = Camera::new(self.eye, target, self.size, high_units);
+        let depth = self.eye.distance(target) / straight.focal;
+        let slide = straight.right * (-centre.x * depth * wide_units / high_units)
+            + straight.up * (-centre.y * depth);
+        self.eye += slide;
+        self.camera = Camera::new(self.eye, target + slide, self.size, high_units);
         // Project the socket previews and pointer rays through the exact lens
         // used for this frame, including while entering live build mode.
         if let Some(frames) = frames
@@ -1646,7 +1934,7 @@ impl Builder {
                 world,
             );
             self.eye = frames.center + view.offset;
-            self.camera = Camera::new(self.eye, self.eye + view.forward, self.size);
+            self.camera = Camera::new(self.eye, self.eye + view.forward, self.size, high_units);
             self.camera.focal = (0.5 * view.fov).tan().recip();
         }
 
@@ -1672,25 +1960,39 @@ impl Builder {
         self.parts = parts;
         // A socket is seen when it faces the camera and the first box on the way to it is its
         // own (a part on it, or in front of it, hides it).
+        let covers = self.covers();
         for index in 0..self.spots.len() {
             let spot = self.spots[index];
             let offset = spot.world - self.eye;
             let length = offset.length();
             self.spots[index].visible = spot.facing
+                && !covers.iter().any(|panel| panel.contains(spot.at))
                 && self
                     .first_hit(offset / length)
                     .is_none_or(|(_, distance)| distance >= length - 0.25 * METRES_PER_UNIT);
         }
+        if self.face_pin && self.pinned.is_some() {
+            self.face_the_pin();
+        }
 
-        // What is shown: the placement under the pointer if the rules take it, else the bench's
-        // build.
-        self.proposal = if self.orbit.is_some()
-            || self.field.as_ref().is_some_and(|field| field.just_changed)
-        {
+        // What is shown: the placement under the pointer, else where the part is pinned, if the
+        // rules take it, else the bench's build.
+        let quiet = self.field.as_ref().is_some_and(|field| field.just_changed);
+        self.proposal = if quiet {
             None
         } else {
-            self.pick()
-                .and_then(|spot| self.held_proposal(spot.part, spot.socket))
+            let pointed = if self.orbit.is_some() || (self.fingers && !self.dragging) {
+                None
+            } else {
+                self.pick().map(|spot| (spot.part, spot.socket))
+            };
+            let pinned = self
+                .pinned
+                .filter(|_| !self.dragging || self.on_panel())
+                .map(|pin| (pin.part, pin.socket));
+            pointed
+                .or(pinned)
+                .and_then(|(part, socket)| self.held_proposal(part, socket))
         };
         if let Some(proposal) = &self.proposal {
             self.preview_frame = transform(proposal.parent(), true);
@@ -1701,9 +2003,9 @@ impl Builder {
             .unwrap_or(draft)
     }
 
-    /// The frame: the robot on the bench (or what a placement would make, while the pointer is
-    /// on a socket it fits) drawn by `robots` in their world, if the kit is in, the camera round
-    /// it and the panels for a `width` × `height` frame: the scene and the UI over it.
+    /// The frame: the robot on the bench (or what a placement would make) drawn by `robots` in
+    /// their world, if the kit is in, the camera round it and the panels for a `width` ×
+    /// `height` frame: the scene and the UI over it.
     pub fn frame(
         &mut self,
         robots: Option<(&mut World, &mut Robots)>,
@@ -1712,9 +2014,11 @@ impl Builder {
         seconds: f32,
     ) -> (Scene, Vec<Item>) {
         self.size = (width.max(1), height.max(1));
+        self.seconds = seconds;
         let draft = *self.bench.draft();
         self.controls.follow(&draft);
         let shown = self.prepare_view(None, None);
+        self.hover = if self.fingers { None } else { self.target() };
         let target = self.eye - self.camera.back;
         let scale = self.scale();
         let camera = self.camera;
@@ -1753,7 +2057,6 @@ impl Builder {
             quads: Vec::with_capacity(4_096),
             scale,
         };
-        let layout = self.layout();
         // Without the kit the parts are drawn as their boxes.
         if kit_missing.is_some() {
             for part in &self.parts {
@@ -1761,17 +2064,19 @@ impl Builder {
             }
         }
         self.blueprint(&mut painter, &project);
-        self.catalogue(&mut painter, &layout);
-        self.inspector(&mut painter, &layout);
-        self.status(&mut painter, &layout, kit_missing.as_deref());
+        self.panels(&mut painter, kit_missing.as_deref());
 
-        let mut scene = scene::frame(
-            self.eye,
-            (target - self.eye).normalize(),
-            Vec::new(),
-            &scene::Lighting::GREYBOX,
-        );
-        scene.clear_color = Vec3::new(0.05, 0.09, 0.16);
+        // The bench's lamp comes over the person's left shoulder: the side they work on is lit,
+        // wherever they turn it.
+        let forward = -self.camera.back;
+        let lamp = scene::Lighting {
+            sun_direction: forward * 0.8 + self.camera.right * 0.45 - self.camera.up * 0.7,
+            sun_illuminance: 24_000.0,
+            ambient_brightness: 4_000.0,
+            ..scene::Lighting::GREYBOX
+        };
+        let mut scene = scene::frame(self.eye, (target - self.eye).normalize(), Vec::new(), &lamp);
+        scene.clear_color = Vec3::new(0.07, 0.1, 0.14);
         (scene, painter.quads)
     }
 
@@ -1784,21 +2089,32 @@ impl Builder {
             if !spot.visible {
                 continue;
             }
-            if self.field.is_some() {
-                continue;
-            }
+            let live = self.field.is_some();
             let (size, color) = if holding && *fits {
-                (7.0, srgb(OLIVE, 0.95))
+                let size = match (self.fingers, live) {
+                    (true, _) => 13.0,
+                    (false, false) => 9.0,
+                    (false, true) => 6.0,
+                };
+                (size, srgb(OLIVE, 0.95))
+            } else if live || holding {
+                continue;
             } else {
                 (3.0, srgb(PALE, 0.35))
             };
-            painter.rect(
-                spot.at.x - size / 2.0,
-                spot.at.y - size / 2.0,
-                size,
-                size,
-                color,
-            );
+            let corner = spot.at - Vec2::splat(size / 2.0);
+            if holding {
+                // A dark rim, to stand out on a yellow robot.
+                painter.round_rect(
+                    corner.x - 1.5,
+                    corner.y - 1.5,
+                    size + 3.0,
+                    size + 3.0,
+                    size / 2.0 + 1.5,
+                    srgb(GRAPHITE, 0.8),
+                );
+            }
+            painter.round_rect(corner.x, corner.y, size, size, size / 2.0, color);
         }
         // The placement under the pointer: where its box would be (the simulation's placement,
         // the same whether the rules take it or not) and the cells its footprint reserves.
@@ -1877,672 +2193,6 @@ impl Builder {
             }
         }
     }
-
-    fn catalogue(&self, painter: &mut Painter, layout: &Layout) {
-        let panel = layout.catalogue;
-        panel_back(painter, panel);
-        painter.text(
-            panel.x + 10.0,
-            panel.y + 10.0,
-            CELL,
-            "PARTS",
-            srgb(MUTED, 1.0),
-        );
-        painter.text_right(
-            panel.x + panel.width - 10.0,
-            panel.y + 10.0,
-            CELL,
-            "PTS",
-            srgb(MUTED, 1.0),
-        );
-        let hovered = self.target();
-        for (rect, target) in layout.catalogue_rows() {
-            let (label, points, kind_colour, active) = match target {
-                Target::Power => (
-                    format!("Power: {}", self.bench.power().name()),
-                    "SWAP".to_owned(),
-                    OLIVE,
-                    false,
-                ),
-                Target::AimArm(size) => (
-                    match size {
-                        ArmSize::Small => "Small aim arm",
-                        ArmSize::Large => "Large aim arm",
-                    }
-                    .to_owned(),
-                    (ROTOR.points + size.hinges() * HINGE.points).to_string(),
-                    ORANGE,
-                    self.arm == Some(size) && self.bench.hand == Some(ROTOR.id),
-                ),
-                Target::Catalogue(id) => {
-                    let id = with_power(id, self.bench.power());
-                    let Some(kind) = BETA.part_type(id) else {
-                        continue;
-                    };
-                    let colour = match kind.kind {
-                        Kind::Weapon(_) => ORANGE,
-                        Kind::Chassis(_) => OLIVE,
-                        _ => STEEL,
-                    };
-                    (
-                        part_name(kind),
-                        kind.points.to_string(),
-                        colour,
-                        self.arm.is_none() && self.bench.hand == Some(id),
-                    )
-                }
-                Target::Loadout(index) => {
-                    let (name, build) = workshop_loadout(index);
-                    (
-                        name.to_owned(),
-                        BETA.budget(&build).points.to_string(),
-                        MUTED,
-                        *self.bench.draft() == build,
-                    )
-                }
-                _ => continue,
-            };
-            if active {
-                painter.rect(rect.x, rect.y, rect.width, rect.height, srgb(ORANGE, 0.28));
-            } else if hovered == Some(target) {
-                painter.rect(rect.x, rect.y, rect.width, rect.height, srgb(PALE, 0.08));
-            }
-            painter.rect(rect.x + 2.0, rect.y + 4.5, 3.0, 7.0, srgb(kind_colour, 1.0));
-            painter.text(rect.x + 10.0, rect.y + 1.0, CELL, &label, srgb(PALE, 1.0));
-            painter.text_right(
-                rect.x + rect.width - 4.0,
-                rect.y + 1.0,
-                CELL,
-                &points,
-                srgb(MUTED, 1.0),
-            );
-        }
-        painter.text(
-            panel.x + 10.0,
-            layout.loadouts_heading(),
-            CELL,
-            "START FROM",
-            srgb(MUTED, 1.0),
-        );
-    }
-
-    fn inspector(&self, painter: &mut Painter, layout: &Layout) {
-        if self.builds_open {
-            self.builds_panel(painter, layout);
-            return;
-        }
-        if self.controls_open {
-            self.controls_panel(painter, layout);
-            return;
-        }
-        let panel = layout.inspector;
-        panel_back(painter, panel);
-        let x = panel.x + 10.0;
-        let mut y = panel.y + 10.0;
-        let draft = self.bench.draft();
-        // What the rotation keys turn: the part in hand, else the selected part.
-        let selected = self
-            .bench
-            .selected
-            .and_then(|id| draft.part(id))
-            .filter(|_| self.bench.hand.is_none());
-        let (heading, kind) = match (self.bench.hand, selected) {
-            (Some(hand), _) => ("IN HAND", BETA.part_type(hand)),
-            (None, Some(part)) => ("SELECTED", BETA.part_type(part.kind)),
-            (None, None) => ("NOTHING SELECTED", None),
-        };
-        painter.text(x, y, CELL, heading, srgb(MUTED, 1.0));
-        y += 22.0;
-        if let Some(size) = self.arm.filter(|_| self.bench.hand == Some(ROTOR.id)) {
-            for text in [
-                match size {
-                    ArmSize::Small => "SMALL AIM ARM",
-                    ArmSize::Large => "LARGE AIM ARM",
-                },
-                match size {
-                    ArmSize::Small => "MEDIUM / +/-45 DEG",
-                    ArmSize::Large => "FAST / +/-75 DEG",
-                },
-                "2 SLOTS / REAR PORT",
-                "ADD A WEAPON ON TOP",
-                "HOLD AIM TO TRACK",
-            ] {
-                painter.text(x, y, CELL, text, srgb(PALE, 1.0));
-                y += 22.0;
-            }
-        } else if let Some(kind) = kind {
-            // A weapon mounted more than once: which copy this one is (shooter#125).
-            let name = selected
-                .and_then(|part| BETA.instance(draft, part.id))
-                .map_or_else(
-                    || part_name(kind),
-                    |instance| crate::overlay::copy_name(draft, instance),
-                );
-            painter.text(x, y, CELL, &name, srgb(ORANGE, 1.0));
-            y += 22.0;
-            let [cx, cy, cz] = kind.cells;
-            let mut rows = vec![
-                ("CELLS", format!("{cx} X {cy} X {cz}")),
-                ("MASS", format!("{} KG", kind.mass)),
-                ("HEALTH", kind.health.to_string()),
-                ("POINTS", kind.points.to_string()),
-            ];
-            if kind.capacity > 0 || matches!(kind.kind, Kind::Chassis(_)) {
-                let root = selected.is_some_and(|part| part.mount.is_none());
-                let capacity = selected.map_or(kind.capacity, |part| {
-                    shooter_sim::robot::capacity(part, kind)
-                });
-                let root = if root { " (ROOT)" } else { "" };
-                rows.push(("POWER", format!("{capacity} STORED{root}")));
-            }
-            if kind.fuel > 0 {
-                rows.push(("FUEL", format!("{} STORED", kind.fuel)));
-            }
-            if let Kind::Chassis(power) = kind.kind {
-                rows.push(("DRIVE", drive_text(power).to_owned()));
-            }
-            if kind.kind == Kind::Engine {
-                rows.push(("DRIVES", "COMBUSTION LEGS/WHEELS".to_owned()));
-            }
-            if kind.burn > 0 {
-                // At the rate of the chassis on the bench (shooter#130).
-                let rate = Pool::of(draft).electricity_per_fuel();
-                rows.push((
-                    "GENERATES",
-                    format!(
-                        "{} POWER/S FROM {} FUEL/S",
-                        u32::from(kind.burn) * rate,
-                        kind.burn
-                    ),
-                ));
-            }
-            if kind.drive.torque > 0 {
-                rows.push((
-                    "MOTOR",
-                    format!("{} NM, {}/S", kind.drive.torque, kind.drive.draw),
-                ));
-            }
-            if let Some(weapon) = weapon_of(kind) {
-                #[allow(clippy::cast_precision_loss)]
-                let cost = weapon.energy() as f32 / shooter_sim::energy::MILLI as f32;
-                rows.push((
-                    "SHOT",
-                    format!("{cost:.1} {}", resource_text(weapon.resource())),
-                ));
-            }
-            let turn = selected
-                .and_then(|part| part.mount)
-                .map_or(self.bench.turn, |mount| mount.orientation);
-            if selected.is_none_or(|part| part.mount.is_some()) {
-                let (yaw, pitch, roll) = turn.raw();
-                rows.push((
-                    "TURN",
-                    format!("{} {} {}", degrees(yaw), degrees(pitch), degrees(roll)),
-                ));
-            } else {
-                rows.push(("ROOT", "THE VITAL PART".to_owned()));
-            }
-            if let Some(part) = selected
-                && weapon_of(kind).is_some()
-            {
-                rows.push(("MOD", part.modification.map_or("NONE", mod_name).to_owned()));
-            }
-            for (label, value) in rows {
-                painter.text(x, y, SMALL, label, srgb(MUTED, 1.0));
-                painter.text(x + 84.0, y, SMALL, &value, srgb(PALE, 1.0));
-                y += LINE;
-            }
-        } else {
-            for help in [
-                "DRAG A PART FROM THE",
-                "LIST ONTO A SOCKET,",
-                "OR CLICK IT, THEN",
-                "SOCKETS. CLICK A",
-                "PART TO SELECT IT.",
-            ] {
-                painter.text(x, y, SMALL, help, srgb(PALE, 0.8));
-                y += LINE;
-            }
-        }
-        let hovered = self.target();
-        let (can_undo, can_redo) = self.bench.history();
-        for (rect, target) in layout.buttons() {
-            let label = match target {
-                Target::Rotate(Axis::Yaw, -1) => "YAW-",
-                Target::Rotate(Axis::Yaw, _) => "YAW+ (R)",
-                Target::Rotate(Axis::Pitch, -1) => "PITCH-",
-                Target::Rotate(Axis::Pitch, _) => "PITCH+ (T)",
-                Target::Rotate(Axis::Roll, -1) => "ROLL-",
-                Target::Rotate(Axis::Roll, _) => "ROLL+ (F)",
-                Target::Step => match self.step {
-                    Step::Quarter => "90 DEG (G)",
-                    Step::Eighth => "45 DEG (G)",
-                    Step::Fine => "1 DEG (G)",
-                },
-                Target::Mod => "MOD (M)",
-                Target::Remove => "REMOVE (X)",
-                Target::NewFrame => "NEW FRAME",
-                Target::Undo if can_undo => "UNDO (Z)",
-                Target::Redo if can_redo => "REDO (Y)",
-                Target::Undo => "NO UNDO",
-                Target::Redo => "NO REDO",
-                Target::Controls => "CONTROLS (K)",
-                Target::Builds => "BUILDS (B)",
-                _ => continue,
-            };
-            button(painter, rect, label, hovered == Some(target), false);
-        }
-        let help_y = panel.y + panel.height - HELP_HEIGHT;
-        let help = match self.stage {
-            Stage::Field | Stage::Setup | Stage::BetweenLives => &HELP,
-            Stage::Workshop => &WORKSHOP_HELP,
-        };
-        for (index, help) in help.iter().enumerate() {
-            #[allow(clippy::cast_precision_loss)]
-            painter.text(
-                x,
-                help_y + index as f32 * LINE,
-                SMALL,
-                help,
-                srgb(MUTED, 0.9),
-            );
-        }
-    }
-
-    /// The controls panel in the inspector's place: the gait, a row per binding (its input,
-    /// command, mode, strength and how many parts it drives), the selected binding's parts, and
-    /// the edits. Parts are chosen by clicking them on the robot.
-    fn controls_panel(&self, painter: &mut Painter, layout: &Layout) {
-        let panel = layout.inspector;
-        panel_back(painter, panel);
-        let x = panel.x + 10.0;
-        let heading = if self.controls.custom() {
-            "CONTROLS"
-        } else {
-            "CONTROLS: PRESET"
-        };
-        painter.text(x, panel.y + 10.0, CELL, heading, srgb(MUTED, 1.0));
-        let hovered = self.target();
-        let bindings = &self.controls.layout().bindings;
-        for (rect, target) in layout.control_rows(bindings.len()) {
-            let Target::Binding(index) = target else {
-                continue;
-            };
-            let binding = &bindings[index];
-            let selected = self.controls.selected == Some(index);
-            if selected || hovered == Some(target) {
-                painter.rect(
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                    srgb(STEEL, if selected { 0.9 } else { 0.5 }),
-                );
-            }
-            let source = if selected && self.controls.capturing {
-                "PRESS".to_owned()
-            } else {
-                source_name(binding.source)
-            };
-            let sign = if binding.invert { '-' } else { '+' };
-            let row = format!(
-                "{source:<8}{} {}{sign}{}",
-                &output_name(binding.output)[..3],
-                &mode_name(binding.mode)[..1],
-                binding.strength,
-            );
-            painter.text(rect.x + 4.0, rect.y + 2.0, SMALL, &row, srgb(PALE, 1.0));
-            let parts = format!("{}P", binding.targets.len());
-            let width = text_width(&parts, painter.snap_cell(SMALL));
-            painter.text(
-                rect.x + rect.width - width - 4.0,
-                rect.y + 2.0,
-                SMALL,
-                &parts,
-                srgb(MUTED, 1.0),
-            );
-        }
-        #[allow(clippy::cast_precision_loss)]
-        let detail_y = panel.y + 58.0 + ROW * CONTROL_ROWS as f32 + 6.0;
-        let detail = self
-            .controls
-            .selected
-            .and_then(|index| bindings.get(index))
-            .map_or_else(
-                || {
-                    if bindings.len() > CONTROL_ROWS {
-                        format!("+{} MORE", bindings.len() - CONTROL_ROWS)
-                    } else {
-                        "CLICK A ROW, THEN A PART".to_owned()
-                    }
-                },
-                |binding| {
-                    let parts: Vec<String> = binding
-                        .targets
-                        .iter()
-                        .map(|target| {
-                            format!("{}{}", target.part.0, if target.invert { "-" } else { "" })
-                        })
-                        .collect();
-                    format!("PARTS {}", parts.join(" "))
-                },
-            );
-        painter.text(x, detail_y, SMALL, &detail, srgb(ORANGE, 1.0));
-        for (rect, target) in layout.control_buttons() {
-            let gait;
-            let label = match target {
-                Target::Edit(ControlEdit::Gait) => {
-                    gait = format!("GAIT: {}", gait_name(self.controls.layout().gait));
-                    gait.as_str()
-                }
-                Target::Edit(ControlEdit::Preset) => "PRESET",
-                Target::Edit(ControlEdit::Add) => "NEW (PART)",
-                Target::Edit(ControlEdit::Key) => "KEY...",
-                Target::Edit(ControlEdit::Mouse) => "MOUSE",
-                Target::Edit(ControlEdit::Mode) => "MODE",
-                Target::Edit(ControlEdit::Output) => "COMMAND",
-                Target::Edit(ControlEdit::Invert) => "INVERT",
-                Target::Edit(ControlEdit::Delete) => "DELETE",
-                Target::Edit(ControlEdit::Weaker) => "STRENGTH-",
-                Target::Edit(ControlEdit::Stronger) => "STRENGTH+",
-                Target::Edit(ControlEdit::Part) => "PART +/-",
-                Target::Edit(ControlEdit::FlipPart) => "FLIP PART",
-                Target::Controls => "PARTS (K)",
-                _ => continue,
-            };
-            button(painter, rect, label, hovered == Some(target), false);
-        }
-    }
-
-    /// The builds panel in the inspector's place: the name being typed, the buttons, and a row
-    /// per save (the picked one marked).
-    fn builds_panel(&self, painter: &mut Painter, layout: &Layout) {
-        let panel = layout.inspector;
-        panel_back(painter, panel);
-        let x = panel.x + 10.0;
-        painter.text(x, panel.y + 10.0, CELL, "SAVED BUILDS", srgb(MUTED, 1.0));
-        let field = layout.name_field();
-        painter.rect(
-            field.x,
-            field.y,
-            field.width,
-            field.height,
-            srgb(GRAPHITE, 1.0),
-        );
-        painter.frame(
-            field.x,
-            field.y,
-            field.width,
-            field.height,
-            1.0,
-            srgb(ORANGE, 1.0),
-        );
-        let (name, tone) = if self.shelf.name.is_empty() {
-            ("TYPE A NAME".to_owned(), MUTED)
-        } else {
-            (format!("{}_", self.shelf.name), PALE)
-        };
-        painter.text(field.x + 6.0, field.y + 6.0, SMALL, &name, srgb(tone, 1.0));
-        let hovered = self.target();
-        for (rect, target) in layout.builds_buttons() {
-            let confirm = self.shelf.confirm.as_ref();
-            let (label, strong) = match target {
-                Target::Shelf(ShelfEdit::Save) => match confirm {
-                    Some(Confirm::Overwrite(_)) => ("OVERWRITE?", true),
-                    _ => ("SAVE", false),
-                },
-                Target::Shelf(ShelfEdit::Load) => ("LOAD", false),
-                Target::Shelf(ShelfEdit::Delete) => match confirm {
-                    Some(Confirm::Delete(_)) => ("DELETE?", true),
-                    _ => ("DELETE", false),
-                },
-                Target::Builds => ("BACK (ESC)", false),
-                _ => continue,
-            };
-            button(painter, rect, label, hovered == Some(target), strong);
-        }
-        let names = &self.shelf.names;
-        let hint = if names.is_empty() {
-            "NO SAVED BUILDS YET".to_owned()
-        } else {
-            format!("{} SAVED: CLICK ONE", names.len())
-        };
-        painter.text(
-            x,
-            panel.y + SHELF_TOP - 22.0,
-            SMALL,
-            &hint,
-            srgb(MUTED, 1.0),
-        );
-        for (rect, target) in layout.builds_rows(names.len()) {
-            let Target::Saved(index) = target else {
-                continue;
-            };
-            let selected = self.shelf.selected == Some(index);
-            if selected || hovered == Some(target) {
-                painter.rect(
-                    rect.x,
-                    rect.y,
-                    rect.width,
-                    rect.height,
-                    srgb(STEEL, if selected { 0.9 } else { 0.5 }),
-                );
-            }
-            painter.text(
-                rect.x + 4.0,
-                rect.y + 2.0,
-                SMALL,
-                &names[index],
-                srgb(PALE, 1.0),
-            );
-        }
-        if names.len() > SHELF_ROWS {
-            #[allow(clippy::cast_precision_loss)]
-            painter.text(
-                x,
-                panel.y + SHELF_TOP + ROW * SHELF_ROWS as f32 + 4.0,
-                SMALL,
-                &format!("+{} MORE", names.len() - SHELF_ROWS),
-                srgb(MUTED, 1.0),
-            );
-        }
-    }
-
-    fn status(&self, painter: &mut Painter, layout: &Layout, kit_missing: Option<&str>) {
-        let bar = layout.bar;
-        panel_back(painter, bar);
-        let budget = self.bench.budget();
-        let x = bar.x + 12.0;
-        let meter = |painter: &mut Painter, y: f32, label: &str, have: u32, limit: u32| {
-            let over = have > limit;
-            painter.text(x, y, SMALL, label, srgb(MUTED, 1.0));
-            painter.text_right(
-                x + 230.0,
-                y,
-                SMALL,
-                &format!("{have}/{limit}"),
-                srgb(if over { RED } else { PALE }, 1.0),
-            );
-            painter.rect(x, y + 16.0, 230.0, 5.0, srgb(STEEL, 1.0));
-            #[allow(clippy::cast_precision_loss)]
-            let share = (have as f32 / limit.max(1) as f32).min(1.0);
-            painter.rect(
-                x,
-                y + 16.0,
-                230.0 * share,
-                5.0,
-                srgb(if over { RED } else { OLIVE }, 1.0),
-            );
-        };
-        meter(
-            painter,
-            bar.y + 8.0,
-            "POINTS",
-            budget.points,
-            budget.build_points,
-        );
-        #[allow(clippy::cast_possible_truncation)]
-        meter(
-            painter,
-            bar.y + 36.0,
-            "PARTS",
-            budget.parts,
-            MAX_PARTS as u32,
-        );
-        painter.text(
-            x,
-            bar.y + 66.0,
-            SMALL,
-            &format!(
-                "{}   MASS {} KG   POWER {}   FUEL {}   +{}/S",
-                budget.power.name().to_uppercase(),
-                budget.mass,
-                budget.capacity,
-                budget.fuel,
-                budget.burn * Pool::of(self.bench.draft()).electricity_per_fuel()
-            ),
-            srgb(PALE, 1.0),
-        );
-        let text_x = x + 250.0;
-        let stage = match self.stage {
-            Stage::Field => "LIVE REBUILD",
-            Stage::Setup => "BEFORE THE MATCH",
-            Stage::BetweenLives => "DESTROYED: RESPAWN WAITS FOR READY",
-            Stage::Workshop => "ROBOT WORKSHOP: DONE MAKES THIS BUILD ACTIVE",
-        };
-        painter.text(text_x, bar.y + 10.0, SMALL, stage, srgb(MUTED, 1.0));
-        let (verdict, colour) = match self.bench.check() {
-            Ok(_) => ("VALID BUILD".to_owned(), OLIVE),
-            Err(error) => (format!("INVALID: {error}"), RED),
-        };
-        painter.text(text_x, bar.y + 30.0, CELL, &verdict, srgb(colour, 1.0));
-        // What the powertrain cannot supply (shooter#130): advice, the build stays valid.
-        if let Some(supply) = supply_line(self.bench.draft()) {
-            painter.text(text_x, bar.y + 54.0, SMALL, &supply, srgb(ORANGE, 1.0));
-        }
-        // Why the placement under the pointer is refused, else the last refused edit.
-        let refused = self.proposal.as_ref().and_then(|proposal| {
-            let error = proposal.verdict.err()?;
-            Some(format!(
-                "CAN'T PLACE: {}",
-                describe(self.bench.draft(), error, None)
-            ))
-        });
-        let ready = layout.ready();
-        let (note, tone) = match (refused, self.notice.as_deref().or(kit_missing)) {
-            (Some(reason), _) => (Some(reason), RED),
-            (None, note) => (note.map(str::to_owned), ORANGE),
-        };
-        // Over the blueprint, just above the bar between the panels.
-        if let Some(note) = note {
-            let left = layout.catalogue.x + layout.catalogue.width + 12.0;
-            let room = layout.inspector.x - 12.0 - left;
-            let cell = painter.snap_cell(SMALL);
-            let lines = wrap(&note.to_uppercase(), room - 16.0, cell);
-            let lines = &lines[..lines.len().min(3)];
-            #[allow(clippy::cast_precision_loss)]
-            let height = lines.len() as f32 * LINE + 10.0;
-            let width = lines
-                .iter()
-                .map(|line| text_width(line, cell))
-                .fold(0.0, f32::max)
-                + 16.0;
-            let x = left + (room - width) / 2.0;
-            let y = bar.y - 10.0 - height;
-            painter.rect(x, y, width, height, srgb(GRAPHITE, 0.92));
-            painter.frame(x, y, width, height, 1.0, srgb(tone, 1.0));
-            for (index, line) in lines.iter().enumerate() {
-                #[allow(clippy::cast_precision_loss)]
-                let at = y + 6.0 + index as f32 * LINE;
-                painter.text(x + 8.0, at, SMALL, line, srgb(tone, 1.0));
-            }
-        }
-        let label = match (self.ready.is_some(), self.stage) {
-            (true, _) => "WAITING FOR HOST",
-            (false, Stage::Workshop) => "DONE",
-            (false, _) => "READY",
-        };
-        button(
-            painter,
-            ready,
-            label,
-            self.target() == Some(Target::Ready),
-            self.can_ready(),
-        );
-        if layout.back {
-            button(
-                painter,
-                layout.back(),
-                "BACK",
-                self.target() == Some(Target::Back),
-                false,
-            );
-        }
-    }
-}
-
-/// The part types the catalogue lists: every one but the combustion chassis, which the
-/// electric chassis' rows give while the power switch says combustion ([`Target::Power`]).
-fn catalogue_parts() -> impl Iterator<Item = &'static PartType> {
-    BETA.parts
-        .iter()
-        .filter(|kind| kind.kind != Kind::Chassis(Power::Combustion))
-}
-
-/// What a chassis of `power` drives on, in the inspector.
-const fn drive_text(power: Power) -> &'static str {
-    match power {
-        Power::Electric => "ELECTRIC: BATTERIES",
-        Power::Combustion => "COMBUSTION: ENGINE + FUEL",
-    }
-}
-
-/// A resource's name in the inspector.
-const fn resource_text(resource: Resource) -> &'static str {
-    match resource {
-        Resource::Electricity => "ENERGY",
-        Resource::Fuel => "FUEL",
-    }
-}
-
-/// The builder's supply line: the first thing `build`'s powertrain cannot supply
-/// ([`shooter_sim::robot::Catalog::notices`]) and how many more there are, if any.
-#[must_use]
-pub fn supply_line(build: &Assembly) -> Option<String> {
-    let notices = BETA.notices(build);
-    let first = notices.first()?;
-    let more = match notices.len() - 1 {
-        0 => String::new(),
-        more => format!(" (+{more} MORE)"),
-    };
-    Some(format!("SUPPLY: {first}{more}").to_uppercase())
-}
-
-/// `text` broken at spaces into lines at most `width` layout units wide in a font of `cell`.
-fn wrap(text: &str, width: f32, cell: f32) -> Vec<String> {
-    let mut lines: Vec<String> = Vec::new();
-    for word in text.split_whitespace() {
-        match lines.last_mut() {
-            Some(line) if text_width(&format!("{line} {word}"), cell) <= width => {
-                line.push(' ');
-                line.push_str(word);
-            }
-            _ => lines.push(word.to_owned()),
-        }
-    }
-    lines
-}
-
-/// A panel's background: a rounded, translucent graphite card.
-fn panel_back(painter: &mut Painter, rect: Rect) {
-    painter.round_rect(
-        rect.x,
-        rect.y,
-        rect.width,
-        rect.height,
-        10.0,
-        srgb(GRAPHITE, 0.86),
-    );
 }
 
 /// `build`'s wire bytes ([`shooter_sim::wire::encode_build`]) in lowercase hex.
@@ -2554,27 +2204,6 @@ fn draft_hex(build: &Assembly) -> String {
             let _ = write!(hex, "{byte:02x}");
             hex
         })
-}
-
-/// A button: `strong` filled orange (Ready while it may be pressed).
-fn button(painter: &mut Painter, rect: Rect, label: &str, hovered: bool, strong: bool) {
-    let fill = match (strong, hovered) {
-        (true, true) => srgb(ORANGE, 1.0),
-        (true, false) => srgb(ORANGE, 0.85),
-        (false, true) => srgb(STEEL, 1.0),
-        (false, false) => srgb(STEEL, 0.6),
-    };
-    painter.round_rect(rect.x, rect.y, rect.width, rect.height, 6.0, fill);
-    let cell = if rect.height > 40.0 { 3.0 } else { SMALL };
-    let width = text_width(label, painter.snap_cell(cell));
-    let colour = if strong { GRAPHITE } else { PALE };
-    painter.text(
-        rect.x + (rect.width - width) / 2.0,
-        rect.y + (rect.height - 7.0 * painter.snap_cell(cell)) / 2.0,
-        cell,
-        label,
-        srgb(colour, 1.0),
-    );
 }
 
 /// `part`'s box as dotted edges.
@@ -2613,6 +2242,12 @@ fn dotted_box(
     }
 }
 
+/// `angle` between half a turn back and half a turn forward.
+fn wrap_angle(angle: f32) -> f32 {
+    let turn = std::f32::consts::TAU;
+    (angle + turn / 2.0).rem_euclid(turn) - turn / 2.0
+}
+
 /// The prompt while the local robot is dead and the builder closed: the respawn countdown and
 /// Edit Robot (B), centred low on a `width` × `height` frame.
 #[must_use]
@@ -2626,13 +2261,20 @@ pub fn death_prompt(respawn_in: f32, width: u32, height: u32) -> Vec<Item> {
     };
     let centre = width / scale / 2.0;
     let panel = Rect::new(centre - 170.0, 470.0, 340.0, 78.0);
-    panel_back(&mut painter, panel);
+    painter.round_rect(
+        panel.x,
+        panel.y,
+        panel.width,
+        panel.height,
+        10.0,
+        srgb(GRAPHITE, 0.86),
+    );
     let line = format!("RESPAWN IN {respawn_in:.1} S");
-    let cell = painter.snap_cell(CELL);
+    let cell = painter.snap_cell(2.0);
     painter.text(
         centre - text_width(&line, cell) / 2.0,
         panel.y + 12.0,
-        CELL,
+        cell,
         &line,
         srgb(PALE, 1.0),
     );
@@ -2640,7 +2282,7 @@ pub fn death_prompt(respawn_in: f32, width: u32, height: u32) -> Vec<Item> {
     painter.text(
         centre - text_width(edit, cell) / 2.0,
         panel.y + 44.0,
-        CELL,
+        cell,
         edit,
         srgb(ORANGE, 1.0),
     );
@@ -2656,7 +2298,7 @@ fn facing(forward: Vec3) -> render_engine::glam::Mat3 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use shooter_sim::robot::parts::{BATTERY, CHASSIS_S};
+    use shooter_sim::robot::parts::{BATTERY, CHASSIS_L, CHASSIS_S};
     use shooter_sim::robot::{Face, HEAVY, INTERCEPTOR, STANDARD};
 
     /// A builder after one frame without the kit, on a 1280 × 720 frame.
@@ -2870,9 +2512,9 @@ mod tests {
         use shooter_sim::robot::parts::{COMBUSTION_M, ENGINE};
         assert_eq!(
             super::super::part_name(&COMBUSTION_M),
-            "Fuel chassis 40x40x80"
+            "Medium fuel chassis"
         );
-        assert_eq!(super::super::part_name(&CHASSIS_S), "Chassis 20x40x80");
+        assert_eq!(super::super::part_name(&CHASSIS_S), "Small chassis");
         assert_eq!(super::super::part_name(&ENGINE), "Engine");
         assert_eq!(supply_line(&STANDARD), None);
         assert_eq!(supply_line(&STOKER), None);
@@ -2883,19 +2525,24 @@ mod tests {
         let hybrid = BETA.validate(&candidate).unwrap();
         assert_eq!(
             supply_line(&hybrid).as_deref(),
-            Some("SUPPLY: DRIVE: COMBUSTION NEEDS AN ENGINE (+3 MORE)")
+            Some("Supply: drive: combustion needs an engine (+3 more)")
         );
-        // The catalogue lists a chassis once a size and the engine; the power switch makes the
-        // robot combustion (the root swapped in place, one undoable edit) and the chassis rows
+        // The tabs list a chassis once a size and the engine; the power switch makes the
+        // robot combustion (the root swapped in place, one undoable edit) and the chassis cards
         // give combustion chassis.
         let mut builder = drawn(Stage::Setup);
-        let rows = builder.layout().catalogue_rows();
-        let listed = |id| {
-            rows.iter()
-                .any(|(_, target)| *target == Target::Catalogue(id))
+        let listed = |builder: &mut Builder, tab, target| {
+            builder.act(Target::Tab(tab));
+            builder.targets().iter().any(|(_, item)| *item == target)
         };
-        assert!(listed(ENGINE.id) && listed(CHASSIS_S.id) && !listed(COMBUSTION_M.id));
-        assert!(rows.iter().any(|(_, target)| *target == Target::Power));
+        for (tab, kind, there) in [
+            (Tab::Power, ENGINE.id, true),
+            (Tab::Body, CHASSIS_S.id, true),
+            (Tab::Body, COMBUSTION_M.id, false),
+        ] {
+            assert_eq!(listed(&mut builder, tab, Target::Catalogue(kind)), there);
+        }
+        assert!(listed(&mut builder, Tab::Body, Target::Power));
         assert_eq!(builder.bench.power(), Power::Electric);
         builder.act(Target::Power);
         assert_eq!(builder.bench.power(), Power::Combustion);
@@ -2904,7 +2551,7 @@ mod tests {
         assert_eq!(builder.bench.draft().parts().len(), STANDARD.parts().len());
         assert_eq!(
             supply_line(builder.bench.draft()).as_deref(),
-            Some("SUPPLY: DRIVE: COMBUSTION NEEDS AN ENGINE (+4 MORE)")
+            Some("Supply: drive: combustion needs an engine (+4 more)")
         );
         builder.act(Target::Catalogue(CHASSIS_S.id));
         assert_ne!(
@@ -2914,17 +2561,11 @@ mod tests {
         );
         builder.bench.undo().unwrap();
         assert_eq!(*builder.bench.draft(), STANDARD);
-        // The loadouts, two a row, end above the bar.
-        let last = rows.last().unwrap().0;
-        assert!(last.y + last.height <= builder.layout().bar.y - 8.0);
         builder.act(Target::Loadout(LOADOUTS.len()));
         assert_eq!(builder.bench.check(), Ok(shooter_sim::robot::TWIN_SMG));
         for name in ["interceptor", "bulwark", "stalker", "warden", "brawler"] {
             let index = LOADOUTS.iter().position(|(key, _)| *key == name).unwrap();
-            assert!(
-                rows.iter()
-                    .any(|(_, target)| *target == Target::Loadout(index))
-            );
+            assert!(listed(&mut builder, Tab::Builds, Target::Loadout(index)));
             builder.act(Target::Loadout(index));
             assert_eq!(*builder.bench.draft(), LOADOUTS[index].1);
             assert_eq!(builder.bench.check(), Ok(LOADOUTS[index].1));
@@ -2934,9 +2575,9 @@ mod tests {
     #[test]
     fn a_catalogue_part_is_dragged_onto_a_socket_it_fits() {
         let mut builder = drawn(Stage::Setup);
-        let layout = builder.layout();
-        let (row, _) = layout
-            .catalogue_rows()
+        builder.act(Target::Tab(Tab::Power));
+        let (row, _) = builder
+            .targets()
             .into_iter()
             .find(|(_, target)| *target == Target::Catalogue(BATTERY.id))
             .unwrap();
@@ -2979,10 +2620,7 @@ mod tests {
     #[test]
     fn the_workshop_goes_back_to_the_menu_or_keeps_its_build_with_done() {
         let mut builder = drawn(Stage::Workshop);
-        let back = builder.layout().back();
-        builder.cursor_moved(back.x + 5.0, back.y + 5.0);
-        assert_eq!(builder.target(), Some(Target::Back));
-        assert_eq!(builder.mouse(false, true), Some(Action::Back));
+        assert_eq!(click(&mut builder, Target::Back), Some(Action::Back));
         // Escape lets go of what is in hand first, then goes back.
         builder.bench.hand = Some(BATTERY.id);
         assert_eq!(builder.key(KeyCode::Escape), None);
@@ -2993,13 +2631,17 @@ mod tests {
         );
         // Neither before the match nor between lives has Back.
         let mut setup = drawn(Stage::Setup);
-        assert!(!setup.layout().back);
+        assert!(
+            !setup
+                .targets()
+                .iter()
+                .any(|(_, item)| *item == Target::Back)
+        );
         assert_eq!(setup.key(KeyCode::Escape), None);
     }
 
     /// An invalid build in the Workshop (shooter#155) is never Done, so it cannot become the
-    /// active build, and Back still returns to the menu; the help says what Enter and Escape do
-    /// there.
+    /// active build, and Back still returns to the menu.
     #[test]
     fn an_invalid_workshop_build_is_not_done_and_back_still_works() {
         let mut builder = drawn(Stage::Workshop);
@@ -3010,19 +2652,18 @@ mod tests {
         assert_eq!(builder.ready, None);
         assert_eq!(builder.key(KeyCode::Escape), Some(Action::Back));
         assert_eq!(builder.act(Target::Back), Some(Action::Back));
-        assert!(WORKSHOP_HELP.contains(&"ENTER: DONE"));
-        assert!(!WORKSHOP_HELP.iter().any(|line| line.contains("READY")));
-        assert!(HELP.contains(&"ENTER: READY"));
+        assert!(
+            builder
+                .notice
+                .is_none_or(|notice| notice.contains("build points"))
+        );
     }
 
     #[test]
     fn ready_needs_a_valid_build_and_waits_for_the_host_once() {
         let mut builder = drawn(Stage::BetweenLives);
-        let ready = builder.layout().ready();
-        builder.cursor_moved(ready.x + 5.0, ready.y + 5.0);
-        assert_eq!(builder.target(), Some(Target::Ready));
         assert_eq!(
-            builder.mouse(false, true),
+            click(&mut builder, Target::Ready),
             Some(Action::Ready(STANDARD, None))
         );
         assert_eq!(builder.ready, Some(STANDARD));
@@ -3062,30 +2703,125 @@ mod tests {
         assert!(builder.bench.draft().part(PartId(2)).is_none());
     }
 
+    /// A part taken from its card shows where it fits best, facing the way it works, and Enter
+    /// puts it there; with Mirror on, on both sides, as one edit.
+    #[test]
+    fn a_part_taken_shows_its_best_place_and_mirror_fills_both_sides() {
+        use shooter_sim::robot::parts::{ARMOR_PLATE, LASER, WHEEL};
+        let mut builder = drawn(Stage::Setup);
+        click(&mut builder, Target::Catalogue(LASER.id));
+        builder.mouse(false, false);
+        builder.frame(None, 1280, 720, 0.0);
+        let shown = builder.proposal().unwrap().verdict.unwrap();
+        builder.key(KeyCode::Enter);
+        assert_eq!(*builder.bench.draft(), shown);
+        assert_eq!(builder.bench.hand, None);
+        let gun = builder.bench.selected.unwrap();
+        let placement = placements(&shown)
+            .into_iter()
+            .find(|placement| placement.part == gun)
+            .unwrap();
+        let muzzle = Quat::from_array(placement.orientation) * Vec3::Z;
+        assert!(muzzle.x > 0.99, "{muzzle}");
+        // Wheels on a bare body: left and right at once.
+        builder.bench.new_frame(CHASSIS_L.id).unwrap();
+        builder.act(Target::Mirror);
+        for (kind, count) in [(WHEEL.id, 2), (WHEEL.id, 4), (ARMOR_PLATE.id, 6)] {
+            builder.act(Target::Catalogue(kind));
+            builder.mouse(false, false);
+            if kind == ARMOR_PLATE.id {
+                // The best plate is on the middle; the flank's has a twin.
+                let side = CHASSIS_L.socket(Face::PosY, 2, 0).unwrap();
+                builder.frame(None, 1280, 720, 0.0);
+                builder.pinned = Some(Pin {
+                    part: PartId(0),
+                    socket: side,
+                    turn: None,
+                });
+            }
+            builder.frame(None, 1280, 720, 0.0);
+            builder.act(Target::Place);
+            let build = *builder.bench.draft();
+            assert_eq!(build.parts().len(), count + 1, "{:?}", builder.notice);
+            let sides: f32 = placements(&build).iter().map(|p| p.centre[2]).sum();
+            assert!(sides.abs() < 1.0, "{sides}");
+        }
+        builder.act(Target::Undo);
+        assert_eq!(builder.bench.draft().parts().len(), 5);
+    }
+
+    /// Dragging the selected part moves it to another socket, its mod and ID with it.
+    #[test]
+    fn a_selected_part_is_dragged_to_another_socket() {
+        let mut builder = drawn(Stage::Setup);
+        builder.bench.selected = Some(PartId(10));
+        builder.key(KeyCode::KeyM);
+        let before = *builder.bench.draft().part(PartId(10)).unwrap();
+        assert!(before.modification.is_some());
+        builder.look_from(-0.6, 0.3);
+        builder.frame(None, 1280, 720, 0.0);
+        let on = builder
+            .parts
+            .iter()
+            .find(|part| part.part == PartId(10))
+            .unwrap()
+            .centre;
+        let at = builder.camera.screen(on).unwrap();
+        builder.put_pointer(at);
+        assert_eq!(builder.hovered_part(), Some(PartId(10)));
+        builder.mouse(false, true);
+        builder.cursor_moved(at.x + 20.0, at.y);
+        assert_eq!(builder.moving, Some(PartId(10)));
+        builder.frame(None, 1280, 720, 0.0);
+        assert!(builder.point_at_a_fitting_socket());
+        builder.frame(None, 1280, 720, 0.0);
+        builder.mouse(false, false);
+        let after = *builder.bench.draft().part(PartId(10)).unwrap();
+        assert_ne!(after.mount, before.mount);
+        assert_eq!(after.modification, before.modification);
+        assert_eq!(builder.bench.selected, Some(PartId(10)));
+        assert_eq!(builder.moving, None);
+        // Let go beside the robot it stays where it was.
+        builder.act(Target::Move);
+        builder.act(Target::Cancel);
+        assert_eq!(*builder.bench.draft().part(PartId(10)).unwrap(), after);
+        assert_eq!(builder.bench.selected, Some(PartId(10)));
+    }
+
     #[test]
     fn the_panels_stay_clear_of_the_middle_at_four_by_three() {
-        let layout = Layout::of(960.0);
-        assert!(layout.catalogue.x + layout.catalogue.width < layout.inspector.x - 200.0);
-        let rows = layout.catalogue_rows();
-        let last = rows.last().unwrap().0;
-        assert!(last.y + last.height <= layout.bar.y - 8.0, "{last:?}");
-        let buttons = layout.buttons();
-        let lowest = buttons.last().unwrap().0;
-        assert!(
-            lowest.y + lowest.height < layout.inspector.y + layout.inspector.height - HELP_HEIGHT
-        );
-        let controls = layout.control_buttons();
+        let mut builder = Builder::new(HEAVY, Stage::Workshop);
+        builder.bench.selected = Some(PartId(7));
+        builder.frame(None, 960, 720, 0.0);
+        let layout = builder.layout();
+        assert!(layout.stage().width > 280.0);
+        let targets = builder.targets();
+        for (index, (rect, target)) in targets.iter().enumerate() {
+            assert!(
+                rect.x >= 0.0 && rect.x + rect.width <= 960.0 && rect.y + rect.height <= 720.0,
+                "{target:?} {rect:?}"
+            );
+            for (other, name) in &targets[index + 1..] {
+                let apart = rect.x + rect.width <= other.x + 0.1
+                    || other.x + other.width <= rect.x + 0.1
+                    || rect.y + rect.height <= other.y + 0.1
+                    || other.y + other.height <= rect.y + 0.1;
+                assert!(apart, "{target:?} {rect:?} on {name:?} {other:?}");
+            }
+        }
+        let side = layout.side.unwrap();
+        let controls = panels::control_buttons(side);
         let lowest = controls.last().unwrap().0;
-        assert!(lowest.y + lowest.height <= layout.inspector.y + layout.inspector.height);
-        let rows = layout.control_rows(CONTROL_ROWS);
-        assert!(rows.last().unwrap().0.y + ROW < controls[1].0.y);
+        assert!(lowest.y + lowest.height <= side.y + side.height);
+        let rows = panels::control_rows(side, panels::CONTROL_ROWS);
+        let last = rows.last().unwrap().0;
+        assert!(last.y + last.height < controls[1].0.y);
     }
 
     /// Clicks the panel item `target` (its rectangle's middle).
     fn click(builder: &mut Builder, target: Target) -> Option<Action> {
         let (rect, _) = builder
-            .layout()
-            .targets(builder.side())
+            .targets()
             .into_iter()
             .find(|(_, item)| *item == target)
             .unwrap_or_else(|| panic!("{target:?} is on screen"));
@@ -3158,7 +2894,7 @@ mod tests {
             let layout = builder.controls.layout().clone();
             // B opens the panel; the name is typed (B and the builder's shortcuts type too).
             builder.key(KeyCode::KeyB);
-            assert!(builder.builds_open && !builder.controls_open);
+            assert!(builder.builds_open() && !builder.controls_open);
             typed(
                 &mut builder,
                 &[
@@ -3180,18 +2916,18 @@ mod tests {
 
             // Change the build and the layout.
             builder.key(KeyCode::Escape);
-            assert!(!builder.builds_open);
+            assert!(!builder.builds_open());
+            click(&mut builder, Target::Tab(Tab::Builds));
             click(&mut builder, Target::Loadout(1));
             builder.frame(None, 1280, 720, 0.0);
             assert_eq!(builder.bench.draft(), &INTERCEPTOR);
             builder.controls.preset();
             assert_ne!(builder.controls.layout(), &layout);
 
-            // Load restores both, as one edit.
-            click(&mut builder, Target::Builds);
+            // Picking it restores both, as one edit.
+            builder.key(KeyCode::KeyB);
             builder.frame(None, 1280, 720, 0.0);
             click(&mut builder, Target::Saved(0));
-            click(&mut builder, Target::Shelf(ShelfEdit::Load));
             assert_eq!(builder.notice.as_deref(), Some("loaded BOT_1"));
             assert_eq!(builder.bench.draft(), &STANDARD);
             assert_eq!(builder.controls.layout(), &layout);
@@ -3206,7 +2942,7 @@ mod tests {
             builder.key(KeyCode::KeyY);
 
             // Saving over it waits for a second press.
-            click(&mut builder, Target::Builds);
+            builder.key(KeyCode::KeyB);
             click(&mut builder, Target::Saved(0));
             builder.bench.load(HEAVY);
             click(&mut builder, Target::Shelf(ShelfEdit::Save));
@@ -3222,7 +2958,7 @@ mod tests {
             builder.shelf.refresh().unwrap();
             builder.shelf.name = "BAD".to_owned();
             builder.bench.load(STANDARD);
-            click(&mut builder, Target::Shelf(ShelfEdit::Load));
+            builder.act(Target::Shelf(ShelfEdit::Load));
             let notice = builder.notice.clone().unwrap();
             assert!(notice.starts_with("can't load:"), "{notice}");
             assert_eq!(builder.bench.draft(), &STANDARD);
@@ -3560,9 +3296,9 @@ mod snapping {
         let mut builder = Builder::new(STANDARD, Stage::Setup);
         builder.look_from(std::f32::consts::PI, 0.1);
         draw(&mut builder);
+        builder.act(Target::Tab(Tab::Power));
         let (row, _) = builder
-            .layout()
-            .catalogue_rows()
+            .targets()
             .into_iter()
             .find(|(_, target)| *target == Target::Catalogue(BATTERY.id))
             .unwrap();

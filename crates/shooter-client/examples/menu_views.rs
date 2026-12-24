@@ -411,6 +411,7 @@ fn main() -> Result<(), String> {
         run.app.played().is_none() && run.app.hosted().is_none(),
         "the Workshop opens with no match and nothing connecting",
     )?;
+    run.click_bench("Tab(Builds)")?;
     run.click_bench("Loadout(3)")?;
     run.keys(&[KeyCode::KeyB])?;
     run.keys(&[
@@ -449,6 +450,7 @@ fn main() -> Result<(), String> {
 
     // An edit left with Back is dropped: the active build stays SCOUT.
     run.click("Workshop")?;
+    run.click_bench("Tab(Builds)")?;
     run.click_bench("Loadout(1)")?;
     run.check(
         run.bench()?["build"] == hex(&INTERCEPTOR),
@@ -505,6 +507,7 @@ fn main() -> Result<(), String> {
         run.frames(2)?;
         run.click("Workshop")?;
         run.frames(30)?;
+        run.click_bench("Tab(Builds)")?;
         run.click_bench(&format!("Loadout({index})"))?;
         let bench = run.bench()?;
         run.check(

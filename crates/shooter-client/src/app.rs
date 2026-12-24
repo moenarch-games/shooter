@@ -3,8 +3,9 @@
 
 use crate::arena_art::ArenaArt;
 use crate::audio::Sounds;
+use crate::builder::pictures::Pictures;
 use crate::builder::saved::{self, SavedBuild, SavedBuilds};
-use crate::builder::view::{Action, Builder, Stage, death_prompt};
+use crate::builder::view::{Action, Builder, Finger, Stage, death_prompt};
 use crate::camera::{self, Follow};
 use crate::controls::{
     Controls, Look, LookInput, PRIMARY_BUTTON, PadState, Selection, WheelDelta, standard,
@@ -125,6 +126,12 @@ pub struct App {
     menu: Menu,
     /// The maps' previews in the GPU's world, once it is up.
     previews: Option<Previews>,
+    /// The parts' pictures there too, once the builder has been open.
+    pictures: Option<Rc<Pictures>>,
+    /// An offscreen app draws its builder as on a phone, with this many pixels to a CSS pixel
+    /// ([`Self::as_phone`]).
+    touch_look: bool,
+    density: f32,
     /// The robot the next match from the menu plays (the Workshop's Done, the last Ready; kept
     /// across restarts, shooter#155), the save it was readied as (empty: none), and its control
     /// layout is the driver's.
@@ -242,7 +249,7 @@ pub struct App {
     builder: Option<Builder>,
     /// Whether the page shows the builder (the browser hides its own overlays then).
     #[cfg(target_arch = "wasm32")]
-    builder_shown: bool,
+    builder_shown: Option<bool>,
     /// What the page last published of the open builder (`window.shooterBuilder`).
     #[cfg(target_arch = "wasm32")]
     builder_readout: String,
@@ -401,6 +408,9 @@ impl App {
             game,
             menu: Menu::new(prefs.clone()),
             previews: None,
+            pictures: None,
+            touch_look: false,
+            density: 1.0,
             active: shooter_sim::Assembly::default(),
             active_name: String::new(),
             prefs,
@@ -469,7 +479,7 @@ impl App {
             sent: Intent::IDLE,
             builder: None,
             #[cfg(target_arch = "wasm32")]
-            builder_shown: false,
+            builder_shown: None,
             #[cfg(target_arch = "wasm32")]
             builder_readout: String::new(),
             #[cfg(target_arch = "wasm32")]
@@ -554,6 +564,44 @@ impl App {
         Builder::new(build, stage)
             .with_store(self.builds.clone())
             .with_controls(self.driver.layout.as_ref())
+            .with_look(self.pictures.clone(), self.fingers())
+    }
+
+    /// Whether this is a touch device: the page measures its notch.
+    fn fingers(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        let touching = self.touch.inset().is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let touching = self.touch_look;
+        touching
+    }
+
+    /// Readies the open builder for this frame: the parts' pictures, decoded the first time a
+    /// builder opens, and the window it is drawn in.
+    fn dress_builder(&mut self) {
+        let (Some(builder), Some(gpu)) = (&mut self.builder, &mut self.gpu) else {
+            return;
+        };
+        if self.pictures.is_none() {
+            self.pictures = Pictures::new(&mut gpu.world)
+                .inspect_err(|error| crate::log(error))
+                .ok()
+                .map(Rc::new);
+            builder.show_pictures(self.pictures.clone());
+        }
+        // The pointer arrives in the window's pixels, the frame is the surface's.
+        if let Some(window) = &self.window {
+            let size = window.inner_size();
+            builder.resize(size.width, size.height);
+            #[cfg(target_arch = "wasm32")]
+            let insets = self.touch.insets();
+            #[cfg(not(target_arch = "wasm32"))]
+            let insets = [0.0; 2];
+            #[allow(clippy::cast_possible_truncation)]
+            builder.screen(window.scale_factor() as f32, insets);
+        } else if self.touch_look {
+            builder.screen(self.density, [0.0; 2]);
+        }
     }
 
     /// Opens the builder between lives on the build the robot comes back as: its respawn waits
@@ -680,6 +728,11 @@ impl App {
     fn field_update(&mut self, opening: bool) {
         let Some(game) = &self.game else { return };
         let Some((me, _)) = game.local_fighter() else {
+            // Destroyed. Playing by touch goes on at once; a mouse has to be caught again.
+            #[cfg(target_arch = "wasm32")]
+            if self.in_field() && self.touch.on() {
+                self.close_field();
+            }
             if self.in_field() {
                 self.builder = None;
             }
@@ -692,10 +745,11 @@ impl App {
             .and_then(|item| item.install)
             .map(|i| i.remaining);
         if opening {
-            self.builder = Some(Builder::field(
-                build,
-                self.controls.key_label(crate::controls::SALVAGE),
-            ));
+            self.builder = Some(
+                Builder::field(build, self.controls.key_label(crate::controls::SALVAGE))
+                    .with_blueprint(game.configured())
+                    .with_look(self.pictures.clone(), self.fingers()),
+            );
             if let Some(builder) = &mut self.builder
                 && let Some(frames) = game.local_frames()
             {
@@ -1214,6 +1268,9 @@ impl App {
             game,
             menu: Menu::new(prefs.clone()),
             previews: None,
+            pictures: None,
+            touch_look: false,
+            density: 1.0,
             active: shooter_sim::Assembly::default(),
             active_name: String::new(),
             prefs,
@@ -1270,7 +1327,7 @@ impl App {
             sent: Intent::IDLE,
             builder: None,
             #[cfg(target_arch = "wasm32")]
-            builder_shown: false,
+            builder_shown: None,
             #[cfg(target_arch = "wasm32")]
             builder_readout: String::new(),
             captured: false,
@@ -1356,6 +1413,24 @@ impl App {
         } else if self.on_leave() {
             self.back_to_menu(None);
         }
+    }
+
+    /// Draws an offscreen app's builder as on a phone held sideways whose screen has `density`
+    /// pixels to a CSS pixel.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const fn as_phone(&mut self, density: f32) {
+        self.touch_look = true;
+        self.density = density;
+    }
+
+    /// A finger's tap in an offscreen app's builder, in frame pixels.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tap(&mut self, x: f32, y: f32) {
+        let action = self.builder.as_mut().and_then(|builder| {
+            let down = builder.touch(0, Finger::Down, x, y);
+            down.or(builder.touch(0, Finger::Up, x, y))
+        });
+        self.builder_action(action);
     }
 
     /// Wheel input for an offscreen rebuild close-up.
@@ -1565,6 +1640,8 @@ impl App {
         // A new world has no ring yet.
         self.zone_marker = None;
         self.actors = Some(Actors::new(&mut gpu.world));
+        // A new world has none of the old one's textures.
+        self.pictures = None;
         self.previews = Previews::new(&mut gpu.world)
             .inspect_err(|error| crate::log(error))
             .ok();
@@ -1950,8 +2027,14 @@ impl App {
     #[cfg(target_arch = "wasm32")]
     fn poll_touch(&mut self) {
         let mut frame = crate::web::touch();
-        // The builder has the screen while it is open: the touch controls let go until it closes.
-        frame.on &= self.builder.is_none() && self.game.is_some();
+        // The builder has the screen while it is open: the touch controls let go until it closes,
+        // except the move stick while a robot is reassembled on its feet.
+        let field = self.in_field();
+        frame.on &= (self.builder.is_none() || field) && self.game.is_some();
+        if field {
+            frame.held = 0;
+            frame.look = [0.0; 2];
+        }
         if frame.on != self.touch.on() {
             // Tapping to play is the touch controls' capture: no pointer to lock.
             self.captured = frame.on;
@@ -2504,10 +2587,14 @@ impl App {
         self.draw_map();
         self.show_scenery();
         #[cfg(target_arch = "wasm32")]
-        if self.builder_shown != self.builder.is_some() {
-            self.builder_shown = self.builder.is_some();
-            crate::web::show_builder(self.builder_shown);
+        {
+            let shown = self.builder.is_some().then(|| self.in_field());
+            if self.builder_shown != shown {
+                self.builder_shown = shown;
+                crate::web::show_builder(shown);
+            }
         }
+        self.dress_builder();
         let in_field = self.in_field();
         if let Some(builder) = &mut self.builder
             && !in_field
@@ -2519,11 +2606,6 @@ impl App {
             };
             if let Some(effects) = &mut self.effects {
                 effects.reset(&mut gpu.world);
-            }
-            // The pointer arrives in the window's pixels, the frame is the surface's.
-            if let Some(window) = &self.window {
-                let size = window.inner_size();
-                builder.resize(size.width, size.height);
             }
             let (width, height) = gpu.size();
             let robots = self.robots.as_mut().map(|robots| (&mut gpu.world, robots));
@@ -2910,12 +2992,8 @@ impl App {
             && let Some(index) = robot_views.iter().position(|v| Some(v.slot) == local)
             && let Some(live) = frames[index].as_mut()
         {
-            if let Some(window) = &self.window {
-                let size = window.inner_size();
-                builder.resize(size.width, size.height);
-            }
             builder.sweep(sweep);
-            let view = builder.orbit(live, game.world(), gpu.size());
+            let view = builder.orbit(live, game.world(), gpu.size(), seconds);
             robot_views[index].build = view.build;
             robot_views[index].highlight = view.highlight;
             Some(view)
@@ -3634,17 +3712,19 @@ impl ApplicationHandler<GpuReady> for App {
                 };
                 self.builder_action(action);
             }
-            // On a touch screen a finger is the left button: tap to pick and press, drag to place.
             WindowEvent::Touch(touch) if self.builder.is_some() => {
-                let action = self.builder.as_mut().and_then(|builder| {
-                    #[allow(clippy::cast_possible_truncation)]
-                    builder.cursor_moved(touch.location.x as f32, touch.location.y as f32);
-                    match touch.phase {
-                        TouchPhase::Started => builder.mouse(false, true),
-                        TouchPhase::Ended | TouchPhase::Cancelled => builder.mouse(false, false),
-                        TouchPhase::Moved => None,
-                    }
-                });
+                let phase = match touch.phase {
+                    TouchPhase::Started => Finger::Down,
+                    TouchPhase::Moved => Finger::Moved,
+                    TouchPhase::Ended => Finger::Up,
+                    TouchPhase::Cancelled => Finger::Cancelled,
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                let (x, y) = (touch.location.x as f32, touch.location.y as f32);
+                let action = self
+                    .builder
+                    .as_mut()
+                    .and_then(|builder| builder.touch(touch.id, phase, x, y));
                 self.builder_action(action);
             }
             WindowEvent::MouseWheel { delta, .. } if self.builder.is_some() => {

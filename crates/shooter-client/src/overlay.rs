@@ -236,6 +236,15 @@ impl Painter {
         text_width(text, cell)
     }
 
+    /// [`Self::text`] as it is written, not in capitals: for sentences.
+    pub(crate) fn prose(&mut self, x: f32, y: f32, cell: f32, text: &str, color: Vec4) {
+        let cell = self.snap_cell(cell);
+        let baseline = y + (7.0 + CAP_CELLS) / 2.0 * cell;
+        let pen = Vec2::new(x * self.scale, (baseline * self.scale).round());
+        self.quads
+            .extend(ui::glyphs(text, pen, font_size(cell) * self.scale, color));
+    }
+
     /// `text` right-aligned to `right`.
     pub(crate) fn text_right(&mut self, right: f32, y: f32, cell: f32, text: &str, color: Vec4) {
         let width = text_width(text, self.snap_cell(cell));
@@ -273,6 +282,11 @@ impl Painter {
 /// `text`'s width in units, set in capitals at `cell` units a cell.
 pub(crate) fn text_width(text: &str, cell: f32) -> f32 {
     ui::advance(&text.to_uppercase(), font_size(cell))
+}
+
+/// `text`'s width in units as [`Painter::prose`] sets it.
+pub(crate) fn prose_width(text: &str, cell: f32) -> f32 {
+    ui::advance(text, font_size(cell))
 }
 
 /// One weapon copy the build mounts, as the HUD lists it (shooter#125), with its own readiness
@@ -1431,7 +1445,7 @@ pub fn resupply_prompt(
 pub fn pickup_action(count: usize, keys: Option<(&str, &str)>) -> String {
     let capacity = shooter_sim::salvage::CAPACITY;
     match (count >= capacity, keys) {
-        (true, None) => "Bag full    Rebuild".to_owned(),
+        (true, None) => "Bag full    Reassemble".to_owned(),
         (true, Some((_, fit))) => format!("Bag full    [{fit}] Fit"),
         (false, None) => format!("Tap Pick up   {count}/{capacity}"),
         (false, Some((pickup, fit))) => {
@@ -1877,7 +1891,7 @@ pub(crate) mod tests {
         assert!(pickup_action(2, None).contains("Tap Pick up"));
         let full = shooter_sim::salvage::CAPACITY;
         assert_eq!(pickup_action(full, keys), "Bag full    [J] Fit");
-        assert_eq!(pickup_action(full, None), "Bag full    Rebuild");
+        assert_eq!(pickup_action(full, None), "Bag full    Reassemble");
     }
 
     #[test]

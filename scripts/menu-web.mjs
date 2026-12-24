@@ -138,6 +138,8 @@ async function open(options) {
     // With SHOOTER_MENU_PUBLIC=1 Play Online asks the deployed public host.
     const allowed =
       url.startsWith(`http://127.0.0.1:${port}/`) ||
+      // The page's own memory (a texture worker's), no request at all.
+      url.startsWith(`blob:http://127.0.0.1:${port}/`) ||
       (publicHost && (url.startsWith(publicHost) || url.startsWith(pages))) ||
       (privateHost && url.startsWith(`${privateHost}/`));
     if (!allowed) foreign.push(url);
@@ -1040,6 +1042,8 @@ try {
   };
   await click(state, "Workshop");
   bench = await until((s) => s.sockets?.length > 0 && !s.ready, "the Workshop opens again", builder);
+  await clickBench(bench, "Tab(Builds)");
+  bench = await until((s) => s.tab === "Builds", "the robots' tab opens", builder);
   await clickBench(bench, "Loadout(3)");
   bench = await until((s) => s.parts > 0 && s.valid && s.build !== bench.build, "the stalker loadout is on the bench", builder);
   const scout = bench.build;
@@ -1062,6 +1066,8 @@ try {
   );
   await click(state, "Workshop");
   bench = await until((s) => s.sockets?.length > 0 && s.build === scout, "the Workshop opens on SCOUT", builder);
+  await clickBench(bench, "Tab(Builds)");
+  bench = await until((s) => s.tab === "Builds", "the robots' tab opens", builder);
   await clickBench(bench, "Loadout(1)");
   bench = await until((s) => s.build !== scout, "another loadout is on the bench", builder);
   await clickBench(bench, "Back");

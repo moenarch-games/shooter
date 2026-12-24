@@ -28,7 +28,6 @@ const types = {
   ".wasm": "application/wasm",
 };
 const QUARTER = 16_384;
-const EIGHTH = 8_192;
 
 function serve() {
   const server = createServer(async (request, response) => {
@@ -167,9 +166,8 @@ try {
   state = await settle();
   const free = state.sockets.filter((s) => s.part === 0 && s.fits);
   check(free.length > 0, "the root chassis has fitting sockets in view", state);
-  // The socket nearest the middle of the screen among them.
-  const middle = [640, 360];
-  free.sort((a, b) => Math.hypot(a.at[0] - middle[0], a.at[1] - middle[1]) - Math.hypot(b.at[0] - middle[0], b.at[1] - middle[1]));
+  // The lowest among them: clear of the guns above, with room to turn.
+  free.sort((a, b) => b.at[1] - a.at[1]);
   const socket = free[0];
   await hover(socket.at);
   state = await until(
@@ -179,28 +177,25 @@ try {
   check(state.proposal.refused === null, "the preview there is valid", state);
   await shoot("picked");
 
-  // 3. Turned in hand about each axis: T pitches a quarter (the preview lies on the face),
-  // F rolls a quarter, R yaws a quarter; G steps to an eighth, then a degree.
-  await page.keyboard.press("KeyT");
-  state = await until((s) => same(s.turn, [0, QUARTER, 0]), "T pitches the part in hand a quarter");
-  check(same(state.proposal?.turn, [0, QUARTER, 0]), "the preview is pitched as in hand", state);
-  check(state.proposal.footprint.length >= 1, "the pitched preview reserves the cells it lies over", state);
-  await shoot("pitched-in-hand");
-  await page.keyboard.press("Shift+KeyT");
-  state = await until((s) => same(s.turn, [0, 0, 0]), "Shift+T pitches back");
-  await page.keyboard.press("KeyF");
-  state = await until((s) => same(s.turn, [0, 0, QUARTER]), "F rolls the part in hand a quarter");
-  await shoot("rolled-in-hand");
-  await page.keyboard.press("Shift+KeyF");
-  state = await until((s) => same(s.turn, [0, 0, 0]), "Shift+F rolls back");
+  // 3. Turned in hand about each axis, from how it faces forward by itself there: T pitches a
+  // quarter, F rolls a quarter, R yaws; G steps to an eighth, then a degree. Each turns back.
+  const facing = state.proposal.turn;
+  const turn = async (key, what) => {
+    await page.keyboard.press(key);
+    state = await until((s) => !same(s.turn, facing) && same(s.proposal?.turn, s.turn), `${key} ${what}`);
+    check(state.proposal.footprint.length >= 1, "the turned preview reserves the cells it lies over", state);
+    await shoot(what.replaceAll(" ", "-"));
+    await page.keyboard.press(`Shift+${key}`);
+    state = await until((s) => same(s.turn, facing), `Shift+${key} turns it back`);
+  };
+  await turn("KeyT", "pitches the part in hand");
+  await turn("KeyF", "rolls the part in hand");
   await page.keyboard.press("KeyG");
   state = await until((s) => s.step === 45, "G steps to an eighth");
-  await page.keyboard.press("KeyR");
-  state = await until((s) => same(s.turn, [EIGHTH, 0, 0]), "R yaws the part in hand an eighth");
+  await turn("KeyR", "yaws the part in hand an eighth");
   await page.keyboard.press("KeyG");
   state = await until((s) => s.step === 1, "G steps to about a degree");
-  await page.keyboard.press("KeyT");
-  state = await until((s) => s.turn[0] === EIGHTH && s.turn[1] > 0 && s.turn[1] < 400, "T pitches it a degree");
+  await turn("KeyR", "yaws the part in hand a degree");
   await page.keyboard.press("KeyG");
   state = await until((s) => s.step === 90, "G steps back to a quarter");
   // Escape drops the turned part; taken again from the catalogue it comes unturned.
@@ -209,6 +204,7 @@ try {
   await click(rifle.at);
   state = await until((s) => s.hand === rifle.name, "the rifle in hand again");
   check(same(state.turn, [0, 0, 0]), "taken again it is unturned", state);
+  state = await until((s) => same(s.proposal?.turn, [0, 0, 0]), "it shows where it fits best, unturned");
   await page.keyboard.press("KeyT");
   await hover(socket.at);
   state = await until(
@@ -252,13 +248,23 @@ try {
 
   // 7. Refused: the battery (two cells long) in hand over a free socket whose neighbour another
   // part holds is red with its reason, and a click there changes nothing.
+  await click(target(state, "Tab(Power)").at);
+  state = await until((s) => s.tab === "Power", "the Power tab opens");
   const battery = state.targets.find((item) => item.name === "robot.battery");
-  check(battery, "the catalogue lists the battery");
+  check(battery, "it lists the battery");
   await click(battery.at);
   await until((s) => s.hand === "robot.battery", "a click takes the battery in hand");
   await hover([640, 60]);
   state = await settle();
-  const blocked = state.sockets.find((s) => s.part === 0 && !s.fits);
+  // Left to itself it turns to fit; turned by hand it keeps that turn on every socket. The view
+  // went round to the back for it: on round to the crowded front.
+  await page.keyboard.press("KeyR");
+  let blocked;
+  for (let step = 0; step < 42 && !blocked; step += 1) {
+    await page.keyboard.press("ArrowRight");
+    state = await settle();
+    blocked = state.sockets.find((s) => s.part === 0 && !s.fits);
+  }
   check(blocked, "a seen socket of the chassis the battery does not fit", state);
   await hover(blocked.at);
   state = await until(

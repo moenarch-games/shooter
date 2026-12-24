@@ -1317,6 +1317,16 @@ whether resupply locks movement or firing (Q2.i123.3).
   validator in the initial orientation, keeping manual rotation available.
   Use the hit event's weapon for delayed impacts. Wire 49 and replay format 39
   carry these changes. Exercise pickups and quick selection with `field_views`.
+- **The Workshop and Reassemble on phones, and both reworked** (owner, 2026-12-24: usable on phones,
+  and the Workshop and the live rebuild significantly improved; the design is provisional). Parts
+  are picked by picture in tabs instead of one list. A part taken is suggested a place and faces the
+  way it works there (`builder::placing`): suggestions only, every placement still goes through the
+  one validation, and nothing changes on the wire. Parts can be moved, copied and mirrored. On the
+  live rebuild there is no detach mode: a part of the robot is picked and taken off, and what the
+  robot lost of the build it set out with (`configured`) goes back with one press, as ordinary
+  mount orders one after the other. One layout serves both screen sizes (`builder::view::panels`);
+  a finger's gestures are `builder::view::touch`. The control layout's panel stays desktop only,
+  since a phone plays on the page's fixed buttons.
 - **Supply routes** (2026-12-19, provisional). Widen the three square kit maps by
   6 m on each side. Keep the centre routes and add paired stations and staggered
   screens with `resupply::circuit` and `screens`. Retain the gallery layouts.

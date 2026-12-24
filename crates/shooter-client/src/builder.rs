@@ -30,6 +30,8 @@
 //! redo restore the exact build that was there.
 
 pub mod controls;
+pub mod pictures;
+pub mod placing;
 pub mod saved;
 pub mod view;
 
@@ -247,6 +249,8 @@ pub struct Workbench {
     draft: Assembly,
     /// The catalogue part in hand: the next socket clicked takes it.
     pub hand: Option<PartTypeId>,
+    /// The mod the part in hand comes with, while it is that part.
+    hand_mod: Option<(PartTypeId, ModId)>,
     /// How the part in hand will be turned on its socket.
     pub turn: Orientation,
     pub selected: Option<PartId>,
@@ -262,6 +266,7 @@ impl Workbench {
         Self {
             draft: build,
             hand: None,
+            hand_mod: None,
             turn: Orientation::IDENTITY,
             selected: None,
             undo: Vec::new(),
@@ -415,6 +420,7 @@ impl Workbench {
         socket: SocketId,
         turn: Orientation,
     ) -> Proposal {
+        let modification = self.held_mod().filter(|_| self.hand == Some(kind));
         let mut candidate = self.draft.candidate();
         let free = (0..=u8::MAX).find(|id| candidate.parts.iter().all(|part| part.id != *id));
         let (yaw, pitch, roll) = turn.raw();
@@ -426,9 +432,9 @@ impl Workbench {
                 socket,
                 orientation: Orientation::canonical(yaw, pitch, roll),
             }),
-            modification: None,
+            modification,
         };
-        let footprint = BENCH.footprint(&self.draft, parent, socket, kind, None, turn);
+        let footprint = BENCH.footprint(&self.draft, parent, socket, kind, modification, turn);
         let claims = BENCH.claims(&self.draft, parent);
         let blocked = footprint
             .iter()
@@ -446,7 +452,7 @@ impl Workbench {
                         pitch,
                         roll,
                     }),
-                    modification: None,
+                    modification: modification.map(|id| id.0),
                 });
                 BENCH.validate(&candidate)
             }
@@ -457,6 +463,93 @@ impl Workbench {
             footprint,
             blocked,
             verdict,
+        }
+    }
+
+    /// `id` moved, with everything mounted on it, onto `socket` of `parent` turned `turn`: the
+    /// same preview as a new part's ([`Self::propose`]), the part keeping its ID and mod.
+    #[must_use]
+    pub fn propose_move(
+        &self,
+        id: PartId,
+        parent: PartId,
+        socket: SocketId,
+        turn: Orientation,
+    ) -> Option<Proposal> {
+        let part = *self.draft.part(id)?;
+        part.mount?;
+        let (yaw, pitch, roll) = turn.raw();
+        let mut candidate = self.draft.candidate();
+        candidate.parts.iter_mut().find(|raw| raw.id == id.0)?.mount = Some(RawMount {
+            parent: parent.0,
+            socket: socket.0,
+            yaw,
+            pitch,
+            roll,
+        });
+        let footprint = if self.draft.folded_hinge(id).is_some() {
+            BENCH.arm_footprint(&self.draft, parent, socket, turn)
+        } else {
+            BENCH.footprint(
+                &self.draft,
+                parent,
+                socket,
+                part.kind,
+                part.modification,
+                turn,
+            )
+        };
+        let claims = BENCH.claims(&self.draft, parent);
+        let blocked = footprint
+            .iter()
+            .filter_map(|cell| {
+                claims
+                    .iter()
+                    .find(|(held, by)| held == cell && *by != id)
+                    .copied()
+            })
+            .collect();
+        Some(Proposal {
+            part: Part {
+                mount: Some(Mount {
+                    parent,
+                    socket,
+                    orientation: Orientation::canonical(yaw, pitch, roll),
+                }),
+                ..part
+            },
+            footprint,
+            blocked,
+            verdict: BENCH.validate(&candidate),
+        })
+    }
+
+    /// Takes a new part of `kind` in hand.
+    pub fn take(&mut self, kind: PartTypeId) {
+        self.hand = Some(kind);
+        self.hand_mod = None;
+    }
+
+    /// The mod the part in hand comes with.
+    #[must_use]
+    pub fn held_mod(&self) -> Option<ModId> {
+        self.hand_mod
+            .filter(|(on, _)| Some(*on) == self.hand)
+            .map(|(_, id)| id)
+    }
+
+    /// Looks at `draft` instead, as if nothing had been edited: for a preview.
+    const fn set_draft(&mut self, draft: Assembly) {
+        self.draft = draft;
+    }
+
+    /// Takes another of part `id` in hand, with its mod.
+    pub fn take_copy(&mut self, id: PartId) {
+        if let Some(part) = self.draft.part(id) {
+            self.hand = Some(part.kind);
+            self.hand_mod = part
+                .modification
+                .map(|modification| (part.kind, modification));
         }
     }
 
@@ -591,16 +684,30 @@ impl Workbench {
             .unwrap_or(0);
         choices.rotate_left(now + 1);
         for choice in choices {
-            let mut candidate = self.draft.candidate();
-            if let Some(raw) = candidate.parts.iter_mut().find(|raw| raw.id == id.0) {
-                raw.modification = choice.map(|id| id.0);
-            }
-            if let Ok(draft) = BENCH.validate(&candidate) {
-                self.commit(draft, Some(id));
+            if self.set_mod(choice).is_ok() {
                 return Ok(choice);
             }
         }
         Err(Refusal::NoMods)
+    }
+
+    /// Gives the selected weapon `choice` (none: takes its mod off).
+    ///
+    /// # Errors
+    ///
+    /// If nothing is selected or the mod breaks a rule there.
+    pub fn set_mod(&mut self, choice: Option<ModId>) -> Result<(), Refusal> {
+        let id = self.selected.ok_or(Refusal::Nothing)?;
+        let mut candidate = self.draft.candidate();
+        let raw = candidate
+            .parts
+            .iter_mut()
+            .find(|part| part.id == id.0)
+            .ok_or(Refusal::Nothing)?;
+        raw.modification = choice.map(|id| id.0);
+        let draft = BENCH.validate(&candidate)?;
+        self.commit(draft, Some(id));
+        Ok(())
     }
 }
 
@@ -655,10 +762,62 @@ pub fn with_power(kind: PartTypeId, power: Power) -> PartTypeId {
         .map_or(kind, |part| part.id)
 }
 
-/// A part type's name in the catalogue: its catalog label (`content/catalog.json`, shooter#181).
+/// A part type's name in the catalogue: its catalog label (`content/catalog.json`, shooter#181),
+/// a chassis by its size.
 #[must_use]
 pub fn part_name(kind: &PartType) -> String {
-    kind.label.to_owned()
+    let Kind::Chassis(power) = kind.kind else {
+        return kind.label.to_owned();
+    };
+    let size = match kind.cells {
+        [1, 2, 4] => "Small",
+        [2, 2, 4] => "Medium",
+        [2, 3, 4] => "Large",
+        [4, 2, 1] => "Flat",
+        _ => return kind.label.to_owned(),
+    };
+    match power {
+        Power::Electric => format!("{size} chassis"),
+        Power::Combustion => format!("{size} fuel chassis"),
+    }
+}
+
+/// What a part is for, in a sentence.
+#[must_use]
+pub const fn purpose(kind: &PartType) -> &'static str {
+    use shooter_sim::robot::{Joint, Locomotion};
+    match kind.kind {
+        Kind::Chassis(_) => "The body other parts mount on. Lose the first one and the robot dies.",
+        Kind::Beam => "Carries parts further out from the body.",
+        Kind::Rail => "Lies flat and carries a row of parts.",
+        Kind::Adapter => "Turns one mount into five.",
+        Kind::Joint(Joint::Hinge) => "Tilts what it carries. Put a gun on it to aim up and down.",
+        Kind::Joint(Joint::Rotor) => "Turns what it carries. Put a gun on it to aim around.",
+        Kind::Battery => "Stores electricity for motors and guns.",
+        Kind::FuelTank => "Stores fuel for generators, engines and flamethrowers.",
+        Kind::Generator => "Burns fuel to recharge the batteries.",
+        Kind::Engine => "Drives legs, wheels and tracks on a fuel chassis.",
+        Kind::Demolition => "Makes the self-destruct blast bigger.",
+        Kind::Ammo => "More rounds for the guns that need them.",
+        Kind::Sensor => "The robot's eye.",
+        Kind::Repair => "Repairs damaged parts during a match.",
+        Kind::Locomotion(Locomotion::Leg) => "Walks and jumps. Fit two or four.",
+        Kind::Locomotion(Locomotion::Wheel) => "Fast on open ground. Fit four.",
+        Kind::Locomotion(Locomotion::Track) => "Slow, tough and steady. Fit one on each side.",
+        Kind::Armor => "Stops shots at what is behind it.",
+        Kind::Weapon(weapon) => match weapon {
+            Weapon::EnergyRifle => "Steady fire at any distance.",
+            Weapon::RailGun => "One hard shot that goes through parts.",
+            Weapon::RocketLauncher => "Rockets that explode and push.",
+            Weapon::Grapple => "Pulls the robot to what it hits.",
+            Weapon::EnergyBlade => "A quick swing up close.",
+            Weapon::Shotgun => "Two heavy blasts up close.",
+            Weapon::PumpGun => "Eight shells, one blast at a time.",
+            Weapon::AcidSprayer => "Leaves acid pools that eat parts.",
+            Weapon::Laser => "A beam that burns as long as you hold it.",
+            Weapon::Flamethrower => "Fire up close. Runs on fuel.",
+        },
+    }
 }
 
 /// The weapon a part type is, if it is one.
