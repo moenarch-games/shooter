@@ -62,7 +62,8 @@ impl Drive {
 /// A life that never gets this far (units) from its spawn point in 20 s is stranded there: 1 m
 /// (3 m before shooter#133's slower walk, 2 m before the chassis leaned with the aim,
 /// shooter#244, at which a robot fighting from its spawn strafes back and forth within about
-/// 2 m, its guns down at a lower foe; a wedged one moves centimetres).
+/// 2 m, its guns down at a lower foe; a wedged one moves centimetres). One that lost all it moves
+/// on within the 20 s was shot down where it stood, which says nothing of the spawn point.
 pub const STRANDED_UNITS: f32 = 100.0;
 
 /// How the lives that started on one spawn point went.
@@ -73,7 +74,7 @@ pub struct SpawnStats {
     /// Respawns first hit by another fighter within 2 s (the match's first spawns, all at
     /// once, do not count).
     pub hit_early: u32,
-    /// Lived 20 s and never got [`STRANDED_UNITS`] from the spawn point.
+    /// Lived 20 s, could move for them and never got [`STRANDED_UNITS`] from the spawn point.
     pub stranded: u32,
 }
 
@@ -230,6 +231,8 @@ struct Life {
     tick: u32,
     met: bool,
     farthest: f32,
+    /// Lost all its locomotion within 20 s.
+    wrecked: bool,
 }
 
 fn flat(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -292,6 +295,7 @@ pub fn playtest_under(
                 tick: 0,
                 met: false,
                 farthest: 0.0,
+                wrecked: false,
             })
         })
         .collect();
@@ -301,7 +305,7 @@ pub fn playtest_under(
         let stats = out.spawns.entry(life.spawn).or_default();
         stats.lives += 1;
         stats.respawns += u32::from(life.tick > 0);
-        if tick - life.tick >= 20 * HZ && life.farthest < STRANDED_UNITS {
+        if tick - life.tick >= 20 * HZ && life.farthest < STRANDED_UNITS && !life.wrecked {
             stats.stranded += 1;
         }
     };
@@ -322,6 +326,7 @@ pub fn playtest_under(
                         tick,
                         met: false,
                         farthest: 0.0,
+                        wrecked: false,
                     });
                 }
                 Event::Hit {
@@ -378,6 +383,8 @@ pub fn playtest_under(
                 }
                 if let Some(life) = lives[slot].as_mut() {
                     life.farthest = life.farthest.max(flat(feet, life.at));
+                    life.wrecked |=
+                        tick - life.tick < 20 * HZ && !fighter.parts.mobile(&fighter.build);
                 }
             }
         }
