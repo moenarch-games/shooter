@@ -197,6 +197,11 @@ impl Articulated {
         engine::World::new(statics, gravity).map(Self)
     }
 
+    /// Moves the fixed box `body` names to where it says.
+    pub(crate) fn move_fixed(&mut self, body: &RigidBody) -> Result<(), PhysicsError> {
+        self.0.move_fixed(body)
+    }
+
     /// Adds a body at rest with its authored frame at `origin`.
     ///
     /// # Errors

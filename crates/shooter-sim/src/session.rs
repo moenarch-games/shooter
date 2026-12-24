@@ -2053,6 +2053,61 @@ impl Session {
         self.settle_robot_statics(changed)
     }
 
+    /// The lifts and belts go on to `clock` ([`crate::machinery`]): the lifts stand there in
+    /// every world.
+    fn set_clock(
+        &mut self,
+        clock: u32,
+        carriers: Vec<crate::machinery::Carrier>,
+    ) -> Result<(), PhysicsError> {
+        let stood: Vec<_> = self.arena.machinery.bodies().collect();
+        self.arena.machinery.clock = clock;
+        let stand: Vec<_> = self.arena.machinery.bodies().collect();
+        for (body, stood) in stand.iter().zip(&stood) {
+            if body != stood {
+                self.world.move_fixed(body)?;
+            }
+        }
+        self.mechanics.run_machinery(&stand, carriers)
+    }
+
+    /// The machinery's tick, before the robots step: what lies on a deck goes along, and a hook
+    /// on a lift that moves lets go.
+    fn run_machinery(&mut self) -> Result<(), PhysicsError> {
+        let machinery = &self.arena.machinery;
+        if machinery.is_empty() {
+            return Ok(());
+        }
+        for at in (self.drops.iter_mut().map(|drop| &mut drop.center))
+            .chain(self.ammo_drops.iter_mut().map(|drop| &mut drop.at))
+            .chain(self.salvage.iter_mut().map(|item| &mut item.at))
+        {
+            *at = machinery.carried(*at);
+        }
+        for fighter in &mut self.fighters {
+            if fighter.hook.is_some_and(|hook| {
+                hook.target == MagneticTarget::Arena && machinery.sheds(hook.anchor_units())
+            }) {
+                fighter.hook = None;
+            }
+        }
+        let carriers = machinery.carriers();
+        self.set_clock(machinery.clock.wrapping_add(1), carriers)
+    }
+
+    /// The machinery stands as it does on the host at `clock`, the tick of the snapshot a
+    /// predicting client resumes from.
+    ///
+    /// # Errors
+    ///
+    /// If the physics world refuses a lift where it stands.
+    pub fn adopt_clock(&mut self, clock: u32) -> Result<(), PhysicsError> {
+        if self.arena.machinery.is_empty() || self.arena.machinery.clock == clock {
+            return Ok(());
+        }
+        self.set_clock(clock, Vec::new())
+    }
+
     fn prepare_spawn(&mut self, slot: usize, at: Spawn) -> Result<RobotState, PhysicsError> {
         let fighter = &mut self.fighters[slot];
         fighter.motion = Motion::default();
@@ -2975,6 +3030,7 @@ impl Session {
         }
         self.mechanics.set_handling(self.rules.handling);
         observe(StepBoundary::PhysicsStart);
+        self.run_machinery()?;
         self.mechanics.step(&controls)?;
         self.world.step()?;
         observe(StepBoundary::PhysicsEnd);

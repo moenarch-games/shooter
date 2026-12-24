@@ -122,6 +122,8 @@ pub struct Arena {
     /// Where field repair stations stand (feet, units): anchors for shooter#61, which owns what
     /// they do. Nothing uses them yet.
     pub repair_anchors: Vec<Vec3i>,
+    /// The lifts and belts, standing where the match's clock has them ([`crate::machinery`]).
+    pub machinery: crate::machinery::Machinery,
     /// Where the resupply stations stand and what each refills ([`crate::resupply`]), in the
     /// order the host serves them. None on the greybox maps.
     pub stations: Vec<crate::resupply::Station>,
@@ -281,6 +283,7 @@ impl Arena {
             waypoints: Vec::new(),
             placements: Vec::new(),
             repair_anchors: Vec::new(),
+            machinery: crate::machinery::Machinery::default(),
             stations: Vec::new(),
         }
     }
@@ -437,6 +440,7 @@ impl Arena {
             waypoints,
             placements: Vec::new(),
             repair_anchors: Vec::new(),
+            machinery: crate::machinery::Machinery::default(),
             stations: Vec::new(),
         }
     }
@@ -476,9 +480,11 @@ impl Arena {
         let step_up = crate::player::STEP_UP.max_height;
         let height = 2 * crate::player::PLAYER_HALF_EXTENTS.y;
         // Only pieces near the walk's footprint can stop it (a kit-built map has hundreds).
-        let near: Vec<&Piece> = self
+        let near: Vec<Piece> = self
             .pieces
             .iter()
+            .copied()
+            .chain(self.machinery.pieces())
             .filter(|piece| {
                 let (center, half) = (piece.center(), piece.half());
                 center.x + half.x + radius >= from.x.min(to.x)
@@ -501,7 +507,7 @@ impl Arena {
                     return true;
                 }
                 let bottom = center.y - half.y;
-                let top = match **piece {
+                let top = match *piece {
                     Piece::Block { .. } => center.y + half.y,
                     // A ramp's top where the fighter is: walked up or down along its rise, it
                     // stays within a step of the feet; crossed sideways, it is a wall.
@@ -535,7 +541,7 @@ impl Arena {
         Ok(world)
     }
 
-    /// The floor and the pieces as static bodies, in body-id order.
+    /// The floor, the pieces and the lifts as static bodies, in body-id order.
     #[must_use]
     pub fn statics(&self) -> Vec<RigidBody> {
         std::iter::once(RigidBody::floor(FLOOR_BODY, 0))
@@ -550,6 +556,7 @@ impl Arena {
                     } => RigidBody::ramp(id, center, half, rises),
                 }
             }))
+            .chain(self.machinery.bodies())
             .collect()
     }
 }

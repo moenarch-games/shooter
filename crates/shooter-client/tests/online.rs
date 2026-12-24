@@ -915,3 +915,29 @@ fn live_refit_moves_a_part_through_the_host_without_respawning() {
     }
     panic!("host did not show both edits in the same life");
 }
+
+/// A client joining a match under way keeps its lifts on the host's clock, ahead of the last
+/// snapshot only by the inputs the host has yet to answer. Its own clock would start at zero.
+#[test]
+fn a_late_client_keeps_the_hosts_lift_timetable() {
+    let host = Host::serving(38, "dm=foundry".parse().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let mut game = host.connect(None);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut kept = 0;
+    while kept < 180 && Instant::now() < deadline {
+        game.tick(Intent::IDLE).unwrap();
+        if let (Some(snapshot), Some(machinery), Some(_)) =
+            (game.snapshot(), game.machinery(), game.local_center())
+        {
+            let ahead = i64::from(machinery.clock) - i64::from(snapshot.tick);
+            // At most the inputs a client keeps for the host to answer.
+            assert!((0..=121).contains(&ahead), "{ahead} ticks off the host");
+            assert!(kept > 0 || machinery.clock > 10, "started its own clock");
+            kept += 1;
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert_eq!(game.map(), Some(MapId::Foundry));
+    assert_eq!(kept, 180, "predicted {kept} ticks");
+}

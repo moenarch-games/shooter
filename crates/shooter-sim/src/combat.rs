@@ -135,6 +135,7 @@ impl Plan {
             pads: Vec::new(),
             posts: Vec::new(),
             repair_anchors: Vec::new(),
+            machinery: crate::machinery::Machinery::default(),
             module_pads: self
                 .pads
                 .iter()

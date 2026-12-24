@@ -46,7 +46,7 @@ pub const PLAY_ONLINE_MAP: MapId = MapId::AssemblyWorks;
 /// Play Offline's fighters: the person and eleven bots, the default deathmatch's slots.
 pub const PLAY_ONLINE_FIGHTERS: u8 = DEATHMATCH_SLOTS;
 /// The maps Practice offers: small, medium and large.
-pub const PRACTICE_MAPS: [MapId; 7] = [
+pub const PRACTICE_MAPS: [MapId; 8] = [
     MapId::ProvingCell,
     MapId::AssemblyWorks,
     MapId::Drydock,
@@ -54,6 +54,7 @@ pub const PRACTICE_MAPS: [MapId; 7] = [
     MapId::Cargo,
     MapId::Helix,
     MapId::Terminal,
+    MapId::Foundry,
 ];
 
 /// A map's name for people.
@@ -69,6 +70,7 @@ pub const fn map_name(map: MapId) -> &'static str {
         MapId::Cargo => "Cargo",
         MapId::Helix => "Helix",
         MapId::Terminal => "Terminal",
+        MapId::Foundry => "Foundry",
     }
 }
 
@@ -126,7 +128,11 @@ impl MapInfo {
     const fn class(&self) -> &'static str {
         match self.map {
             MapId::ProvingCell | MapId::Helix => "Small",
-            MapId::AssemblyWorks | MapId::Split | MapId::Cargo | MapId::Terminal => "Medium",
+            MapId::AssemblyWorks
+            | MapId::Split
+            | MapId::Cargo
+            | MapId::Terminal
+            | MapId::Foundry => "Medium",
             MapId::Drydock => "Large",
             MapId::Greybox | MapId::GreyboxYard => "Test",
         }
@@ -149,6 +155,7 @@ const PREVIEWS: [&[u8]; PRACTICE_MAPS.len()] = [
     include_bytes!("../assets/maps/cargo.png"),
     include_bytes!("../assets/maps/helix.png"),
     include_bytes!("../assets/maps/terminal.png"),
+    include_bytes!("../assets/maps/foundry.png"),
 ];
 
 /// The previews as textures of the frame's world.
@@ -946,10 +953,12 @@ impl Menu {
             } else {
                 width - 2. * left
             };
+            // One column of eight maps leaves a phone just room for the match's controls below.
+            let gap = if columns == 1 { 1.0 } else { 3.0 };
             (0..PRACTICE_MAPS.len())
                 .map(|index| {
                     #[allow(clippy::cast_precision_loss)]
-                    let y = 92.0 + (index / columns) as f32 * (ROW_HEIGHT + 3.0);
+                    let y = 92.0 + (index / columns) as f32 * (ROW_HEIGHT + gap);
                     let x = if index % columns == 0 {
                         left
                     } else {
@@ -2230,6 +2239,7 @@ mod tests {
                 (MapId::Cargo, 4, 8, 8),
                 (MapId::Helix, 2, 6, 6),
                 (MapId::Terminal, 4, 8, 8),
+                (MapId::Foundry, 4, 8, 8),
             ]
         );
         let mut menu = menu();
