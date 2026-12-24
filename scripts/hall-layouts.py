@@ -78,8 +78,9 @@ hall_parts.PARTS["walkway"] = ((2, 0.3, 2.4), walkway)
 hall_parts.PARTS["collar"] = ((5.6, 0.305, 5.6), collar)
 
 
-def overhead(parts):
-    """Swap what hangs high up for its simpler level: nobody comes near enough to tell."""
+def simplify(parts, *walls):
+    """Swap what hangs high up, and the modules in `walls`, for their simpler level: nobody comes
+    near enough to the first to tell, and the second repeat all round a hall."""
 
     def simpler(builder):
         def make(m):
@@ -90,8 +91,8 @@ def overhead(parts):
 
     for p in parts:
         key = p["key"]
-        if p["at"][1] > 6 and key in hall_parts.PARTS:
-            p["key"] = f"high-{key}"
+        if (p["at"][1] > 6 or key in walls) and key in hall_parts.PARTS:
+            p["key"] = f"plain-{key}"
             size, builder = hall_parts.PARTS[key]
             hall_parts.PARTS.setdefault(p["key"], (size, simpler(builder)))
 
@@ -198,7 +199,7 @@ def foundry():
         parts.append(part("gantry", x, 16, 0, 8.52))
     parts.append(part("hoist", -4, 16, 0, 5.02))
     parts.append(part("ladle", 0, 24))
-    overhead(parts)
+    simplify(parts)
     return hall
 
 
@@ -255,7 +256,7 @@ def reactor():
         add(every, "cables", 0, z, 1, 7.8)
     parts.append(part("sign-sector-a", 0, -22.6, 0, 4))
     parts.append(part("sign-sector-d", 0, 22.6, 2, 4))
-    overhead(parts)
+    simplify(parts, "shield")
     return hall
 
 
