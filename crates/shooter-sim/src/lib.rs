@@ -24,6 +24,7 @@ pub mod fixed;
 pub mod grapple;
 mod halls;
 pub mod handling;
+pub mod machinery;
 pub mod maps;
 pub mod mechanics;
 pub mod melee;

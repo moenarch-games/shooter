@@ -278,6 +278,16 @@ impl Game {
         }
     }
 
+    /// The arena's lifts and belts as the local fighter meets them (predicted online), once the
+    /// map is known.
+    #[must_use]
+    pub fn machinery(&self) -> Option<&shooter_sim::machinery::Machinery> {
+        match self {
+            Self::Practice { session, .. } => Some(&session.arena.machinery),
+            Self::Online(online) => online.machinery(),
+        }
+    }
+
     /// The latest view of the match, once there is one.
     #[must_use]
     pub fn snapshot(&self) -> Option<&Snapshot> {
@@ -595,6 +605,13 @@ pub mod online {
             self.predictor.as_ref().map(|predictor| &predictor.world)
         }
 
+        /// The predictor's lifts and belts, once a snapshot has named the map.
+        pub fn machinery(&self) -> Option<&shooter_sim::machinery::Machinery> {
+            self.predictor
+                .as_ref()
+                .map(|predictor| &predictor.arena.machinery)
+        }
+
         /// The predictor while it predicts the local fighter.
         pub(super) fn live(&self) -> Option<&Session> {
             self.predictor.as_ref().filter(|_| self.predicting)
@@ -761,6 +778,13 @@ pub mod online {
                 predictor
                     .adopt_scenery(&self.scenery)
                     .map_err(|error| error.to_string())?;
+                // Its lifts keep the host's time. While it predicts, that waits for the input
+                // the snapshot answers.
+                if !self.predicting {
+                    predictor
+                        .adopt_clock(snapshot.tick)
+                        .map_err(|error| error.to_string())?;
+                }
             }
             let Some(me) = self.player_id.and_then(|id| snapshot.of_player(id)) else {
                 return Ok(());
@@ -819,6 +843,10 @@ pub mod online {
                 predictor.ammo_drops.clone_from(&snapshot.ammo_drops);
             }
             let place = |predictor: &mut Session| {
+                // The lifts where the host's stood, before the robot stands on one.
+                predictor
+                    .adopt_clock(snapshot.tick)
+                    .map_err(|error| error.to_string())?;
                 // Its robot resumes in the host's exact state (bodies, lost parts, gait clock).
                 let robot = me
                     .robot
@@ -862,13 +890,22 @@ pub mod online {
             {
                 self.pending.pop_front();
             }
+            // The lifts stand as far ahead of the host as the inputs it has not answered yet.
+            let unanswered = (self.pending.iter())
+                .filter(|pending| pending.sequence > me.ack)
+                .count();
+            let clock = (snapshot.tick).wrapping_add(u32::try_from(unanswered).unwrap_or(0));
             let Some(acked) = self
                 .pending
                 .front()
                 .copied()
                 .filter(|pending| pending.sequence == me.ack)
             else {
-                return Ok(());
+                // The host went on without a new input: so did its lifts.
+                return self
+                    .predictor_mut()?
+                    .adopt_clock(clock)
+                    .map_err(|error| error.to_string());
             };
             self.pending.pop_front();
             let off = (0..3)
@@ -899,6 +936,10 @@ pub mod online {
                     pending.cooldowns = self.cooldowns();
                     self.pending.push_back(pending);
                 }
+            } else {
+                self.predictor_mut()?
+                    .adopt_clock(clock)
+                    .map_err(|error| error.to_string())?;
             }
             Ok(())
         }

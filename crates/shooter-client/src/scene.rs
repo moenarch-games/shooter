@@ -165,6 +165,14 @@ pub fn interior_view(map: MapId, seconds: f32) -> Option<(Vec3, Vec3)> {
             ),
             Vec3::new(-1., 1.85, -15.),
         )),
+        MapId::Foundry => Some((
+            Vec3::new(
+                -6. + 1.5 * (seconds * 0.15).cos(),
+                4.7,
+                4. + 0.3 * (seconds * 0.18).cos(),
+            ),
+            Vec3::new(0., 1.9, -18.),
+        )),
         _ => None,
     }
 }
@@ -421,10 +429,10 @@ fn greybox(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
         skin: None,
     }));
 
-    for piece in &arena.pieces {
+    for piece in arena.pieces.iter().copied().chain(arena.machinery.pieces()) {
         let center = metres(piece.center());
         let half = metres(piece.half());
-        let (mesh, rotation, material) = match *piece {
+        let (mesh, rotation, material) = match piece {
             Piece::Block { .. } => {
                 let material = if half.y >= 1.9 {
                     wall
@@ -1220,6 +1228,21 @@ impl Lighting {
                 sun_illuminance: 36500.,
                 mist: Some((Vec3::new(0.24, 0.17, 0.12), 0.006)),
                 ..Self::DRYDOCK
+            },
+            MapId::Foundry => Self {
+                sun_direction: Vec3::new(0., -1., -0.45),
+                sun_color: Vec3::new(1., 0.68, 0.42),
+                sun_illuminance: 46000.,
+                ambient_color: Vec3::new(1., 0.87, 0.76),
+                ambient_brightness: 6400.,
+                mist: Some((Vec3::new(0.3, 0.17, 0.09), 0.006)),
+                haze: Some(Haze {
+                    color: Vec3::new(0.72, 0.36, 0.17),
+                    start: 14.,
+                    end: 90.,
+                    density: 0.5,
+                }),
+                ..Self::ASSEMBLY_WORKS
             },
             MapId::Cargo => Self {
                 mist: Some((Vec3::new(0.29, 0.165, 0.095), 0.009)),

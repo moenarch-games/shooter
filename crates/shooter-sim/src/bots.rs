@@ -589,6 +589,23 @@ impl Bot {
             i64::try_from(trig::xz_length(point.x - feet.x, point.z - feet.z)).unwrap_or(0)
                 < WAYPOINT_REACH_UNITS
         };
+        if let Some(lift) = arena.machinery.under(feet) {
+            use crate::machinery::Stop;
+            // It stands still on a moving lift, and waits for one it came to ride up.
+            let boarded = self
+                .waypoint
+                .and_then(|index| points.get(index))
+                .is_some_and(reached);
+            let stop = lift.stop(arena.machinery.clock);
+            if stop == Stop::Moving || (stop == Stop::Lower && boarded) {
+                self.face(self.yaw.wrapping_add(HOLD_LOOK_PER_TICK), 0);
+                return Intent {
+                    yaw: self.yaw,
+                    pitch: self.pitch,
+                    ..Intent::IDLE
+                };
+            }
+        }
         if self
             .waypoint
             .and_then(|index| points.get(index))
@@ -639,6 +656,15 @@ impl Bot {
                     .collect()
             } else {
                 open
+            };
+            // A lift waiting at its level is worth a ride: as likely as everywhere else together.
+            let decks: Vec<usize> = (choices.iter().copied())
+                .filter(|&index| arena.machinery.under(points[index]).is_some())
+                .collect();
+            let choices = if !decks.is_empty() && self.rng.below(2) == 0 {
+                decks
+            } else {
+                choices
             };
             let pick = self.rng.below(u32::try_from(choices.len()).unwrap_or(1)) as usize;
             self.waypoint = choices.get(pick).copied();

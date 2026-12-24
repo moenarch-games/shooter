@@ -47,6 +47,7 @@ fn arena(wall: bool) -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        machinery: shooter_sim::machinery::Machinery::default(),
         stations: Vec::new(),
     }
 }

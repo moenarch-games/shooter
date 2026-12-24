@@ -93,6 +93,20 @@ fn views(map: MapId) -> Vec<(Vec3, Vec3)> {
             (Vec3::new(-1., 2., 20.), Vec3::new(2., 2., 2.)),
             (Vec3::new(0., 1.7, -17.), Vec3::new(0., 2., 5.)),
         ],
+        MapId::Foundry => vec![
+            // From the crossing down the casting line to the furnace.
+            (Vec3::new(-3.4, 4.75, 4.1), Vec3::new(0.6, 1.9, -18.)),
+            // The west lift, raised, from the floor.
+            (Vec3::new(-8.5, 1.8, 3.2), Vec3::new(-16., 2.3, -1.)),
+            // Along the west passage roof to the lift's upper landing.
+            (Vec3::new(-15.3, 4.75, -13.), Vec3::new(-16., 3.4, 2.)),
+            // On the furnace crossing, over its open side and the line below.
+            (Vec3::new(-4.5, 4.7, -16.), Vec3::new(1.5, 1.6, -9.)),
+            // The loading court from the crossing.
+            (Vec3::new(9., 4.75, 4.), Vec3::new(-3., 0.8, 18.)),
+            // On the floor beside the line.
+            (Vec3::new(4.6, 1.7, -2.), Vec3::new(-1., 1.9, -17.)),
+        ],
         MapId::Split | MapId::Cargo => {
             let side = if map == MapId::Split { 17.0 } else { 19.0 };
             vec![
@@ -218,6 +232,10 @@ fn main() -> Result<(), String> {
     let placed = shooter_client::scene::build_map(&mut gpu.world, map, &arena, Some(&art))
         .placed
         .ok_or("the map is not kit-built")?;
+    // Lifts half a round on: the Foundry's west car waits above, its east car below.
+    let mut machinery = arena.machinery.clone();
+    machinery.clock = machinery.lifts.first().map_or(0, |lift| lift.round() / 2);
+    ArenaArt::run(&mut gpu.world, &placed, &machinery, 1.0);
     let modules: Vec<_> = arena
         .module_pads
         .iter()

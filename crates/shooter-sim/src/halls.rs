@@ -1,6 +1,8 @@
-//! Static hall exports. Blender owns the surfaces, Shooter owns the routes and supplies.
+//! Hall exports. Blender owns the surfaces, Shooter owns the routes and supplies. A hall's lifts
+//! and belts come with its collision and run as the arena's machinery.
 use crate::{
     Arena, Piece, Spawn,
+    machinery::{Belt, Lift, Machinery},
     physics::{RampRise, Vec3i},
     pickups::{ArenaModule, ModulePad},
     resupply::{Resource, Station},
@@ -13,8 +15,71 @@ pub(crate) struct Hall {
     depth: i32,
     blocks: &'static [Bounds],
     ramps: &'static [Bounds],
+    lifts: &'static [HallLift],
+    /// The middle of each belt's top, half its footprint and its speed (units a second).
+    belts: &'static [([i32; 3], [i32; 2], [i32; 2])],
+}
+struct HallLift {
+    boxes: &'static [Bounds],
+    rise: i32,
+    travel: u32,
+    dwell: u32,
+    phase: u32,
 }
 include!("hall_data.rs");
+
+pub(crate) fn foundry() -> Arena {
+    let mut arena = FOUNDRY.match_floor(
+        &[
+            (700, -1900),
+            (1600, -2400),
+            (1250, 300),
+            (1400, 1950),
+            (400, 2650),
+        ],
+        &[
+            // The lifts, the junction south of them, and the passages and their side doors.
+            (1600, 0),
+            (1600, 420),
+            (1200, 420),
+            (1600, -400),
+            (1600, -1200),
+            (1600, -1600),
+            (1200, -400),
+            (1200, -1200),
+            (1200, -1600),
+            // Either side of the casting line.
+            (450, -700),
+            (500, -1500),
+            (450, 300),
+            (0, 300),
+            // The loading court.
+            (1050, 700),
+            (1100, 1450),
+            (0, 1000),
+            (0, 1700),
+            (430, 1750),
+        ],
+        [(0, 1900), (1150, -1950), (1250, 900)],
+    );
+    // Over the lifts, along the passage roofs and across in front of the furnace.
+    for x in [-1600, 1600] {
+        arena.waypoints.extend([
+            Vec3i::new(x, 300, 0),
+            Vec3i::new(x, 300, -600),
+            Vec3i::new(x, 300, -1600),
+            Vec3i::new(x / 2, 300, -1600),
+        ]);
+    }
+    arena.waypoints.push(Vec3i::new(0, 300, -1600));
+    // The thrusters reward the ride up.
+    for pad in &mut arena.module_pads {
+        if pad.module == ArenaModule::Thrusters {
+            pad.center = Vec3i::new(0, 300, -1600);
+        }
+    }
+    arena
+}
 
 pub(crate) fn terminal() -> Arena {
     TERMINAL.match_floor(
@@ -106,7 +171,11 @@ impl Hall {
         for &([x, _, z], [_, rise, run]) in self.ramps {
             // The western landing and the recessed eastern arcade open onto
             // different angles. A pair of upper starts brings the deck into small matches.
-            let start_z = if x < 0 { 525 } else { 0 };
+            let start_z = if x < 0 || !self.lifts.is_empty() {
+                525
+            } else {
+                0
+            };
             spawns.insert(
                 2,
                 Spawn {
@@ -149,6 +218,33 @@ impl Hall {
             pads: Vec::new(),
             posts: Vec::new(),
             repair_anchors: Vec::new(),
+            machinery: Machinery {
+                lifts: self
+                    .lifts
+                    .iter()
+                    .map(|lift| Lift {
+                        boxes: lift
+                            .boxes
+                            .iter()
+                            .map(|&(c, h)| (point(c), point(h)))
+                            .collect(),
+                        rise: lift.rise,
+                        travel: lift.travel,
+                        dwell: lift.dwell,
+                        phase: lift.phase,
+                    })
+                    .collect(),
+                belts: self
+                    .belts
+                    .iter()
+                    .map(|&(center, half, speed)| Belt {
+                        center: point(center),
+                        half,
+                        speed,
+                    })
+                    .collect(),
+                clock: 0,
+            },
             module_pads: vec![
                 ModulePad {
                     center: Vec3i::new(0, 300, 400),

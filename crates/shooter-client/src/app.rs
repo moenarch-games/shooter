@@ -1788,6 +1788,19 @@ impl App {
         art.show(&mut gpu.world, placed, &snapshot.scenery);
     }
 
+    /// The drawn arena's lifts and belts `blend` (0..1) of a tick after the one before the last,
+    /// as the local fighter is drawn (predicted online).
+    fn show_machinery(&mut self, blend: f32) {
+        let (Some(gpu), Some(placed), Some(machinery)) = (
+            &mut self.gpu,
+            self.arena.as_ref().and_then(|arena| arena.placed.as_ref()),
+            self.game.as_ref().and_then(Game::machinery),
+        ) else {
+            return;
+        };
+        ArenaArt::run(&mut gpu.world, placed, machinery, blend);
+    }
+
     /// One frame of the main menu: its live view (the arena it shows and the robot the next
     /// match plays, the camera turning slowly round it; in Practice the chosen arena from above)
     /// under the menu's items.
@@ -2617,12 +2630,13 @@ impl App {
             let readout = self.match_readout();
             self.publish(readout);
         }
+        let blend = self.accumulator / tick;
+        self.show_machinery(blend);
         let Some(game) = &self.game else {
             return true;
         };
         self.match_seconds += seconds;
 
-        let blend = self.accumulator / tick;
         let center = Vec3::from(self.previous_center).lerp(Vec3::from(self.center), blend);
         #[allow(clippy::cast_precision_loss)]
         let eye_above_center = self.previous_eye + (self.eye - self.previous_eye) * blend

@@ -168,6 +168,14 @@ impl RigidBody {
         Self::fixed_kind(id, Kind::Fixed, position, half_extents)
     }
 
+    /// A fixed box centred on an exact position (a lift between its stops).
+    #[must_use]
+    pub(crate) const fn fixed_at(id: BodyId, position: [f32; 3], half_extents: Vec3i) -> Self {
+        let mut body = Self::fixed(id, Vec3i::ZERO, half_extents);
+        body.position = position;
+        body
+    }
+
     /// A flat floor: everything below height `y` is solid.
     #[must_use]
     pub const fn floor(id: BodyId, y: i32) -> Self {
@@ -369,6 +377,15 @@ impl World {
 
     pub fn remove_body(&mut self, id: BodyId) -> Option<RigidBody> {
         self.0.remove_body(id)
+    }
+
+    /// Moves the fixed box of `body`'s ID to where `body` is.
+    ///
+    /// # Errors
+    ///
+    /// If there is no such box or it cannot stand there.
+    pub(crate) fn move_fixed(&mut self, body: &RigidBody) -> Result<(), PhysicsError> {
+        self.0.move_fixed(body)
     }
 
     #[must_use]

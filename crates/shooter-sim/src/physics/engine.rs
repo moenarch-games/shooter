@@ -171,6 +171,19 @@ impl World {
         Some(entry.body)
     }
 
+    pub fn move_fixed(&mut self, body: &RigidBody) -> Result<(), PhysicsError> {
+        let entry = self
+            .bodies
+            .get_mut(&body.id)
+            .filter(|entry| entry.body.kind == Kind::Fixed)
+            .ok_or_else(|| error(format!("fixed physics body {} is missing", body.id.0)))?;
+        self.engine
+            .set_static_position(entry.handle, vector(body.position))
+            .map_err(|failure| engine_error("set_static_position", failure))?;
+        entry.body.position = body.position;
+        Ok(())
+    }
+
     pub fn body(&self, id: BodyId) -> Option<&RigidBody> {
         self.bodies.get(&id).map(|entry| &entry.body)
     }

@@ -398,11 +398,21 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   banks to break sightlines, or follow the illuminated aisle to the airlock.
 - `terminal` (40 × 56 m, 4–8 recommended) is an open freight yard. The north stacks leave
   long crane lanes and a transverse cut. Staggered loading islands split the south approach.
+- `foundry` (40 × 56 m, 4–8 recommended) runs. Two freight lifts, half a round apart, open the
+  passage roofs north of the ramps. A second crossing joins the roofs in front of the furnace
+  and drops onto the casting line, which carries its riders back to the control point.
 
-Both appear in Practice and private rooms. Each has 12 starts including two upstairs, a
-rail capacitor on the crossing, thrusters on the floor and five resupply stations with
-the game's usual salvage. The recommendations are provisional. The freight lift is
-parked at ground level and the architecture is static. Two ramps provide permanent access.
+All three appear in Practice and private rooms. Each has 12 starts including two upstairs, a
+rail capacitor on the crossing, thrusters on the floor (the Foundry's lie on its furnace
+crossing) and five resupply stations with the game's usual salvage. The recommendations are
+provisional. Two ramps provide permanent access. Helix and Terminal keep their freight lift
+parked at ground level.
+
+**Lifts and belts** (`shooter_sim::machinery`). A lift's height is a function of the match tick
+alone, so the host, replays and predicting clients agree on it with nothing on the wire: a
+client takes the clock from the snapshot's tick. Its car is one solid column down to the pit,
+so nobody is ever under it. Whoever stands on a deck or a belt is carried before its own move
+is swept. A rising deck draws in a rider who overhangs its open ends. Bots wait for a ride.
 
 **Rebuild the hall maps.** Use Blender 5.3 with
 [Asset Tooling at d2589dca](https://github.com/moritzbrantner/asset-tooling/tree/d2589dca)
@@ -414,23 +424,28 @@ and KTX-Software 4.4.2 (`toktx`). In this checkout run
 python3 scripts/pack-halls.py target/hall-source
 scripts/fetch-robot-kit.sh
 cargo test --locked --release -p shooter-sim --test maps --test combat -- hall_ --include-ignored
-cargo test --locked -p shooter-client --lib baked_walkways
+cargo test --locked --release -p shooter-sim --test machinery -- --include-ignored
+cargo test --locked -p shooter-client --lib halls
 cargo build --locked -p shooter-client --example arena_views
-for map in helix terminal; do
+for map in helix terminal foundry; do
   heavy --gpu target/debug/examples/arena_views "$map" "target/$map"
   heavy --gpu target/debug/examples/arena_views "$map" crates/shooter-client/assets/maps thumbnail
 done
 cargo build --locked -p shooter-client --example menu_views
-heavy --gpu target/debug/examples/menu_views target/hall-matches helix terminal
+heavy --gpu target/debug/examples/menu_views target/hall-matches helix terminal foundry
 ```
 
-Edit the route cuts and cover in `scripts/hall-layouts.py`. Inspect the two scenes in
+Edit the route cuts and cover in `scripts/hall-layouts.py`. Inspect the three scenes in
 `target/hall-source/Hall.blend`. The packer checks the scene transforms against Hall.json,
 keeps the near meshes and instances, and replaces embedded textures with the existing arena
 atlas and per-surface KTX2 tiles. Commit the packed scenes and tiles together with the generated
 `hall_data.rs` and previews. The game uses centimetres, a continuous ground plane and two
-northbound slopes. A different slope direction or moving platform requires extending the
-importer and traversal checks. Put gameplay anchors in `shooter-sim/src/halls.rs`. When
+northbound slopes. A different slope direction requires extending the importer and traversal
+checks. A part placed with `travel`, `dwell` and `phase`, or with a belt's `speed`, runs in the
+game: the packer reads what moves from the module's `motion`, and `moving_parts_follow` checks
+the drawn cars and treads against the simulation. `machinery_ride` films a ride. The part's
+module must be `lift`, whose car has a skirt, since a `freight` car shows the open shaft below
+it. Put gameplay anchors in `shooter-sim/src/halls.rs`. When
 adding a hall, register a fresh map tag, lighting, menu preview, private match entry and
 client scene cache. Check the real starts with `menu_views` and inspect the ground and deck
 separately. Upper occupancy includes spawns. The scripted drives check climbing.
