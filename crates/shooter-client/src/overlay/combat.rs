@@ -313,7 +313,7 @@ impl Combat {
         let suffix = item
             .modification
             .map_or_else(String::new, |id| format!(" + {}", mod_name(id)));
-        let action = key.map_or_else(|| "Rebuild".to_owned(), |key| format!("[{key}] + [{n}]"));
+        let action = key.map_or_else(|| "Reassemble".to_owned(), |key| format!("[{key}] + [{n}]"));
         let verb = if self.fits[index] {
             "Fit"
         } else {

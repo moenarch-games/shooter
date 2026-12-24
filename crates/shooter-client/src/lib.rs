@@ -586,6 +586,7 @@ pub(crate) mod web {
             inset: Reflect::has(&state, &"insetLeft".into())
                 .unwrap_or(false)
                 .then(|| number("insetLeft") as f32),
+            inset_right: number("insetRight") as f32,
         }
     }
 
@@ -606,13 +607,14 @@ pub(crate) mod web {
     }
 
     /// Marks the page's body while the builder is open (`data-builder`): the page hides its own
-    /// overlays and keeps the canvas' right click (shooter#57).
-    pub fn show_builder(open: bool) {
+    /// overlays and keeps the canvas' right click (shooter#57). `Some(true)` is the live rebuild
+    /// (`data-builder="field"`): a touch device keeps its move stick.
+    pub fn show_builder(open: Option<bool>) {
         let Some(body) = document().and_then(|document| document.body()) else {
             return;
         };
-        let _ = if open {
-            body.set_attribute("data-builder", "")
+        let _ = if let Some(field) = open {
+            body.set_attribute("data-builder", if field { "field" } else { "" })
         } else {
             body.remove_attribute("data-builder")
         };

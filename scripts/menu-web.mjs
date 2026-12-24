@@ -1040,6 +1040,8 @@ try {
   };
   await click(state, "Workshop");
   bench = await until((s) => s.sockets?.length > 0 && !s.ready, "the Workshop opens again", builder);
+  await clickBench(bench, "Tab(Builds)");
+  bench = await until((s) => s.tab === "Builds", "the robots' tab opens", builder);
   await clickBench(bench, "Loadout(3)");
   bench = await until((s) => s.parts > 0 && s.valid && s.build !== bench.build, "the stalker loadout is on the bench", builder);
   const scout = bench.build;
@@ -1062,6 +1064,8 @@ try {
   );
   await click(state, "Workshop");
   bench = await until((s) => s.sockets?.length > 0 && s.build === scout, "the Workshop opens on SCOUT", builder);
+  await clickBench(bench, "Tab(Builds)");
+  bench = await until((s) => s.tab === "Builds", "the robots' tab opens", builder);
   await clickBench(bench, "Loadout(1)");
   bench = await until((s) => s.build !== scout, "another loadout is on the bench", builder);
   await clickBench(bench, "Back");
