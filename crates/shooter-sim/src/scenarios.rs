@@ -99,6 +99,7 @@ fn open(spawn: [i32; 3], pieces: Vec<Piece>) -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        machinery: crate::machinery::Machinery::default(),
         stations: Vec::new(),
     }
 }

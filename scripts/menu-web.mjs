@@ -15,6 +15,9 @@
 // resize and a second match, and the touch AIM and ALL buttons on an emulated phone, each
 // checked against what the match readout says the client sent.
 //
+// SHOOTER_MENU_ONLY=graphics checks Standard, Balanced and Potato with mouse and phone touch,
+// including background compilation, rendered dimensions, reload, resize, a match and its average FPS.
+//
 // Usage (after scripts/build-web.sh): node scripts/menu-web.mjs OUT
 // e.g. node scripts/menu-web.mjs docs/captures/154
 // It exits non-zero on the first step that does not do what it should.
@@ -38,6 +41,8 @@ import { createServer } from "node:http";
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
+import { confirmSwiftShader, graphicsArgs, installCaptureHold, softwareScreenshot, waitForSoftwareFrames } from "./performance/browser.mjs";
+import { observe } from "./performance/observe.mjs";
 
 const root = path.resolve("web/dist");
 const types = {
@@ -81,23 +86,21 @@ await readFile(path.join(root, "shooter_client_bg.wasm")).catch(() => {
 });
 await mkdir(out, { recursive: true });
 
-// SHOOTER_MENU_SWIFTSHADER=1 (CI, scripts/menu-web-host.sh): the profile lane's SwiftShader
-// WebGPU adapter (profiles/web-client.yaml) instead of the GPU; its screenshots may show a blank
-// canvas, the checks read the page's readout.
+// SHOOTER_MENU_SWIFTSHADER=1 uses the profile lane's software backend. Its screenshots
+// can have a blank canvas, so the checks read the game's published state.
+const software = !!process.env.SHOOTER_MENU_SWIFTSHADER;
+const softwareWebGpu = software && process.env.SHOOTER_MENU_RENDERER !== "webgl2";
 const browser = await chromium.launch({
   args: [
-    "--enable-unsafe-webgpu",
-    "--disable-gpu-watchdog",
+    ...graphicsArgs(process.env.SHOOTER_MENU_RENDERER, software),
     // A local private-match host's self-signed certificate (shooter#157), for fetch and WebTransport.
     ...(process.env.SHOOTER_MENU_SPKI ? [`--ignore-certificate-errors-spki-list=${process.env.SHOOTER_MENU_SPKI}`] : []),
-    ...(process.env.SHOOTER_MENU_SWIFTSHADER
-      ? ["--use-webgpu-adapter=swiftshader"]
-      : ["--enable-features=Vulkan", "--use-angle=vulkan"]),
   ],
 });
 const server = await serve();
 const { port } = server.address();
 const logs = [];
+let softwareError;
 // SHOOTER_MENU_PUBLIC=1: Play Online against the deployed public host (shooter#156). The menu
 // page is then this build served as if from the Pages origin (each request under `pages` answered
 // from the local server), the one browser origin the public host admits.
@@ -118,13 +121,25 @@ async function open(options) {
     });
   }
   const opened = await context.newPage();
+  if (softwareWebGpu) {
+    // Exercise the real low-end preset on the CPU renderer. The graphics
+    // journey starts from fresh defaults and checks all presets itself.
+    const graphics = process.env.SHOOTER_MENU_ONLY === "graphics" ? undefined : "potato";
+    await opened.addInitScript(observe, { swiftshader: true, graphics });
+    await opened.addInitScript(installCaptureHold);
+  }
   opened.on("console", (message) => logs.push(message.text()));
-  opened.on("pageerror", (error) => logs.push(`page error: ${error.message}`));
+  opened.on("pageerror", (error) => {
+    logs.push(`page error: ${error.message}`);
+    if (softwareWebGpu) softwareError ??= error;
+  });
   opened.on("request", (request) => {
     const url = request.url();
     // With SHOOTER_MENU_PUBLIC=1 Play Online asks the deployed public host.
     const allowed =
       url.startsWith(`http://127.0.0.1:${port}/`) ||
+      // The page's own memory (a texture worker's), no request at all.
+      url.startsWith(`blob:http://127.0.0.1:${port}/`) ||
       (publicHost && (url.startsWith(publicHost) || url.startsWith(pages))) ||
       (privateHost && url.startsWith(`${privateHost}/`));
     if (!allowed) foreign.push(url);
@@ -136,6 +151,7 @@ let page = await open({ viewport: { width: 1280, height: 720 } });
 
 let shots = 0;
 function check(condition, what, state) {
+  if (softwareError) throw softwareError;
   if (!condition) {
     throw new Error(`${what}\n${state ? JSON.stringify({ ...state, targets: undefined }) : ""}`);
   }
@@ -147,10 +163,10 @@ const builder = () => page.evaluate(() => Reflect.get(window, "shooterBuilder") 
 
 /** The readout once `ready(state)` holds. */
 async function until(ready, what, source = read) {
-  const deadline = Date.now() + 20_000;
+  const deadline = Date.now() + (softwareWebGpu ? 120_000 : 20_000);
   let state = await source();
   while (!(state && ready(state))) {
-    if (Date.now() > deadline) check(false, `timed out: ${what}`, state);
+    if (softwareError || Date.now() > deadline) check(false, `timed out: ${what}`, state);
     await page.waitForTimeout(50);
     state = await source();
   }
@@ -161,30 +177,40 @@ async function until(ready, what, source = read) {
 async function shoot(name, timeout = 30_000) {
   shots += 1;
   const file = path.join(out, `browser-${String(shots).padStart(2, "0")}-${name}.png`);
-  await page.screenshot({ path: file, timeout });
+  if (softwareWebGpu) await softwareScreenshot(page, file);
+  else await page.screenshot({ path: file, timeout });
   console.log(`   ${file}`);
 }
 
 /** Clicks the readout's item called `name` (its position is in the window's device pixels). */
-async function click(state, name) {
+async function click(state, name, touch = false) {
   const target = state.targets.find((item) => item.name === name);
   check(target, `${name} is on the ${state.screen} page`, state);
   const ratio = await page.evaluate(() => devicePixelRatio);
   const [x, y] = target.at.map((value) => value / ratio);
+  if (touch) return page.touchscreen.tap(x, y);
   await page.mouse.move(x, y, { steps: 3 });
   await page.mouse.down();
   await page.mouse.up();
 }
 
-const settle = (frames = 30) =>
-  page.evaluate(
+// Explicit counts exercise the graphics checks. For ordinary screenshots a
+// new draw with the kits loaded is a stronger signal than 30 animation callbacks.
+async function settle(frames) {
+  if (softwareWebGpu && frames === undefined) {
+    await waitForSoftwareFrames(page, 1);
+    await confirmSwiftShader(page);
+    return;
+  }
+  await page.evaluate(
     (count) =>
       new Promise((done) => {
         const step = (left) => (left <= 0 ? done() : requestAnimationFrame(() => step(left - 1)));
         step(count);
       }),
-    frames,
+    frames ?? 30,
   );
+}
 
 /** Holds `key` down until the match readout says `ready`, then lets go. */
 async function holding(key, ready, what) {
@@ -192,6 +218,433 @@ async function holding(key, ready, what) {
   const state = await until(ready, what);
   await page.keyboard.up(key);
   return state;
+}
+
+// Observe the actual targets on the JS side of wasm-bindgen, independently of
+// the menu's reported preference. WebGPU renders into scaled depth and colour
+// targets while WebGL has separate 3D and HUD canvases.
+async function graphicsSettings(touch) {
+  const renderer = process.env.SHOOTER_MENU_RENDERER;
+  const webgl = renderer === "webgl2";
+  page = await open(touch
+    ? { viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }
+    : { viewport: { width: 1280, height: 720 } });
+  if (webgl) await page.addInitScript(() => {
+    // Count actual sun-map storage. Descriptors alone cost no GPU memory.
+    window.sunMaps = 0;
+    for (const method of ["texImage2D", "texStorage2D"]) {
+      const gl = WebGL2RenderingContext.prototype;
+      const allocate = gl[method];
+      gl[method] = function (...args) {
+        if (args[2] === this.DEPTH_COMPONENT32F && args[3] === 2048 && args[4] === 2048) window.sunMaps++;
+        return allocate.apply(this, args);
+      };
+    }
+  });
+  await page.addInitScript(() => {
+    window.depthSizes = [];
+    window.maxShadows = 0;
+    if (!window.GPUDevice) return;
+    let shadows = 0;
+    const pass = GPUCommandEncoder.prototype.beginRenderPass;
+    GPUCommandEncoder.prototype.beginRenderPass = function (descriptor) {
+      if (descriptor.label === "shadow") shadows++;
+      return pass.call(this, descriptor);
+    };
+    // Hold background lighting on a saved Potato load. Visible geometry must
+    // still draw, while the unused shadow pipelines stay off the GPU queue.
+    window.startup = { shadows: 0, background: 0, lit: 0 };
+    if (localStorage.getItem("shooter.graphics") === "potato") {
+      window.startupLighting = new Promise(resolve => { window.releaseLighting = resolve; });
+    }
+    window.skyPrograms = 0;
+    window.occlusionModules = [];
+    window.skyDraws = 0;
+    const setPipeline = GPURenderPassEncoder.prototype.setPipeline;
+    GPURenderPassEncoder.prototype.setPipeline = function (pipeline) {
+      if (pipeline.label === "lit") window.startup.lit++;
+      if (pipeline.label === "overlay") window.startup.overlay = true;
+      if (pipeline.label === "render sky") window.skyDraws++;
+      return setPipeline.call(this, pipeline);
+    };
+    window.resetPipelines = (samples) => {
+      window.alternateSamples = samples;
+      window.alternateLit = 0;
+      window.syncTonemaps = 0;
+      window.lit = { sync: 0, async: 0, modules: 0, blended: 0, doubleSided: 0, combined: 0 };
+      window.effects = { particles: 0, shaded: 0, waits: 0, bloom: 0, live: false, late: [] };
+    };
+    window.resetPipelines();
+    const complete = GPUQueue.prototype.onSubmittedWorkDone;
+    GPUQueue.prototype.onSubmittedWorkDone = function () {
+      const result = complete.call(this);
+      if (!window.holdPipelines) return result;
+      window.effects.waits++;
+      return Promise.all([result, window.holdPipelines]).then(() => undefined);
+    };
+    const submit = GPUQueue.prototype.submit;
+    GPUQueue.prototype.submit = function (buffers) {
+      // Uploads can submit before a frame. The menu overlay also draws
+      // when the robot and arena kits are still loading.
+      if (window.startup.overlay) window.startup.submitted = true;
+      window.maxShadows = Math.max(window.maxShadows, shadows);
+      shadows = 0;
+      if (window.shooterMenu?.graphicsPending) window.drewWhilePending = true;
+      return submit.call(this, buffers);
+    };
+    const shader = GPUDevice.prototype.createShaderModule;
+    GPUDevice.prototype.createShaderModule = function (descriptor) {
+      if (descriptor.label?.startsWith("lit")) {
+        window.lit.modules++;
+        if (window.startup.submitted) window.startup.lightingAfterSubmit = true;
+      }
+      if (descriptor.label === "shaded particles") window.effects.shaded++;
+      if (descriptor.label?.startsWith("ssao")) window.occlusionModules.push(descriptor.label);
+      return shader.call(this, descriptor);
+    };
+    for (const [method, kind] of [["createRenderPipeline", "sync"], ["createRenderPipelineAsync", "async"],
+      ["createComputePipeline", "sync"]]) {
+      const original = GPUDevice.prototype[method];
+      GPUDevice.prototype[method] = function (descriptor) {
+        const result = original.call(this, descriptor);
+        if (kind === "async" && ["fragment", "fragment_soft"].includes(descriptor.label)) window.effects.particles++;
+        if (descriptor.label === "sun shadow") {
+          if (kind === "async") window.startup.background++;
+          else window.startup.shadows++;
+        }
+        if (descriptor.label === "render sky") window.skyPrograms++;
+        if (descriptor.label?.startsWith("bloom ")) window.effects.bloom++;
+        if (kind === "sync" && window.effects.live) window.effects.late.push(descriptor.label);
+        if (kind === "sync" && descriptor.label === "tonemap") window.syncTonemaps++;
+        if (descriptor.label !== "lit") return result;
+        const alternate = (descriptor.multisample?.count ?? 1) === window.alternateSamples;
+        window.lit[kind]++;
+        const blend = !!descriptor.fragment?.targets?.[0]?.blend;
+        const doubleSided = descriptor.primitive?.cullMode === "none";
+        // The menu already primes plain opaque lighting at startup.
+        const kitVariant = alternate && (blend || doubleSided);
+        if (kind === "async" && kitVariant) window.alternateLit++;
+        if (blend) window.lit.blended++;
+        if (doubleSided) window.lit.doubleSided++;
+        if (blend && doubleSided) window.lit.combined++;
+        const held = window.startupLighting ?? (kitVariant && window.holdPipelines);
+        if (kind === "async" && held) {
+          return Promise.all([result, held]).then(([pipeline]) => pipeline);
+        }
+        return result;
+      };
+    }
+    const create = GPUDevice.prototype.createTexture;
+    GPUDevice.prototype.createTexture = function (descriptor) {
+      const texture = create.call(this, descriptor);
+      // Full-size depth marks the replacement of the live targets after preparation.
+      if (texture.format.startsWith("depth") && texture.width > 1 && texture.sampleCount === 4) window.effects.live = true;
+      if (texture.format.startsWith("depth")) window.depthSizes.push({
+        size: [texture.width, texture.height], samples: texture.sampleCount, layers: texture.depthOrArrayLayers,
+      });
+      return texture;
+    };
+  });
+  const errors = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  const query = new URLSearchParams({ loadout: "warden" });
+  if (webgl) query.set("renderer", "webgl2");
+  if (touch) query.set("touch", "1");
+  await page.goto(`http://127.0.0.1:${port}/?${query}`);
+  let state = await until((s) => s.screen === "Main" && s.graphics === "Standard", "Standard is the default");
+  const press = (name) => click(state, name, touch);
+  async function dimensions(scale) {
+    await settle(3);
+    const sizes = await page.evaluate(async () => {
+      const canvas = document.querySelector("canvas");
+      // Read the same output box as winit. Emulation can scale input coordinates
+      // without changing the device pixels in the canvas's content box.
+      const output = await new Promise((resolve) => {
+        const observer = new ResizeObserver(([entry]) => {
+          observer.disconnect();
+          const box = entry.devicePixelContentBoxSize[0];
+          resolve([box.inlineSize, box.blockSize]);
+        });
+        observer.observe(canvas, { box: "device-pixel-content-box" });
+      });
+      const gl = canvas.dataset.renderer === "webgl2";
+      const hud = gl ? canvas.nextElementSibling : canvas;
+      const depth = window.depthSizes.splice(0);
+      return { gl, depth, canvas: [canvas.width, canvas.height], hud: [hud.width, hud.height], output };
+    });
+    const matches = (size, factor) => size.every((n, i) => n === Math.round(sizes.output[i] * factor));
+    check(sizes.gl === webgl && matches(sizes.hud, 1), "the selected renderer keeps the full HUD", sizes);
+    const samples = scale === 1 ? 4 : 1;
+    check(webgl ? matches(sizes.canvas, scale) :
+      sizes.depth.some((entry) => matches(entry.size, scale) && entry.samples === samples),
+      `the 3D scene uses scale ${scale.toFixed(2)} and the expected sample count`, sizes);
+  }
+  // Include opening Settings in the trace so moving the stall one click earlier fails too.
+  async function firstSwitch(name, scale) {
+    await settle(30);
+    // Hold real preparation work for each direction that compiles on demand,
+    // even on a machine whose pipeline cache is hot.
+    const cancel = touch && (!webgl || name === "Standard");
+    if (webgl && name === "Standard") {
+      await page.evaluate(async () => {
+        const { Lighting } = await import("./packages/three-lighting/dist/index.js");
+        const prepare = Lighting.prototype.prepareSteps;
+        const render = Lighting.prototype.render;
+        const trace = window.standardTrace = {
+          requests: 0, steps: 0, programs: 0, draws: 0, links: 0, skies: 0, preparedSky: false,
+          potatoSkies: 0, preparedMaps: 0, filtered: 0, lateFilters: 0, casterViews: 0,
+          sunPasses: [],
+        };
+        Lighting.prototype.prepareSteps = function (...args) {
+          trace.requests++;
+          const job = prepare.apply(this, args);
+          const step = job.step.bind(job);
+          // Hold a real, partially completed preparation across cancellation.
+          let released = !window.holdPipelines;
+          window.holdPipelines?.then(() => { released = true; });
+          job.step = (budget) => {
+            if (!released && trace.steps) return false;
+            trace.preparedSky ||= Boolean(this.sky);
+            // Only count offscreen shadow passes inside the preparation step.
+            const renderer = args[0];
+            const renderScene = renderer.render;
+            renderer.render = (scene, camera) => {
+              if (camera === this.shadowCamera && renderer.getRenderTarget()?.width === 1) trace.casterViews++;
+              return renderScene.call(renderer, scene, camera);
+            };
+            let done;
+            try { done = step(budget); }
+            finally { renderer.render = renderScene; }
+            if (done) {
+              trace.preparedMaps = window.sunMaps;
+              if (this.sky) trace.filtered = this.skyPasses.environmentFilters;
+            }
+            trace.programs = job.work.programs;
+            trace.steps = job.work.steps;
+            return released && done;
+          };
+          return job;
+        };
+        Lighting.prototype.render = function (renderer, ...args) {
+          const before = renderer.info.programs.length;
+          const result = render.call(this, renderer, ...args);
+          if (this.sun?.shadows) {
+            window.maxShadows = Math.max(window.maxShadows, this.sun.shadows.numCascades);
+            if (trace.sunPasses.length < 10) {
+              trace.sunPasses.push(this.frameWork.passes
+                .filter(({ pass }) => pass.startsWith("cascade "))
+                .map(({ pass }) => pass.slice("cascade ".length)).join(""));
+            }
+            trace.draws++;
+            if (this.sky) {
+              if (trace.draws === 1) trace.lateFilters = this.skyPasses.environmentFilters - trace.filtered;
+              trace.skies++;
+            }
+            trace.links += renderer.info.programs.length - before;
+          } else {
+            if (this.sky) trace.potatoSkies++;
+            if (window.shooterMenu?.graphicsPending) window.drewWhilePending = true;
+          }
+          return result;
+        };
+      });
+    }
+    await page.evaluate(({ hold, samples }) => {
+      window.resetPipelines?.(samples);
+      if (hold) window.holdPipelines = new Promise((resolve) => { window.releasePipelines = resolve; });
+      let last = performance.now();
+      window.switchGap = 0;
+      const frame = () => {
+        const now = performance.now();
+        window.switchGap = Math.max(window.switchGap, now - last);
+        last = now;
+        window.switchFrame = requestAnimationFrame(frame);
+      };
+      frame();
+    }, { hold: cancel, samples: scale === 1 ? 4 : 1 });
+    await press("Settings");
+    state = await until((s) => s.screen === "Settings", "Settings opens");
+    if (!webgl) {
+      await page.waitForFunction(() => window.alternateLit > 0);
+      check(await page.evaluate(() => !window.shooterMenu.graphicsPending && window.effects.bloom === 0),
+        "Settings starts alternate lighting before selection and leaves effects alone");
+    }
+    await press(name);
+    if (cancel) {
+      const current = name === "Standard" ? "Potato" : "Standard";
+      await until((s) => s.graphics === name && s.graphicsPending, "the change waits for compilation");
+      await page.waitForFunction(() => window.drewWhilePending);
+      await press(current);
+      await until((s) => s.graphics === current && !s.graphicsPending, "input cancels the pending switch");
+      if (webgl) {
+        await dimensions(2 / 3);
+        check(await page.evaluate(() => window.standardTrace.draws === 0), "no shadows before Standard is ready");
+      } else {
+        check(await page.evaluate(() => window.depthSizes.every(({ size }) => size[0] === 1)),
+          "frames keep submitting without replacing the live targets");
+      }
+      await press(name);
+      await until((s) => s.graphics === name && s.graphicsPending, "the new selection still waits");
+      if (!webgl && name === "Standard") {
+        await settle(4);
+        const effects = await page.evaluate(() => window.effects);
+        check(effects.waits > 0 && effects.bloom === 0, "effect preparation waits for the busy queue after cancellation", effects);
+      }
+      await page.evaluate(() => window.releasePipelines());
+    }
+    state = await until((s) => s.graphics === name && !s.graphicsPending, `${name} applies live`);
+    await dimensions(scale);
+    await settle(10);
+    const trace = await page.evaluate(() => {
+      cancelAnimationFrame(window.switchFrame);
+      return { maxGapMs: Math.round(window.switchGap), lit: window.lit, effects: window.effects, standard: window.standardTrace };
+    });
+    console.log(`First switch to ${name}`, trace);
+    if (webgl && name === "Standard") {
+      const { requests, steps, programs, draws, links, skies, preparedSky, potatoSkies } = trace.standard;
+      check(requests === 1 && steps > 0 && programs > 0 && draws > 0 && links === 0,
+        "WebGL links the Standard programs once before the first full draw", trace);
+      check(trace.standard.preparedMaps === 4 && await page.evaluate(() => window.sunMaps === 4),
+        "WebGL allocates four Standard sun maps during preparation and none on first draw", trace);
+      check(trace.standard.filtered === 1 && trace.standard.lateFilters === 0,
+        "WebGL filters the environment once before the first full draw", trace);
+      check(trace.standard.casterViews === 4, "WebGL prepares all four caster views offscreen", trace);
+      const [first, ...later] = trace.standard.sunPasses;
+      check(first === "0123" && later.includes("012") && later.includes("013") &&
+        later.every((views, i) => views === "0123" ||
+          (["012", "013"].includes(views) && views !== later[i - 1])),
+        "WebGL Standard draws every sun map first and alternates distant updates", trace);
+      check(preparedSky && skies === draws && potatoSkies === 0,
+        "WebGL prepares the sky while Potato keeps drawing without it", trace);
+    }
+    if (!webgl) check(await page.evaluate(() => window.syncTonemaps === 0),
+      "the first frames use a prepared tone mapper");
+    if (!webgl && name === "Standard") {
+      const { particles, shaded, live, late, bloom, waits } = trace.effects;
+      check(bloom > 0 && (!cancel || waits >= 2), "Standard schedules its effects after queue progress", trace);
+      check(live && late.length === 0, "the first full-size frames create no synchronous pipelines", trace);
+      check(particles > 0 && shaded === 0, "only the particle shaders used by the game are requested", trace);
+    }
+    if (!webgl) check(trace.lit.blended > 0 && trace.lit.doubleSided > 0 && trace.lit.combined === 0,
+      "the menu kits need blended and double-sided lighting separately", trace);
+    if (!webgl) check(trace.lit.modules === 0 && trace.lit.sync === 0 && trace.lit.async > 0,
+      "the lighting shader is ready and new pipelines compile asynchronously", trace);
+  }
+  async function checkOcclusion(supported) {
+    // Unsupported adapters have no SSAO. On others, both the initial Standard
+    // load and the switch from saved Potato read the main pass's depth.
+    if (webgl) return;
+    const modules = await page.evaluate(() => window.occlusionModules);
+    const expected = ["ssao", "ssao main-pass depth", "ssao main-pass denoise"];
+    const enabled = supported ?? modules.length > 0;
+    const matches = modules.length === expected.length && expected.every((name) => modules.includes(name));
+    check(enabled ? matches : modules.length === 0,
+      "Standard prepares only main-pass occlusion shaders", { modules, enabled });
+    return enabled;
+  }
+  await dimensions(1);
+  if (!webgl) {
+    check(await page.evaluate(() => window.startup.lightingAfterSubmit),
+      "Standard submits a menu frame before preparing single-sample lighting");
+  }
+  const occlusionSupported = await checkOcclusion();
+  await firstSwitch("Potato", 2 / 3);
+  const skySupported = !webgl && await page.evaluate(() => window.skyPrograms > 0);
+  await shoot("potato-settings");
+  await press("Standard");
+  state = await until((s) => s.graphics === "Standard" && !s.graphicsPending, "Standard restores full resolution");
+  await dimensions(1);
+  await press("Potato");
+  await until((s) => s.graphics === "Potato" && !s.graphicsPending, "Potato selected again");
+  await page.reload();
+  state = await until((s) => s.screen === "Main" && s.graphics === "Potato", "reload keeps Potato");
+  await dimensions(2 / 3);
+  if (webgl) {
+    check(await page.evaluate(() => window.sunMaps === 0), "saved Potato allocates no full-size sun maps");
+  } else {
+    await settle(5);
+    await page.waitForFunction(() => window.startup.shadows + window.startup.background > 0);
+    const startup = await page.evaluate(() => {
+      window.releaseLighting();
+      window.startupLighting = null;
+      return window.startup;
+    });
+    check(startup.shadows === 0 && startup.background > 0 && startup.lit > 0,
+      "Potato draws lit geometry while shadow pipelines compile in the background", startup);
+    check(await page.evaluate((sky) => window.skyDraws === 0 && window.skyPrograms === Number(sky), skySupported),
+      "saved Potato skips the sky pass but keeps the Standard pipeline ready");
+  }
+  await firstSwitch("Standard", 1);
+  await checkOcclusion(occlusionSupported);
+  if (skySupported) {
+    check(await page.evaluate(() => window.skyPrograms === 1 && window.skyDraws > 0),
+      "Standard draws the atmospheric sky with the prepared pipeline");
+  }
+  // Switching between full-resolution presets should only change shadow work.
+  for (const [name, cascades, size] of [["Balanced", 2, 1024], ["Standard", 4, 2048]]) {
+    await page.evaluate(() => { window.depthSizes.length = 0; });
+    await press(name);
+    state = await until((s) => s.graphics === name && !s.graphicsPending, `${name} applies live`);
+    await page.evaluate(() => { window.maxShadows = 0; });
+    await settle(6);
+    const observed = await page.evaluate(() => ({
+      shadows: window.maxShadows, depthTargets: window.depthSizes,
+      saved: localStorage.getItem("shooter.graphics"),
+    }));
+    const [target] = observed.depthTargets;
+    const mapsOnly = observed.depthTargets.length === 1 && target.layers === cascades &&
+      target.samples === 1 && target.size.every((n) => n === size);
+    check(observed.shadows === cascades && (webgl || mapsOnly),
+      `${name} uses ${cascades} cascades and keeps the full-size scene targets`, observed);
+    check(observed.saved === name.toLowerCase(), `${name} persists`, observed);
+    if (name === "Balanced") await shoot("balanced-settings");
+  }
+  await press("Potato");
+  state = await until((s) => s.graphics === "Potato" && !s.graphicsPending, "return to Potato");
+  await press("Back");
+  state = await until((s) => s.screen === "Main", "return to main");
+  await page.setViewportSize(touch ? { width: 812, height: 375 } : { width: 1152, height: 648 });
+  await settle(30);
+  await dimensions(2 / 3);
+  state = await read();
+  await press("Practice");
+  state = await until((s) => s.screen === "Practice", "Practice opens after resizing");
+  await press("Start");
+  state = await until((s) => s.screen === "Match" && s.graphics === "Potato" && !s.graphicsPending && s.averageFps > 0,
+    "the match reports average FPS to JavaScript");
+  if (touch) {
+    await page.locator("#touch-play").tap();
+    await until((s) => s.captured, "touch play captures input");
+    await page.locator("#touch .aim").tap();
+    await until((s) => s.aim && s.sent.tracking, "touch aim reaches the WASM simulation");
+  }
+  await settle(70);
+  console.log(`avg FPS ${(await read()).averageFps.toFixed(1)}`);
+  if (webgl) {
+    check(await page.evaluate(() => window.standardTrace.potatoSkies === 0),
+      "WebGL draws no atmospheric sky after returning to Potato and joining a match");
+  }
+  await shoot("potato-match");
+  if (skySupported && !touch) {
+    query.set("map", "proving-cell");
+    await page.goto(`http://127.0.0.1:${port}/?${query}`);
+    const bench = await until((s) => s.valid && s.sockets?.length > 0, "direct start opens the builder", builder);
+    await page.evaluate(() => window.releaseLighting());
+    await click({ ...bench, screen: "builder" }, "Ready");
+    state = await until((s) => s.screen === "Match" && s.graphics === "Potato" && s.averageFps > 0 &&
+      s.targets.some(t => t.name === "Leave"), "direct Potato match offers Leave");
+    check(await page.evaluate(() => window.skyPrograms === 0 && window.skyDraws === 0),
+      "direct Potato play skips atmosphere compilation");
+    await press("Leave");
+    state = await until((s) => s.screen === "Main", "Leave opens the menu");
+    check(await page.evaluate(() => window.skyPrograms === 1 && window.skyDraws === 0),
+      "the first menu prepares the sky after a direct match");
+    await firstSwitch("Standard", 1);
+    check(await page.evaluate(() => window.skyPrograms === 1 && window.skyDraws > 0),
+      "Standard reuses the prepared sky after a direct match");
+  }
+  check(!errors.length, "no browser exceptions", { errors });
+  await page.context().close();
 }
 
 /**
@@ -205,6 +658,9 @@ async function holding(key, ready, what) {
  * every gun.
  */
 async function controlsInMatch() {
+  // The preceding menu keeps submitting frames even after leaving the match.
+  // Release that device before asking the same adapter to start the controls run.
+  await page.context().close();
   page = await open({ viewport: { width: 1280, height: 720 } });
   const renderer = process.env.SHOOTER_MENU_RENDERER ? `&renderer=${process.env.SHOOTER_MENU_RENDERER}` : "";
   await page.goto(`http://127.0.0.1:${port}/?loadout=warden${renderer}`, { waitUntil: "load" });
@@ -252,16 +708,16 @@ async function controlsInMatch() {
   };
   await start("a practice match plays on the warden");
   state = await holding("KeyJ", (s) => s.sent.jump, "J (rebound) jumps in the match");
+  // Keep Space down until a fresh input confirms Z is tracking. On a slow
+  // renderer even 300 ms can still leave the previous J press in sent.
   await page.keyboard.down("Space");
-  await page.waitForTimeout(300);
-  state = await read();
-  check(!state.sent.jump, "Space (no longer jump) does not", state);
-  await page.keyboard.up("Space");
   await page.keyboard.down("KeyZ");
   state = await until(
     (s) => s.aim && s.zoom > 0.95 && (s.buttons & 4) !== 0 && s.sent.tracking,
     "Z (rebound precision aim) zooms and the warden's turret tracks",
   );
+  check(!state.sent.jump, "Space (no longer jump) does not", state);
+  await page.keyboard.up("Space");
   await page.waitForTimeout(500);
   await shoot("match-rebound-aim");
   await page.keyboard.up("KeyZ");
@@ -301,12 +757,7 @@ async function controlsInMatch() {
   page = await open({ viewport: { width: 844, height: 390 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 });
   await page.goto(`http://127.0.0.1:${port}/?loadout=warden&touch=1${renderer}`, { waitUntil: "load" });
   state = await until((s) => s.screen === "Main", "the phone opens on the main menu");
-  const tap = async (name) => {
-    const target = state.targets.find((item) => item.name === name);
-    check(target, `${name} is on the ${state.screen} page`, state);
-    const ratio = await page.evaluate(() => devicePixelRatio);
-    await page.touchscreen.tap(target.at[0] / ratio, target.at[1] / ratio);
-  };
+  const tap = (name) => click(state, name, true);
   await tap("Practice");
   state = await until((s) => s.screen === "Practice", "a tap opens Practice");
   await tap("Map:proving-cell");
@@ -415,7 +866,11 @@ async function privateMatches() {
 
 try {
   // SHOOTER_MENU_ONLY=controls (shooter#74) or private (shooter#157): only those checks.
-  if (process.env.SHOOTER_MENU_ONLY === "private") {
+  if (process.env.SHOOTER_MENU_ONLY === "graphics") {
+    await graphicsSettings(false);
+    await graphicsSettings(true);
+    check(foreign.length === 0, `no request left the page's server (${foreign.join(", ")})`);
+  } else if (process.env.SHOOTER_MENU_ONLY === "private") {
     await privateMatches();
     check(foreign.length === 0, `no request left the page's server and the host (${foreign.join(", ")})`);
   } else if (process.env.SHOOTER_MENU_ONLY === "controls") {
@@ -587,6 +1042,8 @@ try {
   };
   await click(state, "Workshop");
   bench = await until((s) => s.sockets?.length > 0 && !s.ready, "the Workshop opens again", builder);
+  await clickBench(bench, "Tab(Builds)");
+  bench = await until((s) => s.tab === "Builds", "the robots' tab opens", builder);
   await clickBench(bench, "Loadout(3)");
   bench = await until((s) => s.parts > 0 && s.valid && s.build !== bench.build, "the stalker loadout is on the bench", builder);
   const scout = bench.build;
@@ -609,6 +1066,8 @@ try {
   );
   await click(state, "Workshop");
   bench = await until((s) => s.sockets?.length > 0 && s.build === scout, "the Workshop opens on SCOUT", builder);
+  await clickBench(bench, "Tab(Builds)");
+  bench = await until((s) => s.tab === "Builds", "the robots' tab opens", builder);
   await clickBench(bench, "Loadout(1)");
   bench = await until((s) => s.build !== scout, "another loadout is on the bench", builder);
   await clickBench(bench, "Back");
@@ -733,6 +1192,7 @@ try {
   }
   await controlsInMatch();
   }
+  if (softwareError) throw softwareError;
 } catch (error) {
   console.error(String(error.message ?? error));
   console.error(logs.slice(-30).join("\n"));

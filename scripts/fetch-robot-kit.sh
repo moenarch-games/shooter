@@ -4,17 +4,19 @@
 # ROBOT_DIR (default target/robot-kit), the weapons kit (release `shooter-weapons`, pin
 # assets/weapon-kit.pin.json) into WEAPON_DIR (default target/weapon-kit), the wheels and tracks
 # (release `shooter-robot-locomotion`, pin assets/locomotion-kit.pin.json) into LOCOMOTION_DIR
-# (default target/locomotion-kit) and the arena modules (release `shooter-arena`, pin
-# assets/arena-kit.pin.json) into ARENA_DIR (default target/arena-kit): each bundle's manifest,
+# (default target/locomotion-kit), the arena modules (release `shooter-arena`, pin
+# assets/arena-kit.pin.json) into ARENA_DIR (default target/arena-kit) and the recorded sounds
+# (release `shooter-sounds`, pin assets/sound-kit.pin.json) into SOUND_DIR (default
+# target/sound-kit): each bundle's manifest,
 # scenes, resources and attachments as its release tar holds them, and the verified tar itself as
 # kit.tar (the browser reads the tar: one request a kit). The releases are rolling, so each is
 # pinned by its tar's SHA-256 and its manifest's: a republished release fails here until its pin
 # is bumped. The native client reads the directories (or $SHOOTER_ROBOT_KIT, $SHOOTER_WEAPON_KIT,
-# $SHOOTER_LOCOMOTION_KIT and $SHOOTER_ARENA_KIT); scripts/build-web.sh copies them into
+# $SHOOTER_LOCOMOTION_KIT, $SHOOTER_ARENA_KIT and $SHOOTER_SOUND_KIT); scripts/build-web.sh copies them into
 # web/dist; scripts/gen-arena-kit.py writes the simulation's arena collision table from the arena
 # kit's descriptor.
 #
-#   scripts/fetch-robot-kit.sh [ROBOT_DIR [WEAPON_DIR [LOCOMOTION_DIR [ARENA_DIR]]]]
+#   scripts/fetch-robot-kit.sh [ROBOT_DIR [WEAPON_DIR [LOCOMOTION_DIR [ARENA_DIR [SOUND_DIR]]]]]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -26,7 +28,9 @@ fetch() {
   tar_sha="$(field sha256)"
   manifest_sha="$(field manifestSha256)"
 
-  if [[ -f "$dir/SHA256" && -f "$dir/kit.tar" && "$(cat "$dir/SHA256")" == "$tar_sha" ]]; then
+  # Pages restores target from the Cargo cache. Check the actual archive before publishing it.
+  if [[ -f "$dir/SHA256" && -f "$dir/kit.tar" && "$(cat "$dir/SHA256")" == "$tar_sha" ]] &&
+    echo "$tar_sha  $dir/kit.tar" | sha256sum --check --status; then
     return 0
   fi
 
@@ -66,3 +70,4 @@ fetch assets/robot-kit.pin.json "${1:-target/robot-kit}"
 fetch assets/weapon-kit.pin.json "${2:-target/weapon-kit}"
 fetch assets/locomotion-kit.pin.json "${3:-target/locomotion-kit}"
 fetch assets/arena-kit.pin.json "${4:-target/arena-kit}"
+fetch assets/sound-kit.pin.json "${5:-target/sound-kit}"

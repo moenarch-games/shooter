@@ -38,6 +38,7 @@ fn arena(pieces: Vec<Piece>, module_pads: Vec<ModulePad>) -> Arena {
         placements: Vec::new(),
         repair_anchors: Vec::new(),
         stations: Vec::new(),
+        machinery: Default::default(),
     }
 }
 

@@ -1,5 +1,7 @@
-//! Live rebuild through the offscreen app. Stage two choices, pick a specific
-//! socket, detach into storage, drop again and leave the match running.
+//! Live rebuild through the offscreen app: two parts picked up, one mounted where it is
+//! suggested, one of the robot's taken off and put back with one press, one dropped, and the
+//! match running on. `phone` draws it as on a phone held sideways and taps instead, `dock` films
+//! a part locking in and `orbit` a turn round the robot.
 use shooter_client::{
     app::App, builder::saved::MemoryBuilds, game::Game, gpu::Gpu, prefs::MemoryPrefs,
 };
@@ -24,7 +26,8 @@ fn main() -> Result<(), String> {
         .nth(1)
         .map_or_else(|| PathBuf::from("target/field-views"), PathBuf::from);
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-    let detail = std::env::args().nth(2).as_deref() == Some("dock");
+    let mode = std::env::args().nth(2).unwrap_or_default();
+    let (detail, phone) = (mode == "dock", mode == "phone");
     let map = MapId::AssemblyWorks;
     let scene = SalvageScene::of(map);
     let mut game = Game::staged(map);
@@ -35,6 +38,8 @@ fn main() -> Result<(), String> {
         Some(game),
         if detail {
             Gpu::offscreen(1920, 1080)?
+        } else if phone {
+            Gpu::offscreen(1830, 824)?
         } else {
             Gpu::offscreen(1280, 720)?
         },
@@ -45,6 +50,9 @@ fn main() -> Result<(), String> {
         let (w, h, p) = app.gpu().unwrap().read_frame()?;
         shooter_client::write_ppm(&out.join(format!("{name}.ppm")), w, h, &p)
     };
+    if phone {
+        app.as_phone(2.0);
+    }
     frame(&mut app)?;
     app.press(KeyCode::KeyB);
     frame(&mut app)?;
@@ -52,6 +60,9 @@ fn main() -> Result<(), String> {
     app.press(KeyCode::KeyB);
     frame(&mut app)?;
     save(&app, "second-pickup")?;
+    if phone {
+        return on_a_phone(&mut app, &save);
+    }
     // A rebuild press and number before the next simulation tick.
     app.press(KeyCode::KeyG);
     app.press(KeyCode::Digit2);
@@ -105,17 +116,20 @@ fn main() -> Result<(), String> {
     if detail {
         return Ok(());
     }
-    app.press(KeyCode::KeyC);
     app.click(coord(0), coord(1));
     frame(&mut app)?;
-    let dropped = read(&app);
-    assert_eq!(dropped["build"], initial["build"]);
-    assert_eq!(dropped["hand"], "weapon.rail-gun");
+    assert!(!read(&app)["selected"].is_null());
+    save(&app, "selected")?;
+    app.press(KeyCode::KeyC);
+    frame(&mut app)?;
+    let removed = read(&app);
+    assert_eq!(removed["build"], initial["build"]);
+    assert_eq!(removed["hand"], "weapon.rail-gun");
     save(&app, "removed")?;
     app.press(KeyCode::KeyT);
     frame(&mut app)?;
     assert!(read(&app)["hand"].is_null());
-    for index in 0..120 {
+    for index in 0..if mode == "orbit" { 120 } else { 0 } {
         let a = f32::from(u16::try_from(index).unwrap()) * std::f32::consts::TAU / 120.;
         let dx = std::f32::consts::TAU / (120. * 0.008);
         let dy = 5. * a.cos();
@@ -135,4 +149,66 @@ fn main() -> Result<(), String> {
     frame(&mut app)?;
     assert!(app.workbench_readout().is_none());
     Ok(())
+}
+
+/// The whole of it with taps: the bag, a part previewed and mounted, the shotgun taken off, and
+/// everything lost put back.
+fn on_a_phone(
+    app: &mut App,
+    save: &impl Fn(&App, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    let tap = |app: &mut App, name: &str| -> Result<(), String> {
+        let view = read(app);
+        let at = view["targets"]
+            .as_array()
+            .and_then(|targets| targets.iter().find(|target| target["name"] == name))
+            .ok_or_else(|| format!("no {name} in {}", view["targets"]))?["at"]
+            .clone();
+        let coord = |i: usize| serde_json::from_value::<f32>(at[i].clone()).unwrap();
+        app.tap(coord(0), coord(1));
+        for _ in 0..8 {
+            frame(app)?;
+        }
+        Ok(())
+    };
+    let settle = |app: &mut App| -> Result<(), String> {
+        for _ in 0..=shooter_sim::salvage::INSTALL_TICKS {
+            app.offscreen_frame(1. / 60.)?;
+        }
+        frame(app)
+    };
+    app.press(KeyCode::KeyG);
+    for _ in 0..8 {
+        frame(app)?;
+    }
+    save(app, "phone-open")?;
+    tap(app, "Bag(1)")?;
+    save(app, "phone-preview")?;
+    let before = read(app);
+    tap(app, "Place")?;
+    settle(app)?;
+    let mounted = read(app);
+    assert_eq!(
+        mounted["parts"].as_u64(),
+        before["parts"].as_u64().map(|n| n + 1)
+    );
+    save(app, "phone-mounted")?;
+    // The new gun is part 1: tapped on the robot, then taken off again; then one of the robot's.
+    for _ in 0..2 {
+        let at = read(app)["guns"]
+            .as_array()
+            .and_then(|guns| guns.first().cloned())
+            .ok_or("no gun in sight")?;
+        let coord = |i: usize| serde_json::from_value::<f32>(at[i].clone()).unwrap();
+        app.tap(coord(0), coord(1));
+        frame(app)?;
+        save(app, "phone-selected")?;
+        tap(app, "TakeOff")?;
+        tap(app, "Cancel")?;
+    }
+    save(app, "phone-lost")?;
+    tap(app, "PutBack")?;
+    settle(app)?;
+    settle(app)?;
+    save(app, "phone-back")
 }

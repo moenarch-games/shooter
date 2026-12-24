@@ -17,8 +17,9 @@
 //! - **Private Match**: a private match on the public host (shooter#157, [`crate::private`]):
 //!   created on one of Practice's arenas with the fighters chosen, or joined with a room code; if
 //!   it cannot, the page says why.
-//! - **Settings**: the name played under online and the look sensitivity ([`crate::prefs`]), and
-//!   under the advanced developer connection a hosted match's URL and certificate to join.
+//! - **Settings**: graphics, name and look sensitivity ([`crate::prefs`]), and
+//!   under the advanced developer connection a hosted match's URL and certificate to join; its
+//!   Credits page names who made the sounds, the kits and the font.
 //!
 //! The menu decides nothing about matches: it hands back a [`Choice`] the app starts with the
 //! existing practice session, builder and connection.
@@ -30,7 +31,7 @@ use crate::controls::{REBINDABLE, Stroke};
 use crate::gfx::{TextureId, World};
 use crate::overlay::palette::{GRAPHITE, MUTED, ORANGE, PALE, RED, SHADOW, STEEL};
 use crate::overlay::{Painter, srgb, text_width};
-use crate::prefs::{PrefStore, Prefs};
+use crate::prefs::{Graphics, PrefStore, Prefs};
 use crate::ui::Item;
 use render_engine::glam::{Vec2, Vec4};
 use render_engine::material::{Sampler, TextureData};
@@ -45,12 +46,15 @@ pub const PLAY_ONLINE_MAP: MapId = MapId::AssemblyWorks;
 /// Play Offline's fighters: the person and eleven bots, the default deathmatch's slots.
 pub const PLAY_ONLINE_FIGHTERS: u8 = DEATHMATCH_SLOTS;
 /// The maps Practice offers: small, medium and large.
-pub const PRACTICE_MAPS: [MapId; 5] = [
+pub const PRACTICE_MAPS: [MapId; 8] = [
     MapId::ProvingCell,
     MapId::AssemblyWorks,
     MapId::Drydock,
     MapId::Split,
     MapId::Cargo,
+    MapId::Helix,
+    MapId::Terminal,
+    MapId::Foundry,
 ];
 
 /// A map's name for people.
@@ -64,6 +68,9 @@ pub const fn map_name(map: MapId) -> &'static str {
         MapId::Drydock => "Drydock",
         MapId::Split => "Split",
         MapId::Cargo => "Cargo",
+        MapId::Helix => "Helix",
+        MapId::Terminal => "Terminal",
+        MapId::Foundry => "Foundry",
     }
 }
 
@@ -120,8 +127,12 @@ impl MapInfo {
 
     const fn class(&self) -> &'static str {
         match self.map {
-            MapId::ProvingCell => "Small",
-            MapId::AssemblyWorks | MapId::Split | MapId::Cargo => "Medium",
+            MapId::ProvingCell | MapId::Helix => "Small",
+            MapId::AssemblyWorks
+            | MapId::Split
+            | MapId::Cargo
+            | MapId::Terminal
+            | MapId::Foundry => "Medium",
             MapId::Drydock => "Large",
             MapId::Greybox | MapId::GreyboxYard => "Test",
         }
@@ -142,6 +153,9 @@ const PREVIEWS: [&[u8]; PRACTICE_MAPS.len()] = [
     include_bytes!("../assets/maps/drydock.png"),
     include_bytes!("../assets/maps/split.png"),
     include_bytes!("../assets/maps/cargo.png"),
+    include_bytes!("../assets/maps/helix.png"),
+    include_bytes!("../assets/maps/terminal.png"),
+    include_bytes!("../assets/maps/foundry.png"),
 ];
 
 /// The previews as textures of the frame's world.
@@ -156,25 +170,23 @@ impl Previews {
     ///
     /// If a preview does not decode.
     pub fn new(world: &mut World) -> Result<Self, String> {
-        let [a, b, c, d, e] = PREVIEWS;
+        let textures = PREVIEWS
+            .iter()
+            .map(|bytes| decode(bytes).map(|t| world.add_texture(&t)))
+            .collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
-            textures: [
-                world.add_texture(&decode(a)?),
-                world.add_texture(&decode(b)?),
-                world.add_texture(&decode(c)?),
-                world.add_texture(&decode(d)?),
-                world.add_texture(&decode(e)?),
-            ],
+            textures: textures.try_into().expect("one texture per preview"),
         })
     }
 }
 
-/// A PNG (RGB or RGBA, 8 bits) as an sRGB texture.
-fn decode(bytes: &[u8]) -> Result<TextureData, String> {
+/// A PNG (RGB, RGBA or a palette, 8 bits) as an sRGB texture.
+pub(crate) fn decode(bytes: &[u8]) -> Result<TextureData, String> {
     let failed = |error: png::DecodingError| format!("a map preview: {error}");
-    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
-        .read_info()
-        .map_err(failed)?;
+    let mut decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    // A palette becomes the colours it stands for.
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().map_err(failed)?;
     let mut buffer = vec![
         0;
         reader
@@ -213,6 +225,8 @@ pub enum Screen {
     Main,
     Practice,
     Settings,
+    /// Who made the sounds and the rest, a page of Settings (shooter#357).
+    Credits,
     /// Settings' rebound controls (shooter#74).
     Controls,
     /// Private Match (shooter#157): Practice's arenas and fighters, created on the public host, or
@@ -253,11 +267,14 @@ pub enum Target {
     Name,
     Slower,
     Faster,
+    Graphics(Graphics),
     /// Shows or hides the advanced developer connection.
     Advanced,
     Url,
     Certificate,
     Connect,
+    /// Settings' Credits page.
+    Credits,
     /// Settings' Controls page.
     Controls,
     /// Rebinds an action, by its index in [`REBINDABLE`]: the next key or button pressed.
@@ -271,6 +288,7 @@ impl Target {
     /// Its name in the readout ([`Menu::readout`]).
     fn name(self) -> String {
         match self {
+            Self::Graphics(graphics) => graphics.name().to_owned(),
             Self::Map(index) => format!("Map:{}", PRACTICE_MAPS[index]),
             Self::Rebind(index) => format!("Rebind:{}", REBINDABLE[index]),
             Self::Handling(index) => format!("Handling:{}", Preset::ALL[index].as_str()),
@@ -387,6 +405,7 @@ pub fn match_items(
     height: u32,
     leave: Option<(Rect, bool)>,
     label: Option<&str>,
+    fps: Option<&str>,
 ) -> Vec<Item> {
     #[allow(clippy::cast_precision_loss)]
     let (frame_width, frame_height) = (width as f32, height as f32);
@@ -419,13 +438,20 @@ pub fn match_items(
         );
         painter.text(centre - width / 2.0, y + 7.0, 2.0, label, srgb(PALE, 1.0));
     }
+    // Keep the rate away from the top-centre row of phone controls.
+    if let Some(rate) = fps {
+        let cell = painter.snap_cell(2.2);
+        let width = text_width(rate, cell);
+        painter.round_rect(20.0, 100.0, width + 20.0, 32.0, 6.0, srgb(GRAPHITE, 0.8));
+        painter.text(30.0, 108.0, cell, rate, srgb(PALE, 1.0));
+    }
     painter.quads
 }
 
 /// Below this many layout units across, the menu stacks for a narrow (portrait) screen.
 const NARROW: f32 = 760.0;
 /// Below this many, Practice lists its maps as rows instead of cards side by side.
-const CARDS: f32 = 1_040.0;
+const CARDS: f32 = 1_220.0;
 /// From this many, the Controls page lists its actions in two columns.
 const KEY_COLUMNS: f32 = 1_100.0;
 
@@ -459,8 +485,33 @@ const ENTRY_HEIGHT: f32 = 62.0;
 const ENTRY_GAP: f32 = 12.0;
 const MAIN_TOP: f32 = 196.0;
 const CARD_GAP: f32 = 20.0;
-const ROW_HEIGHT: f32 = 50.0;
+const ROW_HEIGHT: f32 = 36.0;
 const FIELD_HEIGHT: f32 = 44.0;
+
+/// The packs the pinned `shooter-sounds` clips are made of and their authors, all CC0-1.0, as
+/// the release's descriptor names them.
+pub const SOUND_CREDITS: [(&str, &str); 7] = [
+    ("Sci-Fi Sounds", "Kenney (www.kenney.nl)"),
+    ("Impact Sounds", "Kenney (www.kenney.nl)"),
+    ("Interface Sounds", "Kenney (www.kenney.nl)"),
+    ("RPG Audio", "Kenney (www.kenney.nl)"),
+    ("RPG Sound Pack", "artisticdude"),
+    ("Gun reload sounds (shotguncock)", "SpringySpringo"),
+    ("Catching fire", "themightyglider"),
+];
+
+/// The Credits page: each heading's works and who made them.
+const CREDITS: [(&str, &[(&str, &str)]); 3] = [
+    ("Sounds (CC0)", &SOUND_CREDITS),
+    (
+        "Robots, weapons and arenas",
+        &[("asset-tooling", "github.com/moritzbrantner/asset-tooling")],
+    ),
+    (
+        "Font (SIL Open Font License 1.1)",
+        &[("Barlow Semi Condensed", "The Barlow Project Authors")],
+    ),
+];
 
 /// The main page's entries, top to bottom.
 const ENTRIES: [Target; 5] = [
@@ -489,6 +540,8 @@ pub struct Menu {
     pub selected: usize,
     fighters: [u8; PRACTICE_MAPS.len()],
     pub prefs: Prefs,
+    /// The selected quality is saved, but the previous quality is still being drawn.
+    pub(crate) graphics_pending: bool,
     store: Rc<dyn PrefStore>,
     /// The advanced developer connection is shown, and what it holds.
     advanced: bool,
@@ -533,6 +586,7 @@ impl Menu {
                 .unwrap_or(0),
             fighters: infos.map(|info| info.default_fighters()),
             prefs,
+            graphics_pending: false,
             store,
             advanced: false,
             url: String::new(),
@@ -557,7 +611,7 @@ impl Menu {
     pub fn backdrop(&self) -> MapId {
         match self.screen {
             Screen::Practice | Screen::Private => PRACTICE_MAPS[self.selected],
-            Screen::Main | Screen::Settings | Screen::Controls => PLAY_ONLINE_MAP,
+            Screen::Main | Screen::Settings | Screen::Controls | Screen::Credits => PLAY_ONLINE_MAP,
         }
     }
 
@@ -790,16 +844,33 @@ impl Menu {
                     Rect::new(faster.x + 170.0, faster.y, 48.0, 48.0),
                     Target::Faster,
                 ));
-                targets.push((rows.control(2, 340.0), Target::Controls));
-                targets.push((rows.control(3, 340.0), Target::Advanced));
+                // Credits shares the row: the rows fill a phone's height.
+                let keys = rows.control(2, (rows.room - 124.0).min(340.0));
+                targets.push((keys, Target::Controls));
+                targets.push((
+                    Rect::new(keys.x + keys.width + 12.0, keys.y, 112.0, keys.height),
+                    Target::Credits,
+                ));
+                let row = rows.control(3, 380.0);
+                let width = (row.width - 16.0) / 3.0;
+                let mut x = row.x;
+                for graphics in [Graphics::Standard, Graphics::Balanced, Graphics::Potato] {
+                    targets.push((
+                        Rect::new(x, row.y, width, row.height),
+                        Target::Graphics(graphics),
+                    ));
+                    x += width + 8.0;
+                }
+                targets.push((rows.control(4, 340.0), Target::Advanced));
                 if self.advanced {
                     let wide = rows.room.min(520.0);
-                    targets.push((rows.control(4, wide), Target::Url));
-                    targets.push((rows.control(5, wide), Target::Certificate));
-                    targets.push((rows.control(6, 220.0), Target::Connect));
+                    targets.push((rows.control(5, wide), Target::Url));
+                    targets.push((rows.control(6, wide), Target::Certificate));
+                    targets.push((rows.control(7, 220.0), Target::Connect));
                 }
                 targets
             }
+            Screen::Credits => vec![(self.back(), Target::Back)],
             Screen::Controls => {
                 let mut targets = vec![(self.back(), Target::Back)];
                 targets.extend(
@@ -866,7 +937,8 @@ impl Menu {
         let left = self.left();
         let width = self.width();
         if width >= CARDS {
-            let card = ((width - 2.0 * left - 4.0 * CARD_GAP) / 5.0).min(340.0);
+            let count = f32::from(u16::try_from(PRACTICE_MAPS.len()).unwrap());
+            let card = ((width - 2.0 * left - (count - 1.) * CARD_GAP) / count).min(340.0);
             let height = (card - 16.0) * 9.0 / 16.0 + 112.0;
             (0..PRACTICE_MAPS.len())
                 .map(|index| {
@@ -876,12 +948,24 @@ impl Menu {
                 })
                 .collect()
         } else {
-            let row = (width - 2.0 * left).min(560.0);
+            let columns = if width >= NARROW { 2 } else { 1 };
+            let row = if columns == 2 {
+                (width - 2. * left - CARD_GAP) * 0.5
+            } else {
+                width - 2. * left
+            };
+            // One column of eight maps leaves a phone just room for the match's controls below.
+            let gap = if columns == 1 { 1.0 } else { 3.0 };
             (0..PRACTICE_MAPS.len())
                 .map(|index| {
                     #[allow(clippy::cast_precision_loss)]
-                    let y = 92.0 + index as f32 * (ROW_HEIGHT + 6.0);
-                    Rect::new(left, y, row, ROW_HEIGHT)
+                    let y = 92.0 + (index / columns) as f32 * (ROW_HEIGHT + gap);
+                    let x = if index % columns == 0 {
+                        left
+                    } else {
+                        left + row + CARD_GAP
+                    };
+                    Rect::new(x, y, row, ROW_HEIGHT)
                 })
                 .collect()
         }
@@ -893,8 +977,8 @@ impl Menu {
             SettingsRows {
                 label_x: left,
                 control_x: left,
-                top: 120.0,
-                step: 86.0,
+                top: 100.0,
+                step: 72.0,
                 label_above: true,
                 room: self.width() - 2.0 * left,
             }
@@ -1011,7 +1095,7 @@ impl Menu {
                 Screen::Practice => self.act(Target::Start),
                 Screen::Private if self.code.is_empty() => self.act(Target::CreatePrivate),
                 Screen::Private => self.act(Target::JoinPrivate),
-                Screen::Settings | Screen::Controls => None,
+                Screen::Settings | Screen::Controls | Screen::Credits => None,
             },
             KeyCode::ArrowLeft if self.practising() => {
                 self.act(Target::Map(self.selected.saturating_sub(1)))
@@ -1082,8 +1166,10 @@ impl Menu {
                 }));
             }
             Target::Settings => self.open(Screen::Settings),
-            // Controls is a page of Settings.
-            Target::Back if self.screen == Screen::Controls => self.open(Screen::Settings),
+            // Controls and Credits are pages of Settings.
+            Target::Back if matches!(self.screen, Screen::Controls | Screen::Credits) => {
+                self.open(Screen::Settings);
+            }
             Target::Back => self.open(Screen::Main),
             Target::Map(index) => self.selected = index.min(PRACTICE_MAPS.len() - 1),
             Target::Fewer | Target::More => {
@@ -1126,9 +1212,15 @@ impl Menu {
                     .step_sensitivity(if target == Target::Faster { 1 } else { -1 });
                 self.save();
             }
+            Target::Graphics(graphics) => {
+                self.prefs.graphics = graphics;
+                self.prefs.graphics_chosen = true;
+                self.save();
+            }
             Target::Advanced => self.advanced = !self.advanced,
             Target::Connect => return self.connect(),
             Target::Controls => self.open(Screen::Controls),
+            Target::Credits => self.open(Screen::Credits),
             Target::Rebind(index) => {
                 self.capturing = Some(index.min(REBINDABLE.len() - 1));
                 self.notice = None;
@@ -1259,6 +1351,8 @@ impl Menu {
             "range": [info.fewest, info.most],
             "name": self.prefs.name,
             "sensitivity": self.prefs.sensitivity,
+            "graphics": self.prefs.graphics.name(),
+            "graphicsPending": self.graphics_pending,
             "handling": if self.prefs.custom_chosen && self.prefs.custom.is_some() {
                 "custom"
             } else {
@@ -1311,6 +1405,7 @@ impl Menu {
             }
             Screen::Settings => self.draw_settings(&mut painter, hovered),
             Screen::Controls => self.draw_controls(&mut painter, hovered),
+            Screen::Credits => self.draw_credits(&mut painter, hovered),
         }
         let left = self.left();
         let bottom = 720.0 - 40.0;
@@ -1458,7 +1553,7 @@ impl Menu {
                     (rect.width - 16.0) * 9.0 / 16.0,
                 )
             } else {
-                Rect::new(rect.x + 7.0, rect.y + 4.0, 74.0, 42.0)
+                Rect::new(rect.x + 7.0, rect.y + 2.0, 57.0, 32.0)
             };
             if let Some(previews) = previews {
                 image(painter, picture, previews.textures[index]);
@@ -1466,7 +1561,7 @@ impl Menu {
             let (text_x, text_y) = if side_by_side {
                 (rect.x + 16.0, picture.y + picture.height + 12.0)
             } else {
-                (picture.x + picture.width + 10.0, rect.y + 6.0)
+                (picture.x + picture.width + 10.0, rect.y + 2.0)
             };
             let (w, h) = info.dimensions;
             let size = if w == h {
@@ -1477,7 +1572,11 @@ impl Menu {
             painter.text(
                 text_x,
                 text_y,
-                if side_by_side { 2.15 } else { 2.0 },
+                if side_by_side {
+                    (rect.width / 85.).min(2.15)
+                } else {
+                    1.8
+                },
                 map_name(info.map),
                 srgb(PALE, 1.0),
             );
@@ -1500,8 +1599,8 @@ impl Menu {
             } else {
                 painter.text(
                     text_x,
-                    text_y + 22.0,
-                    1.6,
+                    text_y + 17.0,
+                    1.5,
                     &format!("{size} · {count}"),
                     srgb(MUTED, 1.0),
                 );
@@ -1643,6 +1742,7 @@ impl Menu {
         for (rect, target) in self.targets() {
             let lit = hovered == Some(target);
             match target {
+                Target::Credits => button(painter, rect, "Credits", lit, false),
                 Target::Name => {
                     rows.label(painter, 0, "Name (online)");
                     self.field(
@@ -1677,8 +1777,20 @@ impl Menu {
                     };
                     button(painter, rect, rebound, lit, false);
                 }
+                Target::Graphics(graphics) => {
+                    if graphics == Graphics::Standard {
+                        rows.label(painter, 3, "Graphics");
+                    }
+                    button(
+                        painter,
+                        rect,
+                        graphics.name(),
+                        lit,
+                        self.prefs.graphics == graphics,
+                    );
+                }
                 Target::Advanced => {
-                    rows.label(painter, 3, "Advanced");
+                    rows.label(painter, 4, "Advanced");
                     let label = if self.advanced {
                         "Hide developer connection"
                     } else {
@@ -1687,7 +1799,7 @@ impl Menu {
                     button(painter, rect, label, lit, false);
                 }
                 Target::Url => {
-                    rows.label(painter, 4, "Match URL");
+                    rows.label(painter, 5, "Match URL");
                     let url = (!self.url.is_empty()).then_some(self.url.as_str());
                     self.field(
                         painter,
@@ -1699,7 +1811,7 @@ impl Menu {
                     );
                 }
                 Target::Certificate => {
-                    rows.label(painter, 5, "Certificate");
+                    rows.label(painter, 6, "Certificate");
                     let placeholder = if cfg!(target_arch = "wasm32") {
                         "SHA-256 of a development host's (optional)"
                     } else {
@@ -1795,6 +1907,23 @@ impl Menu {
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// Settings' Credits page: the recordings the sounds are made of, then the kits and the font.
+    fn draw_credits(&self, painter: &mut Painter, hovered: Option<Target>) {
+        self.shade(painter, 480.0);
+        self.header(painter, hovered, "Credits");
+        let mut y = 100.0;
+        for (heading, credits) in CREDITS {
+            painter.text(self.left(), y, 2.0, heading, srgb(ORANGE, 1.0));
+            y += 28.0;
+            for (title, author) in credits {
+                painter.text(self.left(), y, 2.0, title, srgb(PALE, 1.0));
+                painter.text(self.left(), y + 20.0, 1.6, author, srgb(MUTED, 1.0));
+                y += 44.0;
+            }
+            y += 14.0;
         }
     }
 
@@ -1924,7 +2053,21 @@ fn entry(painter: &mut Painter, rect: Rect, title: &str, detail: &str, lit: bool
     }
 }
 
-/// A button: `strong` filled orange.
+// A portrait screen can leave less room than a full-size preset label.
+// Use the largest half-pixel cell that fits, as Painter::text will snap it.
+fn button_text(painter: &Painter, rect: Rect, label: &str) -> (f32, f32) {
+    let cell = painter.snap_cell(if rect.height >= 48.0 { 3.0 } else { 2.4 });
+    let width = text_width(label, cell);
+    let room = rect.width - 8.0;
+    if width <= room || width == 0.0 {
+        return (cell, width);
+    }
+    let half_pixels = 2.0 * painter.scale;
+    let fitted = (cell * half_pixels * room / width).floor().max(1.0) / half_pixels;
+    (fitted, text_width(label, fitted))
+}
+
+/// A button with an orange fill when selected.
 pub(crate) fn button(painter: &mut Painter, rect: Rect, label: &str, lit: bool, strong: bool) {
     let fill = match (strong, lit) {
         (true, true) => srgb(ORANGE, 1.0),
@@ -1943,12 +2086,11 @@ pub(crate) fn button(painter: &mut Painter, rect: Rect, label: &str, lit: bool, 
             srgb(STEEL, 1.0),
         );
     }
-    let cell = if rect.height >= 48.0 { 3.0 } else { 2.4 };
-    let width = text_width(label, painter.snap_cell(cell));
+    let (cell, width) = button_text(painter, rect, label);
     let colour = if strong { GRAPHITE } else { PALE };
     painter.text(
         rect.x + (rect.width - width) / 2.0,
-        rect.y + (rect.height - 7.0 * painter.snap_cell(cell)) / 2.0,
+        rect.y + (rect.height - 7.0 * cell) / 2.0,
         cell,
         label,
         srgb(colour, 1.0),
@@ -2011,7 +2153,7 @@ mod tests {
         assert_eq!(menu.target(), Some(target));
         assert_eq!(menu.mouse(true), None);
         let choice = menu.mouse(false);
-        menu.frame(1280, 720, None, None);
+        menu.frame(menu.size.0, menu.size.1, None, None);
         choice
     }
 
@@ -2067,6 +2209,25 @@ mod tests {
     }
 
     #[test]
+    fn catalog_and_match_controls_fit_the_screen() {
+        for width in [405, 760, 960, 1220, 1280, 1920] {
+            let mut menu = menu();
+            menu.frame(width, 720, None, None);
+            for screen in [Screen::Practice, Screen::Private] {
+                menu.screen = screen;
+                for (rect, target) in menu.targets() {
+                    assert!(
+                        rect.x >= 0.
+                            && rect.x + rect.width <= menu.width() + 0.01
+                            && rect.y + rect.height <= 720.,
+                        "{width} {target:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn practice_offers_all_arenas_within_their_capacity() {
         let infos = practice_maps();
         assert_eq!(
@@ -2077,6 +2238,9 @@ mod tests {
                 (MapId::Drydock, 8, 12, 12),
                 (MapId::Split, 4, 8, 8),
                 (MapId::Cargo, 4, 8, 8),
+                (MapId::Helix, 2, 6, 6),
+                (MapId::Terminal, 4, 8, 8),
+                (MapId::Foundry, 4, 8, 8),
             ]
         );
         let mut menu = menu();
@@ -2273,6 +2437,45 @@ mod tests {
     }
 
     #[test]
+    fn graphics_survive_restart_and_fit_phone_and_desktop_settings() {
+        let store = Rc::new(MemoryPrefs::default());
+        for (width, height) in [(390, 844), (360, 800), (844, 390), (1280, 720)] {
+            let mut menu = Menu::new(store.clone());
+            menu.frame(width, height, None, None);
+            click(&mut menu, Target::Settings);
+            assert_eq!(menu.prefs.graphics, Graphics::Standard);
+            click(&mut menu, Target::Graphics(Graphics::Balanced));
+            assert_eq!(Menu::new(store.clone()).prefs.graphics, Graphics::Balanced);
+            click(&mut menu, Target::Graphics(Graphics::Potato));
+            assert_eq!(Menu::new(store.clone()).prefs.graphics, Graphics::Potato);
+            click(&mut menu, Target::Graphics(Graphics::Standard));
+            assert_eq!(Prefs::load(store.as_ref()).graphics, Graphics::Standard);
+            assert!(
+                Prefs::load(store.as_ref()).graphics_chosen,
+                "Standard was picked"
+            );
+            click(&mut menu, Target::Advanced);
+            for (rect, target) in menu.targets() {
+                if let Target::Graphics(graphics) = target {
+                    let painter = Painter {
+                        quads: Vec::new(),
+                        scale: menu.scale(),
+                    };
+                    let (_, width) = button_text(&painter, rect, graphics.name());
+                    assert!(
+                        width + 8.0 <= rect.width,
+                        "{graphics:?} needs {width} in {rect:?}"
+                    );
+                }
+                assert!(
+                    rect.x + rect.width <= menu.width() && rect.y + rect.height <= 720.0,
+                    "{target:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn settings_keep_the_name_and_sensitivity_and_hide_the_connection() {
         let store = Rc::new(MemoryPrefs::default());
         let mut menu = Menu::new(store.clone());
@@ -2371,6 +2574,25 @@ mod tests {
         assert!(Prefs::load(store.as_ref()).keys.is_default());
         // Back to Settings, then the main page.
         menu.key(KeyCode::Escape, None);
+        assert_eq!(menu.screen, Screen::Settings);
+    }
+
+    #[test]
+    fn credits_open_from_settings_and_fit_a_phone() {
+        let mut menu = Menu::new(Rc::new(MemoryPrefs::default()));
+        menu.frame(390, 844, None, None);
+        click(&mut menu, Target::Settings);
+        click(&mut menu, Target::Credits);
+        assert_eq!(menu.screen, Screen::Credits);
+        let room = menu.width() - 2.0 * menu.left();
+        for (heading, credits) in CREDITS {
+            assert!(text_width(heading, 2.0) <= room, "{heading}");
+            for (title, author) in credits {
+                assert!(text_width(title, 2.0) <= room, "{title}");
+                assert!(text_width(author, 1.6) <= room, "{author}");
+            }
+        }
+        click(&mut menu, Target::Back);
         assert_eq!(menu.screen, Screen::Settings);
     }
 

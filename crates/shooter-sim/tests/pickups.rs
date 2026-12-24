@@ -54,6 +54,7 @@ fn duel_arena(pads: Vec<ModulePad>) -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        machinery: shooter_sim::machinery::Machinery::default(),
         stations: Vec::new(),
     }
 }
@@ -1035,6 +1036,7 @@ fn thrusters_lift_over_a_ledge_a_plain_jump_cannot() {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        machinery: shooter_sim::machinery::Machinery::default(),
         stations: Vec::new(),
         ..(scenario.arena)()
     });

@@ -1,5 +1,5 @@
 //! The person's preferences, set in the main menu's Settings ([`crate::menu`], shooter#154): the
-//! name they play under online and the mouse's look sensitivity. Each is one small value under
+//! name, graphics and look sensitivity. Each is one small value under
 //! its own key, kept where this client keeps such things: natively a file per key in the config
 //! directory's `shooter/` (`$XDG_CONFIG_HOME`, else `~/.config`, or `%APPDATA%`; the name in
 //! `shooter/name`, as `--name` has always remembered it), in the browser the page's
@@ -140,6 +140,49 @@ pub const SENSITIVITY_MIN: u16 = 20;
 pub const SENSITIVITY_MAX: u16 = 300;
 pub const SENSITIVITY_DEFAULT: u16 = 100;
 
+/// Display choices only. Match rules and tick rate are independent of graphics.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Graphics {
+    #[default]
+    Standard,
+    Balanced,
+    Potato,
+}
+
+impl Graphics {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Standard => "Standard",
+            Self::Balanced => "Balanced",
+            Self::Potato => "Potato",
+        }
+    }
+
+    /// The next cheaper preset, if there is one.
+    pub const fn lower(self) -> Option<Self> {
+        match self {
+            Self::Standard => Some(Self::Balanced),
+            Self::Balanced => Some(Self::Potato),
+            Self::Potato => None,
+        }
+    }
+
+    /// Full-size presets share the same render targets, shaders and screen effects.
+    pub const fn full_resolution(self) -> bool {
+        matches!(self, Self::Standard | Self::Balanced)
+    }
+
+    /// The 3D scene's share of each axis. UI and input stay at window resolution.
+    pub const fn render_scale(self) -> f32 {
+        if self.full_resolution() {
+            1.0
+        } else {
+            2.0 / 3.0
+        }
+    }
+}
+
+const GRAPHICS: &str = "graphics";
 const NAME: &str = "name";
 const SENSITIVITY: &str = "sensitivity";
 const KEYS: &str = "keys";
@@ -152,6 +195,10 @@ const CUSTOM: &str = "custom";
 /// What the person set.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Prefs {
+    pub graphics: Graphics,
+    /// The person picked [`Self::graphics`] in Settings. Until then it is the default, which a
+    /// slow WebGL match lowers for the session ([`crate::app`]) without saving it.
+    pub graphics_chosen: bool,
     /// The name they play under online ([`shooter_sim::names::sanitize`]d); none: the host
     /// shows "Player N".
     pub name: Option<String>,
@@ -173,6 +220,8 @@ pub struct Prefs {
 impl Default for Prefs {
     fn default() -> Self {
         Self {
+            graphics: Graphics::default(),
+            graphics_chosen: false,
             name: None,
             sensitivity: SENSITIVITY_DEFAULT,
             keys: Keymap::default(),
@@ -191,7 +240,15 @@ impl Prefs {
         let custom = store
             .read(CUSTOM_HANDLING)
             .and_then(|text| Handling::parse(&text));
+        let graphics = match store.read(GRAPHICS).as_deref().map(str::trim) {
+            Some("standard") => Some(Graphics::Standard),
+            Some("balanced") => Some(Graphics::Balanced),
+            Some("potato") => Some(Graphics::Potato),
+            _ => None,
+        };
         Self {
+            graphics: graphics.unwrap_or_default(),
+            graphics_chosen: graphics.is_some(),
             name: store
                 .read(NAME)
                 .and_then(|name| shooter_sim::names::sanitize(&name)),
@@ -226,6 +283,14 @@ impl Prefs {
     ///
     /// If the store cannot be written.
     pub fn save(&self, store: &dyn PrefStore) -> Result<(), String> {
+        store.write(
+            GRAPHICS,
+            self.graphics_chosen.then_some(match self.graphics {
+                Graphics::Standard => "standard",
+                Graphics::Balanced => "balanced",
+                Graphics::Potato => "potato",
+            }),
+        )?;
         store.write(NAME, self.name.as_deref())?;
         store.write(KEYS, self.keys.text().as_deref())?;
         let chosen = if self.custom_chosen && self.custom.is_some() {
@@ -281,6 +346,26 @@ impl Prefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn graphics_lowered_for_a_session_are_not_saved_until_picked() {
+        let store = MemoryPrefs::default();
+        let mut prefs = Prefs::load(&store);
+        prefs.graphics = Graphics::Potato;
+        prefs.step_sensitivity(1);
+        prefs.save(&store).unwrap();
+        let restarted = Prefs::load(&store);
+        assert_eq!(restarted.graphics, Graphics::Standard);
+        assert!(!restarted.graphics_chosen);
+        for graphics in [Graphics::Standard, Graphics::Balanced, Graphics::Potato] {
+            prefs.graphics = graphics;
+            prefs.graphics_chosen = true;
+            prefs.save(&store).unwrap();
+            let restarted = Prefs::load(&store);
+            assert_eq!(restarted.graphics, graphics);
+            assert!(restarted.graphics_chosen);
+        }
+    }
 
     #[test]
     fn preferences_come_back_from_their_store_and_default_without_one() {

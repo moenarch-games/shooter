@@ -1,0 +1,7 @@
+{
+  "release": "shooter-sounds",
+  "tar": "https://github.com/moritzbrantner/asset-tooling/releases/download/shooter-sounds/shooter-sounds.tar",
+  "sha256": "dedd82e1a2413f2304bbf04db774909fe3251619db6c54e38d0a91d6b71b68e9",
+  "manifestSha256": "3566f1d65451479e1c1e7f6a73c51be73a640c884b7a07c829acf466c4ac58e4",
+  "assetTooling": "ac4219eefa10b07773573ee62e3b6d4d38fcd7b7"
+}

@@ -326,8 +326,8 @@ impl Scenery {
         (placeable.first_body..placeable.first_body + placeable.bodies).map(BodyId)
     }
 
-    /// The floor, the fixed pieces and every candidate's pieces as `arena` stands, as static
-    /// bodies in body-ID order: the physics world's and the robots' statics.
+    /// The floor, the fixed pieces, every candidate's pieces and the lifts as `arena` stands, as
+    /// static bodies in body-ID order: the physics world's and the robots' statics.
     #[must_use]
     pub fn statics(&self, arena: &Arena) -> Vec<RigidBody> {
         let mut statics = std::iter::once(RigidBody::floor(FLOOR_BODY, 0))
@@ -341,6 +341,7 @@ impl Scenery {
         for index in 0..self.placeables.len() {
             statics.extend(self.bodies(arena, index));
         }
+        statics.extend(arena.machinery.bodies());
         statics
     }
 

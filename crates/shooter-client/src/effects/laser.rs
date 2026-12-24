@@ -69,12 +69,17 @@ impl Beams {
     }
 
     fn layered(world: &mut World, shape: MeshData, colors: [(Vec3, f32, f32); 2]) -> Self {
-        let mesh = world.add_mesh(&shape);
+        let mesh = world.add_shadowless_mesh(&shape);
         let layers = colors.map(|(color, alpha, radius)| {
             let material = world.add_material(&StandardMaterial {
                 base_color: Vec3::ZERO.extend(alpha),
-                alpha_mode: AlphaMode::Blend,
-                blend_shadow_alpha_cutoff: 1.,
+                // Solid rifle and pellet cores can instance together and write depth.
+                // Keep translucent layers sorted independently, including beam cores.
+                alpha_mode: if alpha < 1. {
+                    AlphaMode::Blend
+                } else {
+                    AlphaMode::Opaque
+                },
                 emissive: color,
                 ..Default::default()
             });
@@ -171,6 +176,40 @@ mod tests {
     use super::*;
 
     #[test]
+    fn solid_tracer_cores_share_a_batch_while_glows_sort_individually() {
+        for make in [Beams::shot, Beams::tracers] {
+            let mut world = World::engine(render_engine::world::World::mirrored());
+            let mut beams = make(&mut world);
+            for count in [20_u16, 3, 0] {
+                for i in 0..count {
+                    let end = Vec3::new(f32::from(i), 0., 1.);
+                    beams.trace(&mut world, Vec3::ZERO, end);
+                }
+                beams.finish_tick(&mut world);
+                world.world.mirror_changes(&[]);
+                assert_eq!(beams.active.len(), usize::from(count));
+                assert_eq!(
+                    world.world.mirror_batches(),
+                    usize::from(count) + usize::from(count != 0)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn translucent_beams_and_flashes_keep_both_layers_sorted() {
+        for make in [Beams::new, Beams::rail, Beams::flashes] {
+            let mut world = World::engine(render_engine::world::World::mirrored());
+            let mut beams = make(&mut world);
+            beams.trace(&mut world, Vec3::ZERO, Vec3::X);
+            beams.trace(&mut world, Vec3::ZERO, Vec3::Y);
+            beams.finish_tick(&mut world);
+            world.world.mirror_changes(&[]);
+            assert_eq!(world.world.mirror_batches(), 4);
+        }
+    }
+
+    #[test]
     fn beams_follow_both_endpoints_and_retire_independently() {
         let mut world = World::engine(render_engine::world::World::mirrored());
         let mut beams = Beams::new(&mut world);
@@ -190,6 +229,9 @@ mod tests {
         beams.trace(&mut world, end, from);
         beams.finish_tick(&mut world);
         assert_eq!(beams.active, [first]);
+        for id in first {
+            assert!(!world.casts_shadow(id));
+        }
         let frame = world.instance(first[0]).world_from_local;
         assert!(frame.transform_point3(Vec3::Z).distance(from) < 1e-5);
         beams.finish_tick(&mut world);

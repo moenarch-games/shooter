@@ -4,11 +4,13 @@
 //! each axis, a placement the rules refuse for a taken cell, a placement on a turned parent, a
 //! part selected again after placing, a selected weapon, the rail rack with its long rail
 //! selected (shooter#126), the controls panel, the saved builds panel (shooter#140), an
-//! over-budget build, a build between lives and the steer-car in the Workshop (shooter#170).
+//! over-budget build, a build between lives, the steer-car in the Workshop (shooter#170) and the
+//! Workshop on a phone.
 //! Writes PPM images to the directory given (default `target/builder-views`).
 
+use shooter_client::builder::pictures::Pictures;
 use shooter_client::builder::saved::MemoryBuilds;
-use shooter_client::builder::view::{Builder, Demo, ShelfEdit, Stage, Target};
+use shooter_client::builder::view::{Builder, Demo, ShelfEdit, Stage, Tab, Target};
 use shooter_client::gpu::Gpu;
 use shooter_client::robots::{self, Robots};
 use shooter_sim::robot::parts::{
@@ -19,6 +21,8 @@ use shooter_sim::robot::{ARMORY, Face, HEAVY, Orientation, PartId, STANDARD, STE
 use winit::keyboard::KeyCode;
 
 const SIZE: (u32, u32) = (1280, 720);
+/// A phone held sideways: 915 × 412 CSS pixels, two pixels each.
+const PHONE: (u32, u32) = (1830, 824);
 
 /// Two frames of `builder` (the first lays the robot out, the second poses it), the second
 /// written to `path`.
@@ -65,7 +69,9 @@ fn main() -> Result<(), String> {
             .unwrap_or_else(|| "target/builder-views".into()),
     );
     std::fs::create_dir_all(&out).map_err(|error| error.to_string())?;
-    let mut gpu = Gpu::offscreen(SIZE.0, SIZE.1)?;
+    let on_phone = std::env::args().nth(2).as_deref() == Some("phone");
+    let size = if on_phone { PHONE } else { SIZE };
+    let mut gpu = Gpu::offscreen(size.0, size.1)?;
     let mut robots = Robots::new(&mut gpu.world, robots::load::read()?)?;
     if std::env::args().nth(2).as_deref() == Some("reactions") {
         // Resume at a complete part so no animation state depends on an
@@ -78,7 +84,11 @@ fn main() -> Result<(), String> {
         let mut frame = 0;
         let mut clip = 0;
         let mut record = |builder: &mut Builder, armory: bool| -> Result<(), String> {
-            let actions = [(KeyCode::Digit6, 60), (KeyCode::Digit7, 90)];
+            let actions = if armory {
+                [(KeyCode::Digit6, 60), (KeyCode::Digit7, 90)]
+            } else {
+                [(KeyCode::Digit7, 60), (KeyCode::Digit8, 90)]
+            };
             clip += 1;
             if clip <= skip {
                 frame += actions.iter().map(|(_, count)| count).sum::<usize>();
@@ -249,8 +259,14 @@ fn main() -> Result<(), String> {
         }
         return Ok(());
     }
-    let mut shoot =
-        |builder: &mut Builder, name: &str| shoot(&mut gpu, &mut robots, builder, &out.join(name));
+    if on_phone {
+        return phone(&mut gpu, &mut robots, &out);
+    }
+    let pictures = std::rc::Rc::new(Pictures::new(&mut gpu.world)?);
+    let mut shoot = |builder: &mut Builder, name: &str| {
+        *builder = builder.clone().with_look(Some(pictures.clone()), false);
+        shoot(&mut gpu, &mut robots, builder, &out.join(name))
+    };
 
     if std::env::args().nth(2).as_deref() == Some("armory") {
         let mut builder = Builder::new(STANDARD, Stage::Workshop);
@@ -372,7 +388,6 @@ fn main() -> Result<(), String> {
         builder.act(Target::Shelf(ShelfEdit::Save));
     }
     builder.act(Target::Saved(2));
-    builder.act(Target::Shelf(ShelfEdit::Load));
     builder.shelf.name.clear();
     for code in [
         KeyCode::KeyH,
@@ -416,4 +431,45 @@ fn main() -> Result<(), String> {
     builder.bench.hand = None;
     builder.look_from(0.9, 0.25);
     shoot(&mut builder, "between-lives.ppm")
+}
+
+/// The Workshop on a phone held sideways ([`PHONE`]): the parts, a
+/// part tapped and previewed where it fits best, a weapon selected, and the saved robots.
+fn phone(gpu: &mut Gpu, robots: &mut Robots, out: &std::path::Path) -> Result<(), String> {
+    let pictures = std::rc::Rc::new(Pictures::new(&mut gpu.world)?);
+    let mut shoot = |builder: &mut Builder, name: &str| -> Result<(), String> {
+        for _ in 0..40 {
+            builder.frame(None, PHONE.0, PHONE.1, 1.0 / 30.0);
+        }
+        for _ in 0..2 {
+            let (mut scene, ui) =
+                builder.frame(Some((&mut gpu.world, robots)), PHONE.0, PHONE.1, 1.0 / 30.0);
+            gpu.render(&mut scene, &ui, 0)?;
+        }
+        let (width, height, pixels) = gpu.read_frame()?;
+        shooter_client::write_ppm(&out.join(name), width, height, &pixels)?;
+        println!("{name}");
+        Ok(())
+    };
+    let store = std::rc::Rc::new(MemoryBuilds::default());
+    let mut builder = Builder::new(STANDARD, Stage::Workshop)
+        .with_store(store)
+        .with_look(Some(pictures), true);
+    builder.resize(PHONE.0, PHONE.1);
+    builder.screen(2.0, [0.0; 2]);
+    shoot(&mut builder, "phone-parts.ppm")?;
+    builder.act(Target::Tab(Tab::Power));
+    builder.act(Target::Catalogue(BATTERY.id));
+    builder.mouse(false, false);
+    shoot(&mut builder, "phone-placing.ppm")?;
+    builder.act(Target::Place);
+    shoot(&mut builder, "phone-placed.ppm")?;
+    builder.act(Target::Tab(Tab::Guns));
+    builder.bench.selected = Some(PartId(7));
+    shoot(&mut builder, "phone-weapon.ppm")?;
+    builder.act(Target::Cancel);
+    builder.shelf.name = "SCOUT".to_owned();
+    builder.act(Target::Shelf(ShelfEdit::Save));
+    builder.act(Target::Builds);
+    shoot(&mut builder, "phone-robots.ppm")
 }

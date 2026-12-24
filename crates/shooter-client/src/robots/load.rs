@@ -9,9 +9,9 @@
 //! buffers mapped at creation (every mesh upload) once a page has made many requests
 //! (shooter#85). Both read each manifest, then exactly the files its [`Plan`] lists, each bounded
 //! by [`MAX_FILE_BYTES`] (and in the browser by [`FETCH_TIMEOUT_MS`] and [`MAX_TAR_BYTES`]), the
-//! whole load by [`MAX_TOTAL_BYTES`], and decode them the same way ([`decode`]).
+//! whole load by [`MAX_TOTAL_BYTES`], and decode them the same way ([`super::kit::decode`]).
 
-use super::kit::{Bundle, KitData, MAX_FILE_BYTES, MAX_TOTAL_BYTES, Plan, decode};
+use super::kit::{Bundle, KitData, MAX_FILE_BYTES, MAX_TOTAL_BYTES, Plan};
 use std::collections::HashMap;
 
 /// How long the browser waits for one kit's tar (milliseconds).
@@ -29,10 +29,19 @@ pub type Files = HashMap<String, Vec<u8>>;
 ///
 /// # Errors
 ///
-/// As [`decode`].
+/// As [`super::kit::decode`].
 pub fn finish(plans: &[Plan], files: &Files) -> Result<KitData, String> {
+    finish_prepared(plans, files, HashMap::new(), HashMap::new())
+}
+
+fn finish_prepared(
+    plans: &[Plan],
+    files: &Files,
+    prepared: HashMap<String, crate::gfx::TextureUpload>,
+    digests: HashMap<String, String>,
+) -> Result<KitData, String> {
     let started = web_time::Instant::now();
-    let kit = decode(plans, files)?;
+    let kit = super::kit::decode_prepared(plans, files, prepared, digests)?;
     crate::log(&format!(
         "robot kits: {} entries, {} textures decoded in {:.0} ms",
         kit.entries.len(),
@@ -143,13 +152,19 @@ pub fn directory(bundle: Bundle) -> std::path::PathBuf {
         Bundle::Locomotion => "SHOOTER_LOCOMOTION_KIT",
         Bundle::Arena => "SHOOTER_ARENA_KIT",
     };
+    kit_directory(variable, bundle.directory())
+}
+
+/// `$variable`, else the workspace's `target/name`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn kit_directory(variable: &str, name: &str) -> std::path::PathBuf {
     std::env::var_os(variable).map_or_else(
         || {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("..")
                 .join("..")
                 .join("target")
-                .join(bundle.directory())
+                .join(name)
         },
         std::path::PathBuf::from,
     )
@@ -218,12 +233,28 @@ pub fn read_from(directories: &[(Bundle, std::path::PathBuf)]) -> Result<KitData
 #[cfg(target_arch = "wasm32")]
 mod web {
     use super::{Bundle, FETCH_TIMEOUT_MS, Files, MAX_TAR_BYTES, Plan, take, untar};
-    use crate::robots::kit::{pinned_tar, sha256};
+    use crate::robots::kit::{digest_hex, pinned_tar, sha256};
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
     fn js(error: wasm_bindgen::JsValue) -> String {
         error.as_string().unwrap_or_else(|| format!("{error:?}"))
+    }
+
+    // Web Crypto snapshots the input on dispatch. The browser does the bulk
+    // of the work asynchronously. On HTTP or a rejected operation keep the
+    // same local SHA-256 implementation as native.
+    pub(super) async fn digest(bytes: &[u8]) -> String {
+        if let Some(window) = web_sys::window()
+            && let Ok(crypto) = window.crypto()
+            && let subtle = crypto.subtle()
+            && !subtle.is_undefined()
+            && let Ok(promise) = subtle.digest_with_str_and_u8_array("SHA-256", bytes)
+            && let Ok(value) = JsFuture::from(promise).await
+        {
+            return digest_hex(&js_sys::Uint8Array::new(&value).to_vec());
+        }
+        sha256(bytes)
     }
 
     /// The body of `url`, at most [`MAX_TAR_BYTES`], bounded by [`FETCH_TIMEOUT_MS`].
@@ -262,6 +293,18 @@ mod web {
         Ok(bytes)
     }
 
+    /// The files of the release tar at `url`, checked against its pinned SHA-256.
+    pub(crate) async fn archive(url: &str, pin: &str) -> Result<Files, String> {
+        let tar = body(url).await?;
+        let hash = digest(&tar).await;
+        if hash != pin {
+            return Err(format!(
+                "kit: {url} has SHA-256 {hash}, pinned {pin} (rebuild with scripts/build-web.sh)"
+            ));
+        }
+        untar(&tar)
+    }
+
     /// Fetches each kit's release tar from `base` (a URL ending in `/`, or empty for the page's
     /// directory) and its kit directory, checks it against its pin and takes the files its
     /// manifest's plan lists: `bundles`, one load.
@@ -271,14 +314,7 @@ mod web {
         let mut total = 0;
         for &bundle in bundles {
             let url = format!("{base}{}/kit.tar", bundle.directory());
-            let tar = body(&url).await?;
-            let (hash, pin) = (sha256(&tar), pinned_tar(bundle));
-            if hash != pin {
-                return Err(format!(
-                    "robot kit: {url} has SHA-256 {hash}, pinned {pin} (rebuild with scripts/build-web.sh)"
-                ));
-            }
-            let mut entries = untar(&tar)?;
+            let mut entries = archive(&url, &pinned_tar(bundle)).await?;
             let manifest = entries
                 .remove("manifest.json")
                 .ok_or_else(|| format!("robot kit: {url} has no manifest"))?;
@@ -291,4 +327,41 @@ mod web {
 }
 
 #[cfg(target_arch = "wasm32")]
+pub(crate) use web::archive;
+#[cfg(target_arch = "wasm32")]
 pub use web::fetch;
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct Prepared {
+    plans: Vec<Plan>,
+    files: Files,
+    textures: HashMap<String, crate::gfx::TextureUpload>,
+    // These results stay with the immutable bytes of this load until finish.
+    digests: HashMap<String, String>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl Prepared {
+    pub async fn fetch(base: &str, bundles: &[Bundle]) -> Result<Self, String> {
+        let (plans, files) = fetch(base, bundles).await?;
+        // Avoid a browser task per small descriptor. A single outstanding
+        // digest bounds temporary memory even on a phone.
+        let mut digests = HashMap::new();
+        for (path, bytes) in &files {
+            if bytes.len() >= 32 * 1024 {
+                digests.insert(path.clone(), web::digest(bytes).await);
+            }
+        }
+        let textures = super::transcode::prepare(&files, bundles != [Bundle::Arena]).await;
+        Ok(Self {
+            plans,
+            files,
+            textures,
+            digests,
+        })
+    }
+
+    pub fn finish(self) -> Result<KitData, String> {
+        finish_prepared(&self.plans, &self.files, self.textures, self.digests)
+    }
+}

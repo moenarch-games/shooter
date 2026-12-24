@@ -1040,6 +1040,16 @@ pub fn slot_of(body: BodyId) -> Option<u8> {
         .flatten()
 }
 
+/// Observation points for a client profiling one practice tick. The simulation neither
+/// reads a clock nor uses the observer's results to select any work.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StepBoundary {
+    DecisionsStart,
+    DecisionsEnd,
+    PhysicsStart,
+    PhysicsEnd,
+}
+
 /// What a tick did to the local fighter (slot 0), for presentation (footsteps, landing,
 /// camera) and checks.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -1400,6 +1410,7 @@ impl Session {
     /// person is in the builder waits until Ready (D2.i70.11).
     fn spawn_everyone(&mut self) -> Result<(), PhysicsError> {
         let points = self.arena.spawn_points();
+        let mut robots = Vec::with_capacity(self.fighters.len());
         for slot in 0..self.fighters.len() {
             let fighter = &mut self.fighters[slot];
             if fighter.pilot == Pilot::Open {
@@ -1409,7 +1420,11 @@ impl Session {
                 fighter.respawn_at = Some(self.tick);
                 continue;
             }
-            self.spawn(slot, points[slot % points.len()])?;
+            robots.push(self.prepare_spawn(slot, points[slot % points.len()])?);
+        }
+        self.mechanics.start_round(robots)?;
+        for slot in 0..self.fighters.len() {
+            self.refresh(slot)?;
         }
         Ok(())
     }
@@ -1418,10 +1433,13 @@ impl Session {
     /// (units) facing `yaw`, in place of any robot it had.
     fn spawn_robot(&mut self, slot: usize, feet: [f32; 3], yaw: u16) -> Result<(), PhysicsError> {
         let id = u8::try_from(slot).unwrap_or(u8::MAX);
-        self.mechanics.despawn(id)?;
         let build = self.fighters[slot].build;
-        self.mechanics
-            .spawn_at(id, build, feet, mechanics::facing(yaw))?;
+        self.mechanics.place(RobotState::at_spawn(
+            id,
+            build,
+            feet,
+            mechanics::facing(yaw),
+        )?)?;
         self.refresh(slot)
     }
 
@@ -2046,7 +2064,62 @@ impl Session {
         self.settle_robot_statics(changed)
     }
 
-    fn spawn(&mut self, slot: usize, at: Spawn) -> Result<(), PhysicsError> {
+    /// The lifts and belts go on to `clock` ([`crate::machinery`]): the lifts stand there in
+    /// every world.
+    fn set_clock(
+        &mut self,
+        clock: u32,
+        carriers: Vec<crate::machinery::Carrier>,
+    ) -> Result<(), PhysicsError> {
+        let stood: Vec<_> = self.arena.machinery.bodies().collect();
+        self.arena.machinery.clock = clock;
+        let stand: Vec<_> = self.arena.machinery.bodies().collect();
+        for (body, stood) in stand.iter().zip(&stood) {
+            if body != stood {
+                self.world.move_fixed(body)?;
+            }
+        }
+        self.mechanics.run_machinery(&stand, carriers)
+    }
+
+    /// The machinery's tick, before the robots step: what lies on a deck goes along, and a hook
+    /// on a lift that moves lets go.
+    fn run_machinery(&mut self) -> Result<(), PhysicsError> {
+        let machinery = &self.arena.machinery;
+        if machinery.is_empty() {
+            return Ok(());
+        }
+        for at in (self.drops.iter_mut().map(|drop| &mut drop.center))
+            .chain(self.ammo_drops.iter_mut().map(|drop| &mut drop.at))
+            .chain(self.salvage.iter_mut().map(|item| &mut item.at))
+        {
+            *at = machinery.carried(*at);
+        }
+        for fighter in &mut self.fighters {
+            if fighter.hook.is_some_and(|hook| {
+                hook.target == MagneticTarget::Arena && machinery.sheds(hook.anchor_units())
+            }) {
+                fighter.hook = None;
+            }
+        }
+        let carriers = machinery.carriers();
+        self.set_clock(machinery.clock.wrapping_add(1), carriers)
+    }
+
+    /// The machinery stands as it does on the host at `clock`, the tick of the snapshot a
+    /// predicting client resumes from.
+    ///
+    /// # Errors
+    ///
+    /// If the physics world refuses a lift where it stands.
+    pub fn adopt_clock(&mut self, clock: u32) -> Result<(), PhysicsError> {
+        if self.arena.machinery.is_empty() || self.arena.machinery.clock == clock {
+            return Ok(());
+        }
+        self.set_clock(clock, Vec::new())
+    }
+
+    fn prepare_spawn(&mut self, slot: usize, at: Spawn) -> Result<RobotState, PhysicsError> {
         let fighter = &mut self.fighters[slot];
         fighter.motion = Motion::default();
         fighter.build = fighter.configured;
@@ -2074,12 +2147,17 @@ impl Session {
             slot: fighter.slot,
             yaw: at.yaw,
         });
-        // What its last life left lying about retires with it (shooter#75).
-        self.mechanics
-            .clear_debris(u8::try_from(slot).unwrap_or(u8::MAX))?;
         #[allow(clippy::cast_precision_loss)]
         let feet = [at.feet.x, at.feet.y, at.feet.z].map(|axis| axis as f32);
-        self.spawn_robot(slot, feet, at.yaw)
+        RobotState::at_spawn(fighter.slot, fighter.build, feet, mechanics::facing(at.yaw))
+    }
+
+    fn spawn(&mut self, slot: usize, at: Spawn) -> Result<(), PhysicsError> {
+        let robot = self.prepare_spawn(slot, at)?;
+        // What its last life left lying about retires with it (shooter#75).
+        self.mechanics.clear_debris(robot.slot)?;
+        self.mechanics.place(robot)?;
+        self.refresh(slot)
     }
 
     /// Puts `slot`'s living fighter's robot standing at rest at `feet` (units), facing its yaw:
@@ -2342,19 +2420,36 @@ impl Session {
     }
 
     pub fn tick(&mut self, intent: Intent) -> Result<StepReport, PhysicsError> {
+        self.tick_observed(intent, &mut |_| {})
+    }
+
+    /// The same local tick as [`Self::tick`], reporting the bounds of input/bot decisions
+    /// and the two physics worlds' steps to the caller.
+    pub fn tick_observed(
+        &mut self,
+        intent: Intent,
+        observe: &mut dyn FnMut(StepBoundary),
+    ) -> Result<StepReport, PhysicsError> {
         let input = Input {
             sequence: self.fighters[0].ack.wrapping_add(1),
             intent,
             view_tick: self.tick,
         };
         self.queue(LOCAL_PLAYER, input);
-        self.step()
+        self.step_observed(observe)
     }
 
     /// One tick at [`crate::TICK_HZ`]: people apply their next input and bots think;
     /// everyone moves, the dummies walk, weapons fire, rockets fly and explode, the world
     /// steps, the fallen die, and the round may end. Reports on slot 0.
     pub fn step(&mut self) -> Result<StepReport, PhysicsError> {
+        self.step_observed(&mut |_| {})
+    }
+
+    fn step_observed(
+        &mut self,
+        observe: &mut dyn FnMut(StepBoundary),
+    ) -> Result<StepReport, PhysicsError> {
         self.events.clear();
         self.dealt.iter_mut().for_each(|dealt| *dealt = 0);
         // Debris that retired last tick leaves before anything moves a body.
@@ -2366,7 +2461,9 @@ impl Session {
         }
         let playing = matches!(self.phase, Phase::Playing { .. });
 
+        observe(StepBoundary::DecisionsStart);
         self.decide();
+        observe(StepBoundary::DecisionsEnd);
         for slot in 0..self.fighters.len() {
             let fighter = &self.fighters[slot];
             // In the builder (Edit Robot held), it waits until Ready, however long (D2.i70.11).
@@ -2967,8 +3064,11 @@ impl Session {
             }
         }
         self.mechanics.set_handling(self.rules.handling);
+        observe(StepBoundary::PhysicsStart);
+        self.run_machinery()?;
         self.mechanics.step(&controls)?;
         self.world.step()?;
+        observe(StepBoundary::PhysicsEnd);
         self.tick += 1;
         #[allow(clippy::cast_precision_loss)]
         for slot in 0..self.fighters.len() {
@@ -3257,7 +3357,6 @@ impl Session {
     /// A fresh round: scores cleared, everyone back at their spawn point, no rockets.
     fn restart(&mut self) -> Result<(), PhysicsError> {
         for fighter in &mut self.fighters {
-            self.mechanics.despawn(fighter.slot)?;
             fighter.stance = None;
             fighter.respawn_at = None;
             fighter.frags = 0;

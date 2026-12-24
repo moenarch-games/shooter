@@ -61,6 +61,14 @@ pub enum Item {
 }
 
 impl Item {
+    /// It moved by `by` frame pixels.
+    pub(crate) fn shift(&mut self, by: Vec2) {
+        match self {
+            Self::Rect { position, .. } | Self::Image { position, .. } => *position += by,
+            Self::Glyph { pen, .. } => *pen += by,
+        }
+    }
+
     /// Its top left and bottom right corners in frame pixels (a glyph's bitmap's).
     #[must_use]
     pub fn bounds(&self) -> (Vec2, Vec2) {

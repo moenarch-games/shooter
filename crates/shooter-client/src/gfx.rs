@@ -1,8 +1,11 @@
 //! The client's meshes, materials, instances and effects on render-engine.
 
+mod texture;
+pub use texture::TextureUpload;
+
 use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
 pub use render_engine::material::AlphaMode;
-use render_engine::material::TextureData;
+use render_engine::material::{TextureData, UvChannel};
 use render_engine::mesh::MeshData;
 use render_engine::particles::Emitter;
 use render_engine::world as engine;
@@ -27,7 +30,7 @@ pub struct EmitterId(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SkinId(u32);
 
-/// A retained instance in a [`World`], drawn every frame until removed.
+/// A retained client instance, including while outside the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstanceId(u32);
 
@@ -83,6 +86,9 @@ pub struct StandardMaterial {
     pub blend_shadow_alpha_cutoff: f32,
     pub double_sided: bool,
     pub unlit: bool,
+    /// The colour and relief baked for the mesh, on its second set of texture coordinates. Takes
+    /// the place of the base colour texture and the normal map.
+    pub baked: Option<[TextureId; 2]>,
 }
 
 impl Default for StandardMaterial {
@@ -103,6 +109,7 @@ impl Default for StandardMaterial {
             blend_shadow_alpha_cutoff: engine.blend_shadow_alpha_cutoff,
             double_sided: engine.double_sided,
             unlit: engine.unlit,
+            baked: None,
         }
     }
 }
@@ -164,13 +171,20 @@ impl<T> Slab<T> {
 /// render-engine's world under the client's handles.
 pub struct World {
     pub(crate) world: engine::World,
-    meshes: Slab<engine::MeshId>,
+    /// Resource payloads already sent before the frame's draw.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_upload_bytes: usize,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) pending_mesh_batches: usize,
+    meshes: Slab<(engine::MeshId, engine::ShadowCasting)>,
     textures: Slab<engine::TextureId>,
     materials: Slab<engine::MaterialId>,
+    /// Sticky like the renderer's pipeline cache, even after a material is removed.
+    pub(crate) has_double_sided_blend: bool,
     emitters: Slab<engine::EmitterId>,
     skins: Slab<engine::SkinId>,
     /// The client's instance beside render-engine's, for [`World::instance`].
-    instances: Slab<(engine::InstanceId, Instance)>,
+    instances: Slab<(Option<engine::InstanceId>, Instance)>,
 }
 
 impl World {
@@ -178,17 +192,30 @@ impl World {
         id.and_then(|id| self.textures.get(id.0).copied())
     }
 
-    fn material(&self, m: &StandardMaterial) -> render_engine::material::StandardMaterial {
+    fn material(&mut self, m: &StandardMaterial) -> render_engine::material::StandardMaterial {
+        self.has_double_sided_blend |= m.double_sided && m.alpha_mode == AlphaMode::Blend;
+        let baked = m.baked.map(|maps| maps.map(|id| self.texture(Some(id))));
+        let channel = if baked.is_some() {
+            UvChannel::Uv1
+        } else {
+            UvChannel::Uv0
+        };
+        let [color, normal] = baked.unwrap_or([
+            self.texture(m.base_color_texture),
+            self.texture(m.normal_map_texture),
+        ]);
         render_engine::material::StandardMaterial {
             base_color: m.base_color,
-            base_color_texture: self.texture(m.base_color_texture),
+            base_color_texture: color,
+            base_color_channel: channel,
             emissive: m.emissive,
             emissive_texture: self.texture(m.emissive_texture),
             metallic: m.metallic,
             perceptual_roughness: m.perceptual_roughness,
             metallic_roughness_texture: self.texture(m.metallic_roughness_texture),
             reflectance: m.reflectance,
-            normal_map_texture: self.texture(m.normal_map_texture),
+            normal_map_texture: normal,
+            normal_map_channel: channel,
             occlusion_texture: self.texture(m.occlusion_texture),
             alpha_mode: m.alpha_mode,
             blend_shadow_alpha_cutoff: m.blend_shadow_alpha_cutoff,
@@ -199,11 +226,12 @@ impl World {
     }
 
     fn engine_instance(&self, instance: Instance) -> engine::Instance {
+        let &(mesh, shadow) = self
+            .meshes
+            .get(instance.mesh.0)
+            .expect("instance of a removed mesh");
         engine::Instance {
-            mesh: *self
-                .meshes
-                .get(instance.mesh.0)
-                .expect("instance of a removed mesh"),
+            mesh,
             material: *self
                 .materials
                 .get(instance.material.0)
@@ -212,7 +240,7 @@ impl World {
             skin: instance
                 .skin
                 .map(|skin| *self.skins.get(skin.0).expect("instance of a removed skin")),
-            shadow: Default::default(),
+            shadow,
             appearance: Default::default(),
             previous_world_from_local: None,
         }
@@ -223,9 +251,14 @@ impl World {
     pub(crate) fn engine(world: engine::World) -> Self {
         Self {
             world,
+            #[cfg(target_arch = "wasm32")]
+            pending_upload_bytes: 0,
+            #[cfg(target_arch = "wasm32")]
+            pending_mesh_batches: 0,
             meshes: Slab::default(),
             textures: Slab::default(),
             materials: Slab::default(),
+            has_double_sided_blend: false,
             emitters: Slab::default(),
             skins: Slab::default(),
             instances: Slab::default(),
@@ -233,13 +266,91 @@ impl World {
     }
 
     pub fn add_mesh(&mut self, mesh: &MeshData) -> MeshId {
+        self.add_mesh_with_shadows(mesh, engine::ShadowCasting::ALL)
+    }
+
+    /// Light and surface effects never occlude the light, even at full opacity.
+    pub(crate) fn add_shadowless_mesh(&mut self, mesh: &MeshData) -> MeshId {
+        self.add_mesh_with_shadows(mesh, engine::ShadowCasting::NONE)
+    }
+
+    /// A mesh whose sun shadow a simpler one of the same place casts.
+    pub(crate) fn add_mesh_with_shadow_of(&mut self, mesh: &MeshData, shadow: &MeshData) -> MeshId {
+        let caster = self.world.add_mesh(shadow);
+        self.add_mesh_with_shadows(mesh, engine::ShadowCasting::proxy(caster))
+    }
+
+    /// Update a fixed mesh without resending its indices, UVs and other static attributes.
+    pub(crate) fn set_mesh_positions_normals(
+        &mut self,
+        mesh: MeshId,
+        positions: &[Vec3],
+        normals: &[Vec3],
+    ) {
+        let &(id, _) = self.meshes.get(mesh.0).expect("updating a removed mesh");
+        self.world
+            .set_mesh_positions_normals(id, positions, normals);
+    }
+
+    fn add_mesh_with_shadows(&mut self, mesh: &MeshData, shadow: engine::ShadowCasting) -> MeshId {
         let id = self.world.add_mesh(mesh);
-        MeshId(self.meshes.insert(id))
+        MeshId(self.meshes.insert((id, shadow)))
     }
 
     #[cfg(target_arch = "wasm32")]
     pub(crate) fn mirror_texture(&self, id: TextureId) -> Option<u32> {
         self.world.mirror_texture_id(*self.textures.get(id.0)?)
+    }
+
+    /// Both kits can arrive before the first frame. In a mirrored world, flush
+    /// each texture in order instead of growing a single staging buffer to fit
+    /// all mip chains. WASM linear memory cannot shrink after the draw.
+    pub(crate) fn upload_textures(
+        &mut self,
+        images: impl Iterator<Item = TextureUpload>,
+    ) -> Result<Vec<TextureId>, String> {
+        images
+            .map(|mut image| {
+                #[cfg(target_arch = "wasm32")]
+                if self.world.is_mirrored()
+                    && let TextureUpload::Worker {
+                        width,
+                        height,
+                        levels,
+                        srgb,
+                    } = image
+                {
+                    let (id, serial) = self.world.reserve_mirror_texture();
+                    crate::gpu::webgl::import_texture(serial, width, height, srgb, levels)
+                        .map_err(crate::gpu::webgl::error)?;
+                    return Ok(TextureId(self.textures.insert(id)));
+                }
+                let id = self.add_texture(image.pixels());
+                self.flush_uploads()?;
+                Ok(id)
+            })
+            .collect()
+    }
+
+    /// Bound the mirror's temporary Wasm buffer between groups of large assets.
+    pub(crate) fn flush_meshes(&mut self) -> Result<(), String> {
+        self.flush_uploads()?;
+        #[cfg(target_arch = "wasm32")]
+        if self.world.is_mirrored() {
+            self.pending_mesh_batches += 1;
+        }
+        Ok(())
+    }
+
+    fn flush_uploads(&mut self) -> Result<(), String> {
+        #[cfg(target_arch = "wasm32")]
+        if self.world.is_mirrored() {
+            let changes = self.world.mirror_changes(&[]);
+            crate::gpu::webgl::upload(&changes.commands, &changes.data.contiguous())
+                .map_err(crate::gpu::webgl::error)?;
+            self.pending_upload_bytes += changes.commands.len() + changes.data.len();
+        }
+        Ok(())
     }
 
     pub fn add_texture(&mut self, texture: &TextureData) -> TextureId {
@@ -286,7 +397,8 @@ impl World {
     }
 
     pub fn add_material(&mut self, material: &StandardMaterial) -> MaterialId {
-        let id = self.world.add_material(&self.material(material));
+        let converted = self.material(material);
+        let id = self.world.add_material(&converted);
         MaterialId(self.materials.insert(id))
     }
 
@@ -297,6 +409,16 @@ impl World {
             .get(id.0)
             .expect("set_material on a removed material");
         self.world.set_material(engine_id, &converted);
+    }
+
+    /// Change the tint and glow while keeping the material's maps and shading.
+    pub fn set_material_colors(&mut self, id: MaterialId, base_color: Vec4, emissive: Vec3) {
+        let engine_id = *self
+            .materials
+            .get(id.0)
+            .expect("set_material_colors on a removed material");
+        self.world
+            .set_material_colors(engine_id, base_color, emissive);
     }
 
     pub fn remove_material(&mut self, id: MaterialId) {
@@ -323,18 +445,56 @@ impl World {
 
     pub fn add_instance(&mut self, instance: Instance) -> InstanceId {
         let id = self.world.add_instance(self.engine_instance(instance));
-        InstanceId(self.instances.insert((id, instance)))
+        InstanceId(self.instances.insert((Some(id), instance)))
     }
 
     pub fn set_instance(&mut self, id: InstanceId, instance: Instance) {
-        let converted = self.engine_instance(instance);
+        self.set_instance_visible(id, instance, true, Vec3::ONE);
+    }
+
+    /// Keep the latest client pose even when no render pass needs this copy.
+    pub(crate) fn set_instance_visible(
+        &mut self,
+        id: InstanceId,
+        instance: Instance,
+        visible: bool,
+        tint: Vec3,
+    ) {
+        let converted = visible.then(|| {
+            let mut placed = self.engine_instance(instance);
+            placed.appearance.tint = tint;
+            placed
+        });
         let slot = self
             .instances
             .get_mut(id.0)
             .expect("set_instance on a removed instance");
         slot.1 = instance;
-        let engine_id = slot.0;
-        self.world.set_instance(engine_id, converted);
+        match (slot.0, converted) {
+            (Some(key), Some(pose)) => self.world.set_instance(key, pose),
+            (None, Some(pose)) => slot.0 = Some(self.world.add_instance(pose)),
+            (Some(key), None) => {
+                self.world.remove_instance(key);
+                slot.0 = None;
+            }
+            (None, None) => {}
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn rendered_instance(&self, id: InstanceId) -> engine::Instance {
+        self.world
+            .instance(self.instances.get(id.0).unwrap().0.expect("visible"))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_drawn(&self, id: InstanceId) -> bool {
+        self.instances.get(id.0).unwrap().0.is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn casts_shadow(&self, id: InstanceId) -> bool {
+        self.rendered_instance(id).shadow.casts
     }
 
     /// The instance as last added or set.
@@ -347,7 +507,7 @@ impl World {
     }
 
     pub fn remove_instance(&mut self, id: InstanceId) {
-        if let Some((engine_id, _)) = self.instances.remove(id.0) {
+        if let Some((Some(engine_id), _)) = self.instances.remove(id.0) {
             self.world.remove_instance(engine_id);
         }
     }

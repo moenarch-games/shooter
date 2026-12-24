@@ -5,7 +5,7 @@ use crate::scene::{METRES_PER_UNIT, metres};
 use render_engine::{
     glam::{Mat4, Quat, Vec2, Vec3},
     material::TextureData,
-    mesh::{MeshData, Shape},
+    mesh::MeshData,
     wgpu::TextureFormat,
 };
 use shooter_sim::{
@@ -21,7 +21,8 @@ const LIFE: f32 = 18.0;
 pub(crate) struct Decals {
     mesh: MeshId,
     material: MaterialId,
-    marks: VecDeque<(InstanceId, f32)>,
+    instance: Option<InstanceId>,
+    marks: VecDeque<(Mat4, f32)>,
     surface: Option<(Arena, Scenery)>,
     broken: Vec<u16>,
     time: f32,
@@ -30,17 +31,25 @@ pub(crate) struct Decals {
 impl Decals {
     pub fn new(world: &mut World) -> Self {
         let texture = world.add_texture(&scorch());
-        let mut plane = MeshData::shape(Shape::Plane(Vec2::splat(2.0)));
-        plane.uvs = vec![Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y];
+        // Blended instances sort separately. These quads lie on opaque surfaces,
+        // so draw them together in impact order (newer marks over older ones).
+        let mut plane = MeshData::default();
+        for i in 0..LIMIT {
+            let base = u32::try_from(i * 4).unwrap();
+            plane.indices.extend([0, 1, 2, 0, 2, 3].map(|j| base + j));
+            plane.positions.extend([Vec3::ZERO; 4]);
+            plane.normals.extend([Vec3::Y; 4]);
+            plane.uvs.extend([Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y]);
+        }
         Self {
-            mesh: world.add_mesh(&plane),
+            mesh: world.add_shadowless_mesh(&plane),
             material: world.add_material(&StandardMaterial {
                 base_color_texture: Some(texture),
                 alpha_mode: AlphaMode::Blend,
-                blend_shadow_alpha_cutoff: 1.0,
                 perceptual_roughness: 0.94,
                 ..Default::default()
             }),
+            instance: None,
             marks: VecDeque::new(),
             surface: None,
             broken: Vec::new(),
@@ -56,19 +65,73 @@ impl Decals {
     }
 
     pub fn clear(&mut self, world: &mut World) {
-        for (id, _) in self.marks.drain(..) {
+        self.marks.clear();
+        if let Some(id) = self.instance.take() {
             world.remove_instance(id);
         }
     }
 
-    pub fn advance(&mut self, world: &mut World, seconds: f32, state: &[PlaceableState]) {
+    /// Coalesce contact, expiry and destruction across every pending tick.
+    pub fn update<'a>(
+        &mut self,
+        world: &mut World,
+        seconds: f32,
+        state: &[PlaceableState],
+        events: impl Iterator<Item = &'a Event>,
+    ) {
+        let previous = self.marks.len();
+        self.advance(seconds, state);
+        let mut changed = self.marks.len() != previous;
+        for event in events {
+            if let Some(frame) = self.contact(event) {
+                if self.marks.len() == LIMIT {
+                    self.marks.pop_front();
+                }
+                self.marks.push_back((frame, self.time + LIFE));
+                changed = true;
+            }
+        }
+        if !changed {
+            return;
+        }
+        let Some((first, _)) = self.marks.front() else {
+            self.clear(world);
+            return;
+        };
+        // Unused quads collapse to a point within the active bounds.
+        let mut positions = [first.w_axis.truncate(); LIMIT * 4];
+        let mut normals = [Vec3::Y; LIMIT * 4];
+        for (i, (frame, _)) in self.marks.iter().enumerate() {
+            let x = frame.x_axis.truncate();
+            let z = frame.z_axis.truncate();
+            let at = frame.w_axis.truncate();
+            positions[4 * i..4 * i + 4].copy_from_slice(&[
+                at - x + z,
+                at + x + z,
+                at + x - z,
+                at - x - z,
+            ]);
+            normals[4 * i..4 * i + 4].fill(frame.y_axis.truncate().normalize());
+        }
+        world.set_mesh_positions_normals(self.mesh, &positions, &normals);
+        self.instance.get_or_insert_with(|| {
+            world.add_instance(Instance {
+                mesh: self.mesh,
+                material: self.material,
+                skin: None,
+                world_from_local: Mat4::IDENTITY,
+            })
+        });
+    }
+
+    fn advance(&mut self, seconds: f32, state: &[PlaceableState]) {
         self.time += seconds;
         while self
             .marks
             .front()
             .is_some_and(|(_, expires)| *expires <= self.time)
         {
-            self.remove_oldest(world);
+            self.marks.pop_front();
         }
         let broken = || state.iter().filter(|p| p.health == 0).map(|p| p.id);
         if self.broken.iter().copied().eq(broken()) {
@@ -84,27 +147,16 @@ impl Decals {
         self.broken.clear();
         self.broken.extend(broken());
         // Retire only marks whose supporting face disappeared.
-        self.marks.retain(|(id, _)| {
-            let frame = world.instance(*id).world_from_local;
-            let keep = supported(
+        self.marks.retain(|(frame, _)| {
+            supported(
                 arena,
                 frame.w_axis.truncate(),
                 frame.y_axis.truncate().normalize(),
-            );
-            if !keep {
-                world.remove_instance(*id);
-            }
-            keep
+            )
         });
     }
 
-    fn remove_oldest(&mut self, world: &mut World) {
-        if let Some((id, _)) = self.marks.pop_front() {
-            world.remove_instance(id);
-        }
-    }
-
-    pub fn hit(&mut self, world: &mut World, event: &Event) {
+    fn contact(&self, event: &Event) -> Option<Mat4> {
         let (point, normal, radius) = match *event {
             Event::Beam {
                 weapon,
@@ -117,51 +169,32 @@ impl Decals {
                     Weapon::EnergyRifle => 0.055_f32,
                     Weapon::RailGun => 0.18,
                     Weapon::Laser => 0.065,
-                    _ => return,
+                    _ => return None,
                 };
                 (end, normal, radius)
             }
             Event::Pellet { at, normal, .. } => (at, normal, 0.045),
-            _ => return,
+            _ => return None,
         };
-        let Some((arena, _)) = &self.surface else {
-            return;
-        };
+        let (arena, _) = self.surface.as_ref()?;
         let at = Vec3::from(point) * METRES_PER_UNIT;
-        let Some(n) = Vec3::from(normal).try_normalize() else {
-            return;
-        };
+        let n = Vec3::from(normal).try_normalize()?;
         if !supported(arena, at, n) {
-            return;
+            return None;
         }
         // Reuse an existing mark where a held beam stays on one spot.
-        if self.marks.iter().rev().take(16).any(|(id, _)| {
-            world
-                .instance(*id)
-                .world_from_local
-                .w_axis
-                .truncate()
-                .distance_squared(at)
-                < (radius * 0.32).powi(2)
+        if self.marks.iter().rev().take(16).any(|(frame, _)| {
+            frame.w_axis.truncate().distance_squared(at) < (radius * 0.32).powi(2)
         }) {
-            return;
-        }
-        if self.marks.len() == LIMIT {
-            self.remove_oldest(world);
+            return None;
         }
         let spin = at.dot(Vec3::new(13.7, 7.3, 5.9));
         let rotation = Quat::from_rotation_arc(Vec3::Y, n) * Quat::from_rotation_y(spin);
-        let id = world.add_instance(Instance {
-            mesh: self.mesh,
-            material: self.material,
-            skin: None,
-            world_from_local: Mat4::from_scale_rotation_translation(
-                Vec3::splat(radius),
-                rotation,
-                at + n * 0.003,
-            ),
-        });
-        self.marks.push_back((id, self.time + LIFE));
+        Some(Mat4::from_scale_rotation_translation(
+            Vec3::splat(radius),
+            rotation,
+            at + n * 0.003,
+        ))
     }
 }
 
@@ -253,18 +286,25 @@ mod tests {
             vec![Placement::new(Module::Crate, [0, 0, 0], Turn::None).destructible()];
         arena.pieces = pieces(&arena.placements);
         decals.arena(&mut world, arena);
-        for at in [
+        let contacts = [
             [0., 80., 0.],
             [0., 120., 0.],
             [150., 0., 0.],
             [150., 0., 0.],
-        ] {
-            decals.hit(&mut world, &hit(at));
-        }
+        ]
+        .map(hit);
+        decals.update(&mut world, 0., &[], contacts.iter());
         assert_eq!(decals.marks.len(), 2);
-        decals.advance(&mut world, 0.1, &[PlaceableState { id: 0, health: 0 }]);
+        assert!(!world.casts_shadow(decals.instance.unwrap()));
+        decals.update(
+            &mut world,
+            0.1,
+            &[PlaceableState { id: 0, health: 0 }],
+            [].iter(),
+        );
         assert_eq!(decals.marks.len(), 1);
-        decals.advance(&mut world, LIFE, &[]);
+        decals.update(&mut world, LIFE, &[], [].iter());
+        assert!(decals.instance.is_none());
         assert!(decals.marks.is_empty());
     }
 
@@ -273,11 +313,26 @@ mod tests {
         let mut world = World::engine(render_engine::world::World::mirrored());
         let mut decals = Decals::new(&mut world);
         decals.arena(&mut world, Arena::greybox());
-        for i in 0..180u16 {
-            decals.hit(&mut world, &hit([f32::from(i) * 10. - 900., 0., 0.]));
-        }
+        let contacts: Vec<_> = (0..180u16)
+            .map(|i| hit([f32::from(i) * 10. - 900., 0., 0.]))
+            .collect();
+        decals.update(&mut world, 0., &[], contacts.iter());
+        assert_eq!(decals.marks.len(), LIMIT);
+        let edits = world.world.mirror_changes(&[]);
+        assert_eq!(edits.commands.matches("positionsNormals").count(), 1);
+        assert_eq!(world.world.mirror_batches(), 1);
+        decals.update(&mut world, 0.1, &[], contacts.last().into_iter());
+        assert_eq!(world.world.mirror_changes(&[]).commands, "[]");
+        decals.update(&mut world, 0.1, &[], contacts.first().into_iter());
+        let replacement = world.world.mirror_changes(&[]);
+        assert!(replacement.commands.contains("positionsNormals"));
+        // Replacing a mark touches the mesh alone. Resending retained rows
+        // here would also resend the static arena on every frame with a hit.
+        assert_eq!(replacement.work.rows, 0);
         assert_eq!(decals.marks.len(), LIMIT);
         decals.clear(&mut world);
+        world.world.mirror_changes(&[]);
+        assert_eq!(world.world.mirror_batches(), 0);
         assert!(decals.marks.is_empty());
     }
 }
@@ -302,22 +357,19 @@ fn scorch_darkens_the_floor_at_the_contact() -> Result<(), String> {
     );
     gpu.render(&mut view, &[], 0)?;
     let (w, h, before) = gpu.read_frame()?;
-    for (x, z, weapon) in [
+    let contacts = [
         (0., 0., Weapon::EnergyRifle),
         (0.24, 0.07, Weapon::Laser),
         (-0.31, 0.04, Weapon::RailGun),
-    ] {
-        decals.hit(
-            &mut gpu.world,
-            &Event::Beam {
-                weapon,
-                from: [0.; 3],
-                end: ((focus + Vec3::new(x, 0., z)) * 100.).to_array(),
-                normal: [0., 1., 0.],
-                struck: true,
-            },
-        );
-    }
+    ]
+    .map(|(x, z, weapon)| Event::Beam {
+        weapon,
+        from: [0.; 3],
+        end: ((focus + Vec3::new(x, 0., z)) * 100.).to_array(),
+        normal: [0., 1., 0.],
+        struck: true,
+    });
+    decals.update(&mut gpu.world, 0., &[], contacts.iter());
     gpu.render(&mut view, &[], 0)?;
     let (_, _, after) = gpu.read_frame()?;
     let centre = ((h / 2 * w + w / 2) * 4) as usize;

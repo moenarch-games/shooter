@@ -11,19 +11,29 @@ on:
     # Full performance evidence once per night, not for every PR or main push.
     - cron: "17 3 * * *"
   workflow_dispatch:
+    inputs:
+      lane:
+        description: Profile jobs to run
+        type: choice
+        default: all
+        options: [all, native, web, live, menu-web]
 
 permissions:
   contents: read
 
 jobs:
   profile:
+    if: github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'native'
     permissions:
       contents: read
       packages: read
     uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
     with:
       bun_version: ""
-      node_version: ""
+      node_version: "24"
+      # Three measured samples and a separate trace at up to 45 minutes each,
+      # plus checkout, the release build and the bot replay.
+      timeout_minutes: 195
       install_command: ""
       cache_bun: false
       cache_cargo: true
@@ -39,13 +49,19 @@ jobs:
       concurrency_group: ${{ github.workflow }}-${{ github.ref }}-native
 
   web:
+    if: github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'web' || inputs.lane == 'live'
     permissions:
       contents: read
       packages: read
     uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
     with:
+      # Include the 95-minute software profile and the live checks that follow.
+      timeout_minutes: 150
       # Node runs runtime-profiler's Playwright driver; Bun installs Playwright (package.json).
       node_version: "24"
+      # ANGLE probes the system Vulkan loader for VK_KHR_surface and
+      # VK_KHR_xcb_surface even with Chromium's SwiftShader adapter.
+      apt_packages: libvulkan1 mesa-vulkan-drivers
       cache_cargo: true
       # The prebuilt wasm-bindgen CLI matching Cargo.lock, as pages.yml.
       pre_validate_command: |
@@ -56,7 +72,18 @@ jobs:
       install_playwright: true
       install_playwright_browsers: chromium
       # After Playwright's Chromium is installed: builds web/dist and captures the browser run.
-      e2e_command: scripts/profile.sh target/profile web
+      e2e_command: |
+        if [[ "${{ inputs.lane == 'live' }}" == true ]]; then
+          scripts/build-web.sh
+        else
+          scripts/profile.sh target/profile web
+        fi
+        # Warm Standard while drawing Potato. The return switch can use the
+        # pipelines compiled at startup. The 120-frame profile stays Standard.
+        node scripts/performance/run.mjs --swiftshader --graphics potato --details --verify-textures --out target/profile/live menu input match
+        # Check fresh WebGPU staging mappings separately from the live timing samples.
+        node scripts/performance/run.mjs --swiftshader --phone --graphics potato --verify-staging --out target/profile/live startup
+        node scripts/performance/run.mjs --swiftshader --renderer webgl2 --graphics potato --phone --details --out target/profile/live startup burst
       artifact_paths: target/profile
       upload_artifacts_on: always
       artifact_name_suffix: -web-profile
@@ -66,14 +93,19 @@ jobs:
   # to a local host's assembly works match, the controls checks after it. Unlike the profiles,
   # this fails the job on a failed check; the screenshots and logs are its artifact.
   menu-web:
+    if: github.event_name == 'schedule' || inputs.lane == 'all' || inputs.lane == 'menu-web'
     permissions:
       contents: read
       packages: read
     uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
     with:
       node_version: "24"
+      # ANGLE probes the system Vulkan loader for VK_KHR_surface and
+      # VK_KHR_xcb_surface even with Chromium's SwiftShader adapter.
+      apt_packages: libvulkan1 mesa-vulkan-drivers
       cache_cargo: true
-      timeout_minutes: 75
+      # Allow the menu and hosted journey to present real software frames.
+      timeout_minutes: 150
       pre_validate_command: |
         version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)"
         name="wasm-bindgen-${version}-x86_64-unknown-linux-musl"
@@ -81,7 +113,8 @@ jobs:
         echo "$RUNNER_TEMP/${name}" >> "$GITHUB_PATH"
       install_playwright: true
       install_playwright_browsers: chromium
-      e2e_command: env SHOOTER_MENU_SWIFTSHADER=1 scripts/menu-web-host.sh target/menu-web
+      # Include the GPU process diagnostics when Chromium loses its device.
+      e2e_command: env DEBUG=pw:browser SHOOTER_MENU_SWIFTSHADER=1 scripts/menu-web-host.sh target/menu-web
       artifact_paths: target/menu-web
       upload_artifacts_on: always
       artifact_name_suffix: -menu-web

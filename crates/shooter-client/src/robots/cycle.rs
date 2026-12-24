@@ -2,11 +2,13 @@
 //! instances and uniform samples of arm angles and gun-local affine transforms.
 //! Geometry is shared by every mounted copy. Only simulation time drives playback.
 use super::{
+    cycle_data::Reader,
+    detail::Levels,
     draw::HIDDEN,
     model::ModelPart,
     pose::{PartStates, RobotState},
 };
-use crate::gfx::{Instance, InstanceId, MaterialId, StandardMaterial, World};
+use crate::gfx::{Instance, InstanceId, MaterialId, StandardMaterial, TextureId, World};
 use render_engine::{
     glam::{Mat4, Quat, Vec3},
     mesh::MeshData,
@@ -14,52 +16,41 @@ use render_engine::{
 use shooter_sim::{Weapon, robot::Kind, weapons::Load};
 use std::sync::LazyLock;
 
-struct Reader(&'static [u8]);
-impl Reader {
-    fn word(&mut self) -> [u8; 4] {
-        let (head, tail) = self.0.split_at(4);
-        self.0 = tail;
-        head.try_into().unwrap()
-    }
-    fn count(&mut self) -> usize {
-        u32::from_le_bytes(self.word()) as usize
-    }
+impl Reader<'_> {
     fn vector(&mut self) -> Vec3 {
-        Vec3::from_array(std::array::from_fn(|_| f32::from_le_bytes(self.word())))
+        Vec3::from_array(self.xyz())
     }
-    fn mesh(&mut self) -> (MeshData, Vec3) {
-        let emissive = self.vector();
+
+    #[cfg(test)]
+    pub(super) fn mesh(&mut self) -> (MeshData, Vec3) {
         let mut mesh = MeshData::default();
-        for _ in 0..self.count() {
-            mesh.positions.push(self.vector());
-            mesh.normals.push(self.vector());
-            mesh.colors.push(self.vector().extend(1.));
-        }
-        mesh.indices = (0..self.count())
-            .map(|_| u32::from_le_bytes(self.word()))
-            .collect();
-        (mesh, emissive)
+        let (emissive, indices) = self.read_mesh(|position, normal, color| {
+            mesh.positions.push(Vec3::from(position));
+            mesh.normals.push(Vec3::from(normal));
+            mesh.colors.push(Vec3::from(color).extend(1.));
+        });
+        mesh.indices = indices;
+        (mesh, Vec3::from(emissive))
     }
 }
-fn upload(
+fn instance(
     world: &mut World,
-    (mesh, emissive): &(MeshData, Vec3),
-) -> (Instance, super::wear::Finish) {
-    let finish = super::wear::Finish::upload(world, mesh, *emissive == Vec3::ZERO);
-    (
-        Instance {
-            mesh: finish.clean,
-            material: world.add_material(&StandardMaterial {
-                emissive: *emissive,
-                metallic: 0.49,
-                perceptual_roughness: 0.33,
-                ..Default::default()
-            }),
-            world_from_local: HIDDEN,
-            skin: None,
-        },
-        finish,
-    )
+    mesh: crate::gfx::MeshId,
+    emissive: Vec3,
+    baked: Option<[TextureId; 2]>,
+) -> Instance {
+    Instance {
+        mesh,
+        material: world.add_material(&StandardMaterial {
+            emissive,
+            metallic: 0.49,
+            perceptual_roughness: 0.33,
+            baked,
+            ..Default::default()
+        }),
+        world_from_local: HIDDEN,
+        skin: None,
+    }
 }
 struct Frame {
     angles: Vec3,
@@ -73,15 +64,16 @@ enum Attachment {
 }
 
 struct Cycle {
+    asset: &'static str,
     weapon: Weapon,
     meshes: Vec<(MeshData, Vec3)>,
     pieces: Vec<(usize, Attachment)>,
     clips: Vec<Vec<Frame>>,
 }
 impl Cycle {
-    fn read(weapon: Weapon, bytes: &'static [u8]) -> Self {
+    fn read(weapon: Weapon, asset: &'static str, bytes: &'static [u8]) -> Self {
         let mut r = Reader(bytes);
-        let meshes = (0..r.count()).map(|_| r.mesh()).collect();
+        let meshes = (0..r.count()).map(|_| r.packed_piece()).collect();
         let pieces: Vec<_> = (0..r.count())
             .map(|_| {
                 (
@@ -118,6 +110,7 @@ impl Cycle {
         assert!(r.0.is_empty());
         Self {
             weapon,
+            asset,
             meshes,
             pieces,
             clips,
@@ -125,22 +118,22 @@ impl Cycle {
     }
 }
 static CYCLES: LazyLock<[Cycle; 6]> = LazyLock::new(|| {
+    macro_rules! clip {
+        ($weapon:ident, $file:literal) => {
+            Cycle::read(
+                Weapon::$weapon,
+                $file,
+                include_bytes!(concat!(env!("OUT_DIR"), "/", $file, ".packed")),
+            )
+        };
+    }
     [
-        Cycle::read(Weapon::Shotgun, include_bytes!("../../assets/double.cycle")),
-        Cycle::read(Weapon::PumpGun, include_bytes!("../../assets/pump.cycle")),
-        Cycle::read(
-            Weapon::AcidSprayer,
-            include_bytes!("../../assets/acid.cycle"),
-        ),
-        Cycle::read(
-            Weapon::RocketLauncher,
-            include_bytes!("../../assets/bazooka.cycle"),
-        ),
-        Cycle::read(Weapon::RailGun, include_bytes!("../../assets/rail.cycle")),
-        Cycle::read(
-            Weapon::Grapple,
-            include_bytes!("../../assets/grapple.cycle"),
-        ),
+        clip!(Shotgun, "double.cycle"),
+        clip!(PumpGun, "pump.cycle"),
+        clip!(AcidSprayer, "acid.cycle"),
+        clip!(RocketLauncher, "bazooka.cycle"),
+        clip!(RailGun, "rail.cycle"),
+        clip!(Grapple, "grapple.cycle"),
     ]
 });
 /// The two feed clips were authored over the front edge of the deck.
@@ -330,18 +323,36 @@ pub(super) fn sample(
         blend,
     })
 }
-pub(super) struct Library(Vec<Vec<(Instance, super::wear::Finish)>>);
+pub(super) fn index(kind: Kind) -> Option<usize> {
+    CYCLES.iter().position(|c| kind == Kind::Weapon(c.weapon))
+}
+
+pub(super) struct Library(Vec<Vec<(Instance, Levels)>>);
 impl Library {
-    pub fn new(world: &mut World) -> Self {
+    pub fn new(world: &mut World, baked: [TextureId; 2]) -> Self {
         Self(
             CYCLES
                 .iter()
-                .map(|c| c.meshes.iter().map(|m| upload(world, m)).collect())
+                .map(|c| {
+                    c.meshes
+                        .iter()
+                        .enumerate()
+                        .map(|(i, (mesh, emissive))| {
+                            let levels = Levels::upload(
+                                world,
+                                &format!("{}:{i}", c.asset),
+                                mesh,
+                                *emissive == Vec3::ZERO,
+                            );
+                            (instance(world, levels.full, *emissive, Some(baked)), levels)
+                        })
+                        .collect()
+                })
                 .collect(),
         )
     }
     pub fn spawn(&self, world: &mut World, kind: Kind) -> Option<Mounted> {
-        let index = CYCLES.iter().position(|c| kind == Kind::Weapon(c.weapon))?;
+        let index = index(kind)?;
         let ids = CYCLES[index]
             .pieces
             .iter()
@@ -360,6 +371,8 @@ pub(super) struct Mounted {
     pub ids: Vec<InstanceId>,
 }
 pub(super) struct Placement {
+    pub distant: bool,
+    pub view: Option<super::detail::View>,
     pub frame: Mat4,
     pub deck: Option<Mat4>,
     pub hook: Option<Vec3>,
@@ -400,7 +413,7 @@ impl Mounted {
             .zip(cycle.pieces.iter().map(|&(mesh, _)| &cycle.meshes[mesh].0))
     }
 
-    pub fn idle(&self, world: &mut World, library: &Library, frame: Mat4) {
+    pub fn idle(&self, world: &mut World, library: &Library, frame: Mat4, distant: bool) {
         let cycle = &CYCLES[self.index];
         let rest = match cycle.weapon {
             Weapon::PumpGun => cycle.clips[1].last().unwrap(),
@@ -420,6 +433,8 @@ impl Mounted {
                 blend: 0.,
             },
             Placement {
+                distant,
+                view: None,
                 frame,
                 deck: None,
                 hook: None,
@@ -439,8 +454,14 @@ impl Mounted {
         let cycle = &CYCLES[self.index];
         for (i, &id) in self.ids.iter().enumerate() {
             let (mesh, role) = cycle.pieces[i];
-            let (mut instance, finish) = library.0[self.index][mesh];
-            instance.mesh = finish.select(placement.damaged && role != Attachment::Deck);
+            let (mut instance, levels) = library.0[self.index][mesh];
+            // Only the flying magnet can be close to the camera independently
+            // of its owner. The launcher and the other guns stay on the robot.
+            let flying = role == Attachment::Hook && placement.hook.is_some();
+            instance.mesh = levels.select(
+                placement.distant && !flying,
+                placement.damaged && role != Attachment::Deck,
+            );
             let mut frame = if role == Attachment::Deck {
                 placement.deck.unwrap_or(HIDDEN)
             } else {
@@ -484,7 +505,7 @@ impl Mounted {
             if let Some(material) = placement.highlight {
                 instance.material = material;
             }
-            world.set_instance(id, instance);
+            levels.bounds.place(world, id, instance, placement.view);
         }
     }
 }
@@ -582,6 +603,26 @@ mod tests {
         assert!(half.abs_diff_eq(Mat4::from_rotation_y(std::f32::consts::FRAC_PI_4), 1e-5));
         assert_eq!(interpolate(HIDDEN, end, 0.25), HIDDEN);
         assert_eq!(interpolate(HIDDEN, end, 0.75), end);
+    }
+
+    #[test]
+    fn distant_weapons_budget_every_moving_piece_including_repeated_copies() {
+        for cycle in CYCLES.iter() {
+            let triangles: usize = cycle
+                .pieces
+                .iter()
+                .map(|&(i, _)| {
+                    let mesh = &cycle.meshes[i].0;
+                    let key = format!("{}:{i}", cycle.asset);
+                    let reduced = crate::robots::detail::compact(&key, mesh);
+                    let drawn = reduced.as_ref().unwrap_or(mesh);
+                    assert!(!drawn.indices.is_empty());
+                    assert_eq!(drawn.positions.len(), drawn.colors.len());
+                    drawn.indices.len() / 3
+                })
+                .sum();
+            assert!(triangles <= 6500, "{}: {triangles}", cycle.asset);
+        }
     }
 
     #[test]

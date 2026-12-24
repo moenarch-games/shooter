@@ -23,6 +23,8 @@ struct Host {
     dir: PathBuf,
     stop: tokio::sync::mpsc::Sender<()>,
     thread: Option<std::thread::JoinHandle<()>>,
+    /// Its private rooms and the runtime serving them, when it has rooms.
+    rooms: Option<(shooter_server::private::Rooms, tokio::runtime::Handle)>,
 }
 
 impl Host {
@@ -38,16 +40,18 @@ impl Host {
 
     /// A host on lane `lane` serving every match in `specs` at once (`url` names the `dm` one).
     fn serving_all(lane: u16, specs: Vec<shooter_server::MatchSpec>) -> Self {
-        Self::hosting(lane, specs, None)
+        Self::hosting(lane, specs, None, None)
     }
 
     /// A host on lane `lane` serving `specs`, and with `rooms` (how many, and after how long
     /// without people they close) its match list and private matches on the TCP port of the same
-    /// number (shooter#157), as `shooter-server` serves them; swept every 200 ms.
+    /// number (shooter#157), as `shooter-server` serves them; swept every `sweep_every`, or only
+    /// when the test sweeps ([`Host::rooms`]) without one.
     fn hosting(
         lane: u16,
         specs: Vec<shooter_server::MatchSpec>,
         rooms: Option<(usize, Duration)>,
+        sweep_every: Option<Duration>,
     ) -> Self {
         let dir =
             std::env::temp_dir().join(format!("shooter-online-{}-{lane}", std::process::id()));
@@ -68,6 +72,7 @@ impl Host {
         };
         let (stop, requests) = tokio::sync::mpsc::channel(1);
         let identity = (cert.clone(), dir.join("key.pem"));
+        let (rooms_tx, rooms_rx) = std::sync::mpsc::channel();
         let thread = std::thread::spawn(move || {
             let runtime = tokio::runtime::Runtime::new().unwrap();
             runtime.block_on(async {
@@ -85,7 +90,10 @@ impl Host {
                         shooter_sim::handling::Handling::SIMULATION,
                         300,
                     );
-                    let expiry = tokio::spawn(rooms.clone().expire(Duration::from_millis(200)));
+                    let expiry = sweep_every.map(|every| tokio::spawn(rooms.clone().expire(every)));
+                    rooms_tx
+                        .send((rooms.clone(), tokio::runtime::Handle::current()))
+                        .unwrap();
                     let tls = status::acceptor(&identity.0, &identity.1).unwrap();
                     let listener = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
                     listener.set_nonblocking(true).unwrap();
@@ -116,7 +124,17 @@ impl Host {
             dir,
             stop,
             thread: Some(thread),
+            rooms: rooms.map(|_| rooms_rx.recv().unwrap()),
         }
+    }
+
+    /// Runs `with` on its private rooms on the host's runtime, as its sweeps do.
+    fn rooms<F, R>(&self, with: impl FnOnce(shooter_server::private::Rooms) -> F) -> R
+    where
+        F: std::future::Future<Output = R>,
+    {
+        let (rooms, runtime) = self.rooms.as_ref().expect("a host with private rooms");
+        runtime.block_on(with(rooms.clone()))
     }
 
     fn connect(&self, name: Option<&str>) -> Game {
@@ -152,6 +170,34 @@ const FORWARD: Intent = Intent {
     ..Intent::IDLE
 };
 
+const WALK_DISTANCE: f32 = 300.0;
+
+fn walk_from_spawn(yaw: u16) -> Intent {
+    // The north and east spawns face low walls less than three metres away.
+    // Angle the walk 45 degrees so the same input clears cover from every spawn.
+    Intent {
+        yaw: yaw.wrapping_add(shooter_sim::trig::YAW_EIGHTH_TURN),
+        ..FORWARD
+    }
+}
+
+#[test]
+fn all_greybox_spawns_allow_the_hosted_walk() {
+    for point in MapId::Greybox.arena().spawn_points() {
+        let mut arena = MapId::Greybox.arena();
+        arena.spawn = point.feet;
+        arena.spawn_yaw = point.yaw;
+        let mut session = shooter_sim::Session::new(arena).unwrap();
+        let start = session.local().center();
+        let walked = (0..120).any(|_| {
+            session.tick(walk_from_spawn(point.yaw)).unwrap();
+            let at = session.local().center();
+            (at[0] - start[0]).hypot(at[2] - start[2]) > WALK_DISTANCE
+        });
+        assert!(walked, "hosted walk blocked from {:?}", point.feet);
+    }
+}
+
 #[test]
 fn two_clients_play_a_hosted_deathmatch() {
     let host = Host::start(0);
@@ -163,24 +209,18 @@ fn two_clients_play_a_hosted_deathmatch() {
     let deadline = Instant::now() + Duration::from_secs(45);
     let mut start = None;
     let mut moved = 0.0f32;
-    // It walks the way its spawn point faces (every spawn faces its way out): straight ahead from
-    // some spawns runs into the greybox's cover, and its chassis turns at most 12 rad/s
-    // (shooter#133).
-    let mut out = None;
+    let mut spawn_yaw = None;
     while Instant::now() < deadline {
-        if out.is_none()
+        if spawn_yaw.is_none()
             && let Some(slot) = first.local_slot()
         {
-            out = first
+            spawn_yaw = first
                 .snapshot()
                 .and_then(|snapshot| snapshot.fighters.iter().find(|f| f.slot == slot))
                 .map(|fighter| fighter.yaw);
         }
         first
-            .tick(Intent {
-                yaw: out.unwrap_or(0),
-                ..FORWARD
-            })
+            .tick(spawn_yaw.map_or(Intent::IDLE, walk_from_spawn))
             .unwrap();
         second.tick(Intent::IDLE).unwrap();
         if let Some(center) = first.local_center() {
@@ -192,7 +232,7 @@ fn two_clients_play_a_hosted_deathmatch() {
         let drawn = first
             .local_slot()
             .is_some_and(|walker| second.other_center(walker, 0.5).is_some());
-        if both && drawn && moved > 300.0 {
+        if both && drawn && moved > WALK_DISTANCE {
             break;
         }
         std::thread::sleep(Duration::from_millis(16));
@@ -203,7 +243,10 @@ fn two_clients_play_a_hosted_deathmatch() {
     assert_eq!(second.map(), Some(MapId::Greybox));
     let (a, b) = (first.local_slot().unwrap(), second.local_slot().unwrap());
     assert_ne!(a, b);
-    assert!(moved > 300.0, "the first client walked {moved} units");
+    assert!(
+        moved > WALK_DISTANCE,
+        "the first client walked {moved} units"
+    );
     let snapshot = second.snapshot().unwrap();
     let humans = snapshot
         .fighters
@@ -529,6 +572,7 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
         6,
         vec!["dm=greybox:2".parse().unwrap()],
         Some((1, Duration::from_secs(1))),
+        Some(Duration::from_millis(200)),
     );
     let base = host.matches.trim_end_matches("/matches").to_owned();
     let create = Ask::Create {
@@ -634,6 +678,91 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
     );
     // Its room is free again.
     assert!(ask_host(&base, &host.cert, &create).is_ok());
+}
+
+/// Idle expiry racing a friend's join (shooter#239), through a real host whose sweeps the test
+/// drives: a sweep finds the room empty past its idle time, a friend is admitted, then the sweep
+/// retires what it found: the room stays and the friend keeps playing. Once everyone has left, a
+/// sweep closes it, a join by code is refused, its route admits nobody, and its place is free.
+#[test]
+fn idle_expiry_never_retires_a_room_someone_joined_since_the_sweep_looked() {
+    use shooter_client::private::Ask;
+    let host = Host::hosting(
+        8,
+        vec!["dm=greybox:2".parse().unwrap()],
+        Some((1, Duration::ZERO)),
+        None,
+    );
+    let base = host.matches.trim_end_matches("/matches").to_owned();
+    let create = Ask::Create {
+        map: MapId::ProvingCell,
+        fighters: 2,
+    };
+    let made = ask_host(&base, &host.cert, &create).unwrap();
+    let code = made.room.code.clone();
+    let join = Ask::Join { code: code.clone() };
+
+    // The sweep looks: nobody, past the idle time (none here).
+    let due = host.rooms(|rooms| async move { rooms.due(Instant::now()).await });
+    assert_eq!(
+        due.iter().map(|due| due.code.as_str()).collect::<Vec<_>>(),
+        [code.as_str()]
+    );
+    // A friend is admitted before it retires the room.
+    let mut game = Host::joining(made.url.clone(), &host.cert, None);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline && game.local_slot().is_none() {
+        game.tick(Intent::IDLE).unwrap();
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert!(game.local_slot().is_some(), "{:?}", game.status());
+    let closed = host.rooms(|rooms| async move { rooms.close_due(due).await });
+    assert!(closed.is_empty(), "the admitted friend keeps the room");
+
+    // The friend keeps playing: the match runs on, and the room is open with them in it.
+    let from = game.snapshot().unwrap().tick;
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline && game.snapshot().unwrap().tick < from + 60 {
+        game.tick(FORWARD).unwrap();
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert!(game.snapshot().unwrap().tick >= from + 60);
+    assert!(game.ended().is_none() && game.status().is_none());
+    let found = ask_host(&base, &host.cert, &join).unwrap();
+    assert_eq!((found.room.people, found.room.open), (1, true));
+    assert!(
+        host.rooms(|rooms| async move { rooms.due(Instant::now()).await })
+            .is_empty(),
+        "a held slot is never due"
+    );
+
+    // Everyone leaves: once the reconnect grace (5 s here) passes, a sweep closes it.
+    drop(game);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    let closed = loop {
+        let closed = host.rooms(|rooms| async move { rooms.sweep(Instant::now()).await });
+        if !closed.is_empty() || Instant::now() > deadline {
+            break closed;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    assert_eq!(closed, std::slice::from_ref(&code));
+    assert!(
+        ask_host(&base, &host.cert, &join)
+            .unwrap_err()
+            .contains("has closed")
+    );
+    let mut late = Host::joining(made.url.clone(), &host.cert, None);
+    let deadline = Instant::now() + Duration::from_secs(45);
+    while Instant::now() < deadline && late.ended().is_none() {
+        let _ = late.tick(Intent::IDLE);
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert_eq!(late.ended().map(|(_, admitted)| admitted), Some(false));
+    assert!(
+        ask_host(&base, &host.cert, &create).is_ok(),
+        "its place is free"
+    );
 }
 
 /// Play Online against the deployed public host (shooter#156), over the network: its match list
@@ -785,4 +914,30 @@ fn live_refit_moves_a_part_through_the_host_without_respawning() {
         }
     }
     panic!("host did not show both edits in the same life");
+}
+
+/// A client joining a match under way keeps its lifts on the host's clock, ahead of the last
+/// snapshot only by the inputs the host has yet to answer. Its own clock would start at zero.
+#[test]
+fn a_late_client_keeps_the_hosts_lift_timetable() {
+    let host = Host::serving(38, "dm=foundry".parse().unwrap());
+    std::thread::sleep(Duration::from_secs(1));
+    let mut game = host.connect(None);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut kept = 0;
+    while kept < 180 && Instant::now() < deadline {
+        game.tick(Intent::IDLE).unwrap();
+        if let (Some(snapshot), Some(machinery), Some(_)) =
+            (game.snapshot(), game.machinery(), game.local_center())
+        {
+            let ahead = i64::from(machinery.clock) - i64::from(snapshot.tick);
+            // At most the inputs a client keeps for the host to answer.
+            assert!((0..=121).contains(&ahead), "{ahead} ticks off the host");
+            assert!(kept > 0 || machinery.clock > 10, "started its own clock");
+            kept += 1;
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert_eq!(game.map(), Some(MapId::Foundry));
+    assert_eq!(kept, 180, "predicted {kept} ticks");
 }

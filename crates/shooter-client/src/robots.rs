@@ -9,6 +9,8 @@
 
 mod breakup;
 pub(crate) mod cycle;
+mod cycle_data;
+pub(crate) mod detail;
 mod dock;
 pub mod draw;
 mod fittings;
@@ -16,11 +18,14 @@ pub mod frames;
 pub mod kit;
 pub mod load;
 pub mod model;
+mod packed;
 pub mod pose;
 mod reaction;
 pub use reaction::{Cause, Reaction};
 mod rifle;
 pub mod track;
+#[cfg(target_arch = "wasm32")]
+pub(crate) mod transcode;
 pub mod weapon;
 mod wear;
 

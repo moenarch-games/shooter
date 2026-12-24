@@ -1,38 +1,15 @@
-//! Two finishes per weapon mesh. Sample in bind space once so the metal
+//! What damage does to a weapon's mesh. Sample in bind space once so the metal
 //! exposed on a moving slide stays on that slide through recoil and reload.
-use crate::gfx::{MeshId, World};
 use render_engine::{
     glam::{Vec3, Vec4},
     mesh::MeshData,
 };
 
-#[derive(Clone, Copy)]
-pub(super) struct Finish {
-    pub clean: MeshId,
-    worn: MeshId,
-}
-
-impl Finish {
-    pub fn upload(world: &mut World, mesh: &MeshData, weapon: bool) -> Self {
-        let clean = world.add_mesh(mesh);
-        let worn = if weapon {
-            world.add_mesh(&scarred(mesh))
-        } else {
-            clean
-        };
-        Self { clean, worn }
-    }
-
-    pub fn select(self, damaged: bool) -> MeshId {
-        if damaged { self.worn } else { self.clean }
-    }
-}
-
 pub(super) fn weapon_surface(key: &str) -> bool {
     key.starts_with("weapon.") || key.starts_with("mod.")
 }
 
-fn scarred(source: &MeshData) -> MeshData {
+pub(super) fn scarred(source: &MeshData) -> MeshData {
     let mut mesh = source.clone();
     mesh.colors.resize(mesh.positions.len(), Vec4::ONE);
     for (&p, colour) in mesh.positions.iter().zip(&mut mesh.colors) {
@@ -92,6 +69,10 @@ fn gouges(source: &MeshData, mesh: &mut MeshData) {
             mesh.colors.push(Vec3::splat(intensity).extend(1.));
             if let Some(&uv) = source.uvs.get(a) {
                 mesh.uvs.push(uv);
+            }
+            if !source.uvs_1.is_empty() {
+                // Bare metal, whatever the atlas has painted there.
+                mesh.uvs_1.push(super::kit::MODELS_WHITE);
             }
             if let Some(&tangent) = source.tangents.get(a) {
                 mesh.tangents.push(tangent);

@@ -3,8 +3,9 @@
 
 use crate::arena_art::ArenaArt;
 use crate::audio::Sounds;
+use crate::builder::pictures::Pictures;
 use crate::builder::saved::{self, SavedBuild, SavedBuilds};
-use crate::builder::view::{Action, Builder, Stage, death_prompt};
+use crate::builder::view::{Action, Builder, Finger, Stage, death_prompt};
 use crate::camera::{self, Follow};
 use crate::controls::{
     Controls, Look, LookInput, PRIMARY_BUTTON, PadState, Selection, WheelDelta, standard,
@@ -44,9 +45,7 @@ pub type GpuReady = Result<Gpu, String>;
 
 /// The browser's robot kit fetch result, filled in when it finishes.
 #[cfg(target_arch = "wasm32")]
-type KitInbox = std::rc::Rc<
-    std::cell::RefCell<Option<Result<(Vec<robots::kit::Plan>, robots::load::Files), String>>>,
->;
+type KitInbox = std::rc::Rc<std::cell::RefCell<Option<Result<robots::load::Prepared, String>>>>;
 
 /// Where the browser fetches the kits: `robot-kit/`, `weapon-kit/`, `locomotion-kit/` and
 /// `arena-kit/` beside the page (`scripts/build-web.sh`).
@@ -62,7 +61,7 @@ fn fetch_kit(bundles: &'static [robots::kit::Bundle]) -> KitInbox {
     let inbox = KitInbox::default();
     let filled = inbox.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let fetched = robots::load::fetch(KIT_URL, bundles).await;
+        let fetched = robots::load::Prepared::fetch(KIT_URL, bundles).await;
         *filled.borrow_mut() = Some(fetched);
     });
     inbox
@@ -127,6 +126,12 @@ pub struct App {
     menu: Menu,
     /// The maps' previews in the GPU's world, once it is up.
     previews: Option<Previews>,
+    /// The parts' pictures there too, once the builder has been open.
+    pictures: Option<Rc<Pictures>>,
+    /// An offscreen app draws its builder as on a phone, with this many pixels to a CSS pixel
+    /// ([`Self::as_phone`]).
+    touch_look: bool,
+    density: f32,
     /// The robot the next match from the menu plays (the Workshop's Done, the last Ready; kept
     /// across restarts, shooter#155), the save it was readied as (empty: none), and its control
     /// layout is the driver's.
@@ -171,6 +176,9 @@ pub struct App {
     /// What the page shows (`data-menu` on its body while the menu or Workshop is open).
     #[cfg(target_arch = "wasm32")]
     page_menu: bool,
+    /// Queue the alternate preset behind the first browser menu draw.
+    #[cfg(target_arch = "wasm32")]
+    prime_after_menu: bool,
     controls: Controls,
     look: Look,
     look_input: LookInput,
@@ -217,6 +225,9 @@ pub struct App {
     local_swing: f32,
     started: Instant,
     last_frame: Instant,
+    fps: FrameRate,
+    slowdown: Slowdown,
+    trace: Option<crate::trace::Trace>,
     /// Seconds not yet simulated.
     accumulator: f32,
     previous_center: [f32; 3],
@@ -238,13 +249,16 @@ pub struct App {
     builder: Option<Builder>,
     /// Whether the page shows the builder (the browser hides its own overlays then).
     #[cfg(target_arch = "wasm32")]
-    builder_shown: bool,
+    builder_shown: Option<bool>,
     /// What the page last published of the open builder (`window.shooterBuilder`).
     #[cfg(target_arch = "wasm32")]
     builder_readout: String,
     /// The page's touch controls held as keys and buttons (phones and tablets).
     #[cfg(target_arch = "wasm32")]
     touch: crate::touch::Touch,
+    /// What the page's touch controls last showed ([`crate::touch::readout`]).
+    #[cfg(target_arch = "wasm32")]
+    touch_readout: String,
     /// The pointer is locked to the game (native: grabbed; web: Pointer Lock), or the touch
     /// controls play.
     captured: bool,
@@ -381,7 +395,7 @@ impl App {
         let yaw = game
             .as_ref()
             .and_then(Game::map)
-            .map_or(0, |map| map.arena().spawn_yaw);
+            .map_or(0, |map| map.arena_template().spawn_yaw);
         let prefs = crate::prefs::platform();
         let mut app = Self {
             proxy: Some(proxy),
@@ -394,6 +408,9 @@ impl App {
             game,
             menu: Menu::new(prefs.clone()),
             previews: None,
+            pictures: None,
+            touch_look: false,
+            density: 1.0,
             active: shooter_sim::Assembly::default(),
             active_name: String::new(),
             prefs,
@@ -416,6 +433,8 @@ impl App {
             menu_readout: String::new(),
             #[cfg(target_arch = "wasm32")]
             page_menu: false,
+            #[cfg(target_arch = "wasm32")]
+            prime_after_menu: false,
             controls: Controls::new(),
             pads: gilrs::Gilrs::new()
                 .inspect_err(|error| crate::log(&format!("gamepads unavailable: {error}")))
@@ -445,6 +464,9 @@ impl App {
             local_swing: f32::INFINITY,
             started: now,
             last_frame: now,
+            fps: FrameRate::default(),
+            slowdown: Slowdown::default(),
+            trace: crate::trace::Trace::requested(),
             accumulator: 0.0,
             previous_center: center,
             center,
@@ -457,11 +479,13 @@ impl App {
             sent: Intent::IDLE,
             builder: None,
             #[cfg(target_arch = "wasm32")]
-            builder_shown: false,
+            builder_shown: None,
             #[cfg(target_arch = "wasm32")]
             builder_readout: String::new(),
             #[cfg(target_arch = "wasm32")]
             touch: crate::touch::Touch::default(),
+            #[cfg(target_arch = "wasm32")]
+            touch_readout: String::new(),
             captured: false,
             #[cfg(target_arch = "wasm32")]
             pointer_requested: false,
@@ -540,6 +564,44 @@ impl App {
         Builder::new(build, stage)
             .with_store(self.builds.clone())
             .with_controls(self.driver.layout.as_ref())
+            .with_look(self.pictures.clone(), self.fingers())
+    }
+
+    /// Whether this is a touch device: the page measures its notch.
+    fn fingers(&self) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        let touching = self.touch.inset().is_some();
+        #[cfg(not(target_arch = "wasm32"))]
+        let touching = self.touch_look;
+        touching
+    }
+
+    /// Readies the open builder for this frame: the parts' pictures, decoded the first time a
+    /// builder opens, and the window it is drawn in.
+    fn dress_builder(&mut self) {
+        let (Some(builder), Some(gpu)) = (&mut self.builder, &mut self.gpu) else {
+            return;
+        };
+        if self.pictures.is_none() {
+            self.pictures = Pictures::new(&mut gpu.world)
+                .inspect_err(|error| crate::log(error))
+                .ok()
+                .map(Rc::new);
+            builder.show_pictures(self.pictures.clone());
+        }
+        // The pointer arrives in the window's pixels, the frame is the surface's.
+        if let Some(window) = &self.window {
+            let size = window.inner_size();
+            builder.resize(size.width, size.height);
+            #[cfg(target_arch = "wasm32")]
+            let insets = self.touch.insets();
+            #[cfg(not(target_arch = "wasm32"))]
+            let insets = [0.0; 2];
+            #[allow(clippy::cast_possible_truncation)]
+            builder.screen(window.scale_factor() as f32, insets);
+        } else if self.touch_look {
+            builder.screen(self.density, [0.0; 2]);
+        }
     }
 
     /// Opens the builder between lives on the build the robot comes back as: its respawn waits
@@ -666,6 +728,11 @@ impl App {
     fn field_update(&mut self, opening: bool) {
         let Some(game) = &self.game else { return };
         let Some((me, _)) = game.local_fighter() else {
+            // Destroyed. Playing by touch goes on at once; a mouse has to be caught again.
+            #[cfg(target_arch = "wasm32")]
+            if self.in_field() && self.touch.on() {
+                self.close_field();
+            }
             if self.in_field() {
                 self.builder = None;
             }
@@ -678,10 +745,11 @@ impl App {
             .and_then(|item| item.install)
             .map(|i| i.remaining);
         if opening {
-            self.builder = Some(Builder::field(
-                build,
-                self.controls.key_label(crate::controls::SALVAGE),
-            ));
+            self.builder = Some(
+                Builder::field(build, self.controls.key_label(crate::controls::SALVAGE))
+                    .with_blueprint(game.configured())
+                    .with_look(self.pictures.clone(), self.fingers()),
+            );
             if let Some(builder) = &mut self.builder
                 && let Some(frames) = game.local_frames()
             {
@@ -910,7 +978,7 @@ impl App {
         // Settings may have rebound controls since (shooter#74).
         self.controls.set_keymap(self.menu.prefs.keys.clone());
         self.reset_match();
-        let yaw = game.map().map_or(0, |map| map.arena().spawn_yaw);
+        let yaw = game.map().map_or(0, |map| map.arena_template().spawn_yaw);
         self.look = Look::new(radians(yaw));
         self.look_input = LookInput::default();
         let center = game.local_center().unwrap_or_default();
@@ -919,6 +987,7 @@ impl App {
         self.builder = None;
         #[cfg(target_arch = "wasm32")]
         crate::web::set_mode(&format!("Click to play: {label}"));
+        self.fps = FrameRate::default();
         self.match_label = Some(label);
         self.last_frame = Instant::now();
     }
@@ -935,6 +1004,7 @@ impl App {
         self.private_request = None;
         self.menu.private_settled();
         self.builder = None;
+        self.fps = FrameRate::default();
         self.match_label = None;
         self.reset_match();
         self.capture(false);
@@ -1106,17 +1176,24 @@ impl App {
             // Not drawing yet: the timed frames start once the GPU is up.
             return true;
         }
-        let Some(started) = self.profile.as_mut().map(crate::web::Profile::begin) else {
-            return false;
-        };
-        if !self.advance(Instant::now(), 1.0 / f32::from(TICK_HZ)) {
-            crate::fail("the scripted match failed");
-            return false;
-        }
         let Some(profile) = &mut self.profile else {
             return false;
         };
-        if profile.end(started) {
+        if !profile.complete() {
+            let started = profile.begin();
+            if !self.advance(Instant::now(), 1.0 / f32::from(TICK_HZ)) {
+                crate::fail("the scripted match failed");
+                return false;
+            }
+            let Some(profile) = &mut self.profile else {
+                return false;
+            };
+            profile.end(started);
+        }
+        if let Some(profile) = &self.profile
+            && profile.complete()
+            && !self.gpu.as_ref().is_some_and(|gpu| gpu.render_busy(true))
+        {
             // The cover broken by then (shooter#60), for captures to say what they show.
             let broken: Vec<u16> =
                 self.game
@@ -1179,7 +1256,7 @@ impl App {
         let yaw = game
             .as_ref()
             .and_then(Game::map)
-            .map_or(0, |map| map.arena().spawn_yaw);
+            .map_or(0, |map| map.arena_template().spawn_yaw);
         let mut app = Self {
             proxy: None,
             scripted: None,
@@ -1191,6 +1268,9 @@ impl App {
             game,
             menu: Menu::new(prefs.clone()),
             previews: None,
+            pictures: None,
+            touch_look: false,
+            density: 1.0,
             active: shooter_sim::Assembly::default(),
             active_name: String::new(),
             prefs,
@@ -1232,6 +1312,9 @@ impl App {
             local_swing: f32::INFINITY,
             started: now,
             last_frame: now,
+            fps: FrameRate::default(),
+            slowdown: Slowdown::default(),
+            trace: crate::trace::Trace::requested(),
             accumulator: 0.0,
             previous_center: center,
             center,
@@ -1244,7 +1327,7 @@ impl App {
             sent: Intent::IDLE,
             builder: None,
             #[cfg(target_arch = "wasm32")]
-            builder_shown: false,
+            builder_shown: None,
             #[cfg(target_arch = "wasm32")]
             builder_readout: String::new(),
             captured: false,
@@ -1330,6 +1413,24 @@ impl App {
         } else if self.on_leave() {
             self.back_to_menu(None);
         }
+    }
+
+    /// Draws an offscreen app's builder as on a phone held sideways whose screen has `density`
+    /// pixels to a CSS pixel.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub const fn as_phone(&mut self, density: f32) {
+        self.touch_look = true;
+        self.density = density;
+    }
+
+    /// A finger's tap in an offscreen app's builder, in frame pixels.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn tap(&mut self, x: f32, y: f32) {
+        let action = self.builder.as_mut().and_then(|builder| {
+            let down = builder.touch(0, Finger::Down, x, y);
+            down.or(builder.touch(0, Finger::Up, x, y))
+        });
+        self.builder_action(action);
     }
 
     /// Wheel input for an offscreen rebuild close-up.
@@ -1522,9 +1623,25 @@ impl App {
     /// The GPU is up: the effects and actors go into its world (and the arena, once known).
     fn attach(&mut self, mut gpu: Gpu) {
         self.effects = Some(Effects::new(&mut gpu.world));
+        #[cfg(target_arch = "wasm32")]
+        {
+            // Start the synchronous atmosphere work early on a saved Potato
+            // menu. Direct matches only need it if the player leaves for Settings.
+            if self.in_menu() && !self.menu.prefs.graphics.full_resolution() {
+                gpu.prime_menu_graphics();
+            } else {
+                self.prime_after_menu = true;
+            }
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.in_menu() {
+            gpu.prime_menu_graphics();
+        }
         // A new world has no ring yet.
         self.zone_marker = None;
         self.actors = Some(Actors::new(&mut gpu.world));
+        // A new world has none of the old one's textures.
+        self.pictures = None;
         self.previews = Previews::new(&mut gpu.world)
             .inspect_err(|error| crate::log(error))
             .ok();
@@ -1567,7 +1684,11 @@ impl App {
         let Some(fetched) = self.kit_inbox.borrow_mut().take() else {
             return;
         };
-        let kit = fetched.and_then(|(plans, files)| robots::load::finish(&plans, &files));
+        let start = self.trace.as_ref().map(|_| Instant::now());
+        let kit = fetched.and_then(robots::load::Prepared::finish);
+        if let (Some(trace), Some(start)) = (&mut self.trace, start) {
+            trace.frame.decode_ms += start.elapsed().as_secs_f64() * 1000.;
+        }
         if let Some(mut gpu) = self.gpu.take() {
             self.robots_ready(&mut gpu, kit);
             self.gpu = Some(gpu);
@@ -1583,7 +1704,11 @@ impl App {
         let Some(fetched) = self.arena_inbox.borrow_mut().take() else {
             return;
         };
-        let kit = fetched.and_then(|(plans, files)| robots::load::finish(&plans, &files));
+        let start = self.trace.as_ref().map(|_| Instant::now());
+        let kit = fetched.and_then(robots::load::Prepared::finish);
+        if let (Some(trace), Some(start)) = (&mut self.trace, start) {
+            trace.frame.decode_ms += start.elapsed().as_secs_f64() * 1000.;
+        }
         if let Some(mut gpu) = self.gpu.take() {
             self.arena_ready(&mut gpu, kit);
             self.gpu = Some(gpu);
@@ -1606,7 +1731,7 @@ impl App {
         let Some(Err(error)) = &self.arena_art else {
             return None;
         };
-        (!map.arena().placements.is_empty())
+        (map.is_hall() || !map.arena_template().placements.is_empty())
             .then(|| format!("{error}: the arena is drawn as boxes"))
     }
 
@@ -1632,14 +1757,14 @@ impl App {
             return;
         };
         let arena = map.arena();
-        if !arena.placements.is_empty() && self.arena_art.is_none() {
+        if (map.is_hall() || !arena.placements.is_empty()) && self.arena_art.is_none() {
             return;
         }
         if let Some(old) = self.arena.take() {
             old.remove(&mut gpu.world);
         }
         let art = self.arena_art.as_ref().and_then(|art| art.as_ref().ok());
-        self.arena = Some(scene::build(&mut gpu.world, &arena, art));
+        self.arena = Some(scene::build_map(&mut gpu.world, map, &arena, art));
         warm_up(gpu);
         self.backdrop = Backdrop::of(map, &arena);
         self.drawn = Some(map);
@@ -1663,6 +1788,19 @@ impl App {
         art.show(&mut gpu.world, placed, &snapshot.scenery);
     }
 
+    /// The drawn arena's lifts and belts `blend` (0..1) of a tick after the one before the last,
+    /// as the local fighter is drawn (predicted online).
+    fn show_machinery(&mut self, blend: f32) {
+        let (Some(gpu), Some(placed), Some(machinery)) = (
+            &mut self.gpu,
+            self.arena.as_ref().and_then(|arena| arena.placed.as_ref()),
+            self.game.as_ref().and_then(Game::machinery),
+        ) else {
+            return;
+        };
+        ArenaArt::run(&mut gpu.world, placed, machinery, blend);
+    }
+
     /// One frame of the main menu: its live view (the arena it shows and the robot the next
     /// match plays, the camera turning slowly round it; in Practice the chosen arena from above)
     /// under the menu's items.
@@ -1683,13 +1821,17 @@ impl App {
         let drawn = self.drawn == Some(self.menu.backdrop());
         let time = self.menu_seconds;
         let (eye, target) = if self.menu.screen == crate::menu::Screen::Practice {
-            // The arena from high over it, turning.
-            let angle = 0.7 + time * 0.05;
-            (
-                Vec3::new(angle.cos(), 0.0, angle.sin()) * 0.8 * spot.half
-                    + Vec3::Y * 0.75 * spot.half,
-                Vec3::ZERO,
-            )
+            // Keep the camera inside a roofed arena.
+            if let Some(view) = scene::interior_view(self.menu.backdrop(), time) {
+                view
+            } else {
+                let angle = 0.7 + time * 0.05;
+                (
+                    Vec3::new(angle.cos(), 0.0, angle.sin()) * 0.8 * spot.half
+                        + Vec3::Y * 0.75 * spot.half,
+                    Vec3::ZERO,
+                )
+            }
         } else {
             // The robot from in front, the arena behind it, the camera swaying slowly round it;
             // the robot right of the menu's column.
@@ -1742,9 +1884,16 @@ impl App {
         } else {
             None
         };
-        let ui = self
-            .menu
-            .frame(width, height, self.previews.as_ref(), loading);
+        let note = if self.menu.screen == crate::menu::Screen::Settings {
+            if self.menu.graphics_pending {
+                Some("Preparing graphics")
+            } else {
+                loading.or(self.fps.label.as_deref())
+            }
+        } else {
+            loading
+        };
+        let ui = self.menu.frame(width, height, self.previews.as_ref(), note);
         let lighting = self
             .drawn
             .map_or(scene::Lighting::GREYBOX, scene::Lighting::of);
@@ -1759,11 +1908,21 @@ impl App {
             scene.sky = None;
         }
         gpu.set_lighting(lighting);
-        if let Err(error) = gpu.render(&mut scene, &ui, 0) {
+        if let Err(error) = gpu.render_traced(&mut scene, &ui, 0, self.trace.as_mut()) {
             crate::log(&error);
         }
         #[cfg(target_arch = "wasm32")]
-        self.publish(self.menu.readout());
+        {
+            if std::mem::take(&mut self.prime_after_menu) {
+                gpu.prime_menu_graphics();
+            } else {
+                self.sounds.prepare_next();
+            }
+            if self.menu.screen == crate::menu::Screen::Settings {
+                gpu.prime_settings();
+            }
+            self.publish(self.menu.readout());
+        }
     }
 
     /// `window.shooterMenu = <json>`, when it changed: what the menu (or the match, or the
@@ -1808,6 +1967,9 @@ impl App {
             "inProcess": game.is_some_and(Game::in_process),
             "people": self.hosted_people(),
             "label": self.match_label,
+            "graphics": self.menu.prefs.graphics.name(),
+            "graphicsPending": self.menu.graphics_pending,
+            "averageFps": self.fps.average,
             "build": shooter_sim::wire::encode_build(&self.active)
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
@@ -1865,8 +2027,14 @@ impl App {
     #[cfg(target_arch = "wasm32")]
     fn poll_touch(&mut self) {
         let mut frame = crate::web::touch();
-        // The builder has the screen while it is open: the touch controls let go until it closes.
-        frame.on &= self.builder.is_none() && self.game.is_some();
+        // The builder has the screen while it is open: the touch controls let go until it closes,
+        // except the move stick while a robot is reassembled on its feet.
+        let field = self.in_field();
+        frame.on &= (self.builder.is_none() || field) && self.game.is_some();
+        if field {
+            frame.held = 0;
+            frame.look = [0.0; 2];
+        }
         if frame.on != self.touch.on() {
             // Tapping to play is the touch controls' capture: no pointer to lock.
             self.captured = frame.on;
@@ -1901,17 +2069,33 @@ impl App {
         if changes.edit && self.local_dead() {
             self.edit_robot();
         }
+        if self.captured && !frame.on {
+            let [dx, dy] = frame.look;
+            if dx != 0. || dy != 0. {
+                self.mouse_motion(dx, dy);
+                if let Some(trace) = &mut self.trace {
+                    trace.frame.locked_motion = Some(frame.look);
+                }
+            }
+        }
         if frame.on {
             self.board = self.touch.board();
             let [dx, dy] = frame
                 .look
                 .map(|pixels| pixels * crate::touch::LOOK_COUNTS_PER_PIXEL);
             if dx != 0.0 || dy != 0.0 {
-                self.look_input
-                    .mouse_scaled(dx, dy, self.menu.prefs.look_share());
-                self.driver.mouse(dx, dy);
+                self.mouse_motion(dx, dy);
             }
         }
+    }
+
+    fn mouse_motion(&mut self, dx: f64, dy: f64) {
+        self.look_input.mouse_scaled(
+            dx,
+            dy,
+            self.precision.sensitivity() * self.menu.prefs.look_share(),
+        );
+        self.driver.mouse(dx, dy);
     }
 
     fn poll_pads(&mut self) -> PadState {
@@ -2140,7 +2324,7 @@ impl App {
             return true;
         };
         self.sent = intent;
-        let tick = match game.tick(intent) {
+        let tick = match game.tick_traced(intent, self.trace.as_mut()) {
             Ok(tick) => tick,
             Err(error) => {
                 crate::log(&format!("the match failed: {error}"));
@@ -2214,6 +2398,9 @@ impl App {
         {
             self.local_swing = 0.0;
         }
+        if let Some(trace) = &mut self.trace {
+            trace.frame.shots += tick.report.volley.shots().len();
+        }
         for event in &tick.events {
             match *event {
                 Event::Hit {
@@ -2271,13 +2458,62 @@ impl App {
 
     fn frame(&mut self) {
         let now = Instant::now();
-        let seconds = (now - self.last_frame).as_secs_f32().min(0.25);
+        let elapsed = now - self.last_frame;
+        let window = self.fps.record(elapsed.as_secs_f64());
+        let seconds = elapsed.as_secs_f32().min(0.25);
+        self.lower_slow_graphics(window, seconds);
         self.last_frame = now;
         self.advance(now, seconds);
     }
 
+    /// Steps the graphics down while a WebGL match stays slow, for people who have not picked a
+    /// preset. For this session only: nothing is saved, and Settings overrides it for good.
+    fn lower_slow_graphics(&mut self, window: Option<f64>, seconds: f32) {
+        self.slowdown.shown = (self.slowdown.shown - seconds).max(0.0);
+        let playing = self.game.is_some() && self.builder.is_none();
+        if !playing
+            || self.menu.prefs.graphics_chosen
+            || !self.gpu.as_ref().is_some_and(Gpu::is_webgl)
+        {
+            self.slowdown.windows = 0;
+            return;
+        }
+        let Some(rate) = window else { return };
+        if self.slowdown.stays_slow(rate)
+            && let Some(lower) = self.menu.prefs.graphics.lower()
+        {
+            crate::log(&format!(
+                "{rate:.0} FPS: graphics lowered to {}",
+                lower.name()
+            ));
+            self.menu.prefs.graphics = lower;
+            self.slowdown.shown = Slowdown::NOTICE_SECONDS;
+        }
+    }
+
     /// `seconds` of play: the ticks they hold, then the drawing. False once the match fails.
     fn advance(&mut self, now: Instant, seconds: f32) -> bool {
+        if self.gpu.is_none() {
+            return self.advance_frame(now, seconds);
+        }
+        if let Some(trace) = &mut self.trace {
+            trace.begin();
+        }
+        let ok = self.advance_frame(now, seconds);
+        if let Some(trace) = &self.trace {
+            trace.finish(
+                self.game.as_ref().and_then(Game::snapshot).map(|s| s.tick),
+                self.robots.is_some() && self.arena_art.as_ref().is_some_and(Result::is_ok),
+                ok,
+            );
+        }
+        ok
+    }
+
+    fn advance_frame(&mut self, now: Instant, seconds: f32) -> bool {
+        if let Some(gpu) = &mut self.gpu {
+            self.menu.graphics_pending = gpu.set_graphics(self.menu.prefs.graphics);
+        }
         #[cfg(target_arch = "wasm32")]
         self.poll_kit();
         #[cfg(target_arch = "wasm32")]
@@ -2329,6 +2565,9 @@ impl App {
         } else {
             self.accumulator + seconds
         };
+        #[cfg(target_arch = "wasm32")]
+        let tick_start = self.profile.as_ref().map(|_| crate::web::now());
+        let tick_clock = self.trace.as_ref().map(|_| Instant::now());
         let mut ticks = 0;
         while self.accumulator >= tick {
             self.accumulator -= tick;
@@ -2341,14 +2580,27 @@ impl App {
                 return false;
             }
         }
+        #[cfg(target_arch = "wasm32")]
+        if let (Some(profile), Some(start)) = (&mut self.profile, tick_start) {
+            profile.tick_ms.push(crate::web::now() - start);
+        }
+        if let (Some(trace), Some(clock)) = (&mut self.trace, tick_clock) {
+            trace.frame.tick_ms = clock.elapsed().as_secs_f64() * 1000.;
+            trace.frame.capped = ticks > MAX_TICKS_PER_FRAME;
+            trace.frame.ticks = ticks.min(MAX_TICKS_PER_FRAME);
+        }
         let ticks = ticks.min(MAX_TICKS_PER_FRAME);
         self.draw_map();
         self.show_scenery();
         #[cfg(target_arch = "wasm32")]
-        if self.builder_shown != self.builder.is_some() {
-            self.builder_shown = self.builder.is_some();
-            crate::web::show_builder(self.builder_shown);
+        {
+            let shown = self.builder.is_some().then(|| self.in_field());
+            if self.builder_shown != shown {
+                self.builder_shown = shown;
+                crate::web::show_builder(shown);
+            }
         }
+        self.dress_builder();
         let in_field = self.in_field();
         if let Some(builder) = &mut self.builder
             && !in_field
@@ -2361,15 +2613,10 @@ impl App {
             if let Some(effects) = &mut self.effects {
                 effects.reset(&mut gpu.world);
             }
-            // The pointer arrives in the window's pixels, the frame is the surface's.
-            if let Some(window) = &self.window {
-                let size = window.inner_size();
-                builder.resize(size.width, size.height);
-            }
             let (width, height) = gpu.size();
             let robots = self.robots.as_mut().map(|robots| (&mut gpu.world, robots));
             let (mut scene, ui) = builder.frame(robots, width, height, seconds);
-            if let Err(error) = gpu.render(&mut scene, &ui, ticks) {
+            if let Err(error) = gpu.render_traced(&mut scene, &ui, ticks, self.trace.as_mut()) {
                 crate::log(&error);
             }
             #[cfg(target_arch = "wasm32")]
@@ -2389,12 +2636,13 @@ impl App {
             let readout = self.match_readout();
             self.publish(readout);
         }
+        let blend = self.accumulator / tick;
+        self.show_machinery(blend);
         let Some(game) = &self.game else {
             return true;
         };
         self.match_seconds += seconds;
 
-        let blend = self.accumulator / tick;
         let center = Vec3::from(self.previous_center).lerp(Vec3::from(self.center), blend);
         #[allow(clippy::cast_precision_loss)]
         let eye_above_center = self.previous_eye + (self.eye - self.previous_eye) * blend
@@ -2757,12 +3005,8 @@ impl App {
             && let Some(index) = robot_views.iter().position(|v| Some(v.slot) == local)
             && let Some(live) = frames[index].as_mut()
         {
-            if let Some(window) = &self.window {
-                let size = window.inner_size();
-                builder.resize(size.width, size.height);
-            }
             builder.sweep(sweep);
-            let view = builder.orbit(live, game.world(), gpu.size());
+            let view = builder.orbit(live, game.world(), gpu.size(), seconds);
             robot_views[index].build = view.build;
             robot_views[index].highlight = view.highlight;
             Some(view)
@@ -2821,6 +3065,36 @@ impl App {
                 ..*view
             })
             .collect();
+        let pivot = center * METRES_PER_UNIT;
+        let view = if let Some(orbit) = &orbit {
+            camera::View {
+                offset: orbit.eye - pivot,
+                forward: orbit.forward,
+                fov: orbit.fov,
+            }
+        } else {
+            let aim = reticle
+                .as_ref()
+                .map_or(forward, |mark| (mark.at - camera).normalize_or(forward));
+            let end = self.follow.combat_view(camera - pivot, aim, self.precision);
+            sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
+        };
+        self.handoff.record(view);
+        #[allow(clippy::cast_precision_loss)]
+        let detail = self.gpu.as_ref().map(|gpu| {
+            let (width, height) = gpu.size();
+            let detail = robots::detail::View::new(
+                pivot,
+                view,
+                height as f32 * gpu.graphics().render_scale(),
+                local,
+            );
+            if gpu.world.world.is_mirrored() && gpu.graphics() == crate::prefs::Graphics::Potato {
+                detail.with_culling(width as f32 / height as f32)
+            } else {
+                detail
+            }
+        });
         let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
         let drawn = match (&mut self.gpu, &mut self.robots) {
             (Some(gpu), Some(robots)) => robots.update_with_ghost(
@@ -2831,6 +3105,7 @@ impl App {
                 local
                     .zip(vitals.as_ref())
                     .map(|(slot, v)| (slot, v, self.controls.keymap().paired())),
+                detail,
             ),
             _ => Ok(Vec::new()),
         };
@@ -2863,7 +3138,7 @@ impl App {
                     ))
                 })
                 .collect();
-            robots.salvage(&mut gpu.world, &items);
+            robots.salvage_in_view(&mut gpu.world, &items, detail);
         }
         let drawn = drawn.unwrap_or_else(|error| {
             // A build the kit cannot draw: every fighter falls back to its box, and says why.
@@ -2898,10 +3173,11 @@ impl App {
                     &[],
                 );
             }
-            effects.decals.advance(
+            effects.decals.update(
                 &mut gpu.world,
                 seconds,
                 snapshot.map_or(&[], |s| s.scenery.as_slice()),
+                self.pending.iter().flat_map(|tick| &tick.events),
             );
             for tick in self.pending.drain(..) {
                 effects.play(&mut gpu.world, &tick.events, muzzle);
@@ -2965,21 +3241,6 @@ impl App {
         let lighting = self
             .drawn
             .map_or(scene::Lighting::GREYBOX, scene::Lighting::of);
-        let pivot = center * METRES_PER_UNIT;
-        let view = if let Some(orbit) = &orbit {
-            camera::View {
-                offset: orbit.eye - pivot,
-                forward: orbit.forward,
-                fov: orbit.fov,
-            }
-        } else {
-            let aim = reticle
-                .as_ref()
-                .map_or(forward, |mark| (mark.at - camera).normalize_or(forward));
-            let end = self.follow.combat_view(camera - pivot, aim, self.precision);
-            sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
-        };
-        self.handoff.record(view);
         let mut scene = scene::frame(pivot + view.offset, view.forward, point_lights, &lighting);
         scene.camera.fov_y = view.fov;
         // The drawn HUD: the held weapon (as predicted), the carried ones, chassis and energy.
@@ -3016,21 +3277,58 @@ impl App {
             .as_ref()
             .and_then(|mark| view.project(pivot, mark.at, width, height));
         self.overlay.paired = self.controls.keymap().paired();
+        #[cfg(target_arch = "wasm32")]
+        let inset = self.touch.inset();
+        #[cfg(not(target_arch = "wasm32"))]
+        let inset: Option<f32> = None;
+        #[allow(clippy::cast_precision_loss)]
+        let inset = inset.map(|share| share * width as f32 * 720.0 / height.max(1) as f32);
+        self.overlay.touch = inset;
         ui.extend(self.overlay.draw(vitals.as_ref(), width, height, seconds));
-        if let (Some(arena), Some(state)) = (&self.arena, game.snapshot()) {
-            #[allow(clippy::cast_precision_loss)]
-            let screen = render_engine::glam::vec2(width as f32, height as f32);
-            arena
-                .minimap
-                .draw(&mut ui, screen, pivot, view.forward, state, me);
-        }
         if let Some(control) = &control {
             ui.extend(crate::overlay::control_point(control, mine, width, height));
+        }
+        #[cfg(target_arch = "wasm32")]
+        if inset.is_some() {
+            use crate::touch::bit;
+            let carries = |weapon| {
+                vitals.as_ref().is_some_and(|v: &crate::overlay::Vitals| {
+                    v.carried
+                        .iter()
+                        .any(|m| m.armed && m.instance.weapon == weapon)
+                })
+            };
+            let carried =
+                local.is_some_and(|slot| shooter_sim::salvage::carried(&salvage_items, slot) > 0);
+            let guns = vitals.as_ref().map_or(0, |v| v.cards().len());
+            let offers = [
+                (bit::MELEE, carries(Weapon::EnergyBlade)),
+                (bit::GRAPPLE, carries(Weapon::Grapple)),
+                (bit::ALL_GUNS, guns > 1),
+                (bit::COLLECT, claimable.is_some()),
+                (bit::SALVAGE, carried),
+                (bit::RESUPPLY, resupply_here.is_some()),
+                (
+                    bit::REPAIR,
+                    repair.as_ref().is_some_and(|r| r.repairable > 0),
+                ),
+                (bit::DESTRUCT, stranded || destruct.is_some()),
+                (bit::EDIT, respawn_in.is_some()),
+            ]
+            .into_iter()
+            .filter_map(|(bit, now)| now.then_some(bit))
+            .sum();
+            let readout = crate::touch::readout(vitals.as_ref(), offers);
+            if readout != self.touch_readout {
+                crate::web::publish_touch(&readout);
+                self.touch_readout = readout;
+            }
         }
         if let Some(repair) = &repair {
             ui.extend(repair_panel(repair, height));
         }
-        if let Some(ticks) = respawn_in {
+        // On a touch device the page has the time and the button.
+        if let Some(ticks) = respawn_in.filter(|_| inset.is_none()) {
             ui.extend(death_prompt(
                 f32::from(u16::try_from(ticks).unwrap_or(u16::MAX)) / f32::from(TICK_HZ),
                 width,
@@ -3039,7 +3337,7 @@ impl App {
         }
         // The page's touch button when the touch controls play, else the bound key.
         #[cfg(target_arch = "wasm32")]
-        let touching = self.touch.on();
+        let touching = inset.is_some();
         #[cfg(not(target_arch = "wasm32"))]
         let touching = false;
         let destruct_label = self.controls.key_label(crate::controls::SELF_DESTRUCT);
@@ -3098,6 +3396,7 @@ impl App {
                     aim: self.overlay.aim,
                     intent: self.sent,
                     rebuild: (!touching).then_some(&salvage_label),
+                    diagram: inset.map_or([0.; 2], |inset| [inset + 259., -471.]).into(),
                     size: (width, height),
                 },
                 seconds,
@@ -3117,7 +3416,18 @@ impl App {
                 height,
             ));
         }
-        ui.extend(crate::menu::match_items(width, height, leave, label));
+        let lowered = (self.slowdown.shown > 0.0).then(|| {
+            let name = self.menu.prefs.graphics.name();
+            format!("Slow frame rate: graphics now {name}")
+        });
+        ui.extend(crate::menu::match_items(
+            width,
+            height,
+            leave,
+            // The page's score line has its place while a touch device plays.
+            label.filter(|_| inset.is_none() || leave.is_some()),
+            lowered.as_deref().or(self.fps.label.as_deref()),
+        ));
         if let Some(handling) = tuning {
             ui.extend(self.panel.items(width, height, handling, pointer));
         }
@@ -3144,10 +3454,79 @@ impl App {
             );
         }
         gpu.set_lighting(lighting);
-        if let Err(error) = gpu.render(&mut scene, &ui, ticks) {
+        #[cfg(target_arch = "wasm32")]
+        let render_start = self.profile.as_ref().map(|_| crate::web::now());
+        if let Err(error) = gpu.render_traced(&mut scene, &ui, ticks, self.trace.as_mut()) {
             crate::log(&error);
+            #[cfg(target_arch = "wasm32")]
+            if self.profile.is_some() {
+                crate::fail(&error);
+                return false;
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        if let (Some(profile), Some(start)) = (&mut self.profile, render_start) {
+            profile.render_ms.push(crate::web::now() - start);
         }
         true
+    }
+}
+
+/// Live frame cadence, independent of the fixed simulation step and its catch-up cap.
+/// Scripted captures use their own clock and keep timing text out of the picture.
+#[derive(Default)]
+struct FrameRate {
+    seconds: f64,
+    intervals: u32,
+    average: Option<f64>,
+    label: Option<String>,
+}
+
+impl FrameRate {
+    /// Counts a frame, and gives the average of a window it completes.
+    fn record(&mut self, elapsed: f64) -> Option<f64> {
+        self.seconds += elapsed;
+        self.intervals += 1;
+        if self.seconds >= 1.0 {
+            let rate = f64::from(self.intervals) / self.seconds;
+            self.average = Some(rate);
+            self.label = Some(format!("Avg FPS {rate:.0}"));
+            self.seconds = 0.0;
+            self.intervals = 0;
+            return Some(rate);
+        }
+        None
+    }
+}
+
+/// How long a match has been slow ([`App::lower_slow_graphics`]).
+#[derive(Default)]
+struct Slowdown {
+    /// Slow windows in a row.
+    windows: u8,
+    /// Seconds the notice stays up.
+    shown: f32,
+}
+
+impl Slowdown {
+    /// Slower than this is slow. Below 30, where battery savers cap a browser that keeps up.
+    const FPS: f64 = 27.0;
+    /// Enough windows of a second to outlast a match's first frames or a switch of preset.
+    const WINDOWS: u8 = 4;
+    const NOTICE_SECONDS: f32 = 6.0;
+
+    /// Whether a window at `rate` makes it slow for long enough, which starts the count again.
+    fn stays_slow(&mut self, rate: f64) -> bool {
+        self.windows = if rate < Self::FPS {
+            self.windows + 1
+        } else {
+            0
+        };
+        let slow = self.windows >= Self::WINDOWS;
+        if slow {
+            self.windows = 0;
+        }
+        slow
     }
 }
 
@@ -3232,8 +3611,14 @@ impl ApplicationHandler<GpuReady> for App {
         let Some(proxy) = self.proxy.clone() else {
             return;
         };
+        let graphics = self.menu.prefs.graphics;
         let create = async move {
-            let _ = proxy.send_event(Gpu::new(window).await);
+            let gpu = Gpu::new(window, graphics).await;
+            #[cfg(target_arch = "wasm32")]
+            if gpu.is_ok() {
+                robots::transcode::before_first_upload().await;
+            }
+            let _ = proxy.send_event(gpu);
         };
         #[cfg(not(target_arch = "wasm32"))]
         pollster::block_on(create);
@@ -3356,17 +3741,19 @@ impl ApplicationHandler<GpuReady> for App {
                 };
                 self.builder_action(action);
             }
-            // On a touch screen a finger is the left button: tap to pick and press, drag to place.
             WindowEvent::Touch(touch) if self.builder.is_some() => {
-                let action = self.builder.as_mut().and_then(|builder| {
-                    #[allow(clippy::cast_possible_truncation)]
-                    builder.cursor_moved(touch.location.x as f32, touch.location.y as f32);
-                    match touch.phase {
-                        TouchPhase::Started => builder.mouse(false, true),
-                        TouchPhase::Ended | TouchPhase::Cancelled => builder.mouse(false, false),
-                        TouchPhase::Moved => None,
-                    }
-                });
+                let phase = match touch.phase {
+                    TouchPhase::Started => Finger::Down,
+                    TouchPhase::Moved => Finger::Moved,
+                    TouchPhase::Ended => Finger::Up,
+                    TouchPhase::Cancelled => Finger::Cancelled,
+                };
+                #[allow(clippy::cast_possible_truncation)]
+                let (x, y) = (touch.location.x as f32, touch.location.y as f32);
+                let action = self
+                    .builder
+                    .as_mut()
+                    .and_then(|builder| builder.touch(touch.id, phase, x, y));
                 self.builder_action(action);
             }
             WindowEvent::MouseWheel { delta, .. } if self.builder.is_some() => {
@@ -3483,6 +3870,16 @@ impl ApplicationHandler<GpuReady> for App {
                     self.controls.key_up(code);
                 }
             }
+            // Wait before taking any inputs or draining mirror deltas. The next
+            // live frame includes the elapsed time in ordinary fixed-step catch-up.
+            #[cfg(target_arch = "wasm32")]
+            WindowEvent::RedrawRequested
+                if self.gpu.as_ref().is_some_and(|gpu| gpu.render_busy(false)) =>
+            {
+                if let Some(window) = &self.window {
+                    window.request_redraw();
+                }
+            }
             #[cfg(target_arch = "wasm32")]
             WindowEvent::RedrawRequested if self.profile.is_some() => {
                 if self.profiled_frame()
@@ -3505,31 +3902,56 @@ impl ApplicationHandler<GpuReady> for App {
         if let DeviceEvent::MouseMotion { delta: (dx, dy) } = event
             && self.captured
         {
-            self.look_input.mouse_scaled(
-                dx,
-                dy,
-                self.precision.sensitivity() * self.menu.prefs.look_share(),
-            );
-            self.driver.mouse(dx, dy);
+            self.mouse_motion(dx, dy);
         }
     }
 }
 
-/// Compiles the pipelines `gpu`'s world now needs ([`Gpu::warm_up`], render-engine #245), behind
-/// the loading (the GPU's first frame, a kit arriving, an arena shown), and says how many and how
-/// long they took when there were any: startup evidence.
-fn warm_up(gpu: &Gpu) {
+/// Report time spent issuing warm-up requests. WebGPU can finish them later.
+fn warm_up(gpu: &mut Gpu) {
     let started = web_time::Instant::now();
-    let compiled = gpu.warm_up();
-    if compiled > 0 {
+    let requested = gpu.warm_up();
+    if requested > 0 {
         crate::log(&format!(
-            "render-engine warm-up: {compiled} pipelines in {:.0} ms",
+            "render-engine warm-up: {requested} pipelines requested in {:.0} ms",
             started.elapsed().as_secs_f64() * 1_000.0
         ));
     }
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn live_fps_uses_whole_unclamped_windows() {
+        let mut rate = super::FrameRate::default();
+        rate.record(0.25);
+        assert_eq!(rate.average, None);
+        rate.record(0.75);
+        assert_eq!(rate.average, Some(2.0));
+        rate.record(1.25);
+        assert_eq!(rate.average, Some(0.8));
+    }
+
+    #[test]
+    fn only_a_lasting_slowdown_lowers_the_graphics_one_step_at_a_time() {
+        use crate::prefs::Graphics;
+        let mut slowdown = super::Slowdown::default();
+        let mut play = |rates: &[f64]| {
+            rates
+                .iter()
+                .filter(|&&rate| slowdown.stays_slow(rate))
+                .count()
+        };
+        assert_eq!(play(&[14.0, 14.0, 14.0, 60.0]), 0, "a hitch passes");
+        assert_eq!(play(&[29.4; 20]), 0, "a 30 FPS cap is not slow");
+        assert_eq!(play(&[0.2, 60.0, 60.0]), 0, "a tab in the background");
+        assert_eq!(play(&[14.0; 4]), 1);
+        assert_eq!(play(&[20.0; 3]), 0, "the lower preset gets its own time");
+        assert_eq!(play(&[20.0]), 1);
+        assert_eq!(Graphics::Standard.lower(), Some(Graphics::Balanced));
+        assert_eq!(Graphics::Balanced.lower(), Some(Graphics::Potato));
+        assert_eq!(Graphics::Potato.lower(), None);
+    }
+
     use shooter_sim::robot::{ARMORY, HEAVY, STANDARD};
 
     #[test]

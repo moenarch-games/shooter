@@ -47,10 +47,17 @@ real players.
    (on the default map; `--map <id>` picks another, and the summary line names it)
    offscreen at 1280x720, one tick per frame, with the local fighter played by the replays'
    scripted person 0. The script runs it once more to record its frame times (mean, p50, p95,
-   max). `WGPU_FORCE_FALLBACK_ADAPTER=1` picks lavapipe, as CI does. `profile.yml` runs it on
-   `main` and on PRs that touch the crates, and uploads `OUT` as the
-   `validate-repo-artifacts-profile` artifact. The numbers are evidence only: nothing gates on
-   them, and lavapipe frame times measure a CPU rasterizer, not a GPU.
+   max). `WGPU_FORCE_FALLBACK_ADAPTER=1` picks lavapipe, as CI does. The nightly or
+   manually dispatched `profile.yml` uploads `OUT` as the `validate-repo-artifacts-profile`
+   artifact. The native lane needs Node for the trace and the command sample checks.
+   Each of the three client measurements gets up to 45 minutes on the CPU rasterizer.
+   The 195-minute job also covers the build, replay and separate trace. The bot and
+   client captures both check every measured iteration in the bundle before printing
+   statistics. Missing iterations, timeouts and failed exits invalidate the capture.
+   Use `node scripts/performance/process.mjs BUNDLE` to check a downloaded command
+   bundle. Frame times and memory remain advisory. To investigate an individual job,
+   dispatch `profile.yml` with `lane` set to `native`, `web` or `menu-web`.
+   The default and the nightly schedule run all three.
 
    The web lane builds `web/dist` and captures `profiles/web-client.yaml`, a `browser-journey`
    (collector `browser-chromium`). `scripts/profile-web-journey.mjs` serves `web/dist` on
@@ -61,9 +68,10 @@ real players.
    `window.shooterProfile` to its frame times: `workMs` is the frame's work (tick, scene, GPU
    submission) and `intervalMs` is the time between frames, which includes waiting on the GPU.
    The journey writes it (or the page's error, adapter and last console lines) to
-   `web-client/frames.json`. Chromium has no GPU in CI, so WebGPU runs on SwiftShader
-   (`--use-webgpu-adapter=swiftshader`; with `--use-angle=swiftshader` as well the GPU process
-   died on a hosted runner). The browser run is 120 frames, not 600, because on SwiftShader
+   `web-client/frames.json`. The Linux profile uses SwiftShader through Vulkan for
+   WebGPU and ANGLE. It checks the game's adapter and waits for the first rendered
+   frame's queue work to complete. See [the browser checks](performance.md).
+   The browser run stops at 120 frames because on SwiftShader
    render-engine's particle staging belt fails after about 200 frames
    ([render-engine#108](https://github.com/moritzbrantner/render-engine/issues/108)). A hardware
    adapter runs 600 cleanly. It needs Node, `bun install` (Playwright)
@@ -74,9 +82,8 @@ real players.
    (after `scripts/build-web.sh`) opens `?frames=<n>&map=<id>` for each shot in headless
    Chromium at 1280x720 and screenshots the run's last frame as `OUT/NAME.png`; the run is
    deterministic, so a map and frame count always draw the same frame, and
-   `window.shooterProfile.broken` lists the placements broken by then (shooter#60). It needs a
-   GPU (Vulkan): SwiftShader's WebGPU frames do not reach Chromium's page screenshot (the canvas
-   comes out blank), so the CI profile flags cannot capture. The browser captures in
+   `window.shooterProfile.broken` lists the placements broken by then (shooter#60). Use a
+   hardware GPU (Vulkan) for captures. SwiftShader screenshots can have a blank canvas. The browser captures in
    `docs/captures/{49,53,55,60}/browser-*.png` came from it. The browser run is not the native
    `--frames` run frame for frame: the two clients draw the same frames for about 120 ticks,
    then the matches part.

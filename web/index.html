@@ -10,6 +10,13 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="theme-color" content="#10131a" />
     <title>shooter</title>
+    <!-- Start the module and all four kits together. Match fetch's credentials mode so
+         wasm-bindgen and the pinned kit loader consume these responses directly. -->
+    <link rel="preload" as="fetch" crossorigin href="./shooter_client_bg.wasm" fetchpriority="high" />
+    <link rel="preload" as="fetch" crossorigin href="./arena-kit/kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./robot-kit/kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./weapon-kit/kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./locomotion-kit/kit.tar" />
     <script type="importmap">
       {"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}
     </script>
@@ -60,6 +67,23 @@
       body[data-menu] #touch {
         display: none;
       }
+      /* Reassembling the robot on its feet: the left thumb still moves it. The rest of the screen
+         is the game's (the layer lets it through). */
+      body[data-touch][data-playing][data-builder="field"] #touch {
+        display: block;
+        pointer-events: none;
+      }
+      body[data-builder="field"] #touch > :not(#touch-move, #touch-stick) {
+        display: none;
+      }
+      body[data-builder="field"] #touch-move {
+        top: 45%;
+        width: calc(env(safe-area-inset-left) + 20%);
+        pointer-events: auto;
+      }
+      body[data-builder="field"] #touch-stick {
+        left: calc(env(safe-area-inset-left) + 74px);
+      }
       #touch-look {
         position: absolute;
         inset: 0;
@@ -74,16 +98,16 @@
       #touch-stick {
         position: absolute;
         pointer-events: none;
-        width: 120px;
-        height: 120px;
-        margin: -60px 0 0 -60px;
-        border: 2px solid rgb(255 255 255 / 30%);
+        width: 116px;
+        height: 116px;
+        margin: -58px 0 0 -58px;
+        border: 2px solid rgb(255 255 255 / 28%);
         border-radius: 50%;
-        background: rgb(255 255 255 / 6%);
-        left: calc(env(safe-area-inset-left) + 110px);
-        bottom: 60px;
+        background: rgb(255 255 255 / 5%);
+        left: calc(env(safe-area-inset-left) + 112px);
+        bottom: 26px;
         top: auto;
-        opacity: 0.5;
+        opacity: 0.45;
       }
       #touch-stick[data-active] {
         bottom: auto;
@@ -93,102 +117,245 @@
         position: absolute;
         left: 50%;
         top: 50%;
-        width: 52px;
-        height: 52px;
-        margin: -26px 0 0 -26px;
+        width: 50px;
+        height: 50px;
+        margin: -25px 0 0 -25px;
         border-radius: 50%;
         background: rgb(255 255 255 / 35%);
       }
-      #touch button {
+      /* Pushed past its ring, the stick sprints. */
+      #touch-stick[data-sprint] {
+        border-color: #ef8b22;
+      }
+      #touch-stick[data-sprint] #touch-knob {
+        background: #ef8b22;
+      }
+      #touch-stick[data-sprint]::before {
+        content: "SPRINT";
         position: absolute;
-        width: 58px;
-        height: 58px;
-        padding: 0;
-        border: 2px solid rgb(255 255 255 / 35%);
-        border-radius: 50%;
-        background: rgb(16 19 26 / 40%);
-        color: #e6e9ef;
-        font: 600 11px/1.1 system-ui, sans-serif;
-        letter-spacing: 0.02em;
+        left: 0;
+        right: 0;
+        top: -48px;
+        text-align: center;
+        font: 600 11px system-ui, sans-serif;
+        color: #ef8b22;
+      }
+      #touch button {
         touch-action: none;
         -webkit-tap-highlight-color: transparent;
+        color: #e6e9ef;
+        font: 600 10px/1.1 system-ui, sans-serif;
+        letter-spacing: 0.02em;
+        border: 2px solid rgb(255 255 255 / 30%);
+        background: rgb(16 19 26 / 46%);
+        padding: 0;
+      }
+      #touch button[hidden] {
+        display: none;
       }
       #touch button[data-held] {
-        background: rgb(61 111 216 / 70%);
-        border-color: rgb(255 255 255 / 70%);
+        background: rgb(239 139 34 / 62%);
+        border-color: rgb(255 255 255 / 75%);
       }
-      /* The right thumb's cluster, above the drawn weapon panel in the bottom right corner. */
+      #touch svg {
+        display: block;
+        margin: 0 auto 2px;
+        width: 22px;
+        height: 22px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      /* The right thumb rests on Fire in the corner; the rest lie on arcs around it. */
+      #touch-thumb button {
+        position: absolute;
+        right: calc(env(safe-area-inset-right) + var(--x));
+        bottom: calc(env(safe-area-inset-bottom) + var(--y));
+        width: var(--size, 58px);
+        height: var(--size, 58px);
+        border-radius: 50%;
+      }
       #touch .fire {
-        width: 86px;
-        height: 86px;
-        right: calc(env(safe-area-inset-right) + 30px);
-        bottom: 112px;
-        font-size: 14px;
-        background: rgb(200 60 60 / 45%);
+        --x: 30px;
+        --y: 26px;
+        --size: 96px;
+        font-size: 13px;
+        background: rgb(200 60 60 / 48%);
+      }
+      #touch .fire svg {
+        width: 34px;
+        height: 34px;
       }
       #touch .jump {
-        right: calc(env(safe-area-inset-right) + 132px);
-        bottom: 104px;
+        --x: 140px;
+        --y: 18px;
+        --size: 64px;
       }
-      #touch .crouch {
-        right: calc(env(safe-area-inset-right) + 214px);
-        bottom: 108px;
-      }
-      #touch .sprint {
-        right: calc(env(safe-area-inset-right) + 150px);
-        bottom: 176px;
-      }
-      #touch .melee {
-        right: calc(env(safe-area-inset-right) + 84px);
-        bottom: 212px;
+      #touch .aim {
+        --x: 130px;
+        --y: 94px;
+        --size: 60px;
       }
       #touch .grapple {
-        right: calc(env(safe-area-inset-right) + 18px);
-        bottom: 212px;
+        --x: 70px;
+        --y: 140px;
       }
-      /* Precision aim (a toggle: turrets track the reticle) and every gun at once (held). */
-      #touch .aim {
-        right: calc(env(safe-area-inset-right) + 214px);
-        bottom: 186px;
+      #touch .melee {
+        --x: 6px;
+        --y: 146px;
+      }
+      #touch .crouch {
+        --x: 216px;
+        --y: 14px;
+        --size: 50px;
       }
       #touch .all-guns {
-        right: calc(env(safe-area-inset-right) + 150px);
-        bottom: 246px;
-        background: rgb(200 60 60 / 30%);
+        --x: 208px;
+        --y: 84px;
+        --size: 50px;
+        background: rgb(200 60 60 / 34%);
       }
-      #touch .previous,
-      #touch .next {
-        width: 46px;
+      /* A card a gun, bottom centre: tap one to hold it. */
+      #touch-guns {
+        position: absolute;
+        left: calc(env(safe-area-inset-left) + 210px);
+        right: calc(env(safe-area-inset-right) + 280px);
+        bottom: calc(env(safe-area-inset-bottom) + 10px);
+        display: flex;
+        justify-content: center;
+        gap: 6px;
+        pointer-events: none;
+      }
+      #touch-guns button {
+        flex: 0 1 112px;
+        min-width: 0;
         height: 46px;
-        bottom: 282px;
-        font-size: 20px;
+        border-radius: 8px;
+        pointer-events: auto;
+        overflow: hidden;
+        font: 600 11px/1.25 "Barlow Semi Condensed", system-ui, sans-serif;
+        white-space: nowrap;
+        text-transform: uppercase;
       }
-      #touch .previous {
-        right: calc(env(safe-area-inset-right) + 74px);
+      #touch-guns b {
+        display: block;
+        font-size: 17px;
+        line-height: 1.1;
       }
-      #touch .next {
-        right: calc(env(safe-area-inset-right) + 18px);
+      #touch-guns button[data-current] {
+        border-color: #ef8b22;
+        background: rgb(16 19 26 / 78%);
       }
-      /* Small buttons in a row along the top. */
+      #touch-guns button[data-lost] {
+        opacity: 0.4;
+        text-decoration: line-through;
+      }
+      /* What can be done here and now, over the cards. */
+      #touch-now {
+        position: absolute;
+        left: calc(env(safe-area-inset-left) + 210px);
+        right: calc(env(safe-area-inset-right) + 280px);
+        bottom: calc(env(safe-area-inset-bottom) + 66px);
+        display: flex;
+        justify-content: center;
+        gap: 8px;
+        pointer-events: none;
+      }
+      #touch-now button,
+      #touch-more button {
+        height: 44px;
+        padding: 0 16px;
+        border-radius: 22px;
+        font-size: 13px;
+        pointer-events: auto;
+        white-space: nowrap;
+      }
+      #touch-now button {
+        border-color: #6fd6c4;
+        background: rgb(20 70 66 / 70%);
+      }
+      #touch-now .destruct {
+        border-color: #ff6a5e;
+        background: rgb(120 30 26 / 70%);
+      }
       #touch-bar {
         position: absolute;
-        left: 50%;
-        top: calc(env(safe-area-inset-top) + 10px);
+        right: calc(env(safe-area-inset-right) + 14px);
+        top: calc(env(safe-area-inset-top) + 8px);
         display: flex;
-        gap: 4px;
-        max-width: 98vw;
-        flex-wrap: wrap;
-        justify-content: center;
-        width: max-content;
-        transform: translateX(-50%);
+        gap: 8px;
       }
-      #touch #touch-bar button {
-        position: static;
-        width: auto;
-        min-width: 46px;
-        height: 34px;
-        padding: 0 10px;
-        border-radius: 6px;
+      #touch-bar button {
+        width: 44px;
+        height: 40px;
+        border-radius: 10px;
+        font-size: 15px;
+      }
+      #touch-more {
+        position: absolute;
+        right: calc(env(safe-area-inset-right) + 14px);
+        top: calc(env(safe-area-inset-top) + 56px);
+        display: grid;
+        gap: 6px;
+      }
+      #touch-more[hidden] {
+        display: none;
+      }
+      #touch-more button {
+        background: rgb(16 19 26 / 88%);
+      }
+      /* A phone held upright, in a match or the Workshop: tapped, the page turns it where it may
+         (Android); elsewhere the person does. */
+      #touch-turn {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 3;
+        touch-action: none;
+        place-items: center;
+        align-content: center;
+        gap: 18px;
+        background: rgb(16 19 26 / 88%);
+        font: 600 20px system-ui, sans-serif;
+      }
+      #touch-turn svg {
+        width: 64px;
+        height: 64px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      @media (orientation: portrait) {
+        body[data-touch][data-playing]:not([data-menu]) #touch-turn,
+        body[data-touch][data-builder] #touch-turn {
+          display: grid;
+        }
+      }
+      /* The thumbs have the bottom corners: the page's text keeps to the top. */
+      body[data-touch] #hud {
+        font-size: 13px;
+      }
+      body[data-touch] #hud-bottom {
+        top: calc(env(safe-area-inset-top) + 12px);
+        bottom: auto;
+        max-width: 30%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      body[data-touch] #hud-feed {
+        right: auto;
+        left: calc(env(safe-area-inset-left) + 16px);
+        top: 92px;
+        text-align: left;
+      }
+      body[data-touch] #hud-robot,
+      body[data-touch]:not([data-playing]) #hud-bottom {
+        display: none;
       }
       #touch-play {
         display: none;
@@ -334,10 +501,8 @@
           the keys in Settings → Controls · F7 in practice: the handling panel
         </span>
         <span id="touch-help">
-          Best in landscape. Left thumb anywhere on the left to move · drag the rest of the screen
-          to look (also while holding Fire) · Sprint toggles · ‹ › cycle the weapons · Aim toggles
-          precision aim (turrets track the reticle) · All fires every gun · Edit rebuilds the robot
-          when destroyed
+          Left thumb: move, push past the ring to sprint · Right thumb: drag to look, also while
+          holding Fire · Tap a weapon to switch
         </span>
         <button id="touch-play" type="button">Tap to play</button>
       </div>
@@ -347,27 +512,35 @@
       <div id="touch-move"></div>
       <div id="touch-stick"><div id="touch-knob"></div></div>
       <!-- data-bit: crates/shooter-client/src/touch.rs `bit`. -->
-      <button class="fire" data-bit="1" data-look aria-label="Fire">FIRE</button>
-      <button class="jump" data-bit="2" aria-label="Jump">JUMP</button>
-      <button class="sprint" data-bit="4" data-toggle aria-label="Sprint">SPRINT</button>
-      <button class="crouch" data-bit="8" aria-label="Crouch">CROUCH</button>
-      <button class="melee" data-bit="16" aria-label="Energy blade">BLADE</button>
-      <button class="grapple" data-bit="32" data-look aria-label="Grapple">HOOK</button>
-      <button class="next" data-bit="64" aria-label="Next weapon">›</button>
-      <button class="previous" data-bit="128" aria-label="Previous weapon">‹</button>
-      <button class="aim" data-bit="16384" data-toggle aria-label="Precision aim (tap again to stop); turrets track the reticle">AIM</button>
-      <button class="all-guns" data-bit="32768" data-look aria-label="Fire every gun">ALL</button>
+      <div id="touch-thumb">
+        <button class="fire" data-bit="1" data-look aria-label="Fire"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7" /><path d="M12 2v5M12 17v5M2 12h5M17 12h5" /></svg>FIRE</button>
+        <button class="jump" data-bit="2" aria-label="Jump"><svg viewBox="0 0 24 24"><path d="M5 13l7-7 7 7M12 6v13" /></svg>JUMP</button>
+        <button class="aim" data-bit="16384" data-toggle aria-label="Precision aim (tap again to stop); turrets track the reticle"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="2.5" /></svg>AIM</button>
+        <button class="grapple" data-bit="32" data-look aria-label="Grapple"><svg viewBox="0 0 24 24"><path d="M7 3v9a5 5 0 0010 0V3M7 7h3M14 7h3" /></svg>HOOK</button>
+        <button class="melee" data-bit="16" aria-label="Energy blade"><svg viewBox="0 0 24 24"><path d="M20 4L9 15M6 12l6 6M7 17l-3 3" /></svg>BLADE</button>
+        <button class="crouch" data-bit="8" aria-label="Crouch"><svg viewBox="0 0 24 24"><path d="M5 11l7 7 7-7" /></svg>CROUCH</button>
+        <button class="all-guns" data-bit="32768" data-look aria-label="Fire every gun"><svg viewBox="0 0 24 24"><circle cx="7" cy="12" r="4" /><circle cx="17" cy="12" r="4" /></svg>ALL</button>
+      </div>
+      <div id="touch-now">
+        <button class="collect" data-bit="65536" data-now>Pick up</button>
+        <button class="salvage" data-bit="4096" data-now>Reassemble</button>
+        <button class="resupply" data-bit="8192" data-now>Hold to resupply</button>
+        <button class="repair" data-bit="256" data-now>Repair</button>
+        <button class="destruct" data-bit="2048" data-now>Self-destruct</button>
+        <button class="edit" data-bit="1024" data-now>Edit robot</button>
+      </div>
+      <div id="touch-guns"></div>
       <div id="touch-bar">
+        <button class="more" aria-label="More">⋯</button>
         <button class="pause" aria-label="Pause">❚❚</button>
-        <button class="board" data-bit="512" aria-label="Scores">Scores</button>
-        <button class="repair" data-bit="256" aria-label="Repair">Repair</button>
-        <button class="edit" data-bit="1024" aria-label="Edit robot">Edit</button>
-        <button class="destruct" data-bit="2048" aria-label="Self-destruct (tap again to cancel)">Destruct</button>
-        <button class="collect" data-bit="65536" aria-label="Pick up the nearest weapon">Pick up</button>
-        <button class="salvage" data-bit="4096" aria-label="Rebuild and equip nearby parts">Rebuild</button>
-        <button class="resupply" data-bit="8192" aria-label="Resupply at a station (hold)">Resupply</button>
+      </div>
+      <div id="touch-more" hidden>
+        <button data-bit="4096">Reassemble</button>
+        <button class="board" data-bit="512">Hold for scores</button>
+        <button class="destruct" data-bit="2048" aria-label="Self-destruct (tap again to cancel)">Self-destruct</button>
       </div>
     </div>
+    <div id="touch-turn"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="10" rx="2" /><path d="M8 4a7 7 0 018 0M16 1v3h-3" /></svg>Turn your phone sideways</div>
     <div id="error"></div>
     <script type="module">
       const overlay = document.getElementById("overlay");
@@ -390,14 +563,62 @@
         lookX: 0,
         lookY: 0,
         held: 0,
+        // Pressed since the game last read, even if already let go: between two slow frames a
+        // tap is over before anyone looks.
+        tapped: 0,
+      });
+      const SPRINT = 1 << 2;
+      import { accumulateMotion } from "./motion.js";
+      // Match winit's MouseDelta units. Chromium already supplies physical counts.
+      const physicalMouse = navigator.userAgentData?.brands?.some(({ brand }) => brand === "Chromium")
+        ?? navigator.userAgent.includes("Chrome/");
+      window.addEventListener("pointermove", (event) => {
+        accumulateMotion(event, document.pointerLockElement, touchState, physicalMouse ? 1 : devicePixelRatio);
+      }, { capture: true });
+      document.addEventListener("pointerlockchange", () => {
+        if (!touchState.on) touchState.lookX = touchState.lookY = 0;
       });
       const touchWanted =
         query.get("touch") === "1" ||
         (query.get("touch") !== "0" && matchMedia("(pointer: coarse)").matches);
       if (touchWanted && !query.get("frames")) {
         document.body.setAttribute("data-touch", "");
+        // What a notch takes of the width, for the HUD the game draws.
+        const probe = document.createElement("i");
+        probe.style.cssText =
+          "position:fixed;visibility:hidden;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)";
+        document.body.append(probe);
+        const measure = () => {
+          const { paddingLeft, paddingRight } = getComputedStyle(probe);
+          touchState.insetLeft = parseFloat(paddingLeft) / innerWidth;
+          touchState.insetRight = parseFloat(paddingRight) / innerWidth;
+        };
+        measure();
+        addEventListener("resize", measure);
+        // The game says what the buttons can do now, and which guns there are.
+        const guns = document.getElementById("touch-guns");
+        window.shooterTouchHud = ({ offers, weapons }) => {
+          for (const button of document.querySelectorAll("#touch [data-now], #touch .melee, #touch .grapple, #touch .all-guns")) {
+            button.hidden = !(offers & Number(button.dataset.bit));
+          }
+          while (guns.childElementCount > weapons.length) guns.lastChild.remove();
+          weapons.forEach(({ bit, name, ammo, held, armed }, i) => {
+            const card = guns.children[i] ?? guns.appendChild(document.createElement("button"));
+            card.dataset.bit = bit;
+            card.toggleAttribute("data-current", held);
+            card.toggleAttribute("data-lost", !armed);
+            const count = document.createElement("b");
+            count.textContent = ammo ?? "";
+            card.replaceChildren(name, count);
+          });
+        };
         const mode = document.getElementById("mode");
-        mode.textContent = mode.textContent.replace(/^Click to play: /, "");
+        const plain = () => {
+          const text = mode.textContent.replace(/^Click to play: /, "");
+          if (text !== mode.textContent) mode.textContent = text;
+        };
+        plain();
+        new MutationObserver(plain).observe(mode, { childList: true });
         const stick = document.getElementById("touch-stick");
         const knob = document.getElementById("touch-knob");
         const STICK_RADIUS = 52;
@@ -408,10 +629,16 @@
           touchState.stickY = y;
           knob.style.transform = `translate(${x * STICK_RADIUS}px, ${y * STICK_RADIUS}px)`;
         };
+        const setSprint = (on) => {
+          if (on) touchState.held |= SPRINT;
+          else touchState.held &= ~SPRINT;
+          stick.toggleAttribute("data-sprint", on);
+        };
         const releaseAll = () => {
           fingers.clear();
           touchState.held = 0;
           setStick(0, 0);
+          setSprint(false);
           stick.removeAttribute("data-active");
           stick.style.left = stick.style.top = "";
           for (const button of document.querySelectorAll("#touch button[data-held]")) {
@@ -420,15 +647,21 @@
         };
         const press = (button, down) => {
           const bit = Number(button.dataset.bit);
-          if (down) touchState.held |= bit;
+          if (down) {
+            touchState.held |= bit;
+            touchState.tapped |= bit;
+          }
           else touchState.held &= ~bit;
           button.toggleAttribute("data-held", down);
         };
         const layer = document.getElementById("touch");
         layer.addEventListener("pointerdown", (event) => {
           event.preventDefault();
-          const target = event.target;
+          const target = event.target.closest("button") ?? event.target;
           let finger = { x: event.clientX, y: event.clientY, look: false };
+          const more = document.getElementById("touch-more");
+          if (!more.contains(target)) more.hidden = !(target.closest(".more") && more.hidden);
+          if (target.closest(".more")) return;
           if (target.closest(".pause")) {
             stop();
             return;
@@ -462,6 +695,9 @@
               x /= length;
               y /= length;
             }
+            // Forward past the ring sprints; back near it, or turning away, walks again.
+            const sprinting = stick.hasAttribute("data-sprint");
+            setSprint(length > (sprinting ? 1.05 : 1.35) && y < -0.6);
             setStick(x, y);
           } else if (finger.look) {
             touchState.lookX += event.clientX - finger.x;
@@ -477,6 +713,7 @@
           if (finger.button) press(finger.button, false);
           if (finger.stick) {
             setStick(0, 0);
+            setSprint(false);
             stick.removeAttribute("data-active");
             stick.style.left = stick.style.top = "";
           }
@@ -494,15 +731,18 @@
           touchState.on = true;
           document.body.setAttribute("data-playing", "");
           overlay.hidden = true;
-          // Full screen and landscape where the browser allows it (Android); iOS keeps the bars.
+          sideways();
+        };
+        // Full screen and landscape where the browser allows it (Android); iOS keeps the bars.
+        const sideways = () => {
           const root = document.documentElement;
-          if (!document.fullscreenElement && root.requestFullscreen) {
-            root
-              .requestFullscreen({ navigationUI: "hide" })
-              .then(() => screen.orientation?.lock?.("landscape"))
-              .catch(() => {});
+          const turn = () => screen.orientation?.lock?.("landscape");
+          if (document.fullscreenElement) turn()?.catch?.(() => {});
+          else if (root.requestFullscreen) {
+            root.requestFullscreen({ navigationUI: "hide" }).then(turn).catch(() => {});
           }
         };
+        document.getElementById("touch-turn").addEventListener("click", sideways);
         const stop = () => {
           releaseAll();
           touchState.on = false;
@@ -540,6 +780,8 @@
         }
       });
       import init from "./shooter_client.js";
+      import { preparePracticeAfterTextures } from "./textures.js";
+      if (!query.get("connect") && !query.get("room")) preparePracticeAfterTextures();
       await init();
     </script>
   </body>

@@ -32,6 +32,7 @@ fn floor() -> Arena {
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        machinery: shooter_sim::machinery::Machinery::default(),
         stations: Vec::new(),
     }
 }
@@ -834,4 +835,29 @@ fn the_legged_assist_walks_the_way_the_legs_stride() {
     let (ahead, aside, _) = run(fixtures::strafer());
     assert!(ahead.abs() < 1.0 && aside > 8.0, "strafer: {ahead} {aside}");
     predicted_like_the_host(fixtures::dog(true), false);
+}
+
+#[test]
+fn observing_practice_work_keeps_each_tick_identical() {
+    use shooter_sim::session::StepBoundary::{
+        DecisionsEnd, DecisionsStart, PhysicsEnd, PhysicsStart,
+    };
+
+    let mut reference = Session::with_rules(floor(), Rules::practice(1)).unwrap();
+    let mut observed = Session::with_rules(floor(), Rules::practice(1)).unwrap();
+    for _ in 0..12 {
+        let mut points = Vec::new();
+        reference.tick(Intent::IDLE).unwrap();
+        observed
+            .tick_observed(Intent::IDLE, &mut |point| points.push(point))
+            .unwrap();
+        assert_eq!(
+            points,
+            [DecisionsStart, DecisionsEnd, PhysicsStart, PhysicsEnd]
+        );
+        assert_eq!(
+            encode_snapshot(&reference.snapshot()),
+            encode_snapshot(&observed.snapshot())
+        );
+    }
 }

@@ -1,12 +1,14 @@
 //! Footsteps, landings and positional gunfire through game-audio's director: kira natively, Web
 //! Audio in the browser. Gunfire and explosions are spatial cues placed where they happen (the
-//! listener is the camera). The clips are generated tones and noise bursts until asset-tooling
-//! provides real ones.
+//! listener is the camera). The clips are asset-tooling's recorded ones ([`crate::sound_kit`]); the
+//! generated tones and noise bursts below play until they are in, and for any that does not load.
 
 use crate::scene::METRES_PER_UNIT;
-use game_audio::{CueEvent, Director, DirectorConfig, SoundManifest};
+use crate::sound_kit::Catalog;
+use game_audio::{Backend, ClipId, Command, CueEvent, Director, DirectorConfig, SoundManifest};
 use shooter_sim::{Event, StepReport, Weapon};
 
+/// Shooter's cues, each on a generated tone.
 const MANIFEST: &str = r#"{
   "attenuation": { "min_distance": 2, "max_distance": 60 },
   "clips": [
@@ -90,7 +92,110 @@ fn reload_stops(before: u8, left: u8) -> (bool, bool) {
     (crosses(56), crosses(37) || crosses(8))
 }
 
+/// Only the commands queued at director creation. Never play a cue or resume
+/// the browser's audio context while preparing clips in the menu.
+#[cfg(any(target_arch = "wasm32", test))]
+struct AudioSetup(std::collections::VecDeque<game_audio::Command>);
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl AudioSetup {
+    fn new(director: &mut Director) -> Self {
+        Self(director.drain().collect())
+    }
+
+    fn prepare_next(&mut self, output: &mut impl game_audio::Backend) {
+        if let Some(command) = self.0.pop_front() {
+            output.apply(command);
+        }
+    }
+
+    fn pump(&mut self, director: &mut Director, output: &mut impl game_audio::Backend) {
+        // Direct entry and a quick Start still need every clip before the first cue.
+        for command in self.0.drain(..) {
+            output.apply(command);
+        }
+        director.pump(output);
+    }
+}
+
+/// Shooter's cues on their generated tones.
+///
+/// # Panics
+///
+/// If the built-in manifest does not parse.
+#[must_use]
+pub fn tones() -> SoundManifest {
+    SoundManifest::from_json(MANIFEST).expect("the sound manifest parses")
+}
+
+/// `clip` of `catalog` did not load: its cue's tone takes its place.
+fn stand_in(catalog: &Catalog, clip: ClipId, error: &str, output: &mut impl Backend) {
+    crate::log(&format!("a sound did not load: {error}"));
+    if let Some(source) = catalog.stand_in(&tones(), clip) {
+        output.apply(Command::Load { clip, source });
+    }
+}
+
+/// The recorded clips, loading one a frame while the tones play on (the browser fetches them
+/// once the game runs), then a director of their own.
+#[cfg(any(target_arch = "wasm32", test))]
+struct Upgrade {
+    catalog: Catalog,
+    director: Director,
+    loads: std::collections::VecDeque<Command>,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl Upgrade {
+    fn new(catalog: Catalog) -> Self {
+        let mut director = Director::new(catalog.manifest.clone(), DirectorConfig::default());
+        // The tones and the bus gains are in already.
+        let loads = director
+            .drain()
+            .filter(|command| {
+                matches!(command, Command::Load { clip, .. } if clip.0 as usize >= catalog.tones)
+            })
+            .collect();
+        Self {
+            catalog,
+            director,
+            loads,
+        }
+    }
+
+    /// Every clip is requested: the tones still playing end, and no new cue starts. Both
+    /// directors number their voices from one, so they never play at once.
+    fn draining(&self) -> bool {
+        self.loads.is_empty()
+    }
+
+    /// Requests the next clip. True once all are and `playing` has gone quiet.
+    fn advance(&mut self, playing: &mut Director, output: &mut impl Backend) -> bool {
+        if let Some(load) = self.loads.pop_front() {
+            output.apply(load);
+            return false;
+        }
+        playing.pump(output);
+        playing.active_voices() == 0
+    }
+}
+
+/// Where the browser's recorded clips are.
+#[cfg(target_arch = "wasm32")]
+enum Kit {
+    Unasked,
+    Fetching(std::rc::Rc<std::cell::RefCell<Option<Result<SoundManifest, String>>>>),
+    Loading(Box<Upgrade>),
+    /// In use, or not to be had: the tones stay.
+    Settled,
+}
+
 pub struct Sounds {
+    #[cfg(target_arch = "wasm32")]
+    setup: AudioSetup,
+    #[cfg(target_arch = "wasm32")]
+    kit: Kit,
+    catalog: Catalog,
     director: Director,
     output: Output,
     walked: f32,
@@ -100,25 +205,111 @@ pub struct Sounds {
 }
 
 impl Sounds {
-    /// # Panics
-    ///
-    /// If the built-in manifest does not parse.
     #[must_use]
     pub fn new() -> Self {
-        let manifest = SoundManifest::from_json(MANIFEST).expect("the sound manifest parses");
         #[cfg(not(target_arch = "wasm32"))]
         let output = game_audio::KiraBackend::new()
             .inspect_err(|error| eprintln!("audio unavailable: {error}"))
-            .ok();
+            .ok()
+            .map(|output| output.with_asset_root(crate::sound_kit::directory()));
+        #[cfg(not(target_arch = "wasm32"))]
+        let catalog = match output.as_ref().map(|_| crate::sound_kit::read()) {
+            Some(Ok(kit)) => Catalog::with_clips(tones(), kit),
+            Some(Err(error)) => {
+                crate::log(&format!("{error}: generated tones stand in"));
+                Catalog::of_tones(tones())
+            }
+            None => Catalog::of_tones(tones()),
+        };
         #[cfg(target_arch = "wasm32")]
         let output = game_audio::WebAudioBackend::new("");
-        Self {
-            director: Director::new(manifest, DirectorConfig::default()),
+        #[cfg(target_arch = "wasm32")]
+        let catalog = Catalog::of_tones(tones());
+        let director = Director::new(catalog.manifest.clone(), DirectorConfig::default());
+        #[cfg(target_arch = "wasm32")]
+        let mut director = director;
+        #[allow(unused_mut)]
+        let mut sounds = Self {
+            #[cfg(target_arch = "wasm32")]
+            setup: AudioSetup::new(&mut director),
+            #[cfg(target_arch = "wasm32")]
+            kit: Kit::Unasked,
+            catalog,
+            director,
             output,
             walked: 0.0,
             previous_loads: Default::default(),
             previous_tick: None,
             cues: 0,
+        };
+        // Decode every clip before the first frame, not at the first shot.
+        #[cfg(not(target_arch = "wasm32"))]
+        sounds.pump();
+        sounds
+    }
+
+    /// Web Audio generates each tone synchronously. Spread that work over menu frames, then
+    /// the recorded clips.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn prepare_next(&mut self) {
+        if self.setup.0.is_empty() {
+            self.prepare_kit();
+        } else {
+            self.setup.prepare_next(&mut self.output);
+        }
+    }
+
+    /// The next step of getting the recorded clips in, once a frame. The first asks for them:
+    /// the page draws by then, so they do not hold up the kits it draws with.
+    #[cfg(target_arch = "wasm32")]
+    fn prepare_kit(&mut self) {
+        match &mut self.kit {
+            Kit::Unasked => {
+                let inbox = std::rc::Rc::default();
+                self.kit = Kit::Fetching(std::rc::Rc::clone(&inbox));
+                wasm_bindgen_futures::spawn_local(async move {
+                    let fetched = crate::sound_kit::fetch().await;
+                    *inbox.borrow_mut() = Some(fetched);
+                });
+            }
+            Kit::Fetching(inbox) => {
+                let fetched = inbox.borrow_mut().take();
+                match fetched {
+                    Some(Ok(kit)) => {
+                        let catalog = Catalog::with_clips(tones(), kit);
+                        self.kit = Kit::Loading(Box::new(Upgrade::new(catalog)));
+                    }
+                    Some(Err(error)) => {
+                        crate::log(&format!("{error}: generated tones stand in"));
+                        self.kit = Kit::Settled;
+                    }
+                    None => {}
+                }
+            }
+            Kit::Loading(upgrade) => {
+                if upgrade.advance(&mut self.director, &mut self.output)
+                    && let Kit::Loading(upgrade) = std::mem::replace(&mut self.kit, Kit::Settled)
+                {
+                    crate::sound_kit::revoke(&upgrade.catalog.manifest);
+                    self.catalog = upgrade.catalog;
+                    self.director = upgrade.director;
+                }
+            }
+            Kit::Settled => {}
+        }
+        let catalog = match &self.kit {
+            Kit::Loading(upgrade) => &upgrade.catalog,
+            _ => &self.catalog,
+        };
+        for error in self.output.take_errors() {
+            // The backend names a clip by its URL.
+            let failed = catalog.manifest.clips.iter().position(|clip| {
+                matches!(&clip.source, game_audio::ClipSource::Url(url) if error.starts_with(url.as_str()))
+            });
+            match failed.and_then(|index| u32::try_from(index).ok()) {
+                Some(index) => stand_in(catalog, ClipId(index), &error, &mut self.output),
+                None => crate::log(&error),
+            }
         }
     }
 
@@ -129,6 +320,10 @@ impl Sounds {
     }
 
     fn cue(&mut self, kind: &str, at: Option<[f32; 3]>, now_ms: f64) {
+        #[cfg(target_arch = "wasm32")]
+        if matches!(&self.kit, Kit::Loading(upgrade) if upgrade.draining()) {
+            return;
+        }
         self.cues += 1;
         let mut event = CueEvent::new(format!("{kind}:{}", self.cues), kind);
         if let Some(at) = at {
@@ -326,11 +521,22 @@ impl Sounds {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(output) = &mut self.output {
             self.director.pump(output);
+            for error in output.take_errors() {
+                match &error {
+                    game_audio::KiraBackendError::Clip { clip, .. } => {
+                        stand_in(&self.catalog, *clip, &error.to_string(), output);
+                    }
+                    _ => crate::log(&error.to_string()),
+                }
+            }
         } else {
             self.director.drain();
         }
         #[cfg(target_arch = "wasm32")]
-        self.director.pump(&mut self.output);
+        {
+            self.setup.pump(&mut self.director, &mut self.output);
+            self.prepare_kit();
+        }
     }
 }
 
@@ -352,7 +558,127 @@ mod tests {
     }
 
     #[test]
-    fn the_manifest_parses() {
-        game_audio::SoundManifest::from_json(super::MANIFEST).unwrap();
+    fn menu_preparation_keeps_the_first_shot_and_all_backend_commands_in_order() {
+        use super::{CueEvent, Director, DirectorConfig, MANIFEST, SoundManifest};
+        use game_audio::RecordingBackend;
+
+        let director = || {
+            Director::new(
+                SoundManifest::from_json(MANIFEST).unwrap(),
+                DirectorConfig::default(),
+            )
+        };
+        let shot = CueEvent::new("first", "weapon.energyRifle").at([1., 0., 0.]);
+        let mut direct = director();
+        let mut expected = RecordingBackend::new();
+        direct.trigger(&shot, 0.);
+        direct.pump(&mut expected);
+        assert_eq!(expected.started().len(), 1);
+
+        // A direct link, a quick Start, and a long stay in the menu.
+        for frames in [0, 3, expected.commands.len() + 1] {
+            let mut audio = director();
+            let mut output = RecordingBackend::new();
+            let mut setup = super::AudioSetup::new(&mut audio);
+            for _ in 0..frames {
+                let before = output.commands.len();
+                setup.prepare_next(&mut output);
+                assert!(output.commands.len() <= before + 1);
+            }
+            assert!(output.started().is_empty());
+            if frames == 3 {
+                assert_eq!(output.commands.len(), 3);
+            }
+            audio.trigger(&shot, 0.);
+            setup.pump(&mut audio, &mut output);
+            assert_eq!(output.commands, expected.commands);
+            setup.prepare_next(&mut output);
+            setup.pump(&mut audio, &mut output);
+            assert_eq!(output.commands, expected.commands);
+        }
+    }
+
+    #[test]
+    fn recorded_clips_take_over_once_the_tones_are_quiet() {
+        use super::{Catalog, ClipId, Command, CueEvent, Director, DirectorConfig};
+        use game_audio::{ClipSource, RecordingBackend, SoundManifest};
+
+        let kit = SoundManifest::from_json(
+            r#"{ "clips": [
+                { "id": "shot.1", "source": { "url": "a.wav" } },
+                { "id": "shot.2", "source": { "url": "b.wav" } } ],
+              "cues": [ { "kind": "weapon.energyRifle", "clips": ["shot.1", "shot.2"], "gain_db": -4 } ] }"#,
+        )
+        .unwrap();
+        let tones = super::tones();
+        let first = u32::try_from(tones.clips.len()).unwrap();
+        let mut playing = Director::new(tones.clone(), DirectorConfig::default());
+        let mut output = RecordingBackend::new();
+        playing.trigger(&CueEvent::new("tone", "weapon.energyRifle").at([1.; 3]), 0.);
+        playing.pump(&mut output);
+        assert_eq!(output.started().len(), 1);
+
+        let mut upgrade = super::Upgrade::new(Catalog::with_clips(tones.clone(), kit));
+        upgrade.catalog.manifest.validate().unwrap();
+        // One clip a frame, none of the tones again.
+        let before = output.commands.len();
+        assert!(!upgrade.advance(&mut playing, &mut output));
+        assert!(!upgrade.draining());
+        assert!(!upgrade.advance(&mut playing, &mut output));
+        assert!(upgrade.draining());
+        let loaded: Vec<_> = output.commands[before..]
+            .iter()
+            .map(|command| match command {
+                Command::Load { clip, .. } => clip.0,
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(loaded, [first, first + 1]);
+        // The tone's voice is still in the backend: the same ID must not start again.
+        assert!(!upgrade.advance(&mut playing, &mut output));
+        playing.voices_finished(output.started());
+        assert!(upgrade.advance(&mut playing, &mut output));
+
+        // Repeated shots alternate; a cue the kit lacks keeps its tone.
+        let mut director = upgrade.director;
+        let mut output = RecordingBackend::new();
+        for (key, kind) in [
+            ("1", "weapon.energyRifle"),
+            ("2", "weapon.energyRifle"),
+            ("3", "player.land"),
+        ] {
+            director.trigger(&CueEvent::new(key, kind), 0.);
+        }
+        director.pump(&mut output);
+        let clips: Vec<_> = output
+            .commands
+            .iter()
+            .filter_map(|command| match command {
+                Command::Start { clip, .. } => Some(clip.0),
+                _ => None,
+            })
+            .collect();
+        let land = tones.clips.iter().position(|clip| clip.id == "land");
+        assert_eq!(
+            clips,
+            [first, first + 1, u32::try_from(land.unwrap()).unwrap()]
+        );
+
+        // A clip that does not load is its cue's tone from then on.
+        output.commands.clear();
+        super::stand_in(&upgrade.catalog, ClipId(first + 1), "test", &mut output);
+        let rifle = tones.clips.iter().find(|clip| clip.id == "rifle").unwrap();
+        assert!(matches!(rifle.source, ClipSource::Tone(_)));
+        assert_eq!(
+            output.commands,
+            [Command::Load {
+                clip: ClipId(first + 1),
+                source: rifle.source.clone(),
+            }]
+        );
+        // A tone that fails has nothing to fall back on.
+        output.commands.clear();
+        super::stand_in(&upgrade.catalog, ClipId(0), "test", &mut output);
+        assert!(output.commands.is_empty());
     }
 }

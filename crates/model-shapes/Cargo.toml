@@ -1,0 +1,13 @@
+[package]
+name = "model-shapes"
+version.workspace = true
+edition.workspace = true
+description = "The shape step of the model pipeline (scripts/bake-models.sh)"
+publish.workspace = true
+
+[dependencies]
+gltf = { version = "=1.4.1", default-features = false, features = ["utils", "names", "allow_empty_texture"] }
+meshopt = "0.7.0"
+
+[lints]
+workspace = true

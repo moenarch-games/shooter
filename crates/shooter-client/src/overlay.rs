@@ -238,6 +238,15 @@ impl Painter {
         text_width(text, cell)
     }
 
+    /// [`Self::text`] as it is written, not in capitals: for sentences.
+    pub(crate) fn prose(&mut self, x: f32, y: f32, cell: f32, text: &str, color: Vec4) {
+        let cell = self.snap_cell(cell);
+        let baseline = y + (7.0 + CAP_CELLS) / 2.0 * cell;
+        let pen = Vec2::new(x * self.scale, (baseline * self.scale).round());
+        self.quads
+            .extend(ui::glyphs(text, pen, font_size(cell) * self.scale, color));
+    }
+
     /// `text` right-aligned to `right`.
     pub(crate) fn text_right(&mut self, right: f32, y: f32, cell: f32, text: &str, color: Vec4) {
         let width = text_width(text, self.snap_cell(cell));
@@ -275,6 +284,11 @@ impl Painter {
 /// `text`'s width in units, set in capitals at `cell` units a cell.
 pub(crate) fn text_width(text: &str, cell: f32) -> f32 {
     ui::advance(&text.to_uppercase(), font_size(cell))
+}
+
+/// `text`'s width in units as [`Painter::prose`] sets it.
+pub(crate) fn prose_width(text: &str, cell: f32) -> f32 {
+    ui::advance(text, font_size(cell))
 }
 
 /// One weapon copy the build mounts, as the HUD lists it (shooter#125), with its own readiness
@@ -370,7 +384,54 @@ pub struct Vitals {
     pub chassis_whole: u16,
 }
 
+/// A gun on the touch controls.
+pub struct Card {
+    /// Its place in [`Weapon::ROTATION`].
+    pub place: usize,
+    pub name: String,
+    pub ammo: Option<String>,
+    pub held: bool,
+    pub armed: bool,
+}
+
 impl Vitals {
+    /// Every gun it mounts, in rotation order.
+    #[must_use]
+    pub fn cards(&self) -> Vec<Card> {
+        let mut cards: Vec<Card> = self
+            .carried
+            .iter()
+            .filter_map(|mounted| {
+                let weapon = mounted.instance.weapon;
+                let place = Weapon::ROTATION.iter().position(|held| *held == weapon)?;
+                let name = short_name(weapon);
+                let split = |loaded: u16, rest: u16| format!("{loaded} / {rest}");
+                Some(Card {
+                    place,
+                    name: match mounted.number() {
+                        Some(number) => format!("{name} {number}"),
+                        None => name.to_owned(),
+                    },
+                    ammo: mounted.rounds.map(|rounds| match weapon {
+                        Weapon::EnergyRifle => {
+                            split(mounted.load.loaded(rounds).into(), smg_reserve(self))
+                        }
+                        Weapon::Shotgun => split(rounds.min(2), rounds - rounds.min(2)),
+                        Weapon::PumpGun => {
+                            let drum = mounted.load.drum_rounds(rounds);
+                            split(drum, rounds - drum)
+                        }
+                        _ => rounds.to_string(),
+                    }),
+                    held: mounted.instance == self.held,
+                    armed: mounted.armed,
+                })
+            })
+            .collect();
+        cards.sort_by_key(|card| card.place);
+        cards
+    }
+
     /// The local fighter's, as it stands at `tick`.
     #[must_use]
     pub fn of(fighter: &Fighter, tick: u32) -> Self {
@@ -482,6 +543,9 @@ const SWITCH_SECONDS: f32 = 0.4;
 /// The drawn HUD's state between frames: the switch highlight and the cooldown's length.
 #[derive(Debug, Default)]
 pub struct Overlay {
+    /// On a touch device, the screen's left inset (layout units): the page shows the guns, and
+    /// the vitals leave the bottom corner to the thumb.
+    pub(crate) touch: Option<f32>,
     pub(crate) paired: bool,
     pub(crate) can_toggle: bool,
     hit_left: f32,
@@ -528,6 +592,8 @@ const BOTTOM: f32 = 720.0 - MARGIN;
 const BAR_WIDTH: f32 = 240.0;
 /// The top of the bottom left block (the chassis reading): the repair panel sits above it.
 const VITALS_TOP: f32 = BOTTOM - 86.0;
+/// Where that block starts on a touch device.
+const TOUCH_VITALS_TOP: f32 = 12.0;
 /// The held weapon's name, its cap top.
 const NAME_TOP: f32 = BOTTOM - 46.0;
 /// The weapon chips: their height, the gap between them and their top.
@@ -631,6 +697,14 @@ impl Overlay {
                 }
             }
             self.hit_left = (self.hit_left - seconds).max(0.);
+        }
+        if let Some(inset) = self.touch {
+            let first = painter.quads.len();
+            bars(&mut painter, vitals, self.rates, MARGIN + inset);
+            for item in &mut painter.quads[first..] {
+                item.shift(Vec2::new(0., TOUCH_VITALS_TOP - VITALS_TOP) * scale);
+            }
+            return painter.quads;
         }
         let pair = self.paired.then(|| mouse_pair(vitals));
         chips(
@@ -1374,7 +1448,7 @@ pub fn resupply_prompt(
 pub fn pickup_action(count: usize, keys: Option<(&str, &str)>) -> String {
     let capacity = shooter_sim::salvage::CAPACITY;
     match (count >= capacity, keys) {
-        (true, None) => "Bag full    Rebuild".to_owned(),
+        (true, None) => "Bag full    Reassemble".to_owned(),
         (true, Some((_, fit))) => format!("Bag full    [{fit}] Fit"),
         (false, None) => format!("Tap Pick up   {count}/{capacity}"),
         (false, Some((pickup, fit))) => {
@@ -1800,12 +1874,12 @@ fn bars(painter: &mut Painter, vitals: &Vitals, rates: Rates, x: f32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use shooter_sim::robot::STANDARD;
     use shooter_sim::{Rules, Session};
 
-    fn standard() -> Vitals {
+    pub(crate) fn standard() -> Vitals {
         let session = Session::new(shooter_sim::Arena::greybox()).unwrap();
         let _ = Rules::solo();
         let fighter = session.local();
@@ -1820,7 +1894,7 @@ mod tests {
         assert!(pickup_action(2, None).contains("Tap Pick up"));
         let full = shooter_sim::salvage::CAPACITY;
         assert_eq!(pickup_action(full, keys), "Bag full    [J] Fit");
-        assert_eq!(pickup_action(full, None), "Bag full    Rebuild");
+        assert_eq!(pickup_action(full, None), "Bag full    Reassemble");
     }
 
     #[test]

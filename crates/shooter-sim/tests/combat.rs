@@ -41,7 +41,13 @@ fn balance() {
 #[ignore = "seeded control-point matches, run in release"]
 fn control() {
     use shooter_sim::{Mode, Rules, Session, control::Holder};
-    for map in [MapId::Split, MapId::Cargo] {
+    for map in [
+        MapId::Split,
+        MapId::Cargo,
+        MapId::Helix,
+        MapId::Terminal,
+        MapId::Foundry,
+    ] {
         let mut ticks = [0_u32; 4];
         for seed in [31, 71, 101] {
             let mut session = Session::on_map(
@@ -114,6 +120,41 @@ fn end_courts_have_drivable_returns_to_the_upper_crossing() {
                     "{map} {side}/{end}: {feet:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn hall_tracks_cross_from_either_ramp() {
+    use shooter_sim::physics::Vec3i;
+    for map in [MapId::Helix, MapId::Terminal, MapId::Foundry] {
+        for side in [-1, 1] {
+            let x = side * (map.dimensions().0 * 50 - 400);
+            let route = [Vec3i::new(x, 300, 400), Vec3i::new(0, 300, 400)];
+            let (feet, _) = playtest::drive_route(
+                map.arena(),
+                Drive::Tracks.build(0).unwrap(),
+                Vec3i::new(x, 0, 2000),
+                &route,
+                35,
+            );
+            assert!(
+                feet[1] > 270. && feet[0].abs() < 150. && (feet[2] - 400.).abs() < 150.,
+                "{map} {side}: {feet:?}"
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "seeded hall traversal, run in release"]
+fn hall_bots_leave_starts_and_engage() {
+    for map in [MapId::Helix, MapId::Terminal, MapId::Foundry] {
+        for drive in [Drive::Legs, Drive::Mixed] {
+            let run = playtest(map, zone::<1200>, map.capacity().max, drive, 71, 45);
+            report(&format!("{map} {drive:?}"), &run);
+            assert!(run.shots > 0 && run.kills > 0);
+            assert_eq!(run.stranded(), 0, "{map} {drive:?}");
         }
     }
 }

@@ -27,6 +27,7 @@
 //! mount rails and the adapter (#933), the fuel tank, the generator, the engine and the combustion
 //! chassis (#934) have their own models.
 
+use crate::gfx::TextureUpload;
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::material::{Sampler, TextureData};
 use render_engine::mesh::MeshData;
@@ -43,9 +44,8 @@ pub const MAX_FILE_BYTES: usize = 4 << 20;
 /// The most one load (all three kits) may read (the drawn closures are about 1.5 MB, 1 MB and
 /// 1.4 MB).
 pub const MAX_TOTAL_BYTES: usize = 8 << 20;
-/// The variants the clients draw: every part's full detail, and the damaged look where a kit has
-/// one (the armor plate, the wheel and the track). (The `lod1` and `lod2` levels are not read: at
-/// the arena's distances a weapon is a few hundred triangles and a wheel about a thousand.)
+/// The kit's original and damaged variants. The detailed replacement castings
+/// and animated weapons get their own distant geometry from the client build.
 pub const VARIANTS: [&str; 2] = ["default", "damaged"];
 /// The arena kit's drawn variants: every module intact, and broken where the kit has a broken
 /// look (`shooter_sim::arena_kit::Variant`). Its `lod1` levels are not read.
@@ -204,10 +204,11 @@ pub fn pinned_tar(bundle: Bundle) -> String {
 /// `bytes`' SHA-256 in lowercase hex.
 #[must_use]
 pub fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    digest_hex(&Sha256::digest(bytes))
+}
+
+pub(super) fn digest_hex(digest: &[u8]) -> String {
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// One pinned bundle file.
@@ -925,7 +926,35 @@ pub struct KitEntry {
 pub struct KitData {
     pub entries: Vec<KitEntry>,
     pub materials: Vec<KitMaterial>,
-    pub textures: Vec<TextureData>,
+    pub textures: Vec<TextureUpload>,
+    /// The baked models' colour and relief ([`MODELS`]), with the robots' kits.
+    pub models: Vec<TextureUpload>,
+}
+
+/// The atlas every embedded model is painted from: its colour, then its relief
+/// (`scripts/bake-models.sh`).
+pub(crate) const MODELS: [(&str, &[u8]); 2] = [
+    (
+        "models/colour.ktx2",
+        include_bytes!("../../assets/models-colour.ktx2"),
+    ),
+    (
+        "models/normal.ktx2",
+        include_bytes!("../../assets/models-normal.ktx2"),
+    ),
+];
+
+/// Where the atlas is plain white, for parts the client builds itself.
+pub(super) const MODELS_WHITE: Vec2 = Vec2::new(1. - 8. / 2048., 8. / 2048.);
+
+/// How many of a texture's top levels to leave out. The models' atlas is as fine as it is drawn.
+#[cfg(target_arch = "wasm32")]
+pub(crate) fn skipped_mips(bytes: &[u8]) -> u32 {
+    if MODELS.iter().any(|(_, model)| *model == bytes) {
+        0
+    } else {
+        SKIPPED_MIPS
+    }
 }
 
 impl KitData {
@@ -938,14 +967,14 @@ impl KitData {
     }
 }
 
-/// A KTX2 (Basis Universal) texture with its own mips, the top [`SKIPPED_MIPS`] levels dropped,
+/// A KTX2 (Basis Universal) texture with its own mips, the requested top levels dropped,
 /// transcoded to RGBA8.
-fn decode_texture(bytes: &[u8], srgb: bool) -> Result<TextureData, String> {
+pub(crate) fn decode_texture(bytes: &[u8], srgb: bool, skip: u32) -> Result<TextureData, String> {
     let transcoder =
         basisu::Transcoder::new(bytes).map_err(|error| format!("robot kit: texture: {error:?}"))?;
     let (width, height) = transcoder.base_dimensions();
     let levels = transcoder.level_count();
-    let skip = SKIPPED_MIPS.min(levels.saturating_sub(1));
+    let skip = skip.min(levels.saturating_sub(1));
     let levels = (skip..levels)
         .map(|level| {
             transcoder
@@ -974,6 +1003,7 @@ fn decode_texture(bytes: &[u8], srgb: bool) -> Result<TextureData, String> {
 fn checked<'a>(
     plans: &[Plan],
     files: &'a HashMap<String, Vec<u8>>,
+    mut digests: HashMap<String, String>,
 ) -> Result<HashMap<String, &'a [u8]>, String> {
     let mut total = 0;
     let mut out = HashMap::new();
@@ -996,7 +1026,7 @@ fn checked<'a>(
         if file.byte_length.is_some_and(|length| length != bytes.len()) {
             return Err(format!("robot kit: {} is not its pinned length", file.path));
         }
-        let hash = sha256(bytes);
+        let hash = digests.remove(&file.path).unwrap_or_else(|| sha256(bytes));
         if hash != file.sha256 {
             return Err(format!(
                 "robot kit: {} has SHA-256 {hash}, pinned {}",
@@ -1017,11 +1047,33 @@ fn checked<'a>(
 /// not its pinned content, a scene is not the one-mesh part the kit standard describes, or a
 /// weapon or mod is not in the weapons kit's descriptor or lacks a state's clip.
 pub fn decode(plans: &[Plan], files: &HashMap<String, Vec<u8>>) -> Result<KitData, String> {
+    decode_prepared(plans, files, HashMap::new(), HashMap::new())
+}
+
+pub(super) fn decode_prepared(
+    plans: &[Plan],
+    files: &HashMap<String, Vec<u8>>,
+    mut prepared: HashMap<String, TextureUpload>,
+    digests: HashMap<String, String>,
+) -> Result<KitData, String> {
     if plans.iter().any(|plan| plan.bundle != Bundle::Arena) {
         complete(plans)?;
     }
-    let files = checked(plans, files)?;
-    let mut textures: Vec<TextureData> = Vec::new();
+    let mut models = Vec::new();
+    if plans.iter().any(|plan| plan.bundle != Bundle::Arena) {
+        for (index, (path, bytes)) in MODELS.into_iter().enumerate() {
+            let mut texture = match prepared.remove(path) {
+                Some(texture) => texture,
+                None => TextureUpload::Local(decode_texture(bytes, false, 0)?),
+            };
+            if index == 0 {
+                texture.set_srgb();
+            }
+            models.push(texture);
+        }
+    }
+    let files = checked(plans, files, digests)?;
+    let mut textures: Vec<TextureUpload> = Vec::new();
     let mut texture_ids: HashMap<(String, bool), usize> = HashMap::new();
     let mut materials: Vec<KitMaterial> = Vec::new();
     let mut entries = Vec::new();
@@ -1039,6 +1091,7 @@ pub fn decode(plans: &[Plan], files: &HashMap<String, Vec<u8>>) -> Result<KitDat
                 &files,
                 &mut textures,
                 &mut texture_ids,
+                &mut prepared,
                 &mut materials,
                 plan.bundle == Bundle::Arena,
             )?;
@@ -1085,6 +1138,7 @@ pub fn decode(plans: &[Plan], files: &HashMap<String, Vec<u8>>) -> Result<KitDat
         entries,
         materials,
         textures,
+        models,
     })
 }
 
@@ -1155,10 +1209,11 @@ fn join<T>(ours: &mut Vec<T>, theirs: Vec<T>, counts: (usize, usize)) {
 }
 
 /// `more` appended to `data` (static meshes; an attribute one of them lacks is dropped).
-fn append(data: &mut MeshData, more: MeshData) {
+pub(super) fn append(data: &mut MeshData, more: MeshData) {
     let base = u32::try_from(data.positions.len()).unwrap_or(u32::MAX);
     let counts = (data.positions.len(), more.positions.len());
     join(&mut data.uvs, more.uvs, counts);
+    join(&mut data.uvs_1, more.uvs_1, counts);
     join(&mut data.tangents, more.tangents, counts);
     join(&mut data.colors, more.colors, counts);
     data.normals.extend(more.normals);
@@ -1172,8 +1227,9 @@ fn append(data: &mut MeshData, more: MeshData) {
 fn scene(
     entry: &EntryRef,
     files: &HashMap<String, &[u8]>,
-    textures: &mut Vec<TextureData>,
+    textures: &mut Vec<TextureUpload>,
     texture_ids: &mut HashMap<(String, bool), usize>,
+    prepared: &mut HashMap<String, TextureUpload>,
     materials: &mut Vec<KitMaterial>,
     parts: bool,
 ) -> Result<KitEntry, String> {
@@ -1217,7 +1273,15 @@ fn scene(
         let bytes = files
             .get(&file)
             .ok_or_else(|| fail(&format!("{file} is not among its resources")))?;
-        textures.push(decode_texture(bytes, srgb)?);
+        let image = if let Some(mut image) = prepared.remove(&file) {
+            if srgb {
+                image.set_srgb();
+            }
+            image
+        } else {
+            TextureUpload::Local(decode_texture(bytes, srgb, SKIPPED_MIPS)?)
+        };
+        textures.push(image);
         texture_ids.insert((file, srgb), textures.len() - 1);
         Ok(Some(textures.len() - 1))
     };
@@ -1451,63 +1515,6 @@ fn scene(
     })
 }
 
-/// A shared tile of fine powder-coat grain and directional scuffs. Chassis
-/// panels carry metre-scale UVs, so the finish stays fixed while orbiting.
-pub(super) fn coating() -> TextureData {
-    const SIZE: usize = 512;
-    let mut seed = 0x52d3_817bu32;
-    let mut random = || {
-        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-        seed.to_be_bytes()[0]
-    };
-    let mut grain = Vec::with_capacity(SIZE * SIZE);
-    for _ in 0..SIZE {
-        let brush = random() % 9;
-        for _ in 0..SIZE {
-            grain.push(255 - brush - random() % 35);
-        }
-    }
-    for _ in 0..320 {
-        let x = usize::from(random()) * 2;
-        let y = usize::from(random()) * 2;
-        let slope = usize::from(random() % 7);
-        let length = usize::from(random() % 39) + 2;
-        for n in 0..length {
-            let at = ((y + n * slope / 21) % SIZE) * SIZE + (x + n) % SIZE;
-            grain[at] = grain[at].saturating_sub(random() % 65);
-        }
-    }
-    let mut levels = Vec::new();
-    let mut width = SIZE;
-    loop {
-        levels.push(grain.iter().flat_map(|&v| [v, v, v, 255]).collect());
-        if width == 1 {
-            break;
-        }
-        let mut smaller = Vec::with_capacity(width * width / 4);
-        for y in (0..width).step_by(2) {
-            for x in (0..width).step_by(2) {
-                let i = y * width + x;
-                let average = [i, i + 1, i + width, i + width + 1]
-                    .into_iter()
-                    .map(|p| u16::from(grain[p]))
-                    .sum::<u16>()
-                    / 4;
-                smaller.push(u8::try_from(average).unwrap_or(255));
-            }
-        }
-        grain = smaller;
-        width /= 2;
-    }
-    TextureData {
-        width: 512,
-        height: 512,
-        format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        levels,
-        sampler: Sampler::default(),
-    }
-}
-
 fn shell_part(key: &str) -> &str {
     key.strip_suffix(".fold")
         .or_else(|| key.strip_suffix(".damaged"))
@@ -1518,7 +1525,11 @@ fn shell_part(key: &str) -> &str {
 /// panel follows. They share the original part's palette, including when severed.
 pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String> {
     let mut shells = HashMap::new();
-    load_shells(kit, include_bytes!("../../assets/shells.glb"), &mut shells)?;
+    load_shells(
+        kit,
+        include_bytes!(concat!(env!("OUT_DIR"), "/shells.glb.packed")),
+        &mut shells,
+    )?;
     if let Some(rotor) = shells.get_mut("robot.joint.rotor.fold") {
         let index = kit
             .entry("robot.joint.rotor", "default")
@@ -1532,10 +1543,14 @@ pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String>
     shells.remove("weapon.energy-rifle");
     load_shells(
         kit,
-        include_bytes!("../../assets/energy-rifle.glb"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/energy-rifle.glb.packed")),
         &mut shells,
     )?;
-    load_shells(kit, include_bytes!("../../assets/laser.glb"), &mut shells)?;
+    load_shells(
+        kit,
+        include_bytes!(concat!(env!("OUT_DIR"), "/laser.glb.packed")),
+        &mut shells,
+    )?;
     shells.remove("weapon.shotgun");
     super::fittings::add(kit, &mut shells)?;
 
@@ -1549,7 +1564,7 @@ pub(super) fn arm_seats(kit: &mut KitData) -> Result<(), String> {
     let mut panels = HashMap::new();
     load_shells(
         kit,
-        include_bytes!("../../assets/arm-seat.glb"),
+        include_bytes!(concat!(env!("OUT_DIR"), "/arm-seat.glb.packed")),
         &mut panels,
     )?;
     let seat = panels.remove(key).ok_or("missing arm seat")?;
@@ -1613,6 +1628,8 @@ fn reload_port(mesh: &mut MeshData, base: u16) {
     );
     mesh.joints.resize(mesh.positions.len(), [base, 0, 0, 0]);
     mesh.weights.resize(mesh.positions.len(), Vec4::X);
+    mesh.uvs_1.resize(mesh.positions.len(), MODELS_WHITE);
+    mesh.tangents.resize(mesh.positions.len(), Vec4::X);
 }
 
 fn load_shells(
@@ -1620,11 +1637,9 @@ fn load_shells(
     source: &[u8],
     shells: &mut HashMap<String, MeshData>,
 ) -> Result<(), String> {
-    let file = gltf::Gltf::from_slice(source).map_err(|error| error.to_string())?;
-    let bytes = file.blob.as_deref().ok_or("missing shell geometry")?;
-
-    for mesh in file.meshes() {
-        let name = mesh.name().ok_or("unnamed shell")?;
+    let mut reader = super::cycle_data::Reader(source);
+    while !reader.0.is_empty() {
+        let name = reader.name();
         let (key, joint) = name
             .split_once(':')
             .map_or((name, None), |(key, joint)| (key, Some(joint)));
@@ -1639,9 +1654,8 @@ fn load_shells(
             )
         };
         let shell = shells.entry(key.to_owned()).or_default();
-        for primitive in mesh.primitives() {
-            let panel = static_mesh(&primitive, Mat4::IDENTITY, |_| Some(bytes))
-                .ok_or_else(|| format!("missing geometry for {name}"))?;
+        for _ in 0..reader.count() {
+            let panel = reader.panel();
             if let Some(joint) = joint {
                 let index = entry
                     .and_then(|e| e.rig.as_ref())

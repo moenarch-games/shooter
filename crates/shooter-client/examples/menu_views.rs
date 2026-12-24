@@ -79,6 +79,22 @@ impl Run {
         self.frames(2)
     }
 
+    /// Keep drawing until the requested pipelines are ready before capturing the view.
+    fn graphics(&mut self, name: &str) -> Result<(), String> {
+        self.click(name)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while self.menu()?["graphicsPending"] == true {
+            if std::time::Instant::now() >= deadline {
+                return Err(format!("timed out preparing {name}"));
+            }
+            self.frames(1)?;
+        }
+        self.check(
+            self.menu()?["graphics"] == name,
+            &format!("{name} graphics applied"),
+        )
+    }
+
     /// The open builder's readout.
     fn bench(&self) -> Result<serde_json::Value, String> {
         let readout = self
@@ -193,6 +209,9 @@ fn main() -> Result<(), String> {
         "assembly-works",
         "split",
         "cargo",
+        "helix",
+        "terminal",
+        "foundry",
         "drydock",
     ] {
         run.click(&format!("Map:{map}"))?;
@@ -203,8 +222,11 @@ fn main() -> Result<(), String> {
     }
     run.click("Back")?;
 
-    // Settings, the developer connection open.
+    // Settings changes the live view without moving the menu's hit regions.
     run.click("Settings")?;
+    run.graphics("Potato")?;
+    run.shoot("potato")?;
+    run.graphics("Standard")?;
     run.click("Advanced")?;
     run.frames(10)?;
     run.check(
@@ -214,6 +236,10 @@ fn main() -> Result<(), String> {
         "the developer connection is under Advanced",
     )?;
     run.shoot("settings")?;
+    run.click("Credits")?;
+    run.frames(2)?;
+    run.shoot("credits")?;
+    run.click("Back")?;
     // Controls (shooter#74): the salvage rebound to H, kept, then the defaults back.
     run.click("Controls")?;
     run.click("Rebind:robot.salvage")?;
@@ -348,7 +374,8 @@ fn main() -> Result<(), String> {
         )?;
         click_panel(&mut run, Target::Down(1))?;
         run.check(
-            run.app.match_handling().map(|handling| handling.turn) == Some(19_000),
+            run.app.match_handling().map(|handling| handling.turn)
+                == Some(Handling::ARCADE.turn - 1_000),
             "a knob's - turns the match's turn rate down a step",
         )?;
         click_panel(&mut run, Target::Save)?;
@@ -384,6 +411,7 @@ fn main() -> Result<(), String> {
         run.app.played().is_none() && run.app.hosted().is_none(),
         "the Workshop opens with no match and nothing connecting",
     )?;
+    run.click_bench("Tab(Builds)")?;
     run.click_bench("Loadout(3)")?;
     run.keys(&[KeyCode::KeyB])?;
     run.keys(&[
@@ -422,6 +450,7 @@ fn main() -> Result<(), String> {
 
     // An edit left with Back is dropped: the active build stays SCOUT.
     run.click("Workshop")?;
+    run.click_bench("Tab(Builds)")?;
     run.click_bench("Loadout(1)")?;
     run.check(
         run.bench()?["build"] == hex(&INTERCEPTOR),
@@ -478,6 +507,7 @@ fn main() -> Result<(), String> {
         run.frames(2)?;
         run.click("Workshop")?;
         run.frames(30)?;
+        run.click_bench("Tab(Builds)")?;
         run.click_bench(&format!("Loadout({index})"))?;
         let bench = run.bench()?;
         run.check(

@@ -16,6 +16,28 @@ use shooter_sim::{Assembly, Event, Intent, MapId, Mode, Rules, Session, Snapshot
 /// The practice match's bot seed.
 pub const PRACTICE_SEED: u64 = 1;
 
+/// Exercise the first bot and physics step in the worker's private memory. Browsers
+/// that share compiled functions across instances can reuse them when play starts.
+/// Only the worker runs this throwaway two-fighter match.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen(js_name = preparePractice)]
+pub fn prepare_practice() -> Result<(), String> {
+    let mut game = Game::bot_match(MapId::Greybox, 2, Handling::default(), Mode::Deathmatch);
+    game.tick(Intent::default())?;
+    // The lone bot scans on a later tick. Exercise the camera overlap query
+    // here so the first fight need not compile it on the page.
+    if let Game::Practice { session, .. } = game
+        && let [player, bot] = session.fighters.as_slice()
+    {
+        std::hint::black_box(shooter_sim::aim::at(
+            Some(&session.world),
+            bot.eye(),
+            player.eye(),
+        ));
+    }
+    Ok(())
+}
+
 /// What one local tick produced.
 pub struct Tick {
     pub report: StepReport,
@@ -169,13 +191,27 @@ impl Game {
 
     /// One local tick holding `intent`.
     pub fn tick(&mut self, intent: Intent) -> Result<Tick, String> {
+        self.tick_traced(intent, None)
+    }
+
+    pub(crate) fn tick_traced(
+        &mut self,
+        intent: Intent,
+        trace: Option<&mut crate::trace::Trace>,
+    ) -> Result<Tick, String> {
         match self {
             Self::Practice {
                 session,
                 snapshot,
                 others,
             } => {
-                let report = session.tick(intent).map_err(|error| error.to_string())?;
+                let report = match trace {
+                    Some(trace) => {
+                        session.tick_observed(intent, &mut |point| trace.boundary(point))
+                    }
+                    None => session.tick(intent),
+                }
+                .map_err(|error| error.to_string())?;
                 **snapshot = session.snapshot();
                 others.push(snapshot);
                 others.advance();
@@ -249,6 +285,16 @@ impl Game {
         match self {
             Self::Practice { session, .. } => session.map,
             Self::Online(online) => online.map(),
+        }
+    }
+
+    /// The arena's lifts and belts as the local fighter meets them (predicted online), once the
+    /// map is known.
+    #[must_use]
+    pub fn machinery(&self) -> Option<&shooter_sim::machinery::Machinery> {
+        match self {
+            Self::Practice { session, .. } => Some(&session.arena.machinery),
+            Self::Online(online) => online.machinery(),
         }
     }
 
@@ -592,6 +638,13 @@ pub mod online {
             self.predictor.as_ref().map(|predictor| &predictor.world)
         }
 
+        /// The predictor's lifts and belts, once a snapshot has named the map.
+        pub fn machinery(&self) -> Option<&shooter_sim::machinery::Machinery> {
+            self.predictor
+                .as_ref()
+                .map(|predictor| &predictor.arena.machinery)
+        }
+
         /// The predictor while it predicts the local fighter.
         pub(super) fn live(&self) -> Option<&Session> {
             self.predictor.as_ref().filter(|_| self.predicting)
@@ -758,6 +811,13 @@ pub mod online {
                 predictor
                     .adopt_scenery(&self.scenery)
                     .map_err(|error| error.to_string())?;
+                // Its lifts keep the host's time. While it predicts, that waits for the input
+                // the snapshot answers.
+                if !self.predicting {
+                    predictor
+                        .adopt_clock(snapshot.tick)
+                        .map_err(|error| error.to_string())?;
+                }
             }
             let Some(me) = self.player_id.and_then(|id| snapshot.of_player(id)) else {
                 return Ok(());
@@ -818,6 +878,10 @@ pub mod online {
                 predictor.liquids = local_liquids(&snapshot.liquids, me.slot);
             }
             let place = |predictor: &mut Session| {
+                // The lifts where the host's stood, before the robot stands on one.
+                predictor
+                    .adopt_clock(snapshot.tick)
+                    .map_err(|error| error.to_string())?;
                 // Its robot resumes in the host's exact state (bodies, lost parts, gait clock).
                 let robot = me
                     .robot
@@ -863,13 +927,22 @@ pub mod online {
             {
                 self.pending.pop_front();
             }
+            // The lifts stand as far ahead of the host as the inputs it has not answered yet.
+            let unanswered = (self.pending.iter())
+                .filter(|pending| pending.sequence > me.ack)
+                .count();
+            let clock = (snapshot.tick).wrapping_add(u32::try_from(unanswered).unwrap_or(0));
             let Some(acked) = self
                 .pending
                 .front()
                 .copied()
                 .filter(|pending| pending.sequence == me.ack)
             else {
-                return Ok(());
+                // The host went on without a new input: so did its lifts.
+                return self
+                    .predictor_mut()?
+                    .adopt_clock(clock)
+                    .map_err(|error| error.to_string());
             };
             self.pending.pop_front();
             let off = (0..3)
@@ -900,6 +973,10 @@ pub mod online {
                     pending.cooldowns = self.cooldowns();
                     self.pending.push_back(pending);
                 }
+            } else {
+                self.predictor_mut()?
+                    .adopt_clock(clock)
+                    .map_err(|error| error.to_string())?;
             }
             Ok(())
         }

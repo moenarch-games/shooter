@@ -197,6 +197,11 @@ impl Articulated {
         engine::World::new(statics, gravity).map(Self)
     }
 
+    /// Moves the fixed box `body` names to where it says.
+    pub(crate) fn move_fixed(&mut self, body: &RigidBody) -> Result<(), PhysicsError> {
+        self.0.move_fixed(body)
+    }
+
     /// Adds a body at rest with its authored frame at `origin`.
     ///
     /// # Errors
@@ -359,19 +364,38 @@ const fn eq(value: [f32; 4]) -> Quaternion {
     Quaternion(value[0], value[1], value[2], value[3])
 }
 
+/// Converts a body's motion to its authored pose without recomputing the compound's
+/// mass properties each time. Prepare again whenever its children change.
+pub struct BodyFrame(PreparedCompound);
+
+impl BodyFrame {
+    /// # Errors
+    ///
+    /// If the children have no valid mass properties.
+    pub fn new(children: &[Child]) -> Result<Self, PhysicsError> {
+        prepare(children).map(Self)
+    }
+
+    /// The authored pose at this centre of mass and orientation.
+    #[must_use]
+    pub fn origin(&self, motion: &Motion) -> Pose {
+        let (position, orientation) = self
+            .0
+            .origin_pose(ev(motion.pose.position), eq(motion.pose.orientation));
+        Pose {
+            position: [position.0, position.1, position.2],
+            orientation: [orientation.0, orientation.1, orientation.2, orientation.3],
+        }
+    }
+}
+
 /// The pose of the authored frame of a body of `children` in the state `motion`.
 ///
 /// # Errors
 ///
 /// If the children have no valid mass properties.
 pub fn origin_of(children: &[Child], motion: &Motion) -> Result<Pose, PhysicsError> {
-    let prepared = prepare(children)?;
-    let (position, orientation) =
-        prepared.origin_pose(ev(motion.pose.position), eq(motion.pose.orientation));
-    Ok(Pose {
-        position: [position.0, position.1, position.2],
-        orientation: [orientation.0, orientation.1, orientation.2, orientation.3],
-    })
+    Ok(BodyFrame::new(children)?.origin(motion))
 }
 
 /// The state of a body of `children` at rest with its authored frame at `origin`.

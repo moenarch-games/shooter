@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/shooter-sim", "crates/shooter-server", "crates/shooter-client"]
+members = ["crates/model-shapes", "crates/shooter-sim", "crates/shooter-server", "crates/shooter-client"]
 resolver = "3"
 
 [workspace.package]
@@ -16,9 +16,9 @@ physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev
 # The simulation's transcendental functions (`shooter_sim::physics`): pure Rust, so native and
 # `wasm32` builds compute them bit for bit alike (std's go to each platform's C library; shooter#120).
 libm = "0.2.16"
-render-engine = { git = "https://github.com/moritzbrantner/render-engine.git", rev = "e97f2770269e6d87520041f01e6799ea1281ac05" }
+render-engine = { git = "https://github.com/moritzbrantner/render-engine.git", rev = "5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21" }
 input-bindings-core = { git = "https://github.com/moritzbrantner/input-bindings.git", rev = "561002ee94ab062f59c0d72dbca35b58734524dd" }
-game-audio = { git = "https://github.com/moritzbrantner/game-audio.git", rev = "29739b442ee0ef3aedb61a82845645ceeb8c7342" }
+game-audio = { git = "https://github.com/moritzbrantner/game-audio.git", rev = "b16dc0e39d8e4dc21412fd8d6f4b652a49ad0a63" }
 # Default features off here: native crates enable `transport` (the host and wtransport), the
 # browser build `browser-transport` (BrowserSession over the page's WebTransport).
 game-server = { git = "https://github.com/moritzbrantner/game-server.git", branch = "main", default-features = false }
@@ -39,6 +39,13 @@ all = { level = "warn", priority = -1 }
 # Physics and rendering dependencies are optimized in dev and test builds: the movement tests
 # spend their time inside the physics step.
 [profile.dev.package."*"]
+opt-level = 2
+
+# The client's build looks at every embedded mesh from all sides (crates/shooter-client/build/near.rs).
+[profile.dev.build-override]
+opt-level = 2
+
+[profile.release.build-override]
 opt-level = 2
 
 [profile.release]

@@ -60,10 +60,49 @@ impl Demo {
     }
 }
 
-impl Layout {
-    pub(super) fn armory_button(&self) -> Rect {
-        Rect::new(self.catalogue.x + 64., self.catalogue.y + 3., 122., 21.)
+/// The frame's height in units, and the least width everything has room in.
+pub(super) const HEIGHT: f32 = 720.;
+pub(super) const WIDTH: f32 = 1030.;
+const MARGIN: f32 = 16.;
+
+/// The Armory's two panels, for a frame `width` units wide.
+#[derive(Clone, Copy)]
+pub(super) struct Sheet {
+    width: f32,
+}
+
+impl Sheet {
+    const fn weapons(self) -> Rect {
+        Rect::new(MARGIN, MARGIN, 248., HEIGHT - 2. * MARGIN)
     }
+
+    const fn mods(self) -> Rect {
+        Rect::new(
+            self.width - MARGIN - 272.,
+            MARGIN,
+            272.,
+            HEIGHT - 2. * MARGIN,
+        )
+    }
+}
+
+fn button(p: &mut Painter, r: Rect, label: &str, lit: bool, strong: bool) {
+    let (fill, colour) = match (strong, lit) {
+        (true, true) => (srgb(ORANGE, 1.), GRAPHITE),
+        (true, false) => (srgb(ORANGE, 0.9), GRAPHITE),
+        (false, true) => (srgb(STEEL, 1.), PALE),
+        (false, false) => (srgb(STEEL, 0.75), PALE),
+    };
+    p.round_rect(r.x, r.y, r.width, r.height, 7., fill);
+    let cell = panels::fitting(
+        p,
+        if r.height > 40. { 2.4 } else { 2. },
+        r.width - 8.,
+        label,
+    );
+    let y = r.y + (r.height - 7. * p.snap_cell(cell)) / 2.;
+    let middle = r.x + r.width / 2.;
+    panels::centred(p, middle, y, cell, r.width, label, srgb(colour, 1.));
 }
 
 fn weapons() -> impl Iterator<Item = &'static PartType> {
@@ -97,10 +136,46 @@ pub(super) struct Armory {
     paused: bool,
     pub(super) dragging: bool,
     angle: Vec2,
-    pub(super) zoom: f32,
+    zoom: f32,
 }
 
 impl Builder {
+    #[allow(clippy::cast_precision_loss)]
+    pub(super) fn armory_sheet(&self) -> Sheet {
+        Sheet {
+            width: self.size.0 as f32 / self.scale(),
+        }
+    }
+
+    /// The open Armory's frame.
+    pub(super) fn armory_frame(
+        &mut self,
+        robots: Option<&mut (&mut World, &mut Robots)>,
+        seconds: f32,
+    ) -> Option<(Scene, Vec<Item>)> {
+        let (sheet, scale, origin, hover) = (
+            self.armory_sheet(),
+            self.scale(),
+            self.origin(),
+            self.hovered(),
+        );
+        let armory = self.armory.as_mut()?;
+        let robots = robots.map(|(world, robots)| (&mut **world, &mut **robots));
+        let (mut scene, mut items) = armory.frame(robots, seconds, sheet, scale, hover);
+        if origin.y > 0. {
+            for item in &mut items {
+                let at = match item {
+                    Item::Rect { position, .. } | Item::Image { position, .. } => position,
+                    Item::Glyph { pen, .. } => pen,
+                };
+                *at += origin;
+            }
+            let ratio = 1. + 2. * origin.y / (HEIGHT * scale);
+            scene.camera.fov_y = 2. * ((scene.camera.fov_y * 0.5).tan() * ratio).atan();
+        }
+        Some((scene, items))
+    }
+
     pub(super) fn armory_action(&mut self, target: Target) {
         let Some(a) = self.armory.as_mut() else {
             return;
@@ -129,8 +204,11 @@ impl Builder {
                 self.armory = None;
                 self.act(Target::Catalogue(kind));
                 self.dragging = false;
+                self.face_pin = true;
+                self.open(Tab::Guns);
+                // A long mod takes more room: what fits is worked out with it.
                 self.bench.hand_mod = modification.map(|id| (kind, id));
-                self.notice = Some("Choose a socket to mount the weapon".into());
+                self.fits_for = None;
             }
             _ => {}
         }
@@ -165,10 +243,7 @@ impl Armory {
             .find(|p| Some(p.id) == id)
             .unwrap_or(&ENERGY_RIFLE);
         let modification = if bench.hand.is_some() {
-            bench
-                .hand_mod
-                .filter(|(on, _)| *on == kind.id)
-                .map(|(_, m)| m)
+            bench.held_mod().filter(|_| bench.hand == Some(kind.id))
         } else {
             selected.and_then(|p| p.modification)
         };
@@ -198,6 +273,10 @@ impl Armory {
                 .ok()
                 .map(|(build, _)| build)
         });
+    }
+
+    pub(super) fn zoom_by(&mut self, factor: f32) {
+        self.zoom = (self.zoom * factor).clamp(0.55, 1.8);
     }
 
     pub(super) fn drag(&mut self, delta: Vec2) {
@@ -241,13 +320,13 @@ impl Armory {
     }
 
     #[allow(clippy::cast_precision_loss)]
-    pub(super) fn targets(&self, layout: Layout) -> Vec<(Rect, Target)> {
-        let right = layout.inspector.x + 12.;
+    pub(super) fn targets(&self, sheet: Sheet) -> Vec<(Rect, Target)> {
+        let right = sheet.mods().x + 12.;
         let mut rows = vec![
             (Rect::new(28., 644., 224., 48.), Target::Armory),
             (Rect::new(right, 644., 248., 48.), Target::TakeWeapon),
         ];
-        let width = (layout.inspector.x - 292. - 22. - Demo::ALL.len() as f32 * 6.)
+        let width = (sheet.mods().x - 292. - 22. - Demo::ALL.len() as f32 * 6.)
             / (Demo::ALL.len() + 1) as f32;
         for (i, target) in Demo::ALL
             .into_iter()
@@ -262,7 +341,7 @@ impl Armory {
         }
         if self.installed == Some(self.kind.id) && choices(self.weapon()).count() > 1 {
             rows.push((
-                Rect::new(layout.inspector.x - 202., 644., 184., 48.),
+                Rect::new(sheet.mods().x - 202., 644., 184., 48.),
                 Target::ApplyMod,
             ));
         }
@@ -466,7 +545,7 @@ impl Armory {
         &mut self,
         robots: Option<(&mut World, &mut Robots)>,
         seconds: f32,
-        layout: Layout,
+        sheet: Sheet,
         scale: f32,
         hover: Option<Target>,
     ) -> (Scene, Vec<Item>) {
@@ -475,7 +554,7 @@ impl Armory {
         } else {
             seconds.clamp(0., 0.25)
         };
-        let width = layout.bar.width + 2. * MARGIN;
+        let width = sheet.width;
         let (center, span) = match self.weapon() {
             Weapon::RocketLauncher => (0.23, 1.21),
             Weapon::RailGun => (0.305, 1.02),
@@ -564,7 +643,7 @@ impl Armory {
             quads: Vec::new(),
             scale,
         };
-        self.paint(&mut p, layout, hover);
+        self.paint(&mut p, sheet, hover);
         if let Some(error) = error {
             p.text(285., 360., 2., &error, srgb(RED, 1.));
         }
@@ -573,14 +652,14 @@ impl Armory {
 }
 
 impl Armory {
-    fn paint(&self, p: &mut Painter, layout: Layout, hover: Option<Target>) {
+    fn paint(&self, p: &mut Painter, sheet: Sheet, hover: Option<Target>) {
         let white = srgb(PALE, 1.);
         let muted = srgb(MUTED, 1.);
         let accent = srgb(ORANGE, 1.);
-        let width = layout.bar.width + 2. * MARGIN;
-        let right = layout.inspector.x + 20.;
-        for panel in [layout.catalogue, layout.inspector] {
-            panel_back(p, Rect::new(panel.x, 16., panel.width, 688.));
+        let width = sheet.width;
+        let right = sheet.mods().x + 20.;
+        for r in [sheet.weapons(), sheet.mods()] {
+            p.round_rect(r.x, r.y, r.width, r.height, 10., srgb(GRAPHITE, 0.86));
         }
         let weapon = self.weapon();
         let tuning = self.tuning();
@@ -592,7 +671,7 @@ impl Armory {
         p.text(right, 36., 3.5, "Mods", white);
         p.text(right, 70., 2., "Choose one", accent);
         let mut number = 0;
-        for (r, target) in self.targets(layout) {
+        for (r, target) in self.targets(sheet) {
             let hot = hover == Some(target);
             let (label, value, active) = match target {
                 Target::Inspect(id) => {
@@ -767,7 +846,7 @@ impl Armory {
                     / shooter_sim::SUBUNITS_PER_UNIT,
             ),
         };
-        let resource = resource_text(weapon.resource());
+        let resource = panels::resource_text(weapon.resource());
         let energy = tuning.energy(weapon);
         let stats = [
             ("Build", format!("{points} pt   /   {mass} kg")),
@@ -1008,7 +1087,7 @@ mod tests {
             b.resize(w * 2, h * 2);
             b.act(Target::Armory);
             b.frame(None, w, h, 0.);
-            for (r, action) in b.visible_targets() {
+            for (r, action) in b.targets() {
                 let at = b.window_pixels(Vec2::new(r.x + r.width / 2., r.y + r.height / 2.));
                 b.cursor_moved(at.x, at.y);
                 assert_eq!(b.target(), Some(action));

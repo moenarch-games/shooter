@@ -48,6 +48,22 @@ fn unknown_ids_are_rejected() {
 }
 
 #[test]
+fn catalog_queries_share_geometry_and_matches_own_their_changes() {
+    for map in MapId::ALL {
+        let template = map.arena_template();
+        assert!(std::ptr::eq(template, map.arena_template()));
+        let mut arena = map.arena();
+        assert_eq!(&arena, template);
+        arena.pieces.clear();
+        arena.spawns.clear();
+        arena.spawn_yaw ^= 1;
+        assert_ne!(arena, map.arena());
+        assert_eq!(map.arena(), *template);
+        assert!(map.max_slots() > 1);
+    }
+}
+
+#[test]
 fn every_map_fits_its_capacity_without_changing_the_slots() {
     for map in MapId::ALL {
         let arena = map.arena();
@@ -691,5 +707,47 @@ fn gallery_routes_and_spawns() {
         }
         assert_walks_link_up(&arena);
         assert_eq!(spawns_in_sight(&arena), Vec::new(), "{map}");
+    }
+}
+
+#[test]
+fn hall_routes_and_supplies() {
+    for map in [MapId::Helix, MapId::Terminal, MapId::Foundry] {
+        // Lifts stand at their lower stops, as a robot that boards one finds them.
+        let mut arena = map.arena();
+        for lift in &mut arena.machinery.lifts {
+            lift.phase = 0;
+        }
+        let routes = arena.bot_points();
+        for p in routes
+            .iter()
+            .copied()
+            .chain(arena.stations.iter().map(|s| s.center))
+        {
+            assert!(arena.clear_walk(p, p), "{map} blocked point {p:?}");
+        }
+        assert_walks_link_up(&arena);
+        // Raised, they block nothing but their own shafts, and never a start.
+        for lift in &mut arena.machinery.lifts {
+            lift.phase = lift.round() / 2;
+        }
+        for (index, &p) in routes.iter().enumerate() {
+            let shaft = arena.machinery.lifts.iter().any(|lift| {
+                let (center, half) = lift.boxes[0];
+                p.y == 0 && (p.x - center.x).abs() < half.x && (p.z - center.z).abs() < half.z
+            });
+            assert!(
+                arena.clear_walk(p, p) != shaft && (!shaft || index >= arena.spawn_points().len()),
+                "{map} {p:?} with the lifts raised"
+            );
+        }
+        for station in &arena.stations {
+            assert!(
+                routes
+                    .iter()
+                    .any(|&p| p.y == 0 && arena.clear_walk(p, station.center)),
+                "{map} isolated {station:?}"
+            );
+        }
     }
 }

@@ -14,23 +14,25 @@ weapons and locomotion kits, and the small, medium and large arenas are built fr
 kit. The beta's acceptance (#63) collects the evidence for each of its steps in
 [docs/captures/63](docs/captures/63/README.md); still open there: the owner's visual review of
 the robots and arenas (#54).
-Not in the beta: a public host or accounts (Play Online is an in-process bot
-match for now), more than 12 slots, a testing chamber, emergent self-balancing or
-physics-driven dismemberment beyond the authored part loss below, and team or objective modes
-beyond the one control point (#59). Everything below describes what works today: a third-person,
-12-slot deathmatch on the kit-built 68 m assembly works (the medium arena, the menu's Play
-Online), 44 m proving cell (the small arena) and 92 m drydock (the large arena) from the main
-menu, the 76 m greybox yard (still the default of a host and of the profile runs) and the 40 m
-greybox hall as test fixtures, every fighter a mechanical robot (its compound bodies on motorised joints)
-carried by the fast-movement rules.
+
+Not in the beta: accounts, more than 12 slots, a testing chamber, emergent self-balancing,
+physics-driven dismemberment beyond the authored part loss below, or team and objective modes
+beyond the one control point (#59).
+
+The main menu offers three kit-built arenas: the 68 m assembly works (medium), 44 m proving
+cell (small) and 92 m drydock (large). The 76 m greybox yard (still the default for a host
+and profile runs) and the 40 m greybox hall serve as test fixtures. Every fighter is a
+mechanical robot (its compound bodies on motorised joints) carried by the fast-movement rules.
 
 ## What a player does
 
-Open the native client or the browser build on Pages: the main menu's Play Online starts a
-deathmatch at once (for now against bots in your own client, labelled offline; no public host
-exists yet), Practice picks an arena, how many fight and the mode (deathmatch, or two teams
-contesting a control point, #59), and the Robot Workshop builds your
-robot. Bots fill the empty slots. Move: walk (5.4 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
+In the native client or the browser build on Pages, **Play Online** looks for a public
+deathmatch on the host. If it can't join, the menu explains why and offers **Play Offline**
+for a local bot match. Choose **Practice** to pick the arena, fighter count and mode
+(deathmatch or two teams contesting a control point, #59). Build your robot in the
+**Robot Workshop**. Bots fill the empty slots.
+
+Move: walk (5.4 m/s on legs), sprint, step up low ledges, jump (no slide or air jump since #133), jump pads,
 rocket jumps, the grapple hook (a module your robot mounts) and air control, under the match's
 9.84 m/s² (Earth's, near enough; #58: a jump rises about 1 m). Fight with energy guns and melee
 weapons.
@@ -123,9 +125,25 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   people hold every slot. It closes 5 minutes after nobody plays in it (or when the host
   restarts), and the menu says when a code is mistyped, unknown, closed or full. At most four
   run at once on the host (`docs/hosting.md`).
-- **Settings**: the name you play under online and the look sensitivity (mouse and the touch
-  look pad), kept natively in the config directory's `shooter/` and in the browser's
-  `localStorage`; under Advanced, the developer connection: a hosted match's URL and a
+- **Settings → Graphics** starts on **Standard**. Choose **Balanced** to keep full resolution,
+  the atmospheric sky and nearby sun shadows while drawing fewer, less detailed shadows.
+  Distant shadows can lag by one frame on Balanced and on WebGL 2 Standard.
+  WebGL 2 Standard keeps all four shadow maps and refreshes the nearest two every frame.
+  **Potato** is for phones and slower computers.
+  It draws the 3D scene at two-thirds width and height, keeps the HUD
+  and touch controls at their usual size and skips sun shadows. All renderers use the map's
+  sky colour and haze in place of atmospheric scattering on Potato. Native and WebGPU also
+  skip bloom, ambient occlusion and multisampling. The selection is saved immediately. While
+  **Preparing graphics** is visible, the game keeps drawing at the previous quality as native
+  workers or WebGPU compile the new pipelines. You can change your mind during the switch.
+  Until you pick a preset, a WebGL 2 match that averages under 27 FPS for four seconds steps down
+  from Standard to Balanced and then to Potato, and says so on screen. This lasts until you
+  reload the page. Picking any preset, Standard included, turns it off for good.
+  Physics still runs at 60 ticks per second. **Avg FPS** in Settings and during play
+  counts frames over the last completed sampling window of at least one second.
+- **Settings** also keeps your online name and look sensitivity (mouse and touch). Preferences
+  live in the config directory's `shooter/` natively and in the browser's `localStorage`.
+  Under Advanced, the developer connection takes a hosted match's URL and a
   development host's certificate (natively its PEM file, in the browser its SHA-256), typed in
   place natively and into the page's prompts in the browser, then Connect. **Controls**
   (#74) rebinds every action but moving and firing (jump, sprint, crouch, the blade, the
@@ -160,25 +178,103 @@ shot, and `SHOOTER_MENU_PLAY_SHOT=1` has the browser click into the match first.
 **On a phone or tablet.** The Pages build plays on a touch screen with a WebGPU browser (current
 Chrome on Android, Safari on iOS 26), best in landscape: the page shows touch controls instead of
 the keyboard help (`?touch=1` forces them, `?touch=0` keeps them off). The left thumb drags a move
-stick wherever it lands, dragging the rest of the screen (or Fire, All and Hook while held)
-looks, and buttons stand in for fire, jump, sprint (a toggle), crouch, the energy blade, the
-grapple, the weapon cycle, precision aim (Aim, a toggle: the view zooms and turrets track the
-reticle), every gun at once (All, the layout's middle-button group), the scores, field repair
-and Edit Robot; ❚❚ pauses. The page keeps what they hold
+stick wherever it lands and sprints when it pushes forward past the ring. Dragging the rest of the
+screen (or Fire, All and Hook while held) looks. Around Fire are jump, precision aim (Aim, a
+toggle: the view zooms and turrets track the reticle), the grapple, the energy blade, crouch and
+every gun at once (All, the layout's middle-button group). A card for each gun switches to it.
+Pick up, Reassemble, Resupply, Repair and Edit Robot show only while they do something, as the client
+tells the page (`window.shooterTouchHud`); ⋯ has Reassemble at any time, the scores and
+self-destruct, and ❚❚ pauses. The
+drawn health moves to the top left, clear of the thumbs and a notch. The page keeps what they hold
 in `window.shooterTouch` and the client presses the same keys and mouse buttons a keyboard and
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
-new. In the builder a finger is the left mouse button (tap Ready to start).
+new. The Workshop and Reassemble have their own phone layout (below, **Robot builder** and **Live
+rebuilding**): while reassembling, the left thumb keeps the move stick. Held upright, a phone is asked
+to turn; a tap there turns it where the browser allows it.
+
+**Pages build and startup.** `scripts/build-web.sh --pages` omits WebAssembly debug names.
+Leave off `--pages` to keep function names for profiling. The Pages workflow caches Cargo
+dependencies, compiled crates and the pinned kits, then deploys the tested `web/dist` artifact.
+Changes confined to the server crate skip the browser build.
+
+The page preloads the WebAssembly module and the four kit archives together. The client
+still verifies each kit before use. When adding a kit, stage it in `scripts/build-web.sh`,
+add a matching relative fetch preload in `web/index.html` and extend the expected transfers
+in `scripts/workshop-web.mjs`. After building, `heavy --gpu node scripts/workshop-web.mjs OUT 1`
+checks that Chromium downloads each startup file once and records the transfer timings.
 
 **Browser rendering.** The client tries WebGPU first. If the browser lacks WebGPU or cannot
 create a device, the page loads render-engine's WebGL 2 package, `three-lighting`, and its
 Three.js dependency. This requires WebGL 2 with floating-point render targets. Both paths use
 the same Rust scene. On WebGL 2, `WorldMirror` draws its meshes, `ParticleEmitter` runs the
 effects and a transparent canvas paints the game's UI items over the scene.
+The canvas keeps its pixels when the text and shapes are identical. A resize,
+context restoration or changed command redraws the HUD. Screens with map
+previews repaint every frame because textures can change independently.
+
+WebGL 2 compiles shaders for each point light count. To limit compilation during firefights,
+the client keeps lights whose range intersects the camera view and fills unused slots with
+zero-intensity lights. Groups of 8, 16, 32, 64 and 128 cover common counts. Starting at eight
+lets the first firefight on the Drydock reuse the initial shaders. Larger counts pass through unchanged.
+
+The WebGL 2 mirror batches matching rigid parts across the entire arena to reduce draw calls.
+The camera can draw extra instances in a visible batch, while shadow passes still cull its
+instances individually. Posed parts batch in the same way. The engine bounds each batch around the
+poses it holds, so a camera or shadow view can skip it. After building, `node --test
+web/webgl.test.mjs` checks the shipped adapter against the bundled Three.js, including the
+opening shaders and lights near the screen edge.
+
+To try rendering off the browser's main thread, open
+`?renderer=webgl2&renderWorker=1`. This experimental option runs the 3D scene
+and HUD on a dedicated worker. It can reduce main-thread work during combat
+but add latency when joining. Browsers that cannot start it draw on the page.
+See [how to measure worker submissions](docs/performance.md#webgl-render-worker).
 
 Use `?renderer=webgl2` to test the fallback, or set `SHOOTER_CAPTURE_RENDERER=webgl2` for
 `scripts/capture-web.mjs`. The build stages the packages locally using `scripts/fetch-webgl.sh`.
 When updating render-engine, pin the corresponding `dist/three-lighting` commit and archive
-checksum there. The build checks its `SOURCE_SHA` against the Rust dependency.
+checksum there. The build checks its `SOURCE_SHA` against Cargo's locked Rust dependency.
+When the upstream package stays unchanged through a Rust-only update, the build accepts
+an ancestor only if the package, build inputs, LUTs and Rust mirror sources still match.
+This check uses the Git history in Cargo's checkout.
+
+**Measuring frame rate.** After `scripts/build-web.sh --pages`, run the same scripted match
+in each preset. Omit `SHOOTER_CAPTURE_RENDERER` for the default browser renderer. Set
+`SHOOTER_CAPTURE_CPU_RATE=3` for Chromium's simulated threefold CPU slowdown.
+
+```sh
+for graphics in standard balanced potato; do
+  heavy --gpu env SHOOTER_CAPTURE_GRAPHICS="$graphics" SHOOTER_CAPTURE_RENDERER=webgl2 \
+    node scripts/capture-web.mjs "target/$graphics" drydock:240 assembly-works:240
+done
+heavy --gpu env SHOOTER_MENU_ONLY=graphics node scripts/menu-web.mjs target/graphics
+heavy --gpu env SHOOTER_MENU_ONLY=graphics SHOOTER_MENU_RENDERER=webgl2 node scripts/menu-web.mjs target/graphics-gl
+```
+
+The capture reports average FPS over all start-to-start intervals and separately after the
+first 60 frames. `window.shooterProfile` exposes `averageFps`, `intervalMs`, `workMs`, `tickMs`
+and `renderMs`. The tick covers game logic including physics. Render measures CPU work through
+submission, including calls back into JavaScript. The WebGL JS draw time is part of render.
+The script checks that each WASM frame contains a WebGPU submission or WebGL draw. The menu
+checks switch modes, reload, resize and start a match on desktop and an emulated touch phone.
+They report the longest animation frame interval from opening Settings through each first
+switch. The checks hold compilation open to verify that drawing continues and a touch can
+cancel the switch. WebGPU prepares lighting and the active particle variants in both
+directions. A saved Potato start still prepares the atmosphere pipelines during loading
+so switching back to Standard can use them immediately. Bloom and ambient occlusion
+are prepared in a tiny viewport, one step at a time as the GPU queue makes progress.
+The check holds queue completion across cancellation and catches synchronous pipeline creation
+when the full-size targets take over. WebGL prepares
+sun shadows and the atmospheric sky on the first request for Standard or Balanced from a saved Potato start. The next frame
+still draws at Potato resolution while the browser links the programs.
+
+[Performance testing](docs/performance.md) covers live matches, scripted scenes, native GPU
+timing, browser workers, the JavaScript/WASM boundary, Android Chrome over USB and
+sustained frame and memory measurements.
+The browser decodes Basis textures in a worker using the same compiled module. When its
+texture queue first drains, the worker runs one isolated practice tick to prepare bot and
+physics code. Direct connections and invitations skip this step. If workers are unavailable,
+the client decodes locally and skips preparation. The live simulation still runs at 60 Hz.
 
 **Maps.** Every match is played on a map from one catalog in the simulation
 (`shooter_sim::maps`), which both clients and the host share: a stable ID, its arena
@@ -296,6 +392,64 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   [docs/captures/82](docs/captures/82).
 - `greybox`, the first 40 m hall (2 to 12 players, 13 spawn points), kept unchanged as the test fixture.
 
+**Industrial halls.**
+
+- `helix` (32 × 48 m, 2–6 recommended) is a vaulted laboratory. Cut across the specimen
+  banks to break sightlines, or follow the illuminated aisle to the airlock.
+- `terminal` (40 × 56 m, 4–8 recommended) is an open freight yard. The north stacks leave
+  long crane lanes and a transverse cut. Staggered loading islands split the south approach.
+- `foundry` (40 × 56 m, 4–8 recommended) runs. Two freight lifts, half a round apart, open the
+  passage roofs north of the ramps. A second crossing joins the roofs in front of the furnace
+  and drops onto the casting line, which carries its riders back to the control point.
+
+All three appear in Practice and private rooms. Each has 12 starts including two upstairs, a
+rail capacitor on the crossing, thrusters on the floor (the Foundry's lie on its furnace
+crossing) and five resupply stations with the game's usual salvage. The recommendations are
+provisional. Two ramps provide permanent access. Helix and Terminal keep their freight lift
+parked at ground level.
+
+**Lifts and belts** (`shooter_sim::machinery`). A lift's height is a function of the match tick
+alone, so the host, replays and predicting clients agree on it with nothing on the wire: a
+client takes the clock from the snapshot's tick. Its car is one solid column down to the pit,
+so nobody is ever under it. Whoever stands on a deck or a belt is carried before its own move
+is swept. A rising deck draws in a rider who overhangs its open ends. Bots wait for a ride.
+
+**Rebuild the hall maps.** Use Blender 5.3 with
+[Asset Tooling at d2589dca](https://github.com/moritzbrantner/asset-tooling/tree/d2589dca)
+and KTX-Software 4.4.2 (`toktx`). In this checkout run
+
+```sh
+"$ASSET_TOOLING_BLENDER" -b --factory-startup --python-exit-code 1 \
+  -P scripts/hall-layouts.py -- ../asset-tooling target/hall-source
+python3 scripts/pack-halls.py target/hall-source
+scripts/fetch-robot-kit.sh
+cargo test --locked --release -p shooter-sim --test maps --test combat -- hall_ --include-ignored
+cargo test --locked --release -p shooter-sim --test machinery -- --include-ignored
+cargo test --locked -p shooter-client --lib halls
+cargo build --locked -p shooter-client --example arena_views
+for map in helix terminal foundry; do
+  heavy --gpu target/debug/examples/arena_views "$map" "target/$map"
+  heavy --gpu target/debug/examples/arena_views "$map" crates/shooter-client/assets/maps thumbnail
+done
+cargo build --locked -p shooter-client --example menu_views
+heavy --gpu target/debug/examples/menu_views target/hall-matches helix terminal foundry
+```
+
+Edit the route cuts and cover in `scripts/hall-layouts.py`. Inspect the three scenes in
+`target/hall-source/Hall.blend`. The packer checks the scene transforms against Hall.json,
+keeps the near meshes and instances, and replaces embedded textures with the existing arena
+atlas and per-surface KTX2 tiles. Commit the packed scenes and tiles together with the generated
+`hall_data.rs` and previews. The game uses centimetres, a continuous ground plane and two
+northbound slopes. A different slope direction requires extending the importer and traversal
+checks. A part placed with `travel`, `dwell` and `phase`, or with a belt's `speed`, runs in the
+game: the packer reads what moves from the module's `motion`, and `moving_parts_follow` checks
+the drawn cars and treads against the simulation. `machinery_ride` films a ride. The part's
+module must be `lift`, whose car has a skirt, since a `freight` car shows the open shaft below
+it. Put gameplay anchors in `shooter-sim/src/halls.rs`. When
+adding a hall, register a fresh map tag, lighting, menu preview, private match entry and
+client scene cache. Check the real starts with `menu_views` and inspect the ground and deck
+separately. Upper occupancy includes spawns. The scripted drives check climbing.
+
 **Arena kit.** A kit-built map lists the arena kit's module placements (a module, where its
 origin sits on whole centimetres, a quarter-turn yaw, intact or broken; `shooter_sim::arena_kit`),
 and the simulation derives the map's collision pieces from the modules' collision proxies:
@@ -358,7 +512,7 @@ replays; `physics` checks rays and robot support on broken cover.
 every placeable broken ([docs/captures/60](docs/captures/60)).
 
 ```sh
-scripts/fetch-robot-kit.sh                 # the pinned robot, weapons, locomotion and arena kits into target/*-kit
+scripts/fetch-robot-kit.sh                 # the pinned robot, weapons, locomotion, arena and sound kits into target/*-kit
 cargo run -p shooter-client --release      # native window, practice
 scripts/build-web.sh                       # browser build (and the kit) into web/dist (WebGPU and WebGL 2)
 python3 -m http.server -d web/dist
@@ -400,7 +554,7 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 (no air jump or slide since #133, Atlas D2.i133.2), Shift sprints, C crouches, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
-**Self-destruct**); G opens live rebuilding and selects the nearest loose part in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
+**Self-destruct**); G opens live rebuilding with what is in your bag or in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
 **Resupply stations**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
@@ -719,7 +873,8 @@ grapple module never, #104) and fires only what the build mounts (#92). The
 carries the laser and the flamethrower (#96); the tests' over-budget `ARMORY` build carries every
 weapon. You build your robot in the builder (below, **Robot builder**).
 
-**Armory.** In Robot Workshop, open **Armory** above the parts list or press **U**.
+**Armory.** In Robot Workshop, open **Armory** at the top of the Weapons tab or press **U**
+(not on a phone, whose screen is too low for it).
 Choose a weapon on the left and a compatible mod on the right. Drag the model to
 rotate it, scroll to zoom and press Space to pause or resume. Click an action
 or use **1** to fire, **2** to reload, **3** to attach, **4** to detach,
@@ -735,7 +890,7 @@ To refit a mounted copy, select it before opening the Armory and use **Apply mod
 Choose **Stock** to remove its mod. Each placement or refit is one undo step.
 Back or Escape closes the Armory without editing the build.
 
-On the Workshop bench, select any mounted part and press **6** or **7** to
+On the Workshop bench, select any mounted part and press **7** or **8** to
 preview the same reactions without editing the build. In play, a hit throws
 sparks and leaves fading embers on the struck part. Acid from a stream or pool
 raises green blisters, drips and vapour over dark pits. Repeated droplets keep
@@ -816,9 +971,10 @@ main menu's Robot Workshop opens it with no match (Done makes the build active a
 edit, both returning to the menu; #154, #155; its help says Enter: Done there), and a
 directly started match (`--connect` / `--map`, `?connect=` / `?map=`) opens on it: nothing plays
 (and online nothing connects) until you press Ready. The robot stands in the middle, drawn from the kits as in the match, with its sockets
-marked; the part catalogue (every part and weapon with its build points, each chassis size once
-under a power switch that makes the robot electric or combustion, its root swapped in place, #130)
-and the presets to start from (two to a row) are on the left: the `standard` build and five
+marked. On the left a tab for each group of parts (Robots, Body, Moving, Weapons, Power, Gear; keys 1
+to 6) opens a drawer with their pictures and build points, each chassis size once under a switch
+that makes the robot electric or fuelled, its root swapped in place (#130). Robots holds your saves
+and the presets to start from: the `standard` build and five
 armored roles (#183, [captures](docs/captures/183/), `robot_gallery`'s `presets.ppm`):
 `interceptor` (the rover's four wheels, a rapid-cycler SMG, blade and grapple, plates front and
 back), `bulwark` (the mini-tank's tracks, rail gun, SMG and blade beside a front plate, a back
@@ -836,38 +992,45 @@ the assembly works; fights are slow (1 to 5 kills), as for the other non-legged 
 The dog uses the interim leg drive; the rover and mini-tank steer differentially on their own
 actuators (#169, [captures](docs/captures/169/): each in the Workshop, made active and in a
 practice match, from `menu_views`); the steer-car steers its rear wheels on its servos (#170,
-below). The component inspector is on
-the right (the selected part, or the part in hand: cells, mass, health, points, electricity or fuel
-stored, a chassis' drive, what a generator makes at the robot's rate, motor, the electricity or fuel
-a shot costs, its turn in degrees and its mod), and the budget along the bottom: build points and
-parts against their limits, the robot's power, mass, electricity, fuel and the generators' output,
-whether the build is valid (or the rule it breaks), and, in orange, what its powertrain cannot
-supply ("drive: combustion needs an engine", "part 9 needs a fuel tank"): advice only, the build
-stays valid. Drag a part from the catalogue onto a socket, or click it and click sockets to place
-copies; the sockets it fits light up (sockets hidden behind other parts are not shown). The
+below). On the right is the part in hand or selected: what it is for, its figures (a gun's damage, range,
+rate and cost with its mod), its mods as buttons and what can be done with it. With neither it shows
+the whole robot: health, weight, electricity, recharge, fuel and weapons. The points used, and what
+the part being placed would add, are along the top with Undo, Redo, Mirror, Controls and Done. What
+a build breaks, or what its powertrain cannot supply ("drive: combustion needs an engine"), is said
+over the robot's feet: the latter is advice only, the build stays valid.
+
+Click a part and it shows where it fits best (`builder::placing`): guns up front and high, legs and
+wheels low and outside, plates in front, supplies behind, beside its like on the other side. It
+faces the way it works on every mount, read off the shipped builds, so a gun on a flank still points
+forward. The view turns to it. Enter or Place puts it there; or click any lit mount to place a copy, or
+drag the part from its card. Sockets hidden behind other parts are not shown. The
 socket under the pointer is the cell of the face the pointer is over, found by a ray from the
 camera through the pointer into the parts' boxes (#124), so crowded faces, cells beside a taken
 footprint, large parts and turned parents resolve to the cell actually under it; over a part
 without sockets, or just off the robot, the pointer snaps to the nearest lit socket. That socket
-previews the part there turned as it is in hand, with its real geometry, its box and the cells
+previews the part with its real geometry, its box and the cells
 its footprint reserves (the simulation's own footprint), or, if the rules refuse it, the box
-and footprint in red, the cell another part holds and that part marked and the reason (for a
-taken cell, which part is in the way and to turn the part or pick a free socket). What a click
-commits is the build the preview showed. Click a part to select it. R, T and F turn the part in
+and footprint in red, the cell another part holds and that part marked and the reason. What a click
+commits is the build the preview showed. Mirror (N) puts a new part on both sides at once, one edit.
+
+Click a part to select it, then V or drag it to move it, with all it carries, to another mount; C takes
+another like it in hand; M cycles a weapon's mods; X or Delete removes it and what hangs from it (never
+the root chassis: with a chassis in hand "Start with it" starts over). R, T and F turn the part in
 hand (or, with nothing in hand, the selected part) about its socket's normal, pitch and roll
 axes by the step, a quarter turn (G steps to an eighth, then about a degree, and back; Shift
 turns back, Ctrl a degree whatever the step; exact either way). The root chassis turns too, in
 the robot's frame and everything on it with it (#73, Atlas D2.i73.1): pitched a quarter turn a
 chassis lies along the robot as an animal's body (the `hound` fixture: the 40 × 40 × 80 chassis on
-four legs), while forward, the aim and the controls stay the robot's. M cycles a weapon's mods, X or
-Delete removes a part and what hangs from it (never the root chassis: "new frame" starts over
-from a chassis in hand), Z undoes an edit and Y or Shift+Z redoes it (back to the exact build),
-Escape cancels a drag, drops what is in hand or deselects, right drag or the arrow keys turn the
-view, the wheel zooms. A pitched or rolled part stays seated on the face it attaches to (#124):
+four legs), while forward, the aim and the controls stay the robot's. Z undoes an edit and Y or
+Shift+Z redoes it (back to the exact build), Escape cancels a drag, drops what is in hand or
+deselects. Drag beside the robot, right drag or the arrow keys turn the
+view, the wheel zooms, and up close the view follows the selected part. A pitched or rolled part
+stays seated on the face it attaches to (#124):
 it turns about its first cell and rests its lowest corner on the face, and it reserves the cells
 of the face it lies over (an SMG pitched a quarter lies across two cells and takes both; turned
 a degree it keeps to its own), the simulation's one rule for the preview, the hitboxes, the
-bodies and the drawing alike (wire 30, replay format 23). A drop the rules refuse keeps the part in hand. A further chassis mounts
+bodies and the drawing alike (wire 30, replay format 23). A drop the rules refuse keeps the part in
+hand. A further chassis mounts
 on a socket like any part, so frames of several cuboids build up. Every edit goes through the
 simulation's one validation path: an edit that breaks a structural rule (a taken cell, a mod
 that does not fit, the part ceiling) is refused with the reason, and only the build points may
@@ -879,18 +1042,26 @@ browser keeps Ctrl+T, so the fine pitch step there is G's).
 When your robot is destroyed, the respawn counts down as before, with "[B] Edit Robot" on
 screen: B opens the builder on the build you come back as and holds the respawn, at no time
 limit, even across a round's start, until you press Ready and the host shows the build
-configured (an input flag, `Intent::edit`; a lost connection lets go of it). While alive there
-is no rebuilding. In the browser the page hides its own overlays while the builder is open. Not
+configured (an input flag, `Intent::edit`; a lost connection lets go of it). While alive, Reassemble
+changes the robot with what it finds (below, **Live rebuilding**). In the browser the page hides its own overlays while the builder is open. Not
 in the builder yet: typed exact angles
 and a testing chamber (post-beta).
 
+**On a phone** a screen lower than 560 CSS pixels gets the same panels with finger-sized buttons, laid
+out 400 units high (`builder::view::panels`), clear of a notch; the controls panel stays on the
+desktop. A tap is a click, except that a tap on a lit mount moves the preview there and a second tap,
+or Place, places it (`builder::view::touch`). A finger scrolls the drawer up and down, carries a part
+out of it sideways and turns the view anywhere else; two zoom. A second tap on the open tab folds the
+drawer away. The parts' pictures (`assets/parts.png`) are rendered from the kits by
+`scripts/part-pictures.sh`: run it after adding a part or preset or changing a model.
+
 **Saved builds** (`shooter_client::builder::saved`, #140). In the builder, before the match,
-between lives and in the Workshop, B (or Builds) opens the builds panel in the inspector's place: type a name
-(letters, digits, `-`, Space for `_`, up to 16; Backspace erases) and press Enter or Save to save
+between lives and in the Workshop, the Robots tab (B) keeps them: type a name
+(letters, digits, `-`, Space for `_`, up to 16; Backspace erases; a phone asks for it) and press Enter
+or Save to save
 the build on the bench with its control layout (the build's preset if you kept it). A name
-already saved asks first: Save again (Overwrite?) to write over it. Click a listed save and Load
-puts it on the bench (one edit: Z takes it back), or Delete removes it on a second press. Escape
-or Back closes the panel. A save is a versioned envelope (magic `SHBD`, format version, name, the
+already saved asks first: Save again (Overwrite?) to write over it. Click a listed save to put it
+on the bench (one edit: Z takes it back); Delete removes it on a second press. A save is a versioned envelope (magic `SHBD`, format version, name, the
 build in the simulation's wire encoding, `shooter_sim::wire::encode_build`, and the layout in
 `encode_bindings`), kept as hex text. Loading puts the save through the bench's validation (every
 rule but the build-point ceiling, so a build over budget saved while you were working on it comes
@@ -906,7 +1077,8 @@ the same envelope, its name the save that held exactly the readied build and lay
 none), kept with the preferences rather than among the saves, so deleting or overwriting a save
 never changes what plays; reading it back also applies the beta catalog's full verdict (the
 build points too). [Captures](docs/captures/155/).
-`cargo run -p shooter-client --release --example builder_views -- <dir>` renders the bench
+`cargo run -p shooter-client --release --example builder_views -- <dir>` (`<dir> phone`: the phone
+layout, `field_views -- <dir> phone` Reassemble's; [captures](docs/captures/workshop/)) renders the bench
 (before the match, a part being placed, snapping on a crowded face, a part turned about each
 axis, a refused placement, a turned parent, a part selected again, a selected weapon, the
 controls panel, the saved builds panel, an over-budget build, a build between lives) offscreen;
@@ -1049,10 +1221,7 @@ Each station also offers a full-health weapon. Find lasers at charging stations,
 flamethrowers at fuel stops and shotguns at ammunition stations. On the outer
 lane the charging stations offer rail guns and ammunition stations offer rocket
 launchers. These weapons use the same pickup, magnet and rebuild controls as
-salvage. Empty locations restock together every 30 seconds. A white dot inside
-a station marker means the weapon is available. When a connected store reaches
-25% or less, the minimap circles the nearest relevant station and gives its
-straight-line distance.
+salvage. Empty locations restock together every 30 seconds.
 
 Holding X (the touch bar's Resupply button; rebindable as `robot.resupply`) within its reach
 refills a tick at a time: 30 electricity or 120 fuel a second, or one round of every type the
@@ -1069,33 +1238,38 @@ They can defend a station while refilling. Values are provisional (Atlas Q2.i123
 `--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
-**Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Rebuild on touch,
+**Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Reassemble on touch,
 rebindable as `robot.salvage`) while alive. The camera swings around to face your robot
-in the arena. Keep driving with WASD while you build. Right-drag or drag empty space
-to orbit independently of steering, and scroll to zoom. Press G or Escape to ease back
+in the arena. Keep driving with WASD or the move stick while you build. Drag beside the robot
+to orbit independently of steering, and scroll or pinch to zoom. Press G, Escape or Done to ease back
 to your previous aim. The match continues and you can take damage.
 
+- What the robot had when it set out and has lost is named at the top and outlined where it was. With
+  any of it in your bag or in reach, **V** (Put everything back) mounts all of it where it was, one
+  part after the other.
 - Walk within 1.5 m of a dropped weapon. The nearest available one gets a green
   outline and a hint with its remaining health and the current pickup binding.
   Press **B** or tap **Pick up** to collect it. With a full bag, use **G** or
-  **Rebuild** to fit it directly. Destroyed weapons still leave no pickup.
+  **Reassemble** to fit it directly. Destroyed weapons still leave no pickup.
   The bag holds six parts. Carried parts keep their health and modifications,
   never expire and contribute nothing to the robot until installed. Death or
   leaving the slot releases them. B still opens Edit Robot while dead.
 - A short chime and a 2.5-second notice confirm the part, mod, health and slot.
   The new slot pulses green. Press **G** then its **number** immediately and
   choose a lit socket. Removing a part leaves the other numbers alone. New
-  pickups take the first free slot. Dim cards have no fit in the starting
-  orientation. Try rotating the part or freeing a mount.
+  pickups take the first free slot. Dim cards fit nowhere as they face by
+  themselves. Try rotating the part or freeing a mount.
 - **G** opens the bar with carried parts first, followed by nearby floor parts
-  you can still fit directly. **Q / E** cycle across pages, **1–6** select a
-  visible card, and Tab advances a page. Click a mount or drag a card onto it.
+  you can still fit directly, with their pictures and health. **Q / E** cycle across pages, **1–6**
+  select a visible card, and Tab advances a page. A picked part shows where the robot lost one like
+  it, else on the best free mount, facing the way it works. **V** or Enter mounts it there; a click on
+  another lit mount or a card dragged onto one mounts it there instead.
   R, Y and F rotate yaw, pitch and roll. Shift reverses rotation and Ctrl
   makes a fine adjustment. Right-click clears the selection.
-- **C** switches between mounting and detaching. In detach mode click a leaf
-  part to store it, then choose its next mount. The chassis stays attached.
-  A full bag prevents detaching. **T** drops the selected carried part at
-  your feet for anyone to take. Up to 16 dropped items last 30 seconds each. Station stock has its own allowance.
+- There are no modes: click a part of the robot to see its health and **C** (Take off) puts it in the
+  bag, outermost parts first. The chassis stays attached. A full bag prevents it. **T** drops the
+  selected carried part at your feet for anyone to take. Up to 16 dropped items last 30 seconds each.
+  Station stock has its own allowance.
 - Removal is immediate. A new part slides in and locks over 0.6 seconds (36 ticks).
   On chassis, beams, rails and adapters the collar turns 45° over the incoming
   tabs before it pulls the part flush. Only the collar turns, preserving the chosen orientation.
@@ -1257,14 +1431,17 @@ Masses, torques, rates, draws and gait timings are provisional; a 12-robot scene
 
 **Movement and robot art.** Under Simulation an unloaded robot walks at 5.4 m/s,
 sprints at 6 m/s and jumps about 0.9 m. The match biped alternates feet every 14 ticks
-with a 13-tick return swing. The client uses Blender meshes from
-`crates/shooter-client/assets/shells.glb` in place of the kit chassis, legs, hinges and rotors
+with a 13-tick return swing. The client uses [baked](docs/performance.md#models) Blender meshes from
+`art/models/shells.glb` in place of the kit chassis, legs, hinges and rotors
 and as panels over the other parts. Electric and combustion chassis share shells by size.
 At half health or below, the chassis switches to its `.damaged` mesh with the frame exposed.
 Field repair above half health restores the covers. Each mesh uses its part key and, for a rigged part,
 a colon and the joint name. The Workshop's rotor and first hinge use matched
 `.fold` variants with a shared rear bearing. Coordinates are local to the kit part. A two-link solve
 bends the longer legs between the simulated hip and ankle while preserving the foot pose.
+In matches the client selects [simpler meshes for distant robots](docs/performance.md#robot-detail)
+on every graphics preset. Small locked connectors use one mesh even on the local robot.
+Close inspection, installation and the Workshop use the closer mesh.
 These visual changes leave collision, mounting and aim unchanged.
 
 **Robot movement in a match**. Every living robot moves through the arena as one upright
@@ -1280,6 +1457,14 @@ can strafe, sprint, jump and lean to aim. The animated joints follow the moving 
 Shots still hit individual parts where they appear. Losing locomotion reduces speed, and losing
 all of it leaves the chassis on the ground without powered movement. Snapshots carry the root
 motion, joint poses, lost parts and gait clock so clients can resume prediction.
+
+**Sounds** (`shooter_client::sound_kit`, #357). Weapons, impacts, steps and reloads play the CC0
+recordings of asset-tooling's `shooter-sounds` release, pinned by SHA-256
+(`assets/sound-kit.pin.json`) and fetched with the other kits into `target/sound-kit`
+(`$SHOOTER_SOUND_KIT` names another). A cue with several recordings plays them in turn. The cues,
+their priorities, cooldowns and voice limits are `audio.rs`'s, each with a generated tone: the
+tones play while the browser fetches the recordings, when the kit cannot be loaded, and in place of
+any recording that does not decode. Settings → Credits names who recorded them.
 
 **Robot models** (`shooter_client::robots`, #54). Both clients draw every fighter as its validated
 build from three asset-tooling kits: `shooter-combat-robot` (the chassis, beams, hinge, rotor,

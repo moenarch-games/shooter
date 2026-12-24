@@ -16,10 +16,10 @@ mod finish;
 pub mod game;
 pub mod gfx;
 pub mod gpu;
+mod halls;
 pub mod hud;
 pub mod interpolation;
 pub mod menu;
-mod minimap;
 pub mod net;
 pub mod overlay;
 pub mod prefs;
@@ -28,7 +28,9 @@ pub mod public;
 pub mod repair_menu;
 pub mod robots;
 pub mod scene;
+pub mod sound_kit;
 pub mod touch;
+mod trace;
 pub mod tuning;
 pub mod ui;
 mod yard;
@@ -303,23 +305,36 @@ pub fn offscreen(
     }
     let total = started.elapsed().as_secs_f64();
     let stats = FrameStats::of(times);
+    let fps = stats.average_fps();
     println!(
-        "offscreen {width}x{height} on {map}: {frames} frames in {total:.2} s; frame ms mean {:.2} p50 {:.2} p95 {:.2} max {:.2}",
-        stats.mean, stats.p50, stats.p95, stats.max
+        "offscreen {width}x{height} on {map}: {frames} frames in {total:.2} s; avg FPS {fps:.1}; frame ms mean {:.2} p50 {:.2} p95 {:.2} p99 {:.2} max {:.2}",
+        stats.mean, stats.p50, stats.p95, stats.p99, stats.max
     );
     Ok(())
 }
 
-/// A profile run's frame times in milliseconds: mean, median, 95th percentile and worst.
+/// A profile run's frame times in milliseconds: mean, median, 95th and 99th percentiles and worst.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameStats {
     pub mean: f64,
     pub p50: f64,
     pub p95: f64,
+    pub p99: f64,
     pub max: f64,
 }
 
 impl FrameStats {
+    /// Frames per elapsed second for samples of full frame intervals in milliseconds.
+    /// No rate is measurable until at least one nonzero interval has passed.
+    #[must_use]
+    pub fn average_fps(self) -> f64 {
+        if self.mean > 0.0 {
+            1_000.0 / self.mean
+        } else {
+            0.0
+        }
+    }
+
     #[must_use]
     pub fn of(mut times: Vec<f64>) -> Self {
         times.sort_by(f64::total_cmp);
@@ -340,6 +355,7 @@ impl FrameStats {
             mean,
             p50: at(0.5),
             p95: at(0.95),
+            p99: at(0.99),
             max: at(1.0),
         }
     }
@@ -526,6 +542,9 @@ pub(crate) mod web {
 
     #[wasm_bindgen(start)]
     pub fn start() {
+        if web_sys::window().is_none() {
+            return; // The texture worker instantiates this module too.
+        }
         // Panics go to the console and the page (and a profile run's result).
         std::panic::set_hook(Box::new(|info| {
             console_error_panic_hook::hook(info);
@@ -544,7 +563,7 @@ pub(crate) mod web {
     }
 
     /// The page's touch controls this frame (`window.shooterTouch`, [`crate::touch`]); the look
-    /// pad's drag is taken (reset on the page).
+    /// pad's drag and the taps since the last are taken (reset on the page).
     pub fn touch() -> crate::touch::Frame {
         use js_sys::Reflect;
         let Some(state) = web_sys::window()
@@ -563,6 +582,9 @@ pub(crate) mod web {
         let look = [number("lookX"), number("lookY")];
         let _ = Reflect::set(&state, &"lookX".into(), &0.into());
         let _ = Reflect::set(&state, &"lookY".into(), &0.into());
+        let tapped = number("tapped");
+        let _ = Reflect::set(&state, &"tapped".into(), &0.into());
+        let bits = |held: f64| held.clamp(0.0, f64::from(u32::MAX)) as u32;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         crate::touch::Frame {
             on: Reflect::get(&state, &"on".into())
@@ -571,18 +593,39 @@ pub(crate) mod web {
                 .unwrap_or(false),
             stick: [number("stickX"), number("stickY")].map(|axis| axis.clamp(-1.0, 1.0) as f32),
             look,
-            held: number("held").clamp(0.0, f64::from(u32::MAX)) as u32,
+            held: bits(number("held")) | bits(tapped),
+            inset: Reflect::has(&state, &"insetLeft".into())
+                .unwrap_or(false)
+                .then(|| number("insetLeft") as f32),
+            inset_right: number("insetRight") as f32,
+        }
+    }
+
+    /// `window.shooterTouchHud(<json>)`: what the touch controls offer now
+    /// ([`crate::touch::readout`]).
+    pub fn publish_touch(json: &str) {
+        use js_sys::Reflect;
+        let Some(window) = web_sys::window() else {
+            return;
+        };
+        if let (Ok(show), Ok(value)) = (
+            Reflect::get(&window, &"shooterTouchHud".into()),
+            js_sys::JSON::parse(json),
+        ) && let Some(show) = wasm_bindgen::JsCast::dyn_ref::<js_sys::Function>(&show)
+        {
+            let _ = show.call1(&window, &value);
         }
     }
 
     /// Marks the page's body while the builder is open (`data-builder`): the page hides its own
-    /// overlays and keeps the canvas' right click (shooter#57).
-    pub fn show_builder(open: bool) {
+    /// overlays and keeps the canvas' right click (shooter#57). `Some(true)` is the live rebuild
+    /// (`data-builder="field"`): a touch device keeps its move stick.
+    pub fn show_builder(open: Option<bool>) {
         let Some(body) = document().and_then(|document| document.body()) else {
             return;
         };
-        let _ = if open {
-            body.set_attribute("data-builder", "")
+        let _ = if let Some(field) = open {
+            body.set_attribute("data-builder", if field { "field" } else { "" })
         } else {
             body.remove_attribute("data-builder")
         };
@@ -684,6 +727,9 @@ pub(crate) mod web {
         map: shooter_sim::MapId,
         /// Milliseconds in the frame's work (the tick, the scene and the GPU submission).
         work: Vec<f64>,
+        /// The game tick and render submission within work, including any calls back into JS.
+        pub tick_ms: Vec<f64>,
+        pub render_ms: Vec<f64>,
         /// Milliseconds between consecutive frames' starts (including waiting on the GPU).
         intervals: Vec<f64>,
         first: Option<f64>,
@@ -697,6 +743,8 @@ pub(crate) mod web {
                 frames,
                 map,
                 work: Vec::with_capacity(frames as usize),
+                tick_ms: Vec::with_capacity(frames as usize),
+                render_ms: Vec::with_capacity(frames as usize),
                 intervals: Vec::with_capacity(frames as usize),
                 first: None,
                 last: None,
@@ -717,8 +765,8 @@ pub(crate) mod web {
             now
         }
 
-        /// Ends the frame begun at `started`; true once all frames are done.
-        pub fn end(&mut self, started: f64) -> bool {
+        /// Ends the frame begun at `started`.
+        pub fn end(&mut self, started: f64) {
             self.work.push(now() - started);
             if let Some(performance) = performance() {
                 let _ = performance.measure_with_start_mark(FRAME_MEASURE, FRAME_MARK);
@@ -731,6 +779,9 @@ pub(crate) mod web {
                     (now() - self.first.unwrap_or(started)) / 1_000.0
                 ));
             }
+        }
+
+        pub fn complete(&self) -> bool {
             self.work.len() >= self.frames as usize
         }
 
@@ -740,8 +791,8 @@ pub(crate) mod web {
             let total = self.last.zip(self.first).map_or(0.0, |(l, f)| l - f) / 1_000.0;
             let json = |stats: crate::FrameStats| {
                 format!(
-                    r#"{{"mean":{:.3},"p50":{:.3},"p95":{:.3},"max":{:.3}}}"#,
-                    stats.mean, stats.p50, stats.p95, stats.max
+                    r#"{{"mean":{:.3},"p50":{:.3},"p95":{:.3},"p99":{:.3},"max":{:.3}}}"#,
+                    stats.mean, stats.p50, stats.p95, stats.p99, stats.max
                 )
             };
             let (width, height) = web_sys::window()
@@ -752,12 +803,16 @@ pub(crate) mod web {
                     (size(window.inner_width()), size(window.inner_height()))
                 })
                 .unwrap_or_default();
+            let intervals = crate::FrameStats::of(self.intervals.clone());
             publish(&format!(
-                r#"{{"frames":{},"map":"{}","width":{width},"height":{height},"seconds":{total:.3},"workMs":{},"intervalMs":{},"broken":{broken:?}}}"#,
+                r#"{{"frames":{},"map":"{}","width":{width},"height":{height},"seconds":{total:.3},"averageFps":{:.3},"workMs":{},"intervalMs":{},"tickMs":{},"renderMs":{},"broken":{broken:?}}}"#,
                 self.work.len(),
                 self.map,
+                intervals.average_fps(),
                 json(crate::FrameStats::of(self.work.clone())),
-                json(crate::FrameStats::of(self.intervals.clone())),
+                json(intervals),
+                json(crate::FrameStats::of(self.tick_ms.clone())),
+                json(crate::FrameStats::of(self.render_ms.clone())),
             ));
         }
     }
@@ -773,6 +828,12 @@ pub(crate) mod web {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn average_fps_uses_elapsed_intervals_including_stalls() {
+        assert_eq!(super::FrameStats::of(vec![10.0, 40.0]).average_fps(), 40.0);
+        assert_eq!(super::FrameStats::of(vec![]).average_fps(), 0.0);
+    }
+
     #[test]
     fn parses_certificate_hashes_in_plain_and_colon_hex() {
         let plain = "00ff".repeat(16);

@@ -33,14 +33,16 @@ pub mod bit {
     /// mouse button, so the default layout's weapon group fires together.
     pub const ALL_GUNS: u32 = 1 << 15;
     pub const COLLECT: u32 = 1 << 16;
+    /// A weapon's card: the family at each place of `Weapon::ROTATION`, from this bit up.
+    pub const SELECT: u32 = 1 << 17;
 }
 
 /// The actions the buttons hold, by bit: each pressed through whatever key or button it is
 /// bound to now ([`crate::controls::Controls::press_action`], shooter#74).
-const ACTIONS: [(u32, &str); 13] = {
+const ACTIONS: [(u32, &str); 21] = {
     use crate::controls::{
         AIM, COLLECT, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE,
-        SELF_DESTRUCT, SPRINT,
+        SELECT, SELF_DESTRUCT, SPRINT,
     };
     [
         (bit::AIM, AIM),
@@ -56,6 +58,14 @@ const ACTIONS: [(u32, &str); 13] = {
         (bit::SALVAGE, SALVAGE),
         (bit::COLLECT, COLLECT),
         (bit::RESUPPLY, RESUPPLY),
+        (bit::SELECT, SELECT[0]),
+        (bit::SELECT << 1, SELECT[1]),
+        (bit::SELECT << 2, SELECT[2]),
+        (bit::SELECT << 3, SELECT[3]),
+        (bit::SELECT << 4, SELECT[4]),
+        (bit::SELECT << 5, SELECT[5]),
+        (bit::SELECT << 6, SELECT[6]),
+        (bit::SELECT << 7, SELECT[7]),
     ]
 };
 
@@ -77,6 +87,11 @@ pub struct Frame {
     pub look: [f64; 2],
     /// The held buttons' [`bit`]s.
     pub held: u32,
+    /// On a touch device, also while it is not playing: what a notch or rounded corner takes of
+    /// the screen's width on the left.
+    pub inset: Option<f32>,
+    /// The same on the right.
+    pub inset_right: f32,
 }
 
 impl Frame {
@@ -130,9 +145,45 @@ pub struct Touch {
     on: bool,
     keys: Vec<KeyCode>,
     held: u32,
+    inset: Option<f32>,
+    inset_right: f32,
+}
+
+/// What the page's match controls show, as JSON: the buttons that do something now
+/// (`offers`, [`bit`]s) and a card for every gun.
+#[must_use]
+pub fn readout(vitals: Option<&crate::overlay::Vitals>, offers: u32) -> String {
+    let guns = vitals
+        .map(crate::overlay::Vitals::cards)
+        .unwrap_or_default();
+    let cards: Vec<_> = guns
+        .into_iter()
+        .map(|card| {
+            serde_json::json!({
+                "bit": bit::SELECT << card.place,
+                "name": card.name,
+                "ammo": card.ammo,
+                "held": card.held,
+                "armed": card.armed,
+            })
+        })
+        .collect();
+    serde_json::json!({ "offers": offers, "weapons": cards }).to_string()
 }
 
 impl Touch {
+    /// The screen's left inset on a touch device ([`Frame::inset`]).
+    #[must_use]
+    pub const fn inset(&self) -> Option<f32> {
+        self.inset
+    }
+
+    /// The screen's insets left and right, none off a touch device.
+    #[must_use]
+    pub fn insets(&self) -> [f32; 2] {
+        [self.inset.unwrap_or(0.0), self.inset_right]
+    }
+
     /// Whether the touch controls were playing at the last frame.
     #[must_use]
     pub const fn on(&self) -> bool {
@@ -177,6 +228,8 @@ impl Touch {
             edit: held & !self.held & bit::EDIT != 0,
         };
         self.on = frame.on;
+        self.inset = frame.inset;
+        self.inset_right = frame.inset_right;
         self.keys = keys;
         self.held = held;
         changes
@@ -270,6 +323,30 @@ mod tests {
         let changes = touch.update(&Frame::default());
         assert_eq!(changes.actions_released, vec![crate::controls::AIM]);
         assert_eq!(changes.all_guns, Some(false));
+    }
+
+    #[test]
+    fn a_card_takes_the_gun_it_names() {
+        for (place, action) in crate::controls::SELECT.into_iter().enumerate() {
+            let tapped = Frame {
+                on: true,
+                held: bit::SELECT << place,
+                ..Frame::default()
+            };
+            assert_eq!(tapped.actions(), [action]);
+        }
+        let vitals = crate::overlay::tests::standard();
+        let shown: serde_json::Value =
+            serde_json::from_str(&readout(Some(&vitals), bit::MELEE)).unwrap();
+        assert_eq!(shown["offers"], bit::MELEE);
+        let cards = shown["weapons"].as_array().unwrap();
+        // The guns alone: the blade and the grapple have buttons of their own.
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards.iter().filter(|card| card["held"] == true).count(), 1);
+        assert_eq!(cards[0]["name"], "SMG");
+        assert_eq!(cards[0]["bit"], bit::SELECT);
+        assert!(cards[0]["ammo"].as_str().unwrap().contains(" / "));
+        assert_eq!(readout(None, 0), r#"{"offers":0,"weapons":[]}"#);
     }
 
     #[test]

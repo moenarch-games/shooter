@@ -680,7 +680,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -713,6 +713,15 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "float-cmp"
+version = "0.10.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8"
+dependencies = [
+ "num-traits",
 ]
 
 [[package]]
@@ -815,7 +824,7 @@ dependencies = [
 [[package]]
 name = "game-audio"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/game-audio.git?rev=29739b442ee0ef3aedb61a82845645ceeb8c7342#29739b442ee0ef3aedb61a82845645ceeb8c7342"
+source = "git+https://github.com/moritzbrantner/game-audio.git?rev=b16dc0e39d8e4dc21412fd8d6f4b652a49ad0a63#b16dc0e39d8e4dc21412fd8d6f4b652a49ad0a63"
 dependencies = [
  "js-sys",
  "kira",
@@ -829,7 +838,7 @@ dependencies = [
 [[package]]
 name = "game-server"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/game-server.git?branch=main#8f8fb16ea1e45b7502dad4b10b58337ab5f53863"
+source = "git+https://github.com/moritzbrantner/game-server.git?branch=main#7e11bf6635e45f85abc84e49c45ad795ec4e9a2e"
 dependencies = [
  "hyper",
  "hyper-util",
@@ -1548,6 +1557,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "meshopt"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a403c16e3ca5752600e1d4c5ba3ba2a6496f407ded66e767f05279514363f461"
+dependencies = [
+ "bitflags 2.13.2",
+ "cc",
+ "float-cmp",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "minimal-lexical"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1588,6 +1609,14 @@ dependencies = [
  "libc",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "model-shapes"
+version = "0.1.0"
+dependencies = [
+ "gltf",
+ "meshopt",
 ]
 
 [[package]]
@@ -2408,7 +2437,7 @@ dependencies = [
  "once_cell",
  "socket2",
  "tracing",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2531,7 +2560,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine.git?rev=e97f2770269e6d87520041f01e6799ea1281ac05#e97f2770269e6d87520041f01e6799ea1281ac05"
+source = "git+https://github.com/moritzbrantner/render-engine.git?rev=5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21#5a89c3b62b5a2e34b9fb113bbfcb10f33e94fb21"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -2626,7 +2655,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2848,6 +2877,7 @@ dependencies = [
  "gltf",
  "input-bindings-core",
  "js-sys",
+ "meshopt",
  "png",
  "pollster",
  "render-engine",
@@ -3029,10 +3059,33 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7edef6a96b696d4e0cab5ee9ebb7ca155ed95f30a6b45bbb8b97d2727f02424"
 dependencies = [
  "lazy_static",
+ "symphonia-codec-pcm",
+ "symphonia-codec-vorbis",
  "symphonia-core",
  "symphonia-format-ogg",
  "symphonia-format-riff",
  "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-codec-pcm"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e04ba75686acbe43542fdd374571195f0530c0b7785ca25cc6840e9c6c4b6eea"
+dependencies = [
+ "log",
+ "symphonia-core",
+]
+
+[[package]]
+name = "symphonia-codec-vorbis"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "73d90b4fcf796137cc683c538282804ff9629f8ad9dbfd881fcbba331ac4e986"
+dependencies = [
+ "log",
+ "symphonia-common",
+ "symphonia-core",
 ]
 
 [[package]]
@@ -3850,7 +3903,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
