@@ -698,11 +698,13 @@ impl Builder {
         targets
     }
 
-    pub(super) fn on_field_panel(&self, at: Vec2) -> bool {
+    pub(super) fn field_covers(&self) -> Vec<Rect> {
+        let top = if self.compact() { 46.0 } else { 62.0 };
         self.field_targets()
-            .iter()
-            .any(|(rect, _)| rect.contains(at))
-            || at.y < if self.compact() { 46.0 } else { 62.0 }
+            .into_iter()
+            .map(|(rect, _)| rect)
+            .chain([Rect::new(0.0, 0.0, self.field_width(), top)])
+            .collect()
     }
 
     /// The room the robot has: beside the move stick on a low screen.

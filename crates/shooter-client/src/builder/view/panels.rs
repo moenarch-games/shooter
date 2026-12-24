@@ -134,11 +134,11 @@ impl Layout {
         Rect::new(left, top, right - left, self.height - top)
     }
 
-    fn on_panel(&self, at: Vec2) -> bool {
+    fn panels(&self) -> Vec<Rect> {
         [Some(self.top), Some(self.rail), self.drawer, self.side]
-            .iter()
+            .into_iter()
             .flatten()
-            .any(|panel| panel.contains(at))
+            .collect()
     }
 }
 
@@ -571,10 +571,15 @@ impl Builder {
 
     pub(super) fn on_panel(&self) -> bool {
         let at = self.pointer();
+        self.covers().iter().any(|panel| panel.contains(at))
+    }
+
+    /// The panels over the robot.
+    pub(super) fn covers(&self) -> Vec<Rect> {
         if self.field.is_some() {
-            self.on_field_panel(at)
+            self.field_covers()
         } else {
-            self.layout().on_panel(at)
+            self.layout().panels()
         }
     }
 
@@ -1174,7 +1179,10 @@ impl Builder {
             y = prose(painter, x, y, text.small, room, 4, about, srgb(PALE, 0.85))
                 + if layout.compact { 4.0 } else { 10.0 };
         }
-        let mut figures = part_figures(draft, selected, kind);
+        let modification = selected
+            .or(self.moving.and_then(|id| draft.part(id)))
+            .map_or(self.bench.held_mod(), |part| part.modification);
+        let mut figures = part_figures(draft, selected, modification, kind);
         if !layout.compact {
             let turn = selected
                 .and_then(|part| part.mount)
@@ -1262,6 +1270,17 @@ impl Builder {
             (Look::Plain, false) => (srgb(STEEL, 0.75), PALE),
             (Look::Off, _) => (srgb(STEEL, 0.3), MUTED),
         };
+        if self.field.is_some() && matches!(look, Look::Plain | Look::Off) {
+            // Over the arena rather than a panel.
+            painter.round_rect(
+                rect.x,
+                rect.y,
+                rect.width,
+                rect.height,
+                7.0,
+                srgb(GRAPHITE, 0.94),
+            );
+        }
         painter.round_rect(rect.x, rect.y, rect.width, rect.height, 7.0, fill);
         let key = if self.fingers_play() || self.compact() {
             ""
@@ -1601,12 +1620,12 @@ fn robot_figures(build: &Assembly) -> Vec<(&'static str, String)> {
 fn part_figures(
     build: &Assembly,
     selected: Option<&shooter_sim::robot::Part>,
+    modification: Option<ModId>,
     kind: &PartType,
 ) -> Vec<(&'static str, String)> {
     let mut rows = Vec::new();
     if let Some(weapon) = weapon_of(kind) {
-        let tuning = selected
-            .and_then(|part| part.modification)
+        let tuning = modification
             .and_then(|id| BETA.modification(id))
             .map_or(Tuning::BASE, |modification| modification.tuning);
         let refire = tuning.refire_ticks(weapon).max(1);

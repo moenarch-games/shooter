@@ -420,10 +420,7 @@ impl Workbench {
         socket: SocketId,
         turn: Orientation,
     ) -> Proposal {
-        let modification = self
-            .hand_mod
-            .filter(|(on, _)| Some(*on) == self.hand && *on == kind)
-            .map(|(_, id)| id);
+        let modification = self.held_mod().filter(|_| self.hand == Some(kind));
         let mut candidate = self.draft.candidate();
         let free = (0..=u8::MAX).find(|id| candidate.parts.iter().all(|part| part.id != *id));
         let (yaw, pitch, roll) = turn.raw();
@@ -531,6 +528,14 @@ impl Workbench {
     pub fn take(&mut self, kind: PartTypeId) {
         self.hand = Some(kind);
         self.hand_mod = None;
+    }
+
+    /// The mod the part in hand comes with.
+    #[must_use]
+    pub fn held_mod(&self) -> Option<ModId> {
+        self.hand_mod
+            .filter(|(on, _)| Some(*on) == self.hand)
+            .map(|(_, id)| id)
     }
 
     /// Looks at `draft` instead, as if nothing had been edited: for a preview.

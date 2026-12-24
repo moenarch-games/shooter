@@ -728,6 +728,11 @@ impl App {
     fn field_update(&mut self, opening: bool) {
         let Some(game) = &self.game else { return };
         let Some((me, _)) = game.local_fighter() else {
+            // Destroyed. Playing by touch goes on at once; a mouse has to be caught again.
+            #[cfg(target_arch = "wasm32")]
+            if self.in_field() && self.touch.on() {
+                self.close_field();
+            }
             if self.in_field() {
                 self.builder = None;
             }

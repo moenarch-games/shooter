@@ -478,6 +478,8 @@ pub struct Builder {
     swing: Option<(f32, f32)>,
     /// Where the robot is on the frame (-1 to 1 each way): the middle of the room it has.
     centre: Option<Vec2>,
+    /// How far the view is from the robot (metres), on its way to where the zoom puts it.
+    distance: Option<f32>,
     /// How far off its middle the view looks at the robot (metres), up close.
     aside: Vec3,
     /// The time since the last frame.
@@ -586,6 +588,7 @@ impl Builder {
             zoom: 1.0,
             swing: None,
             centre: None,
+            distance: None,
             aside: Vec3::ZERO,
             seconds: 0.0,
             orbit: None,
@@ -1171,6 +1174,7 @@ impl Builder {
         self.bench.selected = None;
         self.auto = true;
         self.seek = true;
+        self.zoom = self.zoom.max(1.0);
         self.dragging = true;
         self.notice = None;
     }
@@ -1189,6 +1193,8 @@ impl Builder {
         self.bench.selected = None;
         self.moving = Some(id);
         self.auto = true;
+        // All of the robot, to choose from.
+        self.zoom = self.zoom.max(1.0);
         self.notice = None;
     }
 
@@ -1851,23 +1857,30 @@ impl Builder {
         let wide_units = self.size.0 as f32 / self.scale();
         let share = (stage.height.min(stage.width * 1.5) / high_units).clamp(0.3, 1.0);
         let reach = ((high - low).length() / 2.0).max(0.3);
-        let near = if self.compact() { 0.76 } else { 0.86 };
-        let distance = (reach * 1.9 + 0.35) * self.zoom * (near / share);
-        // Up close the view follows the part being worked on, else a zoom only ever shows the
-        // robot's middle.
-        let subject = self
-            .bench
-            .selected
-            .or(self.moving)
-            .or(self.pinned.map(|pin| pin.part))
-            .and_then(|id| parts.iter().find(|part| part.part == id))
-            .map_or(target, |part| part.centre);
-        let aside = (subject - target) * ((1.0 - self.zoom) * 1.8).clamp(0.0, 1.0);
+        let near = if self.compact() || self.field.is_some() {
+            0.76
+        } else {
+            0.86
+        };
         let ease = if self.seconds > 0.0 {
             1.0 - (-8.0 * self.seconds).exp()
         } else {
             1.0
         };
+        let distance = (reach * 1.9 + 0.35) * self.zoom * (near / share);
+        let distance = self
+            .distance
+            .map_or(distance, |now| now + (distance - now) * ease);
+        self.distance = Some(distance);
+        // Up close the view follows the part being worked on, else a zoom only ever shows the
+        // robot's middle.
+        let subject = self
+            .bench
+            .selected
+            .or(self.pinned.map(|pin| pin.part))
+            .and_then(|id| parts.iter().find(|part| part.part == id))
+            .map_or(target, |part| part.centre);
+        let aside = (subject - target) * ((1.0 - self.zoom) * 1.8).clamp(0.0, 1.0);
         self.aside += (aside - self.aside) * ease;
         target += self.aside;
         self.swing();
@@ -1947,11 +1960,13 @@ impl Builder {
         self.parts = parts;
         // A socket is seen when it faces the camera and the first box on the way to it is its
         // own (a part on it, or in front of it, hides it).
+        let covers = self.covers();
         for index in 0..self.spots.len() {
             let spot = self.spots[index];
             let offset = spot.world - self.eye;
             let length = offset.length();
             self.spots[index].visible = spot.facing
+                && !covers.iter().any(|panel| panel.contains(spot.at))
                 && self
                     .first_hit(offset / length)
                     .is_none_or(|(_, distance)| distance >= length - 0.25 * METRES_PER_UNIT);
