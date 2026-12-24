@@ -211,6 +211,7 @@ fn main() -> Result<(), String> {
         "cargo",
         "helix",
         "terminal",
+        "foundry",
         "drydock",
     ] {
         run.click(&format!("Map:{map}"))?;

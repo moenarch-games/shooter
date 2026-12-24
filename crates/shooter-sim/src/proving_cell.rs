@@ -355,6 +355,7 @@ impl Arena {
             waypoints,
             placements,
             repair_anchors,
+            machinery: crate::machinery::Machinery::default(),
             // Resupply stations (shooter#129), each with its twin in the south: energy at the
             // north gallery's far (east) end behind its low cover, the high ground's; fuel on
             // the floor west of the stage's north ramp by the crates; ammunition east of it by

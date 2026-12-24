@@ -82,6 +82,7 @@ struct Entry {
 
 pub(super) struct World {
     engine: physics_engine::approximate::World,
+    statics: BTreeMap<BodyId, EngineId>,
     bodies: BTreeMap<BodyId, Entry>,
     hinges: Vec<JointId>,
 }
@@ -109,16 +110,29 @@ impl World {
             ..Config::default()
         })
         .map_err(|failure| engine_error("World::new", failure))?;
+        let mut handles = BTreeMap::new();
         for body in statics {
-            engine
+            let handle = engine
                 .add_body(engine_body(body))
                 .map_err(|failure| engine_error("add_body", failure))?;
+            handles.insert(body.id(), handle);
         }
         Ok(Self {
             engine,
+            statics: handles,
             bodies: BTreeMap::new(),
             hinges: Vec::new(),
         })
+    }
+
+    pub fn move_fixed(&mut self, body: &RigidBody) -> Result<(), PhysicsError> {
+        let handle = *self
+            .statics
+            .get(&body.id())
+            .ok_or_else(|| error(format!("static body {} is missing", body.id().0)))?;
+        self.engine
+            .set_static_position(handle, vector(body.exact_position()))
+            .map_err(|failure| engine_error("set_static_position", failure))
     }
 
     fn insert(

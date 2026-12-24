@@ -81,6 +81,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use crate::TICK_HZ;
 use crate::energy::{MILLI, Pool, Resource, pay};
 use crate::handling::Handling;
+use crate::machinery::Carrier;
 use crate::physics::articulated::{
     Articulated, BodySpec, Child, Drive as MotorDrive, Hinge, HingeId, HingeState, Motion, Pose,
     Shape,
@@ -1723,6 +1724,8 @@ pub struct Mechanics {
     handling: Handling,
     /// The physical debris, in the order it came off; motions as of the last step or rebuild.
     debris: Vec<DebrisState>,
+    /// What carries the robots over the next step ([`Mechanics::run_machinery`]).
+    carriers: Vec<Carrier>,
 }
 
 fn spec<'a>(id: BodyId, body: &'a BodyPlan) -> BodySpec<'a> {
@@ -1758,6 +1761,7 @@ impl Mechanics {
             characters: None,
             handling: Handling::AUTHORED,
             debris: Vec::new(),
+            carriers: Vec::new(),
         })
     }
 
@@ -1792,6 +1796,37 @@ impl Mechanics {
         self.handling = handling;
     }
 
+    /// The arena's machinery goes a tick on: its lifts stand as `bodies` from here, and the next
+    /// step carries the robots with `carriers`.
+    ///
+    /// # Errors
+    ///
+    /// If a body is not among the statics.
+    pub(crate) fn run_machinery(
+        &mut self,
+        bodies: &[RigidBody],
+        carriers: Vec<Carrier>,
+    ) -> Result<(), PhysicsError> {
+        for body in bodies {
+            let known = self
+                .statics
+                .iter_mut()
+                .rev()
+                .find(|known| known.id() == body.id())
+                .ok_or_else(|| crate::physics::error("missing lift"))?;
+            if known == body {
+                continue;
+            }
+            self.world.move_fixed(body)?;
+            if let Some(world) = &mut self.characters {
+                world.move_fixed(body)?;
+            }
+            known.clone_from(body);
+        }
+        self.carriers = carriers;
+        Ok(())
+    }
+
     /// The robot in `slot`, to set its charge before a step.
     pub fn robot_mut(&mut self, slot: u8) -> Option<&mut Robot> {
         self.robots.iter_mut().find(|robot| robot.slot == slot)
@@ -1810,6 +1845,7 @@ impl Mechanics {
             characters: self.characters.take(),
             handling: self.handling,
             debris: Vec::new(),
+            carriers: Vec::new(),
         };
         if let Err(error) = fresh.admit_all(state) {
             self.characters = fresh.characters;
@@ -1863,6 +1899,8 @@ impl Mechanics {
         let hz = f32::from(TICK_HZ);
         let half_height = crate::player::PLAYER_HALF_EXTENTS.y;
         let height = crate::session::HALF[1];
+        let carriers = std::mem::take(&mut self.carriers);
+        let mut carried = Vec::with_capacity(self.robots.len());
         for robot in &self.robots {
             let root = robot.body(0);
             let mut center = self
@@ -1871,15 +1909,32 @@ impl Mechanics {
                 .ok_or_else(|| crate::physics::error("missing robot pivot"))?
                 .position;
             center[1] += height - robot.reach;
-            let velocity = self
+            let own = self
                 .world
                 .motion(root)
                 .ok_or_else(|| crate::physics::error("missing robot motion"))?
-                .velocity;
+                .velocity
+                .map(|v| v / hz);
+            // A lift or a belt under it takes it along, on top of its own move.
+            let feet = [center[0], center[1] - height, center[2]];
+            #[allow(clippy::cast_precision_loss)]
+            let radius = robot.movement_radius as f32;
+            let mut drift = [0.0_f32; 2];
+            for carrier in &carriers {
+                let (rise, along) = carrier.ride(feet, radius, own[1]);
+                center[1] += rise;
+                for axis in 0..2 {
+                    // Two belts side by side carry whoever straddles them once.
+                    if along[axis].abs() > drift[axis].abs() {
+                        drift[axis] = along[axis];
+                    }
+                }
+            }
+            carried.push((own, drift));
             world.add_body(RigidBody::moving(
                 crate::session::body_of(robot.slot),
                 center,
-                velocity.map(|v| v / hz),
+                [own[0] + drift[0], own[1], own[2] + drift[1]],
                 crate::physics::Vec3i::new(
                     robot.movement_radius,
                     half_height,
@@ -1888,7 +1943,7 @@ impl Mechanics {
             ))?;
         }
         world.step()?;
-        for robot in &mut self.robots {
+        for (robot, (own, drift)) in self.robots.iter_mut().zip(carried) {
             let id = crate::session::body_of(robot.slot);
             robot.supported = world.grounded(id);
             let capsule = world
@@ -1896,10 +1951,20 @@ impl Mechanics {
                 .ok_or_else(|| crate::physics::error("missing robot capsule"))?;
             let mut position = capsule.exact_position();
             position[1] += robot.reach - height;
+            let mut velocity = capsule.exact_velocity();
+            // The robot's own velocity is what it realized without the carrier's share. Held
+            // back by a wall, that share is spent on the wall instead.
+            for (axis, drift) in [(0, drift[0]), (2, drift[1])] {
+                let without = velocity[axis] - drift;
+                if drift != 0.0 && (without - own[axis]).abs() <= (velocity[axis] - own[axis]).abs()
+                {
+                    velocity[axis] = without;
+                }
+            }
             self.world.follow(
                 robot.body(0),
                 position,
-                capsule.exact_velocity().map(|v| v * hz),
+                velocity.map(|v| v * hz),
                 robot.layout.legs().next().is_none(),
             )?;
         }

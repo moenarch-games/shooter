@@ -749,6 +749,7 @@ impl Arena {
             waypoints,
             placements,
             repair_anchors,
+            machinery: crate::machinery::Machinery::default(),
             // Resupply stations (shooter#129), each with its twin in the east: energy on the
             // corridor floor south of the pylon by its low cover, fuel in the outer lane (the
             // covered flank) by its barrier, ammunition on the middle of the dock gantry (the

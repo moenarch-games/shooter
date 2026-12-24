@@ -711,8 +711,12 @@ fn gallery_routes_and_spawns() {
 
 #[test]
 fn hall_routes_and_supplies() {
-    for map in [MapId::Helix, MapId::Terminal] {
-        let arena = map.arena();
+    for map in [MapId::Helix, MapId::Terminal, MapId::Foundry] {
+        // Lifts stand at their lower stops, as a robot that boards one finds them.
+        let mut arena = map.arena();
+        for lift in &mut arena.machinery.lifts {
+            lift.phase = 0;
+        }
         let routes = arena.bot_points();
         for p in routes
             .iter()
@@ -722,6 +726,20 @@ fn hall_routes_and_supplies() {
             assert!(arena.clear_walk(p, p), "{map} blocked point {p:?}");
         }
         assert_walks_link_up(&arena);
+        // Raised, they block nothing but their own shafts, and never a start.
+        for lift in &mut arena.machinery.lifts {
+            lift.phase = lift.round() / 2;
+        }
+        for (index, &p) in routes.iter().enumerate() {
+            let shaft = arena.machinery.lifts.iter().any(|lift| {
+                let (center, half) = lift.boxes[0];
+                p.y == 0 && (p.x - center.x).abs() < half.x && (p.z - center.z).abs() < half.z
+            });
+            assert!(
+                arena.clear_walk(p, p) != shaft && (!shaft || index >= arena.spawn_points().len()),
+                "{map} {p:?} with the lifts raised"
+            );
+        }
         for station in &arena.stations {
             assert!(
                 routes

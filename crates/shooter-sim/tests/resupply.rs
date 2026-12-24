@@ -61,6 +61,7 @@ fn cell(stations: Vec<Station>, builds: &[Assembly], time_limit_ticks: u32) -> S
         waypoints: Vec::new(),
         placements: Vec::new(),
         repair_anchors: Vec::new(),
+        machinery: shooter_sim::machinery::Machinery::default(),
         stations,
     };
     let rules = Rules {

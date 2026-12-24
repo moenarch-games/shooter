@@ -113,18 +113,41 @@ pub fn transform(placement: &Placement) -> Mat4 {
 impl ArenaArt {
     pub(crate) fn hall(&self, world: &mut World, map: shooter_sim::MapId) -> Placed {
         let metal = self.meshes[&(Module::Wall, Variant::Intact)].1;
-        let plates = self
-            .halls
-            .instances(map, world, metal)
-            .iter()
-            .map(|&part| world.add_instance(part))
-            .collect();
+        let mut plates = Vec::new();
+        let mut driven = Vec::new();
+        for part in self.halls.parts(map, world, metal) {
+            let id = world.add_instance(part.instance);
+            plates.push(id);
+            driven.extend(part.drive.map(|drive| (id, part.instance, drive)));
+        }
         Placed {
             plates,
+            driven,
             dressing: Vec::new(),
             authored: Vec::new(),
         }
     }
+
+    /// Brings the arena's lifts and belts to where `machinery` has them, `blend` (0..1) of the
+    /// way through its last tick.
+    pub fn run(
+        world: &mut World,
+        placed: &Placed,
+        machinery: &shooter_sim::machinery::Machinery,
+        blend: f32,
+    ) {
+        for &(id, instance, drive) in &placed.driven {
+            let shift = Mat4::from_translation(drive.shift(machinery, blend));
+            world.set_instance(
+                id,
+                Instance {
+                    world_from_local: shift * instance.world_from_local,
+                    ..instance
+                },
+            );
+        }
+    }
+
     /// Uploads the decoded arena kit into `world`.
     ///
     /// # Errors
@@ -245,6 +268,7 @@ impl ArenaArt {
         }
         Placed {
             plates,
+            driven: Vec::new(),
             dressing,
             authored: placements,
         }
@@ -283,6 +307,8 @@ impl ArenaArt {
 pub struct Placed {
     /// The floor plates' instances.
     plates: Vec<InstanceId>,
+    /// Those among them the arena's machinery moves, as the scene has them.
+    driven: Vec<(InstanceId, Instance, crate::halls::Drive)>,
     /// The signs' and banners' instances ([`dressing`]).
     dressing: Vec<InstanceId>,
     authored: Vec<(InstanceId, Placement)>,
