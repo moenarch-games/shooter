@@ -890,13 +890,22 @@ pub mod online {
             {
                 self.pending.pop_front();
             }
+            // The lifts stand as far ahead of the host as the inputs it has not answered yet.
+            let unanswered = (self.pending.iter())
+                .filter(|pending| pending.sequence > me.ack)
+                .count();
+            let clock = (snapshot.tick).wrapping_add(u32::try_from(unanswered).unwrap_or(0));
             let Some(acked) = self
                 .pending
                 .front()
                 .copied()
                 .filter(|pending| pending.sequence == me.ack)
             else {
-                return Ok(());
+                // The host went on without a new input: so did its lifts.
+                return self
+                    .predictor_mut()?
+                    .adopt_clock(clock)
+                    .map_err(|error| error.to_string());
             };
             self.pending.pop_front();
             let off = (0..3)
@@ -928,10 +937,8 @@ pub mod online {
                     self.pending.push_back(pending);
                 }
             } else {
-                // As far ahead of the host as the inputs it has not answered yet.
-                let ahead = u32::try_from(self.pending.len()).unwrap_or(0);
                 self.predictor_mut()?
-                    .adopt_clock(snapshot.tick.wrapping_add(ahead))
+                    .adopt_clock(clock)
                     .map_err(|error| error.to_string())?;
             }
             Ok(())

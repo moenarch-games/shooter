@@ -115,11 +115,11 @@ fn main() -> Result<(), String> {
         ArenaArt::run(&mut gpu.world, &placed, &session.arena.machinery, 1.0);
         // From the hall's middle side of the robot, a little behind the way it will go.
         let aim = if next == 0 && center.z > -2. {
-            center + Vec3::new(8.4, 1.9 - (center.y - 0.9) * 0.2, 5.6)
+            center + Vec3::new(6.4, 1.5, 0.9)
         } else if next < 2 {
-            center + Vec3::new(6.2, 2.0, 4.6)
+            center + Vec3::new(5.8, 2.2, 2.6)
         } else {
-            center + Vec3::new(4.6, 2.6, 6.4)
+            center + Vec3::new(4.6, 2.3, if next < 4 { 5.6 } else { -3.4 })
         };
         let from: &mut (Vec3, Vec3) = looks.get_or_insert((aim, center));
         #[allow(clippy::cast_precision_loss)]
