@@ -3436,8 +3436,10 @@ impl Session {
                 .fighters
                 .iter()
                 .filter(|fighter| fighter.alive())
-                .filter(|fighter| pad.module.mounts().is_none() || mounts(fighter).is_some())
-                .filter_map(|fighter| Some((pad.reach(whole(fighter.feet()))?, fighter.slot)))
+                .filter_map(|fighter| Some((pad.reach(whole(fighter.feet()))?, fighter)))
+                // Trying the weapon on every mount is dear: only for who stands there.
+                .filter(|(_, fighter)| pad.module.mounts().is_none() || mounts(fighter).is_some())
+                .map(|(reach, fighter)| (reach, fighter.slot))
                 .min();
             let Some((_, slot)) = taker else {
                 continue;
