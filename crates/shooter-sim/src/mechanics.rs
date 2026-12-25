@@ -399,7 +399,7 @@ pub fn roll_direction(build: &Assembly, attached: impl Fn(usize) -> bool) -> Opt
         right += across;
     }
     let length = libm::sqrtf(forward * forward + right * right);
-    (length > 0.5).then(|| [forward / length, right / length])
+    (length > 0.5).then_some([forward / length, right / length])
 }
 
 /// How hard `command` works an actuator of `kind` turning at most `drive`'s top rate, in
