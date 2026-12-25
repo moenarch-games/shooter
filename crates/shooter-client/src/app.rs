@@ -106,7 +106,7 @@ fn looking(yaw: u16, pitch: i16) -> Vec3 {
 
 /// How far through its drawn swing a blade is (0..=1), `seconds` after the swing began.
 fn swing_progress(seconds: f32) -> Option<f32> {
-    (seconds < SWING_SECONDS).then(|| seconds / SWING_SECONDS)
+    (seconds < SWING_SECONDS).then_some(seconds / SWING_SECONDS)
 }
 
 pub struct App {
