@@ -153,6 +153,9 @@ export async function play(page, origin, options, drain, host, sampling) {
     await until(() => window.shooterBuilder?.sockets?.length > 0);
     const build = await page.evaluate(() => window.shooterBuilder.build);
     await phase("workshop-edit");
+    // The ready-made robots are listed on the Builds tab (as scripts/menu-web.mjs opens them).
+    await press("Tab(Builds)", true);
+    await until(() => window.shooterBuilder.targets.some((item) => item.name === "Loadout(3)"));
     await press("Loadout(3)", true);
     await until((build) => window.shooterBuilder.valid && window.shooterBuilder.build !== build, build);
     await frames(6);
