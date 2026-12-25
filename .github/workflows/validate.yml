@@ -68,8 +68,11 @@ jobs:
       - name: Fetch the kits
         run: scripts/fetch-robot-kit.sh
       # nextest runs the tests of all binaries side by side, cargo test one binary after the other.
+      # The online tests stay in one process under cargo test: they share out the ports by its ID.
       - name: Test
-        run: cargo nextest run --workspace --all-features --locked --no-fail-fast
+        run: cargo nextest run --workspace --all-features --locked --no-fail-fast -E 'not binary(online)'
+      - name: Test hosted matches
+        run: cargo test --workspace --all-features --locked --test online
       - name: Test the documentation examples
         run: cargo test --workspace --all-features --locked --doc
 
