@@ -32,7 +32,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
       # kira's cpal output (ALSA) and gilrs (udev) on Linux.
       - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@f0fbe4da3821e14ddb0048769b169ba07365910d # main
         with:
@@ -55,7 +55,7 @@ jobs:
         with:
           # The build job restores this one too: the same native dependencies.
           shared-key: native
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
       - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@f0fbe4da3821e14ddb0048769b169ba07365910d # main
         with:
           packages: libasound2-dev libudev-dev
@@ -100,7 +100,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: true
       - name: Check the browser client
         run: cargo check -p shooter-client --lib --target wasm32-unknown-unknown --locked
 
