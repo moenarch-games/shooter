@@ -27,7 +27,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
+    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@9c794cb35bed84d155b26557b1b1c77ea1ece69d
     with:
       bun_version: ""
       node_version: "24"
@@ -37,6 +37,8 @@ jobs:
       install_command: ""
       cache_bun: false
       cache_cargo: true
+      # Each job its own cache: without a key all three share one, and only the first stores it.
+      cargo_cache_key: profile-native
       # The client's audio (ALSA) and gamepads (udev); lavapipe (software Vulkan) draws it.
       apt_packages: libasound2-dev libudev-dev mesa-vulkan-drivers libvulkan1
       # perf_event_paranoid <= 2 for native-perf once runtime-profiler#151 brings it back (runners default to 4).
@@ -53,7 +55,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
+    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@9c794cb35bed84d155b26557b1b1c77ea1ece69d
     with:
       # Include the 95-minute software profile and the live checks that follow.
       timeout_minutes: 150
@@ -63,6 +65,7 @@ jobs:
       # VK_KHR_xcb_surface even with Chromium's SwiftShader adapter.
       apt_packages: libvulkan1 mesa-vulkan-drivers
       cache_cargo: true
+      cargo_cache_key: profile-web
       # The prebuilt wasm-bindgen CLI matching Cargo.lock, as pages.yml.
       pre_validate_command: |
         version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)"
@@ -97,13 +100,14 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
+    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@9c794cb35bed84d155b26557b1b1c77ea1ece69d
     with:
       node_version: "24"
       # ANGLE probes the system Vulkan loader for VK_KHR_surface and
       # VK_KHR_xcb_surface even with Chromium's SwiftShader adapter.
       apt_packages: libvulkan1 mesa-vulkan-drivers
       cache_cargo: true
+      cargo_cache_key: profile-menu-web
       # Allow the menu and hosted journey to present real software frames.
       timeout_minutes: 150
       pre_validate_command: |
