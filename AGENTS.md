@@ -81,10 +81,12 @@ node scripts/menu-web.mjs OUT                                              # the
 scripts/profile.sh [OUT] [native|web|all]                                  # runtime-profiler bundles: bot match, offscreen native client, browser (?frames=120)
 ```
 
-CI (`.github/workflows/validate.yml`) runs fmt, Clippy, the kits' fetch, the full test suite,
-the native build and the native-vs-`wasm32` state hash comparison
-(`scripts/cross-build-hashes.sh`, 1800 ticks on every map) in one cached Rust job; an
-independently cached `wasm32` check runs in parallel. Both are required for merge readiness and superseded runs are cancelled.
+CI (`.github/workflows/validate.yml`) runs four jobs side by side, all required for merge
+readiness: `lint` (fmt, Clippy), `test` (the scripts' tests, the kits' fetch, the full test suite
+under cargo-nextest), `build` (the native build and the native-vs-`wasm32` state hash comparison,
+`scripts/cross-build-hashes.sh`, 1800 ticks on every map) and `wasm` (the `wasm32` check). Push and
+let it run the full suite and the hash comparison rather than running them locally. A new push to a
+pull request cancels its superseded run.
 `pages.yml` builds and deploys `web/dist` from `main`; the nightly or manually dispatched
 `profile.yml` uploads bot-match and native-client (lavapipe) profiles, and in a second job the
 browser client's (headless Chromium, SwiftShader WebGPU), as artifacts (no thresholds); a third job

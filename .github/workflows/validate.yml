@@ -8,63 +8,110 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
+# A new push to a pull request replaces its running checks; main and the merge queue run to the end.
+concurrency:
+  group: validate-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # File and line in backtraces, without the variables a debugger wants: smaller to link and cache.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+
+# These are this repository's own jobs, not calls of reusable-workflows' validate-repo.yml: the Rust
+# cache is keyed by job ID, which is `validate` in every call of it, so the short wasm32 check
+# stored its cache first and the native build never got one. Caches are stored from main only;
+# pull requests and the merge queue restore them.
 jobs:
-  rust:
-    permissions:
-      contents: read
-      packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
-    with:
-      bun_version: ""
-      node_version: ""
-      install_command: ""
-      cache_bun: false
-      cache_cargo: true
-      # Share one target directory between Clippy, tests and the native build.
-      # Rust cache restores intermediate compilation outputs across runs.
-      concurrency_group: ${{ github.workflow }}-${{ github.ref }}-native
-      cancel_in_progress: true
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       # kira's cpal output (ALSA) and gilrs (udev) on Linux.
-      apt_packages: libasound2-dev libudev-dev
-      format_command: cargo fmt --all -- --check
-      lint_command: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
-      # The robot kit tests read the pinned asset-tooling releases, robot parts and weapons
-      # (scripts/fetch-robot-kit.sh).
-      # The merge queue only re-checks format, Clippy and the wasm build (owner, 2026-12-07): the
-      # pull request already ran the tests, the native build and the cross-build hashes on its
-      # branch, and main's push run repeats them after the merge.
-      test_command: ${{ github.event_name != 'merge_group' && 'node --test scripts/*.test.mjs scripts/performance/*.test.mjs && scripts/fetch-robot-kit.sh && cargo test --workspace --all-features --locked' || '' }}
+      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@f0fbe4da3821e14ddb0048769b169ba07365910d # main
+        with:
+          packages: libasound2-dev libudev-dev
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Lint
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+  # The merge queue only re-checks format, Clippy and the wasm build (owner, 2026-12-07): the
+  # pull request already ran the tests, the native build and the cross-build hashes on its
+  # branch, and main's push run repeats them after the merge.
+  test:
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          # The build job restores this one too: the same native dependencies.
+          shared-key: native
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@f0fbe4da3821e14ddb0048769b169ba07365910d # main
+        with:
+          packages: libasound2-dev libudev-dev
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
+        with:
+          tool: nextest
+      - name: Test the scripts
+        run: node --test scripts/*.test.mjs scripts/performance/*.test.mjs
+      # The robot kit tests read the pinned asset-tooling releases, robot parts and weapons.
+      - name: Fetch the kits
+        run: scripts/fetch-robot-kit.sh
+      # nextest runs the tests of all binaries side by side, cargo test one binary after the other.
+      - name: Test
+        run: cargo nextest run --workspace --all-features --locked --no-fail-fast
+      - name: Test the documentation examples
+        run: cargo test --workspace --all-features --locked --doc
+
+  build:
+    if: github.event_name != 'merge_group'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: native
+          save-if: false
+      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@f0fbe4da3821e14ddb0048769b169ba07365910d # main
+        with:
+          packages: libasound2-dev libudev-dev
+      - name: Build
+        run: cargo build --workspace --locked
       # Native and wasm32 must simulate the same match bit for bit (shooter#120): 30 s of the
       # scripted match on every map, compared tick by tick.
-      build_command: ${{ github.event_name != 'merge_group' && 'cargo build --workspace --locked && scripts/cross-build-hashes.sh all 1800' || '' }}
-      artifact_paths: ""
+      - name: Compare native and wasm32 state hashes
+        run: scripts/cross-build-hashes.sh all 1800
 
   wasm:
-    permissions:
-      contents: read
-      packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
-    with:
-      bun_version: ""
-      node_version: ""
-      install_command: ""
-      cache_bun: false
-      cache_cargo: true
-      concurrency_group: ${{ github.workflow }}-${{ github.ref }}-wasm
-      cancel_in_progress: true
-      # Independent target; run alongside native lint/tests/build instead of at their end.
-      build_command: cargo check -p shooter-client --lib --target wasm32-unknown-unknown --locked
-      artifact_paths: ""
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Check the browser client
+        run: cargo check -p shooter-client --lib --target wasm32-unknown-unknown --locked
 
   merge-ready:
     name: merge-ready
     if: ${{ always() }}
-    needs: [rust, wasm]
+    needs: [lint, test, build, wasm]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     steps:
       - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
         with:
           needs: ${{ toJSON(needs) }}
-          required: '["rust", "wasm"]'
+          required: '["lint", "test", "build", "wasm"]'
+          allow-skipped: ${{ github.event_name == 'merge_group' && '["test", "build"]' || '[]' }}
