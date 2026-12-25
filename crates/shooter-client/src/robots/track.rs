@@ -8,7 +8,7 @@
 //! is drawn where the snapshot has it instead, and is gone once the host retires it; only the
 //! small (cosmetic) ones and the destroyed ones fall on their own.
 
-use super::pose::Recent;
+use super::{Cause, Reaction, pose::Recent};
 use crate::scene::METRES_PER_UNIT;
 use render_engine::glam::{Mat3, Mat4, Quat, Vec3};
 use shooter_sim::damage::PartDamage;
@@ -30,6 +30,7 @@ struct Lost {
     age: f32,
     /// The host has kept it as physical debris: drawn where that is, gone once it retires.
     physical: bool,
+    destroyed: bool,
 }
 
 /// A piece of the host's debris drawn as its part: the frame (metres) of the robot it came off,
@@ -90,6 +91,7 @@ pub struct Tracker {
     recent: Vec<Recent>,
     alive: Vec<Option<Remains>>,
     dead: Vec<Option<Remains>>,
+    reactions: Vec<Vec<Reaction>>,
     lost: Vec<Vec<Lost>>,
     /// The host's debris in the latest snapshot, by slot: each piece's part and frame.
     debris: Vec<Vec<(PartId, Mat4)>>,
@@ -103,6 +105,7 @@ impl Default for Tracker {
             recent: vec![Recent::NONE; SLOTS],
             alive: vec![None; SLOTS],
             dead: vec![None; SLOTS],
+            reactions: vec![Vec::new(); SLOTS],
             lost: vec![Vec::new(); SLOTS],
             debris: vec![Vec::new(); SLOTS],
         }
@@ -113,6 +116,9 @@ impl Tracker {
     /// One tick of `seconds`: `events` and the local fighter's own shots (`fired`, as predicted;
     /// its own `Fired` events are not counted again).
     pub fn tick(&mut self, events: &[Event], local: Option<u8>, fired: &[Instance], seconds: f32) {
+        for hits in &mut self.reactions {
+            hits.retain_mut(|hit| hit.advance(seconds));
+        }
         for recent in &mut self.recent {
             recent.advance(seconds);
         }
@@ -155,6 +161,29 @@ impl Tracker {
                 } if Some(slot) != local => {
                     self.shot(slot, Instance { part, weapon }, tube);
                 }
+                Event::Hit {
+                    victim,
+                    part,
+                    weapon,
+                    damage,
+                    ..
+                } if damage > 0 => {
+                    let cause = if weapon == Some(shooter_sim::Weapon::AcidSprayer) {
+                        Cause::Acid
+                    } else {
+                        Cause::Impact
+                    };
+                    let hits = &mut self.reactions[usize::from(victim)];
+                    if let Some(hit) = hits.iter_mut().find(|h| h.part == part && h.cause == cause)
+                    {
+                        hit.refresh();
+                    } else {
+                        hits.push(Reaction::new(part, cause, 0.));
+                    }
+                }
+                Event::Detached { slot, part, .. } => {
+                    self.reactions[usize::from(slot)].retain(|h| h.part != part)
+                }
                 Event::Killed { victim, .. } => {
                     let slot = usize::from(victim);
                     self.dead[slot] = self.alive[slot].take();
@@ -162,6 +191,7 @@ impl Tracker {
                 Event::Spawned { slot, .. } => {
                     self.dead[usize::from(slot)] = None;
                     self.lost[usize::from(slot)].clear();
+                    self.reactions[usize::from(slot)].clear();
                 }
                 _ => {}
             }
@@ -185,6 +215,14 @@ impl Tracker {
     /// says: each part newly lost comes off there now.
     pub fn parts(&mut self, slot: u8, build: &Assembly, parts: &PartDamage, frame: Mat4) {
         let lost = &mut self.lost[usize::from(slot)];
+        // A field refit can reuse an ID before the next respawn.
+        lost.retain(|l| {
+            build
+                .parts()
+                .iter()
+                .position(|p| p.id == l.part)
+                .is_some_and(|i| !parts.attached(i))
+        });
         let missing: Vec<usize> = (0..build.parts().len())
             .filter(|&index| !parts.attached(index))
             .filter(|&index| {
@@ -204,6 +242,7 @@ impl Tracker {
                 frame,
                 height: (bottoms[index] - floor).max(0.0),
                 age: 0.0,
+                destroyed: parts.health()[index] == 0,
                 physical: debris.iter().any(|(piece, _)| *piece == part),
             });
         }
@@ -252,6 +291,20 @@ impl Tracker {
             .collect()
     }
 
+    /// Impact clocks for parts broken by direct damage. Intact branches and
+    /// authoritative debris retain their own motion.
+    pub(crate) fn breaks(&self, slot: u8) -> Vec<(PartId, f32)> {
+        self.lost[usize::from(slot)]
+            .iter()
+            .filter(|l| l.destroyed && !l.physical)
+            .map(|l| (l.part, l.age))
+            .collect()
+    }
+
+    pub(crate) fn reactions(&self, slot: u8) -> &[Reaction] {
+        &self.reactions[usize::from(slot)]
+    }
+
     fn shot(&mut self, slot: u8, instance: Instance, tube: u8) {
         let slot = usize::from(slot);
         self.since_fired[slot] = 0.0;
@@ -290,6 +343,52 @@ impl Tracker {
 mod tests {
     use super::*;
     use shooter_sim::Weapon;
+
+    #[test]
+    fn hits_are_local_to_each_part_and_acid_outlasts_the_last_droplet() {
+        let mut tracker = Tracker::default();
+        let hit = |id, weapon| Event::Hit {
+            victim: 2,
+            attacker: Some(0),
+            part: PartId(id),
+            damage: 3,
+            at: [0.; 3],
+            weapon: Some(weapon),
+        };
+        let acid = hit(5, Weapon::AcidSprayer);
+        tracker.tick(&[acid, hit(7, Weapon::RailGun)], None, &[], 0.);
+        assert!(tracker.reactions(1).is_empty());
+        assert_eq!(
+            tracker
+                .reactions(2)
+                .iter()
+                .map(|h| (h.part, h.cause))
+                .collect::<Vec<_>>(),
+            [(PartId(5), Cause::Acid), (PartId(7), Cause::Impact)]
+        );
+        tracker.tick(&[acid, acid], None, &[], 0.8);
+        assert_eq!(tracker.reactions(2).len(), 1);
+        tracker.tick(&[], None, &[], 1.);
+        assert_eq!(tracker.reactions(2).len(), 1);
+        tracker.tick(&[], None, &[], 0.7);
+        assert!(tracker.reactions(2).is_empty());
+        tracker.tick(
+            &[
+                acid,
+                Event::Detached {
+                    slot: 2,
+                    part: PartId(5),
+                    destroyed: false,
+                },
+            ],
+            None,
+            &[],
+            0.,
+        );
+        assert!(tracker.reactions(2).is_empty());
+        tracker.tick(&[acid, Event::Spawned { slot: 2, yaw: 0 }], None, &[], 0.);
+        assert!(tracker.reactions(2).is_empty());
+    }
 
     #[test]
     fn a_fighter_lies_where_it_died_until_it_respawns() {
@@ -338,6 +437,7 @@ mod tests {
         tracker.parts(2, &build, &parts, Mat4::IDENTITY);
         let lost: Vec<PartId> = tracker.detached(2).iter().map(|(id, _)| *id).collect();
         assert_eq!(lost, [PartId(8)]);
+        assert_eq!(tracker.breaks(2), [(PartId(8), 0.)]);
         assert_eq!(
             tracker.detached(2)[0].1,
             frame,
@@ -349,6 +449,24 @@ mod tests {
         assert!(drop > 0.5 && drop < 1.6, "{drop}");
         tracker.tick(&[Event::Spawned { slot: 2, yaw: 0 }], None, &[], 0.1);
         assert!(tracker.detached(2).is_empty());
+        assert!(tracker.breaks(2).is_empty());
+    }
+
+    #[test]
+    fn an_intact_gun_on_a_broken_support_does_not_explode_or_stay_lost_after_refit() {
+        let build = shooter_sim::robot::STANDARD;
+        let mut damage = PartDamage::fresh(&build);
+        let gun = PartId(7);
+        let parent = build.part(gun).unwrap().mount.unwrap().parent;
+        let support = build.parts().iter().position(|p| p.id == parent).unwrap();
+        damage.hurt(&build, support, 10_000);
+        let mut tracker = Tracker::default();
+        tracker.parts(0, &build, &damage, Mat4::IDENTITY);
+        assert!(tracker.detached(0).iter().any(|(id, _)| *id == gun));
+        assert_eq!(tracker.breaks(0), [(parent, 0.)]);
+        tracker.parts(0, &build, &PartDamage::fresh(&build), Mat4::IDENTITY);
+        assert!(tracker.detached(0).is_empty());
+        assert!(tracker.breaks(0).is_empty());
     }
 
     #[test]
@@ -388,6 +506,7 @@ mod tests {
             },
         };
         tracker.debris(&[piece]);
+        assert!(tracker.breaks(2).is_empty());
         tracker.tick(&[], None, &[], 5.0);
         let drawn = tracker.detached(2);
         assert_eq!(drawn.len(), 1);
@@ -395,6 +514,7 @@ mod tests {
         // Retired by the host: no longer drawn, not falling on its own either.
         tracker.debris(&[]);
         assert!(tracker.detached(2).is_empty());
+        assert!(tracker.breaks(2).is_empty());
     }
 
     #[test]

@@ -139,7 +139,7 @@ pub fn locals(
         Weapon::EnergyRifle => play(rig, "fire", since, &mut locals),
         Weapon::PumpGun | Weapon::AcidSprayer => {}
         Weapon::Shotgun => play(rig, "fire", since, &mut locals),
-        Weapon::Laser | Weapon::Flamethrower if since < CONTINUOUS_SECONDS => {
+        Weapon::Laser | Weapon::Flamethrower | Weapon::FuelGun if since < CONTINUOUS_SECONDS => {
             let clip = if weapon == Weapon::Laser {
                 "beam"
             } else {
@@ -147,8 +147,18 @@ pub fn locals(
             };
             let length = duration(rig, clip).max(1e-3);
             play(rig, clip, memory.clock.rem_euclid(length), &mut locals);
+            if weapon == Weapon::Flamethrower
+                && let Some(i) = rig.joint("nozzle")
+            {
+                // A short pressure pulse along the injector with a longer return.
+                let phase = (memory.clock * 6.).fract();
+                let travel =
+                    super::pose::ramp(phase, 0., 0.22) - super::pose::ramp(phase, 0.22, 1.);
+                locals[i].translation.y -=
+                    0.012 * travel * (1. - super::pose::ramp(since, 0.02, CONTINUOUS_SECONDS));
+            }
         }
-        Weapon::Laser | Weapon::Flamethrower => {}
+        Weapon::Laser | Weapon::Flamethrower | Weapon::FuelGun => {}
         Weapon::RailGun => then_recover(rig, ["fire", "charge"], since, refire, &mut locals),
         Weapon::RocketLauncher => then_recover(rig, ["fire", "reload"], since, refire, &mut locals),
         Weapon::Grapple => {
@@ -176,12 +186,10 @@ pub fn locals(
             };
             play(rig, clip, memory.blade_for, &mut locals);
             if let Some(progress) = state.swing {
-                play(
-                    rig,
-                    "swing",
-                    progress.clamp(0.0, 1.0) * duration(rig, "swing"),
-                    &mut locals,
-                );
+                // Ease into the windup, sweep quickly through contact and settle
+                // without a velocity step when the wrist returns to rest.
+                let t = super::pose::ramp(progress, 0., 1.);
+                play(rig, "swing", t * duration(rig, "swing"), &mut locals);
             }
         }
     }

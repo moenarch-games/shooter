@@ -20,6 +20,8 @@ impl<'a> Reader<'a> {
         std::array::from_fn(|_| f32::from_le_bytes(self.word()))
     }
 
+    /// The bake and the build read with it, the client only in its tests.
+    #[allow(dead_code)]
     pub fn read_mesh(
         &mut self,
         mut vertex: impl FnMut([f32; 3], [f32; 3], [f32; 3]),

@@ -59,6 +59,9 @@ impl Builder {
     pub fn touch(&mut self, id: u64, phase: Finger, x: f32, y: f32) -> Option<Action> {
         self.fingers = true;
         let at = Vec2::new(x, y);
+        if self.armory.is_some() {
+            return self.armory_touch(id, phase, at);
+        }
         match phase {
             Finger::Down => {
                 self.touches.down.retain(|(finger, _)| *finger != id);
@@ -93,6 +96,42 @@ impl Builder {
                     return None;
                 }
                 return self.finger_up(gesture?, at, phase == Finger::Cancelled);
+            }
+        }
+        None
+    }
+
+    /// On the Armory one finger presses and turns the weapon as a mouse does, and two zoom.
+    fn armory_touch(&mut self, id: u64, phase: Finger, at: Vec2) -> Option<Action> {
+        let first = self.touches.down.first().is_none_or(|(f, _)| *f == id);
+        self.touches.gesture = None;
+        match phase {
+            Finger::Down => {
+                self.touches.down.retain(|(finger, _)| *finger != id);
+                self.touches.down.push((id, at));
+                if first {
+                    self.cursor = at;
+                    return self.mouse(false, true);
+                }
+                // Two fingers zoom from here on, not turn.
+                return self.mouse(false, false);
+            }
+            Finger::Moved => {
+                let before = self.pinch();
+                let finger = self.touches.down.iter_mut().find(|(f, _)| *f == id)?;
+                finger.1 = at;
+                if self.touches.down.len() == 1 {
+                    self.cursor_moved(at.x, at.y);
+                } else if let (Gesture::Pinch { apart, .. }, Gesture::Pinch { apart: wide, .. }) =
+                    (before, self.pinch())
+                    && let Some(armory) = &mut self.armory
+                {
+                    armory.zoom_by(apart / wide);
+                }
+            }
+            Finger::Up | Finger::Cancelled => {
+                self.touches.down.retain(|(finger, _)| *finger != id);
+                return self.mouse(false, false);
             }
         }
         None

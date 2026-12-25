@@ -158,6 +158,7 @@ pub struct Follow {
     offset: Option<Vec3>,
     obstruction: f32,
     previous_eye: Option<Vec3>,
+    step: Vec2,
 }
 
 impl Default for Follow {
@@ -167,6 +168,7 @@ impl Default for Follow {
             offset: None,
             obstruction: 0.,
             previous_eye: None,
+            step: Vec2::ZERO,
         }
     }
 }
@@ -184,6 +186,35 @@ impl Follow {
             return eye;
         }
         eye + boom * (self.reach / length)
+    }
+
+    /// Rise with the lifting foot and lean toward the supporting side. Use the
+    /// most bent knee on each side so extra legs never amplify the motion.
+    pub(crate) fn walking(
+        &mut self,
+        session: Option<&shooter_sim::Session>,
+        precision: Precision,
+        seconds: f32,
+    ) {
+        let mut target = Vec2::ZERO;
+        if let Some(session) = session {
+            let me = session.local();
+            let [x, _, z] = me.velocity();
+            if me.alive() && !me.motion.airborne() {
+                let speed = x.hypot(z) * METRES_PER_UNIT;
+                let mut left = 0.0_f32;
+                let mut right = 0.0_f32;
+                for (hip, bend) in session.mechanics.knees(me.slot) {
+                    let side = if hip[2] < 0. { &mut left } else { &mut right };
+                    *side = side.max((bend / 0.6).clamp(0., 1.));
+                }
+                target = Vec2::new(0.022 * (left - right), 0.045 * left.max(right))
+                    * ((speed - 0.2) / 4.).clamp(0., 1.)
+                    * (1. - precision.zoom());
+            }
+        }
+        // Soften the 60 Hz poses and settle quickly when the feet stop.
+        self.step = self.step.lerp(target, 1. - (-32. * seconds).exp());
     }
 
     /// Keep the normal combat framing whenever it fits. Prefer depth over
@@ -262,6 +293,12 @@ impl Follow {
         }
         self.obstruction = (best.distance(preferred) / 0.6).min(1.);
         self.offset = Some(best);
+        // Keep foot motion out of shoulder selection. A step beside a pillar
+        // must never pull the boom forward or trigger a shoulder switch.
+        let stepped = best + self.step.extend(0.) * (1. - self.obstruction);
+        if stepped != best && clear(stepped).distance_squared(stepped) < 1e-10 {
+            best = stepped;
+        }
         self.reach = best.length();
         eye + offset(best)
     }
@@ -393,6 +430,7 @@ impl Reticle {
     /// as drawn.
     #[must_use]
     pub fn aimed(aiming: &Aiming<'_>) -> Self {
+        use shooter_sim::liquids;
         use shooter_sim::session::{body_of, slot_of};
         use shooter_sim::weapons::Delivery;
         let owner = body_of(aiming.fighter.map_or(0, |fighter| fighter.slot));
@@ -420,24 +458,36 @@ impl Reticle {
             |body| slot_of(body).is_none(),
             others(),
         );
-        let shoot = |muzzle| {
+        // A shot of `weapon` from `muzzle` now and its own path: where it would land. A liquid
+        // gun's stream falls on the arc the simulation pours it on ([`liquids::stream`]).
+        let shoot = |muzzle, weapon: shooter_sim::Weapon| {
             let shot = aim_gun(muzzle);
-            let actual = aim::sight(
-                aiming.world,
-                shot.from,
-                shot.direction(),
-                aim::RETICLE_RANGE_UNITS,
-                owner,
-                |body| slot_of(body).is_none(),
-                others(),
-            );
+            let actual = match weapon.delivery() {
+                Delivery::Liquid(_) => liquids::arc(
+                    aiming.world,
+                    shot.from,
+                    liquids::stream(&shot),
+                    owner,
+                    |body| slot_of(body).is_none(),
+                    others(),
+                ),
+                _ => aim::sight(
+                    aiming.world,
+                    shot.from,
+                    shot.direction(),
+                    aim::RETICLE_RANGE_UNITS,
+                    owner,
+                    |body| slot_of(body).is_none(),
+                    others(),
+                ),
+            };
             (shot, actual)
         };
         let muzzle = match aiming.held.weapon.delivery() {
             Delivery::Grapple | Delivery::Melee => None,
             _ => muzzle_of(aiming.held),
         };
-        let (shot, actual) = shoot(muzzle);
+        let (shot, actual) = shoot(muzzle, aiming.held.weapon);
         let mut reticle = Self::of(aiming.camera, aiming.forward, &shot, &actual);
         let Some(fighter) = aiming.fighter else {
             return reticle;
@@ -450,7 +500,7 @@ impl Reticle {
             let (shot, actual) = if gun == aiming.held && muzzle.is_some() {
                 (shot, actual)
             } else if let Some(at) = muzzle_of(gun) {
-                shoot(Some(at))
+                shoot(Some(at), gun.weapon)
             } else {
                 continue;
             };
@@ -547,6 +597,59 @@ mod tests {
     use shooter_sim::{Arena, Piece};
 
     const OWNER: BodyId = BodyId(FIRST_PLAYER_BODY);
+
+    #[test]
+    fn walking_follows_alternating_feet_and_settles() {
+        use shooter_sim::{Intent, MapId, mechanics::fixtures, robot::STANDARD};
+        for (build, forward, strafe) in
+            [(STANDARD, 1, 0), (STANDARD, 0, 1), (fixtures::car(), 1, 0)]
+        {
+            let mut session =
+                shooter_sim::Session::on_map(MapId::DEFAULT, shooter_sim::Rules::solo()).unwrap();
+            assert!(session.configure(shooter_sim::session::LOCAL_PLAYER, build));
+            let mut follow = Follow::default();
+            let eye = Vec3::Y * 1.65;
+            let dt = 1. / 60.;
+            let rest = follow.shoulder(None, eye, Vec3::Z, dt);
+            let mut low = Vec3::ZERO;
+            let mut high = Vec3::ZERO;
+            let mut frame = |intent, precision| {
+                session.tick(session.with_preset(0, intent)).unwrap();
+                follow.walking(Some(&session), precision, dt);
+                follow.shoulder(None, eye, Vec3::Z, dt) - rest
+            };
+            let walk = Intent {
+                forward,
+                strafe,
+                ..Intent::IDLE
+            };
+            for _ in 0..70 {
+                let delta = frame(walk, Precision::default());
+                assert!(delta.length() < 0.051);
+                low = low.min(delta);
+                high = high.max(delta);
+            }
+            for _ in 0..30 {
+                frame(walk, precision_in());
+            }
+            assert!(frame(walk, precision_in()).length() < 0.0001);
+            for _ in 0..30 {
+                frame(walk, Precision::default());
+            }
+            for _ in 0..45 {
+                frame(Intent::IDLE, Precision::default());
+            }
+            assert!(frame(Intent::IDLE, Precision::default()).length() < 0.0001);
+            if build == STANDARD {
+                assert!(
+                    low.x < -0.003 && high.x > 0.003 && high.y > 0.01,
+                    "{low:?} {high:?}"
+                );
+            } else {
+                assert_eq!((low, high), (Vec3::ZERO, Vec3::ZERO));
+            }
+        }
+    }
 
     /// The floor and the given blocks (centre and half extents in units).
     fn world(blocks: &[([i32; 3], [i32; 3])]) -> World {

@@ -180,6 +180,10 @@ fn shoot(
         },
         glow: 0.0,
         parts: PartStates {
+            exhibit: None,
+            reactions: &[],
+            preview: None,
+            breaks: &[],
             terrain: Some(&session.world),
             bullets: Some(me.ammo[shooter_sim::robot::Ammo::Bullets.index()]),
             shells: Some(me.ammo[shooter_sim::robot::Ammo::Shells.index()]),

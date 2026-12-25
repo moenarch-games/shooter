@@ -83,6 +83,7 @@ pub const fn weapon_name(weapon: Weapon) -> &'static str {
         Weapon::Shotgun => "Double barrel",
         Weapon::PumpGun => "Pump gun",
         Weapon::AcidSprayer => "Acid sprayer",
+        Weapon::FuelGun => "Fuel gun",
         Weapon::Laser => "Laser",
         Weapon::Flamethrower => "Flamethrower",
     }
@@ -135,7 +136,8 @@ const fn short_name(weapon: Weapon) -> &'static str {
         Weapon::EnergyBlade => "Blade",
         Weapon::Shotgun => "Double barrel",
         Weapon::PumpGun => "Pump gun",
-        Weapon::AcidSprayer => "Acid sprayer",
+        Weapon::AcidSprayer => "Acid",
+        Weapon::FuelGun => "Fuel gun",
         Weapon::Laser => "Laser",
         Weapon::Flamethrower => "Flamer",
     }
@@ -457,7 +459,6 @@ impl Vitals {
                         shooter_sim::weapons::Load::Refilling { missing, .. } => {
                             u32::from(missing) * 30
                         }
-                        shooter_sim::weapons::Load::Flushing(_) => 300,
                         shooter_sim::weapons::Load::Reloading(_) => {
                             u32::from(shooter_sim::weapons::RELOAD_TICKS)
                         }
@@ -798,9 +799,7 @@ impl Overlay {
             Some(("empty", RED))
         } else if matches!(
             vitals.load,
-            shooter_sim::weapons::Load::Reloading(_)
-                | shooter_sim::weapons::Load::Refilling { .. }
-                | shooter_sim::weapons::Load::Flushing(_)
+            shooter_sim::weapons::Load::Reloading(_) | shooter_sim::weapons::Load::Refilling { .. }
         ) {
             Some(("reloading", ORANGE))
         } else if locked {
@@ -898,10 +897,14 @@ fn dual_readouts(painter: &mut Painter, vitals: &Vitals, right: f32, pair: &[Ins
                 1. - f32::from(left) / f32::from(missing * 30),
                 ORANGE,
             ),
-            (Load::Flushing(left), _) => ("Refill".into(), 1. - f32::from(left) / 300., ORANGE),
             _ if weapon == Weapon::AcidSprayer => {
+                // One sealed tank: it never refills.
                 let fill = m.load.acid_fill();
-                (format!("{:.0}%", fill * 100.), fill, PALE)
+                (
+                    format!("{:.0}%", fill * 100.),
+                    fill,
+                    if fill < 0.2 { RED } else { PALE },
+                )
             }
             _ if weapon == Weapon::PumpGun => {
                 let left = m.load.drum_rounds(m.rounds.unwrap_or(0));

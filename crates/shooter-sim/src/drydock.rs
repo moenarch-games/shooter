@@ -730,6 +730,15 @@ impl Arena {
                 center: turned(Vec3i::new(SHIP_X + 50, STERN_TOP, 700)),
                 module: ArenaModule::Thrusters,
             },
+            // The acid sprayers on the dock floor between the ships, one a side.
+            ModulePad {
+                center: Vec3i::new(-1_000, 0, -1_000),
+                module: ArenaModule::AcidSprayer,
+            },
+            ModulePad {
+                center: Vec3i::new(1_000, 0, 1_000),
+                module: ArenaModule::AcidSprayer,
+            },
         ];
         let west_repairs = [Vec3i::new(GANTRY_X, 0, 500), Vec3i::new(-3_700, 0, -400)];
         let repair_anchors = west_repairs

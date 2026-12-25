@@ -10,7 +10,7 @@
 
 use shooter_client::builder::pictures::Pictures;
 use shooter_client::builder::saved::MemoryBuilds;
-use shooter_client::builder::view::{Builder, ShelfEdit, Stage, Tab, Target};
+use shooter_client::builder::view::{Builder, Demo, ShelfEdit, Stage, Tab, Target};
 use shooter_client::gpu::Gpu;
 use shooter_client::robots::{self, Robots};
 use shooter_sim::robot::parts::{
@@ -73,6 +73,192 @@ fn main() -> Result<(), String> {
     let size = if on_phone { PHONE } else { SIZE };
     let mut gpu = Gpu::offscreen(size.0, size.1)?;
     let mut robots = Robots::new(&mut gpu.world, robots::load::read()?)?;
+    if std::env::args().nth(2).as_deref() == Some("reactions") {
+        // Resume at a complete part so no animation state depends on an
+        // earlier render. Keep frame numbers stable across batches.
+        let skip = std::env::args()
+            .nth(3)
+            .map(|s| s.parse::<usize>().map_err(|e| e.to_string()))
+            .transpose()?
+            .unwrap_or(0);
+        let mut frame = 0;
+        let mut clip = 0;
+        let mut record = |builder: &mut Builder, armory: bool| -> Result<(), String> {
+            let actions = if armory {
+                [(KeyCode::Digit6, 60), (KeyCode::Digit7, 90)]
+            } else {
+                [(KeyCode::Digit7, 60), (KeyCode::Digit8, 90)]
+            };
+            clip += 1;
+            if clip <= skip {
+                frame += actions.iter().map(|(_, count)| count).sum::<usize>();
+                return Ok(());
+            }
+            for (key, count) in actions {
+                if armory {
+                    builder.key(key);
+                }
+                for i in 0..count {
+                    // The Armory already includes half a second of lead-in.
+                    if !armory && i == 15 {
+                        builder.key(key);
+                    }
+                    let (mut scene, ui) = builder.frame(
+                        Some((&mut gpu.world, &mut robots)),
+                        SIZE.0,
+                        SIZE.1,
+                        1. / 30.,
+                    );
+                    gpu.render(&mut scene, &ui, 0)?;
+                    let (width, height, pixels) = gpu.read_frame()?;
+                    shooter_client::write_ppm(
+                        &out.join(format!("frame-{frame:04}.ppm")),
+                        width,
+                        height,
+                        &pixels,
+                    )?;
+                    frame += 1;
+                }
+            }
+            Ok(())
+        };
+        let mut builder = Builder::new(STANDARD, Stage::Workshop);
+        builder.act(Target::Armory);
+        for modification in shooter_sim::robot::BETA.mods {
+            let kind = shooter_sim::robot::BETA
+                .parts
+                .iter()
+                .find(|p| {
+                    !p.special
+                        && shooter_client::builder::weapon_of(p)
+                            .is_some_and(|w| modification.fits.contains(&w))
+                })
+                .ok_or("no compatible weapon")?;
+            builder.act(Target::Inspect(kind.id));
+            builder.act(Target::Configure(Some(modification.id)));
+            record(&mut builder, true)?;
+        }
+        let mut bench = Builder::new(STANDARD, Stage::Workshop);
+        bench.wheel(1.);
+        for (id, angle) in [(2, 0.95), (5, 0.91), (0, 2.4)] {
+            bench.look_from(angle, 0.2);
+            bench.bench.selected = Some(PartId(id));
+            record(&mut bench, false)?;
+        }
+        return Ok(());
+    }
+    if let Some(mode @ ("transitions" | "actions")) = std::env::args().nth(2).as_deref() {
+        use shooter_sim::Weapon;
+        let mut builder = Builder::new(STANDARD, Stage::Workshop);
+        builder.act(Target::Armory);
+        let mut frame = 0;
+        let clips = [
+            (Weapon::EnergyRifle, Demo::Attach, 42),
+            (Weapon::EnergyRifle, Demo::Fire, 52),
+            (Weapon::EnergyRifle, Demo::Reload, 70),
+            (Weapon::EnergyRifle, Demo::Detach, 42),
+            (Weapon::Shotgun, Demo::Fire, 52),
+            (Weapon::PumpGun, Demo::Reload, 82),
+            (Weapon::RailGun, Demo::Reload, 60),
+            (Weapon::Grapple, Demo::Fire, 58),
+            (Weapon::EnergyBlade, Demo::Fire, 42),
+            (Weapon::RocketLauncher, Demo::Fire, 56),
+            (Weapon::Laser, Demo::Fire, 48),
+            (Weapon::Laser, Demo::Reload, 60),
+            (Weapon::AcidSprayer, Demo::Fire, 46),
+            (Weapon::Flamethrower, Demo::Reload, 46),
+            (Weapon::Flamethrower, Demo::Destroy, 48),
+            (Weapon::RailGun, Demo::Destroy, 48),
+        ];
+        let all: Vec<_> = Weapon::ALL
+            .into_iter()
+            .flat_map(|w| Demo::ALL.map(|action| (w, action, 1)))
+            .collect();
+        for &(weapon, action, count) in if mode == "actions" {
+            all.as_slice()
+        } else {
+            &clips
+        } {
+            let kind = shooter_sim::robot::BETA
+                .parts
+                .iter()
+                .find(|p| p.kind == shooter_sim::robot::Kind::Weapon(weapon))
+                .ok_or("missing weapon")?;
+            builder.act(Target::Inspect(kind.id));
+            if weapon == Weapon::EnergyRifle {
+                builder.act(Target::Configure(Some(shooter_sim::robot::LONG_BARREL)));
+            }
+            builder.act(Target::Demo(action));
+            if mode == "actions" {
+                for _ in 0..2 {
+                    builder.frame(Some((&mut gpu.world, &mut robots)), SIZE.0, SIZE.1, 0.25);
+                }
+            }
+            for _ in 0..count {
+                let dt = if mode == "actions" {
+                    match action {
+                        Demo::Corrode => 0.52,
+                        Demo::Destroy => 0.17,
+                        Demo::Reload => 0.25,
+                        Demo::Fire => 0.016,
+                        _ => 0.06,
+                    }
+                } else {
+                    1. / 30.
+                };
+                let (mut scene, ui) =
+                    builder.frame(Some((&mut gpu.world, &mut robots)), SIZE.0, SIZE.1, dt);
+                gpu.render(&mut scene, &ui, 0)?;
+                let (width, height, pixels) = gpu.read_frame()?;
+                let name = if mode == "actions" {
+                    format!("{}-{action:?}.ppm", kind.key)
+                } else {
+                    format!("frame-{frame:04}.ppm")
+                };
+                shooter_client::write_ppm(&out.join(name), width, height, &pixels)?;
+                frame += 1;
+            }
+        }
+        return Ok(());
+    }
+    if std::env::args().nth(2).as_deref() == Some("cycles") {
+        let mut builder = Builder::new(STANDARD, Stage::Workshop);
+        builder.act(Target::Armory);
+        let mut frame = 0;
+        for kind in shooter_sim::robot::BETA.parts {
+            let shooter_sim::robot::Kind::Weapon(weapon) = kind.kind else {
+                continue;
+            };
+            builder.act(Target::Inspect(kind.id));
+            if weapon == shooter_sim::Weapon::EnergyRifle {
+                builder.act(Target::Configure(Some(shooter_sim::robot::LONG_BARREL)));
+            }
+            builder.cursor_moved(590., 360.);
+            builder.mouse(false, true);
+            for tick in 0..60u16 {
+                let orbit = (std::f32::consts::TAU * f32::from(tick) / 60.).sin();
+                builder.cursor_moved(590. + orbit * 43., 360. + orbit * 11.);
+                let (mut scene, ui) = builder.frame(
+                    Some((&mut gpu.world, &mut robots)),
+                    SIZE.0,
+                    SIZE.1,
+                    1. / 30.,
+                );
+                gpu.render(&mut scene, &ui, 0)?;
+                let (width, height, pixels) = gpu.read_frame()?;
+                shooter_client::write_ppm(
+                    &out.join(format!("frame-{frame:04}.ppm")),
+                    width,
+                    height,
+                    &pixels,
+                )?;
+                frame += 1;
+            }
+            builder.cursor_moved(590., 360.);
+            builder.mouse(false, false);
+        }
+        return Ok(());
+    }
     if on_phone {
         return phone(&mut gpu, &mut robots, &out);
     }
@@ -81,6 +267,24 @@ fn main() -> Result<(), String> {
         *builder = builder.clone().with_look(Some(pictures.clone()), false);
         shoot(&mut gpu, &mut robots, builder, &out.join(name))
     };
+
+    if std::env::args().nth(2).as_deref() == Some("armory") {
+        let mut builder = Builder::new(STANDARD, Stage::Workshop);
+        builder.act(Target::Armory);
+        for kind in shooter_sim::robot::BETA.parts {
+            if let shooter_sim::robot::Kind::Weapon(weapon) = kind.kind {
+                builder.act(Target::Inspect(kind.id));
+                shoot(&mut builder, &format!("{}.ppm", kind.key))?;
+                for m in shooter_sim::robot::BETA.mods {
+                    if m.fits.contains(&weapon) {
+                        builder.act(Target::Configure(Some(m.id)));
+                        shoot(&mut builder, &format!("{}-{}.ppm", kind.key, m.key))?;
+                    }
+                }
+            }
+        }
+        return Ok(());
+    }
 
     // The Workshop on the steer-car (shooter#170): its wheels on steering servos.
     let mut builder = Builder::new(STEER_CAR, Stage::Workshop);

@@ -1552,6 +1552,7 @@ pub(super) fn shells(kit: &KitData) -> Result<HashMap<String, MeshData>, String>
         &mut shells,
     )?;
     shells.remove("weapon.shotgun");
+    super::fittings::add(kit, &mut shells)?;
 
     Ok(shells)
 }
@@ -1701,6 +1702,25 @@ mod tests {
                 );
             }
         }
+        for key in [
+            "weapon.flamethrower",
+            "weapon.energy-blade",
+            "mod.long-barrel",
+            "mod.rapid-cycler",
+            "mod.efficiency-coil",
+            "mod.overcharger",
+        ] {
+            let mesh = &shells[key];
+            assert!(mesh.normals.iter().all(|n| n.is_normalized()), "{key}");
+            assert!(
+                mesh.indices
+                    .iter()
+                    .all(|&i| (i as usize) < mesh.positions.len()),
+                "{key}"
+            );
+        }
+        let torch = &shells["weapon.flamethrower"];
+        assert!(torch.joints.iter().any(|j| j != &torch.joints[0]));
         for size in ["20x40x80", "40x40x80", "40x60x80"] {
             let key = format!("robot.chassis.{size}");
             let closed = &shells[&key];

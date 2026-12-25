@@ -173,6 +173,13 @@ impl Combat {
         }
         self.last_ammo = Some(me.ammo);
         self.station = me.resupply.map(|s| s.station);
+        // Fuel on it: what it means while it lasts.
+        if me.burning > 0 {
+            self.supplies.show("Burning".to_owned(), 0.25);
+        } else if me.soak >= shooter_sim::liquids::SOAKED {
+            self.supplies
+                .show("Soaked in fuel   slippery, flammable".to_owned(), 0.25);
+        }
         let mut kill = None;
         let mut best = None;
         for &event in events {
@@ -220,6 +227,25 @@ impl Combat {
                 } if id == me.slot && victim != id => {
                     kill = Some(weapon.map_or("Impact", short_name));
                 }
+                Event::ModuleTaken {
+                    slot,
+                    module: ArenaModule::AcidSprayer,
+                    ..
+                } if slot == me.slot => {
+                    self.supplies
+                        .show("Acid sprayer mounted   one sealed tank".to_owned(), 2.5);
+                }
+                Event::ModuleSpent {
+                    slot,
+                    module: ArenaModule::AcidSprayer,
+                } if slot == me.slot => {
+                    self.supplies
+                        .show("Acid tank empty   sprayer dropped".to_owned(), 2.);
+                }
+                Event::Refueled { slot, fuel, .. } if slot == me.slot => {
+                    self.supplies
+                        .show(format!("Refuelled   +{}", fuel / 1_000), 1.);
+                }
                 Event::ModuleTaken { slot, .. } | Event::DropTaken { slot, .. }
                     if slot == me.slot =>
                 {
@@ -227,6 +253,7 @@ impl Combat {
                         let label = match active.module {
                             ArenaModule::Thrusters => "Thrusters",
                             ArenaModule::RailCapacitor => "Rail capacitor",
+                            ArenaModule::AcidSprayer => "Acid sprayer",
                         };
                         self.supplies
                             .show(format!("{label} active   {} uses", active.uses_left), 2.);
@@ -292,7 +319,7 @@ fn denial(m: &Mounted, v: &Vitals) -> Option<&'static str> {
     match m.load {
         Load::Reloading(_) | Load::Refilling { .. } => Some("Reloading"),
         Load::Laser { locked: true, .. } => Some("Overheated"),
-        Load::Flushing(_) => Some("Flushing"),
+        Load::Acid(_) if m.load.drained() => Some("Empty"),
         _ => None,
     }
 }

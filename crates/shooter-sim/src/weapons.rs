@@ -45,24 +45,23 @@ pub enum Weapon {
     Flamethrower,
     /// An eight-shell drum, indexed between shots and topped up when idle.
     PumpGun,
-    /// A five-second tank that leaves corrosive patches on the arena.
+    /// A special weapon ([`crate::robot::PartType::special`]): a sealed tank of acid poured as
+    /// droplets that eat through what they hit and pool on the floor ([`crate::liquids`]).
     AcidSprayer,
+    /// Pours the robot's own fuel as droplets ([`crate::liquids`]): it refuels a teammate,
+    /// soaks anyone else and leaves a slick on the floor.
+    FuelGun,
 }
 
 /// How a weapon's shot reaches its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Delivery {
-    Acid,
+    /// A stream of droplets of a liquid ([`crate::liquids`]).
+    Liquid(crate::liquids::Liquid),
     /// An instant ray: `damage` to the first target within `range_units`.
-    Hitscan {
-        damage: i32,
-        range_units: i32,
-    },
+    Hitscan { damage: i32, range_units: i32 },
     /// A round swept through a limited stretch of the world each tick.
-    Bullet {
-        damage: i32,
-        range_units: i32,
-    },
+    Bullet { damage: i32, range_units: i32 },
     /// A [`Rocket`].
     Rocket,
     /// A [`crate::grapple::Hook`].
@@ -70,13 +69,9 @@ pub enum Delivery {
     /// A [`crate::melee`] swing.
     Melee,
     /// [`PELLETS`] [`Pellet`]s, each `damage` at the muzzle's speed.
-    Pellets {
-        damage: i32,
-    },
+    Pellets { damage: i32 },
     /// A flame ([`flame`]): `damage` to everything in it.
-    Flame {
-        damage: i32,
-    },
+    Flame { damage: i32 },
 }
 
 /// Distance covered per simulation tick, in world units.
@@ -84,7 +79,7 @@ pub const BULLET_STEP: i32 = 1_200;
 
 impl Weapon {
     /// Every weapon, in [`Weapon::index`] order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::EnergyRifle,
         Self::RailGun,
         Self::RocketLauncher,
@@ -95,10 +90,11 @@ impl Weapon {
         Self::Flamethrower,
         Self::PumpGun,
         Self::AcidSprayer,
+        Self::FuelGun,
     ];
-    /// The weapons a player can hold (the 1 to 8 keys); the blade is swung and the grapple
+    /// The weapons a player can hold (the 1 to 9 keys); the blade is swung and the grapple
     /// module hooked on their own keys, never held.
-    pub const ROTATION: [Self; 8] = [
+    pub const ROTATION: [Self; 9] = [
         Self::EnergyRifle,
         Self::RailGun,
         Self::RocketLauncher,
@@ -107,6 +103,7 @@ impl Weapon {
         Self::Flamethrower,
         Self::PumpGun,
         Self::AcidSprayer,
+        Self::FuelGun,
     ];
 
     /// Its place in [`Weapon::ALL`] (the wire).
@@ -123,6 +120,7 @@ impl Weapon {
             Self::Flamethrower => 7,
             Self::PumpGun => 8,
             Self::AcidSprayer => 9,
+            Self::FuelGun => 10,
         }
     }
 
@@ -140,6 +138,7 @@ impl Weapon {
             7 => Some(Self::Flamethrower),
             8 => Some(Self::PumpGun),
             9 => Some(Self::AcidSprayer),
+            10 => Some(Self::FuelGun),
             _ => None,
         }
     }
@@ -160,7 +159,7 @@ impl Weapon {
             // 0.9 s.
             Self::Shotgun => 54,
             Self::PumpGun => 24,
-            Self::AcidSprayer => 1,
+            Self::AcidSprayer | Self::FuelGun => 1,
             // Continuous: every tick the trigger is held.
             Self::Laser | Self::Flamethrower => 1,
         }
@@ -171,7 +170,7 @@ impl Weapon {
     #[must_use]
     pub const fn resource(self) -> Resource {
         match self {
-            Self::Flamethrower => Resource::Fuel,
+            Self::Flamethrower | Self::FuelGun => Resource::Fuel,
             Self::EnergyRifle
             | Self::RailGun
             | Self::RocketLauncher
@@ -200,7 +199,10 @@ impl Weapon {
             Self::EnergyBlade => 5_000,
             Self::Shotgun => 12_000,
             Self::PumpGun => 6000,
-            Self::AcidSprayer => 180,
+            // The pump; the acid is the sealed tank's ([`Load::Acid`]).
+            Self::AcidSprayer => 100,
+            // The fuel it pours is the robot's own.
+            Self::FuelGun => crate::liquids::FUEL_PER_TICK,
             Self::Laser => 600,
             Self::Flamethrower => 500,
         }
@@ -221,7 +223,8 @@ impl Weapon {
             Self::Grapple => Delivery::Grapple,
             Self::EnergyBlade => Delivery::Melee,
             Self::PumpGun | Self::Shotgun => Delivery::Pellets { damage: 8 },
-            Self::AcidSprayer => Delivery::Acid,
+            Self::AcidSprayer => Delivery::Liquid(crate::liquids::Liquid::Acid),
+            Self::FuelGun => Delivery::Liquid(crate::liquids::Liquid::Fuel),
             Self::Laser => Delivery::Hitscan {
                 damage: 2,
                 range_units: 3_000,
@@ -233,7 +236,10 @@ impl Weapon {
     /// Whether it fires every tick the trigger is held (a beam or a flame, not single shots).
     #[must_use]
     pub const fn continuous(self) -> bool {
-        matches!(self, Self::AcidSprayer | Self::Laser | Self::Flamethrower)
+        matches!(
+            self,
+            Self::AcidSprayer | Self::FuelGun | Self::Laser | Self::Flamethrower
+        )
     }
 
     /// Its family's shared salvo limit on one robot (shooter#127, Atlas D2.i123.5), if it has
@@ -520,10 +526,9 @@ pub enum Load {
         missing: u8,
         left: u8,
     },
-    /// Spray ticks already used.
+    /// Ticks of its sealed tank an acid sprayer has poured, up to
+    /// [`crate::liquids::ACID_TANK_TICKS`]: then it is empty for good (never refilled).
     Acid(u16),
-    /// Remaining ticks until ready, including the final spray tick.
-    Flushing(u16),
     Reloading(u8),
     Laser {
         ticks: u8,
@@ -544,7 +549,6 @@ impl Load {
                 missing,
                 left: decay(left),
             },
-            Self::Flushing(t) if elapsed < u32::from(t) => Self::Flushing(t - elapsed as u16),
             Self::Drum(_) | Self::Acid(_) | Self::Magazine(_) => self,
             _ => Self::Ready,
         }
@@ -572,11 +576,18 @@ impl Load {
 
     #[must_use]
     pub fn acid_fill(self) -> f32 {
-        let left = match self {
-            Self::Acid(t) | Self::Flushing(t) => t.min(300),
+        let tank = crate::liquids::ACID_TANK_TICKS;
+        let poured = match self {
+            Self::Acid(t) => t.min(tank),
             _ => 0,
         };
-        1. - f32::from(left) / 300.
+        1. - f32::from(poured) / f32::from(tank)
+    }
+
+    /// An acid sprayer that has poured its whole sealed tank.
+    #[must_use]
+    pub const fn drained(self) -> bool {
+        matches!(self, Self::Acid(t) if t >= crate::liquids::ACID_TANK_TICKS)
     }
 
     #[must_use]
@@ -641,12 +652,11 @@ impl Loads {
                 (Load::Drum(missing), 0)
             }
             Weapon::AcidSprayer => {
-                let spent = if let Load::Acid(n) = prior { n + 1 } else { 1 };
-                if spent == 300 {
-                    (Load::Flushing(301), 301)
-                } else {
-                    (Load::Acid(spent), 0)
-                }
+                let tank = crate::liquids::ACID_TANK_TICKS;
+                let poured = if let Load::Acid(n) = prior { n + 1 } else { 1 };
+                // The last of the tank: it never fires again.
+                let delay = if poured >= tank { u16::MAX } else { 0 };
+                (Load::Acid(poured.min(tank)), delay)
             }
             Weapon::Laser => {
                 let ticks = (prior.heat().0 + 2).min(LASER_LIMIT);
@@ -1295,8 +1305,10 @@ pub enum Flight {
     Fizzled,
 }
 
+/// Subunits to units.
+#[must_use]
 #[allow(clippy::cast_precision_loss)]
-fn units(subunits: [i32; 3]) -> [f32; 3] {
+pub fn units(subunits: [i32; 3]) -> [f32; 3] {
     subunits.map(|axis| axis as f32 / SUBUNITS_PER_UNIT as f32)
 }
 
@@ -1746,19 +1758,21 @@ mod tests {
     }
 
     #[test]
-    fn acid_sprays_and_refills_for_five_seconds_each() {
+    fn acid_pours_its_sealed_tank_once_and_never_refills() {
         let gun = Instance::new(8, Weapon::AcidSprayer);
+        let tank = u32::from(crate::liquids::ACID_TANK_TICKS);
         let mut arsenal = Arsenal::default();
-        for tick in 0..300 {
+        for tick in 0..tank {
             assert_eq!(fire(&mut arsenal, &[gun], tick), [gun]);
         }
+        assert!(arsenal.loads_at(tank).get(gun.part).drained());
         let mut predicted = Arsenal::default();
-        predicted.resume(300, &arsenal.cooldowns(300));
-        for tick in 300..600 {
+        predicted.resume(tank, &arsenal.cooldowns(tank));
+        for tick in tank..tank * 20 {
             assert!(fire(&mut predicted, &[gun], tick).is_empty());
             assert_eq!(predicted.cooldowns(tick), arsenal.cooldowns(tick));
         }
-        assert_eq!(fire(&mut predicted, &[gun], 600), [gun]);
+        assert!(predicted.loads_at(tank * 20).get(gun.part).drained());
     }
 
     #[test]

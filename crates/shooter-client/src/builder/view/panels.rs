@@ -143,11 +143,12 @@ impl Layout {
 }
 
 /// The part types the catalogue lists: every one but the combustion chassis, which the
-/// electric chassis' cards give while the power switch says combustion ([`Target::Power`]).
+/// electric chassis' cards give while the power switch says combustion ([`Target::Power`]), and
+/// the special weapons, which are found in a match and never built ([`PartType::special`]).
 fn catalogue_parts() -> impl Iterator<Item = &'static PartType> {
     BETA.parts
         .iter()
-        .filter(|kind| kind.kind != Kind::Chassis(Power::Combustion))
+        .filter(|kind| kind.kind != Kind::Chassis(Power::Combustion) && !kind.special)
 }
 
 /// The builds to start from: the match's presets and a paired-rifle build for the Workshop.
@@ -343,6 +344,10 @@ impl Builder {
         if self.tab == Tab::Body {
             entries.push(Entry::Row(Target::Power));
         }
+        // The Armory's text and buttons are a desktop's size.
+        if self.tab == Tab::Guns && !self.compact() {
+            entries.push(Entry::Row(Target::Armory));
+        }
         for kind in catalogue_parts().filter(|kind| Tab::of(kind.kind) == self.tab) {
             if kind.id == ROTOR.id {
                 entries.extend(
@@ -534,6 +539,9 @@ impl Builder {
     pub(super) fn targets(&self) -> Vec<(Rect, Target)> {
         if self.field.is_some() {
             return self.field_targets();
+        }
+        if let Some(armory) = &self.armory {
+            return armory.targets(self.armory_sheet());
         }
         let layout = self.layout();
         let mut targets = self.top_buttons(&layout);
@@ -1068,6 +1076,9 @@ impl Builder {
                 };
                 self.press_button(painter, text, rect, target, label, "", look);
             }
+            Target::Armory => {
+                self.press_button(painter, text, rect, target, "Armory", "U", Look::Plain);
+            }
             _ => {}
         }
     }
@@ -1194,6 +1205,9 @@ impl Builder {
                     format!("{} {} {}", degrees(yaw), degrees(pitch), degrees(roll)),
                 ));
             }
+        }
+        if selected.is_some() && !layout.compact && !self.fingers_play() {
+            figures.push(("Show a hit", "7 damage, 8 acid".to_owned()));
         }
         rows(painter, &mut y, &figures);
 
@@ -1624,10 +1638,9 @@ fn part_figures(
     kind: &PartType,
 ) -> Vec<(&'static str, String)> {
     let mut rows = Vec::new();
+    let modification = modification.and_then(|id| BETA.modification(id));
     if let Some(weapon) = weapon_of(kind) {
-        let tuning = modification
-            .and_then(|id| BETA.modification(id))
-            .map_or(Tuning::BASE, |modification| modification.tuning);
+        let tuning = modification.map_or(Tuning::BASE, |modification| modification.tuning);
         let refire = tuning.refire_ticks(weapon).max(1);
         let hz = f32::from(TICK_HZ);
         #[allow(clippy::cast_precision_loss)]
@@ -1692,14 +1705,16 @@ fn part_figures(
     if kind.drive.torque > 0 {
         rows.push(("Uses", format!("up to {} / s", kind.drive.draw)));
     }
-    rows.push(("Points", kind.points.to_string()));
+    let points = kind.points + modification.map_or(0, |modification| modification.points);
+    let mass = kind.mass + modification.map_or(0, |modification| modification.mass);
+    rows.push(("Points", points.to_string()));
     rows.push(("Health", kind.health.to_string()));
-    rows.push(("Weight", format!("{} kg", kind.mass)));
+    rows.push(("Weight", format!("{mass} kg")));
     rows
 }
 
 /// A resource's name in the figures.
-const fn resource_text(resource: Resource) -> &'static str {
+pub(super) const fn resource_text(resource: Resource) -> &'static str {
     match resource {
         Resource::Electricity => "electricity",
         Resource::Fuel => "fuel",

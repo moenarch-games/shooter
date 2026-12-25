@@ -845,6 +845,7 @@ fn every_weapon_has_its_states_channels_and_muzzle_in_the_kit() {
             | Weapon::Shotgun
             | Weapon::PumpGun
             | Weapon::AcidSprayer
+            | Weapon::FuelGun
             | Weapon::Flamethrower => &["fire"],
             Weapon::Laser => &["beam"],
             Weapon::RailGun => &["fire", "charge"],
@@ -1031,6 +1032,41 @@ fn shots_start_at_the_muzzles_and_mods_ride_their_weapons() {
     );
     assert!(lost.mods[0].w_axis.x > 4.0, "{}", lost.mods[0].w_axis);
     assert!(lost.muzzles.iter().all(|m| m.weapon != Weapon::EnergyRifle));
+}
+
+#[test]
+fn rail_fittings_follow_the_replacement_casing_in_the_mount_frame() {
+    use shooter_sim::robot::{LONG_BARREL, OVERCHARGER, parts::RAIL_GUN};
+    for (choice, seat) in [
+        (LONG_BARREL, Vec3::new(0., 0.59, 0.)),
+        (OVERCHARGER, Vec3::new(-0.078, 0.102, 0.)),
+    ] {
+        let mut candidate = MARKSMAN.candidate();
+        let gun = candidate
+            .parts
+            .iter_mut()
+            .find(|p| p.kind == RAIL_GUN.id.0)
+            .unwrap();
+        gun.modification = Some(choice.0);
+        let id = PartId(gun.id);
+        let build = shooter_client::builder::BENCH.validate(&candidate).unwrap();
+        let model = Model::of(&build, kit()).unwrap();
+        let index = part_of(&model, "weapon.rail-gun");
+        let attachment = model.mods.iter().position(|m| m.part == index).unwrap();
+        for since_fired in [0.04, 0.8] {
+            let state = RobotState {
+                since_fired,
+                fired: Instance {
+                    weapon: Weapon::RailGun,
+                    part: id,
+                },
+                ..standing()
+            };
+            let drawn = posed(&model, &state, &PartStates::default());
+            let mount = drawn.parts[index].world_from_local.inverse() * drawn.mods[attachment];
+            assert!(mount.w_axis.truncate().abs_diff_eq(seat, 1e-5));
+        }
+    }
 }
 
 #[test]
@@ -1498,6 +1534,10 @@ fn a_lost_wheel_lies_at_rest_and_a_damaged_one_draws_its_damaged_look() {
         &car,
         &standing(),
         &PartStates {
+            exhibit: None,
+            reactions: &[],
+            preview: None,
+            breaks: &[],
             terrain: None,
             loads: Default::default(),
             bullets: None,

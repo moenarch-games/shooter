@@ -81,8 +81,8 @@ pub(super) struct Placement {
 pub(super) struct Dock {
     seat: InstanceId,
     moving: Option<[InstanceId; 2]>,
-    child: usize,
-    part: PartId,
+    pub(super) child: usize,
+    pub(super) part: PartId,
     mesh_from_socket: Mat4,
 }
 

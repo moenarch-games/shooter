@@ -54,7 +54,7 @@ weapons.
 
 The current slice is a deathmatch in an arena (by default the greybox yard, below) with ramps,
 a raised level and jump pads onto it,
-eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; bots fill every slot no
+eight guns to build with (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and fuel gun), the acid sprayer, a special weapon found on the arena's pads, an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; bots fill every slot no
 person holds. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 2 s (unless they press B, Edit Robot, below) at the spawn point
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
@@ -593,6 +593,9 @@ right and 0.3 m above it, with a 62° vertical field of view. Near walls or pill
 centred view, the other shoulder and raised or side views. It checks the space from the eye
 to the camera as it slides back into place. Other fighters don't push it. If even the closest
 safe view would put the camera inside the robot, the client hides the local model.
+As a walking robot lifts a foot, the view rises slightly and shifts toward the supporting
+side. This follows the connected knees, including sideways steps, and eases away when
+you stop, leave the ground or zoom in. Wheels and tracks alone add no bob.
 
 The host and client keep the same aiming ray (#102, Atlas D2.i102.1). It starts level with
 the eye along the simulation's right-shoulder view, shortened by scenery. The client projects
@@ -719,7 +722,8 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
 | 7 | Pump gun | Eight shells in the drum. Hold to fire every 0.4 s. Release to refill after the pump stroke, 0.5 s per missing shell. An empty drum refills automatically. |
-| 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The spray leaves corrosive patches on the ground. |
+| 8 | Acid sprayer (special: never built, found on its pads) | One sealed tank, six seconds of acid, never refilled; then the empty sprayer falls off. An 18 m/s stream of droplets on an arc solved onto the reticle: 3 damage a droplet (180 a second) through half of a plate, and the acid pools and eats 60 a second from whatever stands in it |
+| 9 | Fuel gun | Pumps the robot's own fuel (150 a second) as an 18 m/s stream on an arc solved onto the reticle: a teammate it hits takes the fuel into its tanks, anyone else is soaked (oily feet, flammable, dripping), and the floor it wets turns into a slick robots slide on and fire runs across |
 
 Each SMG starts with 18 bullets loaded and 54 in reserve. Its five amber indicators
 dim as the magazine empties and turn red for the last few rounds. After shot 18
@@ -744,14 +748,36 @@ The double barrel flicks sideways and two small arms seat a fresh pair from the
 rear housing. One trigger pull spends two shells from the shared reserve or fires
 a single barrel if only one remains. Both shotguns kick the view upward and leave
 short amber streaks along the pellets’ paths. The pump gun
-indexes its drum in reverse during a refill. On a long arm, the feeder rises from
-the chassis, the acid tank docks nozzle down and the bazooka extends vertically
-over a hatch one cell behind the rotor. The wrist supports the bazooka at its grip.
+indexes its drum in reverse during a refill. On a long arm, the pump feeder and acid port sit
+inside the chassis one cell behind the rotor. The arm turns half a revolution
+to reload there, then returns to its aim. The pump feeder rises into the drum
+and the acid sprayer docks nozzle down. The bazooka tube slides back against
+its grip as exhaust flashes from the breech. The arm absorbs the recoil,
+then raises the launcher vertically over its reload hatch.
 
-Acid follows a falling path until it meets cover. Floor patches last ten seconds
-from the last spray. Every half second a robot standing in acid takes 8 damage
-on its nearest part. Overlapping pools do not multiply damage. The shooter and
-teammates are immune. A match retains up to 128 patches.
+Liquids are matter (`shooter_sim::liquids`). A liquid gun pours a droplet a tick that flies
+under the match's gravity in integer subunits, launched on the low arc that comes down on the
+camera's target (the farthest-reaching one when the target is out of reach, along the mount when
+the gun cannot point at it); the reticle's mark for a liquid gun traces the same arc. A droplet
+that meets a robot wets it, one that meets a wall or a ceiling runs down it, and one that meets a
+floor joins the pool there with its momentum. Liquid on the floor is free blobs, particles of a
+shallow fluid at any position on any surface (no grid), each wetting a disc as big as its volume
+spread as a film; every two ticks they flow as smoothed particles: where the liquid round a blob
+stands deeper than a film it pushes its neighbours apart, gravity pulls it down the slope under
+it, friction damps it, a film at rest clings, and blobs that run onto one spot merge, so liquid
+has momentum and takes its own shape. A stream pushes its puddle along, a puddle spreads into an
+irregular film on the flat, runs down a ramp, stops at a wall and pours off a ledge as droplets that
+fall to the floor below, and robots moving through it stir it. Fuel evaporates slowly and acid is
+spent in about ten seconds. On a slick (fuel on the floor under it) a robot keeps 4.5 % of its
+grip and slides on, and turns less; soaked feet keep 35 %. A flame, a rocket's blast or a burning
+robot lights fuel; fire runs across a slick at about 6 m/s and burns it away, and a robot in it
+or soaked and touched by fire burns, the more fuel on it the harder, while its soak feeds the fire.
+Acid under a robot eats its lowest part (6 every 0.1 s); a robot's own acid hurts it too, and a
+teammate's spares it. Snapshots carry every droplet and cell exactly (wire 50), so a predicting
+client slides on the host's slicks; the client draws droplets as streaks along their arc and
+blobs as flat lenses where they lie, drawn out as they run and uneven at rest, running together
+into one pool, glossy amber fuel and glowing green acid, with
+fire over burning cells and robots.
 
 Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns
 to put the reload port behind the rotor, with both slots on the same mounting face.
@@ -846,6 +872,83 @@ grapple module never, #104) and fires only what the build mounts (#92). The
 `pyro` loadout
 carries the laser and the flamethrower (#96); the tests' over-budget `ARMORY` build carries every
 weapon. You build your robot in the builder (below, **Robot builder**).
+
+**Armory.** In Robot Workshop, open **Armory** at the top of the Weapons tab or press **U**
+(not on a phone, whose screen is too low for it).
+Choose a weapon on the left and a compatible mod on the right. Drag the model to
+rotate it, scroll to zoom and press Space to pause or resume. Click an action
+or use **1** to fire, **2** to reload, **3** to attach, **4** to detach,
+**5** to destroy, **6** for impact damage and **7** for acid corrosion. Selecting the same action restarts it. The second action
+follows the mechanism, including laser cooling, rail charging
+and grapple or blade retraction.
+Up and Down browse weapons. Left and Right cycle through stock and the mods.
+The figures include the selected mod and the comparison shows its tuning and
+the actual interval in simulation ticks. Digital sights change zoom in single aim.
+
+**Take weapon** (Enter) puts that configuration in hand. Click a socket to place it.
+To refit a mounted copy, select it before opening the Armory and use **Apply mod**.
+Choose **Stock** to remove its mod. Each placement or refit is one undo step.
+Back or Escape closes the Armory without editing the build.
+
+On the Workshop bench, select any mounted part and press **7** or **8** to
+preview the same reactions without editing the build. In play, a hit throws
+sparks and leaves fading embers on the struck part. Acid from a stream or pool
+raises green blisters, drips and vapour over dark pits. Repeated droplets keep
+the reaction going. A mod reacts with its weapon. Other parts react separately.
+Once the sparks or acid fade, a damaged weapon and its mod keep their scorched
+paint and exposed metal through firing and reloading. The finish is based on
+the mounted weapon's health, so it remains visible after reconnecting and
+clears on full repair or respawn. Both causes leave the same lasting wear.
+In the Armory, select a weapon or mod again for a clean preview. On the bench,
+deselect the part to clear the preview.
+
+The client samples each kit mesh at load time in `robots/reaction.rs`. New
+parts and mods use that same path. The `reactions` capture below records both
+previews for every mod on a compatible weapon, then a sensor, leg and chassis.
+Append the number of completed parts after `reactions` to resume a capture.
+Extend the bench shots in `examples/builder_views.rs` with a part ID and camera angle.
+
+The Armory reads weapon parts and compatible mods from the simulation catalog.
+For a new weapon family, add its description and demo timing to
+`crates/shooter-client/src/builder/view/armory.rs`. The preview uses the match's
+weapon models and magazine state with an unlimited supply on an isolated mount.
+Short muzzle effects show the discharge without a target or the robot's arm.
+The preview and matches share the mounting motion and weapon breakup. In a
+match, storing or dropping a gun releases its fittings together. Direct damage
+that destroys a weapon scatters its pieces and sparks. Intact salvage and
+physical debris follow the match simulation. To inspect every pairing
+or record the 30 fps preview sequence after fetching the kits, run
+
+```sh
+cargo build --locked -p shooter-client --example builder_views
+heavy --gpu target/debug/examples/builder_views target/armory/stills armory
+heavy --gpu target/debug/examples/builder_views target/armory/frames cycles
+heavy --gpu target/debug/examples/builder_views target/armory/actions actions
+heavy --gpu target/debug/examples/builder_views target/armory/transitions transitions
+heavy --gpu target/debug/examples/builder_views target/armory/reactions reactions
+ffmpeg -framerate 30 -i target/armory/reactions/frame-%04d.ppm -c:v libx264 -pix_fmt yuv420p damage-and-acid.mp4
+```
+
+**Turret animation videos.** The `turret_reels` example mounts each stock
+weapon on one long arm from Twin SMG. A scripted sweep turns the rotor and
+splits pitch across the elbow and wrist. The Armory timeline drives the same
+weapon clips and reload mechanisms as the game. Each silent 720p MP4 shows
+attachment, firing or use, recovery, impact damage, acid corrosion, detachment and destruction. The blade
+and grapple are posed on the wrist for inspection and keep their own controls
+in play. The clips show the mechanism without a target or match physics.
+
+With the kits fetched and FFmpeg with libx264 on PATH, run
+
+```sh
+cargo build --locked -p shooter-client --example turret_reels
+heavy --gpu target/debug/examples/turret_reels out/armory/turrets
+heavy --gpu target/debug/examples/turret_reels out/armory/reactions reactions
+```
+
+Append a one-based number in `Weapon::ALL` order to record one weapon.
+Append `stills` after that number for framing checks. To extend the reel,
+set the chapter lengths in `examples/turret_reels.rs` and use the shared
+`TurretDemo` in `builder/view/armory/turret.rs` for the rig and animation.
 
 **Catalog data** (#181). The part types (code, key, label, kind, cuboid, socket faces, mass,
 storage, generation, health, build points, motor drive and the kit entry that draws each part with
@@ -1478,6 +1581,13 @@ on the greybox yard the capacitor lies on the walkway's middle and thrusters on 
 on the assembly works the capacitor lies on the gantry bridge's middle and thrusters on each crane
 tower; on the proving cell the capacitor lies on the test stage's middle and thrusters on each
 gallery.
+One special weapon lies on pads too: the *acid sprayer* (`pickup.acid-sprayer`), the one way to
+get it, since no build may carry one (the workshop never lists it and the host refuses a person's
+build with one). Taking its pad mounts a fresh sprayer on a free forward socket, else in place of
+the held weapon (that one drops as salvage), and holds it; a robot that cannot mount it, or
+already has one, leaves the pad. Its sealed tank is never refilled, and a sprayer that comes off
+leaves nothing to salvage. Its pads lie on the floor, one a side, on the greybox yard, the
+assembly works, the proving cell and the drydock, and under the middle deck on Split and Cargo.
 A module lasts until its uses are spent, its holder dies or the round ends (owner decision on
 #62). A robot that dies carrying one drops it where it fell, with the uses it had left (a robot
 falling out of the arena takes it along); any living robot, whatever its build, takes the drop

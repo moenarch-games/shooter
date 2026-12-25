@@ -360,6 +360,11 @@ pub struct PartType {
     pub drive: Drive,
     /// How it is drawn.
     pub asset: Asset,
+    /// A special weapon (the acid sprayer): it lies on the arena's pads and is mounted when a
+    /// robot takes one ([`crate::pickups`]), never chosen in the workshop. A person's build that
+    /// carries one is refused ([`Assembly::special`]); its tank is never refilled, and it never
+    /// comes off as salvage.
+    pub special: bool,
 }
 
 impl PartType {
@@ -887,6 +892,16 @@ impl Assembly {
     #[must_use]
     pub fn part(&self, id: PartId) -> Option<&Part> {
         self.parts().iter().find(|part| part.id == id)
+    }
+
+    /// Its first special part ([`PartType::special`]), if it carries one: such a build is found
+    /// in a match, never a person's choice.
+    #[must_use]
+    pub fn special(&self) -> Option<PartId> {
+        self.parts()
+            .iter()
+            .find(|part| BETA.part_type(part.kind).is_some_and(|kind| kind.special))
+            .map(|part| part.id)
     }
 
     /// The parts mounted on `id`, in ID order.

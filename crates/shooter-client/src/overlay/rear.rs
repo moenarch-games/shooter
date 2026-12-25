@@ -49,6 +49,7 @@ impl Channel {
                 percent(u32::from(m.load.heat().0), u32::from(LASER_LIMIT)),
             ),
             Weapon::Flamethrower => ("FLM", percent(v.fuel, v.fuel_capacity)),
+            Weapon::FuelGun => ("FUEL", percent(v.fuel, v.fuel_capacity)),
             Weapon::AcidSprayer => ("ACD", format!("{:.0}%", 100. * m.load.acid_fill())),
             Weapon::RailGun => ("RAIL", percent(v.energy, v.capacity)),
             Weapon::Grapple | Weapon::EnergyBlade => unreachable!("only guns are selected"),

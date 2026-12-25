@@ -48,9 +48,11 @@
 //! The bench stands far above the arena ([`BENCH_AT`]), the robot facing +X with its root
 //! chassis' centre there, so the match goes on unseen while the person builds.
 
+mod armory;
 mod field;
 mod panels;
 mod touch;
+pub use armory::{Demo, turret::TurretDemo};
 pub(crate) use field::FieldView;
 pub use panels::{Tab, arm_alone, supply_line, workshop_builds};
 pub use touch::Finger;
@@ -120,6 +122,15 @@ pub enum Action {
 /// A clickable panel item.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
+    /// Opens the Armory ([`armory`]), or closes it.
+    Armory,
+    /// The Armory's: a weapon, a mod for it, what is done with them and the demonstrations.
+    Inspect(PartTypeId),
+    Configure(Option<ModId>),
+    TakeWeapon,
+    ApplyMod,
+    Playback,
+    Demo(Demo),
     /// Opens a tab of the drawer (a second press on a low screen folds it away).
     Tab(Tab),
     Catalogue(PartTypeId),
@@ -421,6 +432,9 @@ type FitsFor = (
 #[allow(clippy::struct_excessive_bools)]
 pub struct Builder {
     field: Option<field::Field>,
+    armory: Option<armory::Armory>,
+    /// What a hit does to the selected part, shown on the bench.
+    reaction: Option<crate::robots::Reaction>,
     pub bench: Workbench,
     /// The control layout for the robot on the bench ([`super::controls`]).
     pub controls: ControlsBench,
@@ -553,6 +567,8 @@ impl Builder {
     pub fn new(build: Assembly, stage: Stage) -> Self {
         Self {
             field: None,
+            armory: None,
+            reaction: None,
             bench: Workbench::new(build),
             controls: ControlsBench::new(build, None),
             controls_open: false,
@@ -638,7 +654,23 @@ impl Builder {
     fn scale(&self) -> f32 {
         #[allow(clippy::cast_precision_loss)]
         let height = self.size.1.max(1) as f32;
+        if self.armory.is_some() {
+            #[allow(clippy::cast_precision_loss)]
+            let width = self.size.0.max(1) as f32;
+            return (height / armory::HEIGHT).min(width / armory::WIDTH);
+        }
         height / self.units_high()
+    }
+
+    /// Where the panels start (the frame's pixels): the Armory is centred on a tall frame.
+    #[allow(clippy::cast_precision_loss)]
+    fn origin(&self) -> Vec2 {
+        if self.armory.is_some() {
+            let spare = self.size.1 as f32 - armory::HEIGHT * self.scale();
+            Vec2::Y * (spare * 0.5).max(0.0)
+        } else {
+            Vec2::ZERO
+        }
     }
 
     /// The pointer in the frame's pixels: the window's pixels scaled onto the drawn surface.
@@ -656,7 +688,7 @@ impl Builder {
 
     /// The pointer in layout units.
     fn pointer(&self) -> Vec2 {
-        self.pointer_pixels() / self.scale()
+        (self.pointer_pixels() - self.origin()) / self.scale()
     }
 
     /// Puts the pointer at `at` (layout units).
@@ -667,7 +699,7 @@ impl Builder {
     /// Where `at` (layout units) is in the window's pixels (the pointer's space).
     #[allow(clippy::cast_precision_loss)]
     fn window_pixels(&self, at: Vec2) -> Vec2 {
-        let pixels = at * self.scale();
+        let pixels = at * self.scale() + self.origin();
         match self.window {
             Some((width, height)) => {
                 pixels
@@ -732,6 +764,11 @@ impl Builder {
         // A mouse moves with nothing pressed.
         if self.touches.none() && at != self.cursor {
             self.fingers = false;
+        }
+        if let Some(armory) = &mut self.armory {
+            armory.drag((at - self.cursor) / self.density);
+            self.cursor = at;
+            return;
         }
         if let Some((from, part)) = self.grab
             && from.distance(at) > 6.0 * self.density
@@ -930,6 +967,10 @@ impl Builder {
     /// The wheel turned `lines` (positive away from the person): over the drawer it scrolls, else
     /// the view comes closer.
     pub fn wheel(&mut self, lines: f32) {
+        if let Some(armory) = &mut self.armory {
+            armory.zoom_by(0.9_f32.powf(lines));
+            return;
+        }
         if self.over_drawer() {
             self.scroll_by(-lines * 60.0);
             return;
@@ -1200,6 +1241,18 @@ impl Builder {
 
     /// The left or right button `pressed` or released; Ready when it was pressed.
     pub fn mouse(&mut self, right: bool, pressed: bool) -> Option<Action> {
+        if self.armory.is_some() {
+            if pressed
+                && !right
+                && let Some(target) = self.target()
+            {
+                return self.act(target);
+            }
+            if let Some(armory) = &mut self.armory {
+                armory.dragging = pressed;
+            }
+            return None;
+        }
         if right {
             if pressed {
                 self.orbit = Some((self.cursor, false));
@@ -1284,7 +1337,24 @@ impl Builder {
         ) {
             self.naming = false;
         }
+        if self.armory.is_some() {
+            self.armory_action(target);
+            return None;
+        }
         match target {
+            Target::Armory => {
+                self.orbit = None;
+                self.grab = None;
+                self.dragging = false;
+                self.controls_open = false;
+                self.armory = Some(armory::Armory::new(&self.bench));
+            }
+            Target::Inspect(_)
+            | Target::Configure(_)
+            | Target::TakeWeapon
+            | Target::ApplyMod
+            | Target::Playback
+            | Target::Demo(_) => {}
             Target::Tab(tab) => {
                 self.drawer = !(self.compact() && self.drawer && self.tab == tab);
                 self.open(tab);
@@ -1627,6 +1697,9 @@ impl Builder {
         if self.field.is_some() {
             return self.field_key(code);
         }
+        if let Some(armory) = &self.armory {
+            return armory.key(code).and_then(|target| self.act(target));
+        }
         // Waiting for a binding's key: this one binds it (Escape gives up).
         if self.controls.capturing {
             if code == KeyCode::Escape {
@@ -1658,6 +1731,9 @@ impl Builder {
             return None;
         }
         match code {
+            KeyCode::Digit7 => self.show_hit(crate::robots::Cause::Impact),
+            KeyCode::Digit8 => self.show_hit(crate::robots::Cause::Acid),
+            KeyCode::KeyU if !self.compact() => self.act(Target::Armory),
             KeyCode::KeyK => self.act(Target::Controls),
             KeyCode::KeyB => self.act(Target::Builds),
             KeyCode::KeyR => self.act(Target::Rotate(Axis::Yaw, sign)),
@@ -1701,6 +1777,15 @@ impl Builder {
             }
             _ => None,
         }
+    }
+
+    /// Shows what a hit does to the selected part. The build stays as it is.
+    fn show_hit(&mut self, cause: crate::robots::Cause) -> Option<Action> {
+        self.reaction = self
+            .bench
+            .selected
+            .map(|id| crate::robots::Reaction::new(id, cause, 0.0));
+        None
     }
 
     /// Works out which sockets the part in hand fits, and how it stands on each, when the bench
@@ -2008,13 +2093,17 @@ impl Builder {
     /// `height` frame: the scene and the UI over it.
     pub fn frame(
         &mut self,
-        robots: Option<(&mut World, &mut Robots)>,
+        mut robots: Option<(&mut World, &mut Robots)>,
         width: u32,
         height: u32,
         seconds: f32,
     ) -> (Scene, Vec<Item>) {
         self.size = (width.max(1), height.max(1));
         self.seconds = seconds;
+        self.hover = if self.fingers { None } else { self.target() };
+        if let Some(frame) = self.armory_frame(robots.as_mut(), seconds) {
+            return frame;
+        }
         let draft = *self.bench.draft();
         self.controls.follow(&draft);
         let shown = self.prepare_view(None, None);
@@ -2023,6 +2112,13 @@ impl Builder {
         let scale = self.scale();
         let camera = self.camera;
         let project = move |point: Vec3| camera.screen(point);
+        self.reaction = self
+            .reaction
+            .filter(|hit| Some(hit.part) == self.bench.selected);
+        if let Some(hit) = &mut self.reaction {
+            hit.advance(seconds);
+        }
+        let reaction = self.reaction;
         let drawn = robots.map(|(world, robots)| {
             let view = RobotView {
                 slot: BENCH_SLOT,
@@ -2042,7 +2138,10 @@ impl Builder {
                     dead_for: None,
                 },
                 glow: 0.0,
-                parts: crate::robots::PartStates::default(),
+                parts: crate::robots::PartStates {
+                    preview: reaction,
+                    ..Default::default()
+                },
                 highlight: None,
             };
             robots.update(world, &[view], seconds)
@@ -2314,8 +2413,8 @@ mod tests {
 
     #[test]
     fn new_guns_and_bazooka_mount_forward_on_the_long_arm() {
-        use shooter_sim::robot::parts::{ACID_SPRAYER, PUMP_GUN, ROCKET_LAUNCHER};
-        for gun in [PUMP_GUN, ACID_SPRAYER, ROCKET_LAUNCHER] {
+        use shooter_sim::robot::parts::{FUEL_GUN, PUMP_GUN, ROCKET_LAUNCHER};
+        for gun in [PUMP_GUN, FUEL_GUN, ROCKET_LAUNCHER] {
             let session = walker_with_gun(ArmSize::Large, gun.id);
             assert_eq!(
                 session
@@ -2674,6 +2773,26 @@ mod tests {
         builder.bench.load(shooter_sim::robot::ARMORY);
         assert!(!builder.can_ready());
         assert_eq!(builder.key(KeyCode::Enter), None);
+    }
+
+    #[test]
+    fn preview_hits_follow_selection_without_editing_the_workshop_build() {
+        let mut builder = drawn(Stage::Workshop);
+        for (id, key, cause) in [
+            (5, KeyCode::Digit7, crate::robots::Cause::Impact),
+            (2, KeyCode::Digit8, crate::robots::Cause::Acid),
+        ] {
+            builder.bench.selected = Some(PartId(id));
+            builder.key(key);
+            builder.frame(None, 1280, 720, 0.1);
+            let hit = builder.reaction.unwrap();
+            assert_eq!((hit.part, hit.cause), (PartId(id), cause));
+            builder.bench.selected = Some(PartId(0));
+            builder.frame(None, 1280, 720, 0.);
+            assert!(builder.reaction.is_none());
+        }
+        assert_eq!(*builder.bench.draft(), STANDARD);
+        assert_eq!(builder.bench.history(), (false, false));
     }
 
     #[test]

@@ -9215,6 +9215,14 @@
         0,
         0
       ]
+    },
+    {
+      "key": "pickup.acid-sprayer",
+      "at": [
+        0,
+        0,
+        0
+      ]
     }
   ],
   "width": 32,

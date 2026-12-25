@@ -427,6 +427,15 @@ impl Arena {
                 center: Vec3i::new(-2_600, 200, 2_700),
                 module: ArenaModule::Thrusters,
             },
+            // The acid sprayers on the floor off the platform, one a side.
+            ModulePad {
+                center: Vec3i::new(-200, 0, -900),
+                module: ArenaModule::AcidSprayer,
+            },
+            ModulePad {
+                center: Vec3i::new(200, 0, 900),
+                module: ArenaModule::AcidSprayer,
+            },
         ];
         Self {
             half_size,

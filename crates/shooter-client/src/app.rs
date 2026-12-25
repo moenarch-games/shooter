@@ -22,7 +22,7 @@ use crate::robots::{self, RobotState, RobotView, Robots, track::Tracker};
 use crate::scene::{
     self, Actors, DrawnArena, EYE_ABOVE_CENTER, FighterView, METRES_PER_UNIT, SWING_SECONDS,
 };
-use render_engine::glam::{Mat4, Vec3};
+use render_engine::glam::Vec3;
 use shooter_sim::damage::{Hitboxes, PartDamage};
 use shooter_sim::physics::Vec3i;
 use shooter_sim::player::{EYE_HEIGHT_UNITS, PLAYER_HALF_EXTENTS};
@@ -2182,7 +2182,13 @@ impl App {
                 Some(stage) => {
                     if tick == 1
                         && let Err(error) = self.game.as_mut().map_or(Ok(()), |game| {
-                            game.stage(stage.feet(), stage.yaw(), &stage.salvage(), stage.lame())
+                            game.stage(
+                                stage.feet(),
+                                stage.yaw(),
+                                &stage.salvage(),
+                                stage.lame(),
+                                stage.build(),
+                            )
                         })
                     {
                         crate::log(&format!("the staged scene: {error}"));
@@ -2646,7 +2652,6 @@ impl App {
         let (_, right, _) = camera::basis(forward);
         self.sounds.listen(eye.to_array(), right.to_array());
         self.sounds.pump();
-        let camera = self.follow.shoulder(game.world(), eye, forward, seconds);
         // Precision aim (shooter#132): only with the pointer captured, like every other action.
         let optic = game
             .local_fighter()
@@ -2654,6 +2659,10 @@ impl App {
         self.precision.equip(optic);
         self.precision
             .update(self.captured && self.controls.aim_held(), seconds);
+
+        self.follow
+            .walking(game.local_session(), self.precision, seconds);
+        let camera = self.follow.shoulder(game.world(), eye, forward, seconds);
 
         let local = game.local_slot();
         let snapshot = game.snapshot();
@@ -2959,7 +2968,7 @@ impl App {
 
         // Each robot's lost parts (falling or fallen where they came off) and its damaged ones,
         // from the host's part state.
-        let part_states: Vec<(Detached, Vec<PartId>)> = robot_views
+        let part_states: Vec<_> = robot_views
             .iter()
             .map(|view| {
                 let damaged = snapshot
@@ -2967,7 +2976,11 @@ impl App {
                     .filter(|fighter| fighter.alive && view.state.dead_for.is_none())
                     .map(|fighter| damaged_parts(&fighter.build, &fighter.parts))
                     .unwrap_or_default();
-                (self.tracker.detached(view.slot), damaged)
+                (
+                    self.tracker.detached(view.slot),
+                    damaged,
+                    self.tracker.breaks(view.slot),
+                )
             })
             .collect();
         // Each living robot's bodies where the simulation has them (the local one predicted, the
@@ -3026,8 +3039,12 @@ impl App {
             .iter()
             .zip(&part_states)
             .zip(&frames)
-            .map(|((view, (detached, damaged)), frames)| RobotView {
+            .map(|((view, (detached, damaged, breaks)), frames)| RobotView {
                 parts: robots::PartStates {
+                    exhibit: None,
+                    reactions: self.tracker.reactions(view.slot),
+                    preview: None,
+                    breaks,
                     shells: ammo(view.slot, shooter_sim::robot::Ammo::Shells),
                     bullets: ammo(view.slot, shooter_sim::robot::Ammo::Bullets),
                     loads: if Some(view.slot) == local {
@@ -3140,7 +3157,22 @@ impl App {
                     .find(|muzzle| muzzle.weapon == weapon)
                     .copied()
             };
-            effects.acid(&mut gpu.world, snapshot.map_or(&[], |s| s.acid.as_slice()));
+            if let Some(snapshot) = snapshot {
+                let burning: Vec<[f32; 3]> = snapshot
+                    .fighters
+                    .iter()
+                    .filter(|fighter| fighter.alive && fighter.burning > 0)
+                    .map(|fighter| fighter.position)
+                    .collect();
+                effects.liquids(&mut gpu.world, seconds, &snapshot.liquids, &burning);
+            } else {
+                effects.liquids(
+                    &mut gpu.world,
+                    seconds,
+                    &shooter_sim::liquids::Pools::default(),
+                    &[],
+                );
+            }
             effects.decals.update(
                 &mut gpu.world,
                 seconds,
@@ -3504,9 +3536,6 @@ struct Pending {
     rockets: Vec<shooter_sim::wire::RocketState>,
     pellets: Vec<shooter_sim::wire::PelletState>,
 }
-
-/// A robot's lost parts and where each one's robot frame is ([`robots::PartStates::detached`]).
-type Detached = Vec<(PartId, Mat4)>;
 
 /// `fighter`'s energy as a share of its pool's capacity (its weapons' charge glow).
 fn energy_share(fighter: &FighterState) -> f32 {
@@ -3924,6 +3953,24 @@ mod tests {
     }
 
     use shooter_sim::robot::{ARMORY, HEAVY, STANDARD};
+
+    #[test]
+    fn only_the_hit_weapon_stays_scarred_until_fully_repaired() {
+        let mut parts = super::PartDamage::fresh(&STANDARD);
+        let gun = shooter_sim::robot::BETA.weapons(&STANDARD).next().unwrap();
+        let index = STANDARD
+            .parts()
+            .iter()
+            .position(|p| p.id == gun.part)
+            .unwrap();
+        parts.hurt(&STANDARD, index, 5);
+        let mut restored = super::PartDamage::from_health(&STANDARD, parts.health()).unwrap();
+        assert_eq!(super::damaged_parts(&STANDARD, &restored), [gun.part]);
+        restored.heal(&STANDARD, index, 4);
+        assert_eq!(super::damaged_parts(&STANDARD, &restored), [gun.part]);
+        restored.heal(&STANDARD, index, 1);
+        assert!(super::damaged_parts(&STANDARD, &restored).is_empty());
+    }
 
     #[test]
     fn chassis_cover_returns_after_repair_above_half_health() {

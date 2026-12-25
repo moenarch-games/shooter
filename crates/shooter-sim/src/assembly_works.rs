@@ -362,6 +362,15 @@ impl Arena {
                 center: Vec3i::new(-2_200, TOWER_TOP, 2_200),
                 module: ArenaModule::Thrusters,
             },
+            // The acid sprayers on the floor at each side's middle crossing, one a side.
+            ModulePad {
+                center: Vec3i::new(-400, 0, 1_100),
+                module: ArenaModule::AcidSprayer,
+            },
+            ModulePad {
+                center: Vec3i::new(400, 0, -1_100),
+                module: ArenaModule::AcidSprayer,
+            },
         ];
         let north_repairs = [Vec3i::new(-1_200, 0, -1_600), Vec3i::new(-1_800, 0, -2_500)];
         let repair_anchors = north_repairs

@@ -55,6 +55,9 @@ struct PartEntry {
     points: u16,
     drive: Option<DriveEntry>,
     asset: Option<AssetEntry>,
+    /// A special weapon: found on the arena's pads, never built (`PartType::special`).
+    #[serde(default)]
+    special: bool,
     note: Option<String>,
 }
 
@@ -178,6 +181,7 @@ fn weapon_variant(name: &str) -> Option<&'static str> {
         "energy-blade" => "Weapon::EnergyBlade",
         "pump-gun" => "Weapon::PumpGun",
         "acid-sprayer" => "Weapon::AcidSprayer",
+        "fuel-gun" => "Weapon::FuelGun",
         "shotgun" => "Weapon::Shotgun",
         "laser" => "Weapon::Laser",
         "flamethrower" => "Weapon::Flamethrower",
@@ -337,6 +341,9 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         if part.health == 0 {
             errors.push(format!("{at}: a part needs health"));
         }
+        if part.special && !part.kind.starts_with("weapon.") {
+            errors.push(format!("{at}: only a weapon is special"));
+        }
         for (value, field, owner) in [
             (part.capacity, "capacity", "battery"),
             (part.fuel, "fuel", "fuel-tank"),
@@ -404,7 +411,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
         doc(&mut out, "    ", part.note.as_deref());
         writeln!(
             out,
-            "    pub const {name}: PartType = PartType {{ id: PartTypeId({code}), key: {key:?}, label: {label:?}, kind: {kind}, cells: {cells:?}, seat: {seat:?}, sockets: {sockets}, mass: {mass}, capacity: {capacity}, fuel: {fuel}, burn: {burn}, blast: {blast}, magazine: {magazine}, feeds: {feeds}, health: {health}, points: {points}, drive: {drive}, asset: Asset {{ key: {asset_key:?}, fit: {asset_fit} }} }};",
+            "    pub const {name}: PartType = PartType {{ id: PartTypeId({code}), key: {key:?}, label: {label:?}, kind: {kind}, cells: {cells:?}, seat: {seat:?}, sockets: {sockets}, mass: {mass}, capacity: {capacity}, fuel: {fuel}, burn: {burn}, blast: {blast}, magazine: {magazine}, feeds: {feeds}, health: {health}, points: {points}, drive: {drive}, asset: Asset {{ key: {asset_key:?}, fit: {asset_fit} }}, special: {special} }};",
             name = part.name,
             code = part.code,
             key = part.key,
@@ -425,6 +432,7 @@ fn generate(catalog: &CatalogFile, blueprints: &BlueprintFile, errors: &mut Vec<
             feeds = part.feeds.as_deref().and_then(ammo).map_or_else(|| "None".to_owned(), |ammo| format!("Some({ammo})")),
             health = part.health,
             points = part.points,
+            special = part.special,
         )
         .unwrap();
     }

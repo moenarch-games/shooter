@@ -31,6 +31,7 @@ weapon.energy-blade
 weapon.shotgun
 weapon.pump-gun
 weapon.acid-sprayer
+weapon.fuel-gun
 weapon.laser
 weapon.flamethrower
 arm.small

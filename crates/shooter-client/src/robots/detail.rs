@@ -163,26 +163,50 @@ impl Bounds {
     }
 }
 
+/// A part's meshes: up close whole or worn ([`super::wear`]), and what it is drawn as far away,
+/// where wear is too small to see.
 #[derive(Clone, Copy)]
 pub(super) struct Levels {
     pub full: MeshId,
     pub bounds: Bounds,
+    worn: MeshId,
     distant: MeshId,
 }
 
 impl Levels {
-    pub fn upload(world: &mut World, key: &str, data: &MeshData) -> Self {
+    /// `wears`: whether damage shows on it.
+    pub fn upload(world: &mut World, key: &str, data: &MeshData, wears: bool) -> Self {
+        Self::with_far(world, data, compact(key, data), wears)
+    }
+
+    /// The panels laid over part `key`'s model.
+    pub fn upload_shell(world: &mut World, key: &str, data: &MeshData, wears: bool) -> Self {
+        let far = super::fittings::distant(key, data).or_else(|| compact(key, data));
+        Self::with_far(world, data, far, wears)
+    }
+
+    fn with_far(world: &mut World, data: &MeshData, far: Option<MeshData>, wears: bool) -> Self {
         let full = world.add_mesh(data);
-        let distant = compact(key, data).map_or(full, |mesh| world.add_mesh(&mesh));
+        let worn = if wears {
+            world.add_mesh(&super::wear::scarred(data))
+        } else {
+            full
+        };
+        let distant = far.map_or(full, |mesh| world.add_mesh(&mesh));
         Self {
             full,
+            worn,
             distant,
             bounds: Bounds::new(data),
         }
     }
 
-    pub fn select(self, distant: bool) -> MeshId {
-        if distant { self.distant } else { self.full }
+    pub fn select(self, distant: bool, damaged: bool) -> MeshId {
+        match (distant, damaged) {
+            (true, _) => self.distant,
+            (false, true) => self.worn,
+            (false, false) => self.full,
+        }
     }
 }
 
@@ -273,7 +297,9 @@ mod tests {
             if full.indices.len() < 900 {
                 continue;
             }
-            let mesh = compact(&key, &full).unwrap();
+            let mesh = crate::robots::fittings::distant(&key, &full)
+                .or_else(|| compact(&key, &full))
+                .unwrap();
             let [near, far] = [&full, &mesh].map(|mesh| mesh.indices.len() / 3);
             println!("{near:5} -> {far:5} triangles far away {key}");
             assert!(far > 0 && far * 4 <= near * 3, "{key}: {far} of {near}");

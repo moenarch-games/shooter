@@ -696,7 +696,8 @@ fn gallery_routes_and_spawns() {
     for map in [MapId::Split, MapId::Cargo] {
         let arena = map.arena();
         assert_eq!(arena.stations.len(), 6);
-        assert_eq!(arena.module_pads.len(), 3);
+        // The rail capacitor, two thrusters and the acid sprayer under the middle deck.
+        assert_eq!(arena.module_pads.len(), 4);
         for part in &arena.placements {
             assert_eq!(
                 part.destructible,

@@ -814,6 +814,9 @@ pub const fn purpose(kind: &PartType) -> &'static str {
             Weapon::Shotgun => "Two heavy blasts up close.",
             Weapon::PumpGun => "Eight shells, one blast at a time.",
             Weapon::AcidSprayer => "Leaves acid pools that eat parts.",
+            Weapon::FuelGun => {
+                "Pours fuel: it burns, makes floors slick and fills a friend's tank."
+            }
             Weapon::Laser => "A beam that burns as long as you hold it.",
             Weapon::Flamethrower => "Fire up close. Runs on fuel.",
         },

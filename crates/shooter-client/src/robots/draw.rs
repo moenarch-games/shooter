@@ -2,11 +2,13 @@
 //! and per fighter slot the instances (and, for skinned parts, joint palettes) of its build and
 //! its weapons' mods, rebuilt when its build changes and posed every frame ([`super::pose`]).
 
+use super::breakup;
 use super::detail::{self, Levels};
 use super::kit::{Bundle, KitData, KitMaterial};
 use super::model::Model;
 use super::pose::{self, Muzzle, PartStates, RobotState};
 use super::weapon::Memory;
+use super::wear;
 use crate::gfx::{AlphaMode, StandardMaterial};
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, SkinId, TextureId, World};
 use render_engine::glam::{Mat4, Vec3, Vec4};
@@ -72,6 +74,7 @@ pub struct Drawn {
 }
 
 struct SlotRobot {
+    live: Option<(Mat4, Vec<pose::PosedPart>)>,
     distant: bool,
     cycles: Vec<Option<super::cycle::Mounted>>,
     docks: Vec<super::dock::Dock>,
@@ -80,13 +83,149 @@ struct SlotRobot {
     /// One per model part, with its skin when skinned.
     instances: Vec<(InstanceId, Option<SkinId>)>,
     /// Shells share the host part's skin and transform.
-    shells: Vec<(InstanceId, InstanceId)>,
+    shells: Vec<(InstanceId, InstanceId, PartId, Levels)>,
     /// One per mod ([`Model::mods`]).
     mods: Vec<InstanceId>,
     /// Its colourway ([`colourway`]).
     paint: Vec3,
     /// Its weapons' transitions, from its first frame.
     memory: Option<Memory>,
+}
+
+/// A refit removes the leaf immediately in the simulation. Keep its last
+/// skin and rigid pieces together while the collar opens on the moving robot.
+struct Release {
+    owner: SlotRobot,
+    slot: u8,
+    child: usize,
+    root_from_child: Mat4,
+    pieces: Vec<(InstanceId, Mat4)>,
+    age: f32,
+}
+
+fn live_root(view: &RobotView) -> Option<Mat4> {
+    let frames = view.parts.frames?;
+    (view.state.dead_for.is_none() && view.parts.exhibit.is_none()).then(|| frames.root())
+}
+
+impl SlotRobot {
+    fn release_index(&self, next: &Assembly) -> Option<usize> {
+        let (_, pose) = self.live.as_ref()?;
+        if next
+            .parts()
+            .iter()
+            .any(|p| self.build.part(p.id) != Some(p))
+        {
+            return None;
+        }
+        // Previously severed parts may disappear from the build in the same refit.
+        let mut removed = self
+            .model
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(i, part)| !pose[*i].detached && next.part(part.id).is_none());
+        let (index, part) = removed.next()?;
+        (removed.next().is_none() && matches!(part.kind, shooter_sim::robot::Kind::Weapon(_)))
+            .then_some(index)
+    }
+
+    fn release(self, world: &mut World, slot: u8, child: usize) -> Release {
+        let (root, pose) = self.live.as_ref().expect("release requires a live pose");
+        let base = pose[child].world_from_local;
+        let mut ids = vec![self.instances[child].0];
+        if let Some(cycle) = &self.cycles[child] {
+            ids.extend(cycle.carried().map(|(_, id)| id));
+        }
+        for (&id, attachment) in self.mods.iter().zip(&self.model.mods) {
+            if attachment.part == child {
+                ids.push(id);
+            }
+        }
+        for &(host, shell, ..) in &self.shells {
+            if ids.contains(&host) {
+                ids.push(shell);
+            }
+        }
+        let pieces = ids
+            .into_iter()
+            .filter_map(|id| {
+                let frame = world.instance(id).world_from_local;
+                (frame != HIDDEN).then(|| (id, base.inverse() * frame))
+            })
+            .collect();
+        self.hide(world);
+        Release {
+            root_from_child: root.inverse() * base,
+            owner: self,
+            slot,
+            child,
+            pieces,
+            age: 0.,
+        }
+    }
+}
+
+impl Release {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn advance(
+        &mut self,
+        world: &mut World,
+        docks: &super::dock::Meshes,
+        root: Mat4,
+        seconds: f32,
+        tint: Vec3,
+    ) -> bool {
+        self.age += seconds;
+        let ticks = (self.age * f32::from(shooter_sim::TICK_HZ)).round() as u8;
+        if ticks >= shooter_sim::salvage::INSTALL_TICKS {
+            return false;
+        }
+        let base = root
+            * self.root_from_child
+            * Mat4::from_translation(Vec3::Y * super::dock::motion(ticks).gap);
+        for &(id, local) in &self.pieces {
+            let mut item = world.instance(id);
+            item.world_from_local = base * local;
+            world.set_instance(id, item);
+        }
+        if let Some((_, pose)) = &mut self.owner.live {
+            pose[self.child].world_from_local = base;
+            for dock in &mut self.owner.docks {
+                if dock.child == self.child {
+                    let placement = super::dock::Placement {
+                        installing: Some((dock.part, ticks)),
+                        ghost: None,
+                        view: None,
+                        tint,
+                    };
+                    dock.update(world, pose, docks, placement);
+                }
+            }
+        }
+        true
+    }
+}
+
+impl SlotRobot {
+    fn hide(&self, world: &mut World) {
+        let instances = self.instances.iter().map(|(instance, _)| *instance);
+        for instance in instances
+            .chain(self.docks.iter().flat_map(super::dock::Dock::instances))
+            .chain(
+                self.cycles
+                    .iter()
+                    .flatten()
+                    .flat_map(|m| m.ids.iter().copied()),
+            )
+            .chain(self.mods.iter().copied())
+            .chain(self.shells.iter().map(|&(_, id, ..)| id))
+        {
+            let mut hidden = world.instance(instance);
+            hidden.world_from_local = HIDDEN;
+            world.set_instance(instance, hidden);
+        }
+    }
 }
 
 /// A drop location is on the floor, while a weapon's origin is its mount.
@@ -216,6 +355,9 @@ impl Finishes {
 
 /// Every fighter's robot.
 pub struct Robots {
+    surfaces: Vec<super::reaction::Surface>,
+    flashes: breakup::Flashes,
+    exhibit_cable: Option<InstanceId>,
     rear: crate::overlay::rear::Panel,
     cycles: super::cycle::Library,
     indicators: super::rifle::Indicators,
@@ -233,6 +375,7 @@ pub struct Robots {
     ghost_material: MaterialId,
     models: HashMap<Assembly, Rc<Model>>,
     slots: Vec<Option<SlotRobot>>,
+    releases: Vec<Release>,
     /// The salvage lying about (shooter#184), by item ID: its kit model's instance and skin.
     loose: HashMap<u16, super::cycle::Mounted>,
     distant_items: HashSet<u16>,
@@ -388,10 +531,15 @@ impl Robots {
         let dock_meshes = super::dock::Meshes::upload(world, &mut panels)?;
         // Electric and combustion builds share each size's two castings.
         // Flat chassis already use the small model turned on its side.
+        let chassis_surfaces: HashMap<_, _> = panels
+            .iter()
+            .filter(|(key, _)| key.starts_with("robot.chassis."))
+            .map(|(key, mesh)| (key.clone(), super::reaction::Surface::sample(mesh)))
+            .collect();
         let mut shells: HashMap<_, _> = panels
             .into_iter()
             .map(|(key, mesh)| {
-                let levels = Levels::upload(world, &key, &mesh);
+                let levels = Levels::upload_shell(world, &key, &mesh, wear::weapon_surface(&key));
                 (key, levels)
             })
             .collect();
@@ -407,6 +555,7 @@ impl Robots {
             }
         }
         kit.entries.extend(damaged);
+        let mut surfaces = Vec::with_capacity(kit.entries.len());
         let mut meshes = Vec::with_capacity(kit.entries.len());
         for entry in &mut kit.entries {
             let mesh = if entry.key.starts_with("robot.chassis.") {
@@ -414,16 +563,24 @@ impl Robots {
                 if entry.variant == "damaged" {
                     key.push_str(".damaged");
                 }
+                surfaces.push(
+                    chassis_surfaces
+                        .get(&key)
+                        .ok_or_else(|| format!("missing chassis surface {key}"))?
+                        .clone(),
+                );
                 *shells
                     .get(&key)
                     .ok_or_else(|| format!("missing chassis mesh {key}"))?
             } else {
+                surfaces.push(super::reaction::Surface::sample(&entry.mesh));
                 // Loose weapons need their source geometry for the pickup silhouette.
                 let key = match entry.variant.as_str() {
                     "fold" | "fold-wrist" => format!("{}.fold", entry.key),
                     _ => entry.key.clone(),
                 };
-                let mesh = Levels::upload(world, &key, &entry.mesh);
+                let mesh =
+                    Levels::upload(world, &key, &entry.mesh, wear::weapon_surface(&entry.key));
                 if entry.variant != super::kit::VARIANTS[0]
                     || !shooter_sim::robot::BETA.parts.iter().any(|part| {
                         part.asset.key == entry.key
@@ -458,6 +615,9 @@ impl Robots {
         });
         painted.push(true);
         Ok(Self {
+            surfaces,
+            flashes: breakup::Flashes::new(world),
+            exhibit_cable: None,
             cycles: super::cycle::Library::new(world, baked),
             rear: crate::overlay::rear::Panel::new(world),
             indicators,
@@ -479,6 +639,7 @@ impl Robots {
             kit,
             models,
             slots: Vec::new(),
+            releases: Vec::new(),
             loose: HashMap::new(),
             distant_items: HashSet::new(),
             outline: Outline::default(),
@@ -507,7 +668,7 @@ impl Robots {
         for instance in robot.docks.iter().flat_map(super::dock::Dock::instances) {
             world.remove_instance(instance);
         }
-        for (_, instance) in robot.shells {
+        for (_, instance, ..) in robot.shells {
             world.remove_instance(instance);
         }
         for (instance, skin) in robot.instances {
@@ -607,7 +768,7 @@ impl Robots {
             let kit = &self.kit.entries[entry];
             let material = self.finishes.get(world, kit.material, kit.rig.is_some(), 0);
             let placed = Instance {
-                mesh: self.meshes[entry].select(distant),
+                mesh: self.meshes[entry].select(distant, false),
                 material,
                 world_from_local: Mat4::from_translation(at)
                     * *self.floor_poses.entry(part.key).or_insert_with(|| {
@@ -649,7 +810,7 @@ impl Robots {
         model: Rc<Model>,
     ) -> SlotRobot {
         let mut shells = Vec::new();
-        let mut spawn = |world: &mut World, entry: usize, skin| {
+        let mut spawn = |world: &mut World, entry: usize, skin, owner| {
             let part = &self.kit.entries[entry];
             let rigged = part.rig.is_some();
             // An animated weapon's copies are its clip's, and this one stays hidden. It keeps the
@@ -670,7 +831,7 @@ impl Robots {
                     world_from_local: HIDDEN,
                     skin,
                 });
-                shells.push((instance, shell));
+                shells.push((instance, shell, owner, mesh));
             }
             instance
         };
@@ -682,13 +843,13 @@ impl Robots {
                     .rig
                     .as_ref()
                     .map(|rig| world.add_skin(&rig.palette(&rig.rest())));
-                (spawn(world, part.entry, skin), skin)
+                (spawn(world, part.entry, skin, part.id), skin)
             })
             .collect();
         let mods: Vec<_> = model
             .mods
             .iter()
-            .map(|part| spawn(world, part.entry, None))
+            .map(|part| spawn(world, part.entry, None, model.parts[part.part].id))
             .collect();
         let dock_material = self.finishes.get(world, self.shell_material, false, 0);
         SlotRobot {
@@ -711,6 +872,7 @@ impl Robots {
             shells,
             mods,
             paint: colourway(slot),
+            live: None,
             memory: None,
         }
     }
@@ -739,6 +901,7 @@ impl Robots {
         dashboard: Option<(u8, &crate::overlay::Vitals, bool)>,
         camera: Option<detail::View>,
     ) -> Result<Vec<Drawn>, String> {
+        let mut cable = None;
         self.clock += seconds;
         let mut drawn = Vec::with_capacity(views.len());
         let mut shown = vec![false; self.slots.len()];
@@ -751,20 +914,44 @@ impl Robots {
             shown[slot] = true;
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
             let glow = (view.glow.clamp(0.0, 1.0) * f32::from(HIT_STEPS)).round() as u8;
-            if self.slots[slot]
-                .as_ref()
-                .is_none_or(|robot| robot.build != view.build)
+            // The field editor may already be previewing the removed weapon
+            // on a new socket. Only the simulated build can confirm a release.
+            let removed = self.slots[slot].as_ref().and_then(|old| {
+                let frames = view.parts.frames?;
+                if old.live.is_none()
+                    || old.build.parts().len() <= frames.build.parts().len()
+                    || live_root(view).is_none()
+                {
+                    return None;
+                }
+                old.release_index(&frames.build)
+            });
+            if removed.is_some()
+                || self.slots[slot]
+                    .as_ref()
+                    .is_none_or(|robot| robot.build != view.build)
             {
                 let model = self.model(&view.build)?;
                 if let Some(old) = self.slots[slot].take() {
-                    Self::remove(world, old);
+                    if let Some(child) = removed {
+                        self.releases.push(old.release(world, view.slot, child));
+                    } else {
+                        Self::remove(world, old);
+                    }
                 }
                 self.slots[slot] = Some(self.spawn(world, view.slot, view.build, model));
             }
             let Some(robot) = &mut self.slots[slot] else {
                 continue;
             };
-            let installing = view.parts.frames.and_then(|f| f.installing);
+            if view.parts.exhibit.is_some_and(|e| e.restart) {
+                robot.memory = None;
+            }
+            let installing = view
+                .parts
+                .exhibit
+                .map(|e| (e.part, e.remaining))
+                .or_else(|| view.parts.frames.and_then(|f| f.installing));
             let detail = camera.filter(|_| {
                 installing.is_none()
                     && view.highlight.is_none()
@@ -827,6 +1014,23 @@ impl Robots {
                     |material| (material, Vec3::ONE),
                 )
             };
+            let react = |flashes: &mut breakup::Flashes,
+                         world: &mut World,
+                         id,
+                         entry: usize,
+                         frame,
+                         palette| {
+                for hit in view
+                    .parts
+                    .reactions
+                    .iter()
+                    .copied()
+                    .chain(view.parts.preview)
+                    .filter(|h| h.part == id)
+                {
+                    flashes.react(world, &self.surfaces[entry], frame, palette, hit);
+                }
+            };
             for (((part, posed_part), (instance, skin)), cycle) in robot
                 .model
                 .parts
@@ -839,8 +1043,48 @@ impl Robots {
                     (true, Some(damaged)) => damaged,
                     _ => part.entry,
                 };
+                if !posed_part.detached {
+                    react(
+                        &mut self.flashes,
+                        world,
+                        part.id,
+                        entry,
+                        posed_part.world_from_local,
+                        posed_part.palette.as_deref(),
+                    );
+                }
+                let broken = view
+                    .parts
+                    .broken_for(part.id)
+                    .filter(|_| matches!(part.kind, shooter_sim::robot::Kind::Weapon(_)));
+                if let Some(age) = broken
+                    && age < breakup::LIFE
+                {
+                    let center = if part.kind
+                        == shooter_sim::robot::Kind::Weapon(shooter_sim::Weapon::RocketLauncher)
+                    {
+                        Vec3::new(0., 0.11, -0.23)
+                    } else {
+                        Vec3::Y * 0.16
+                    };
+                    self.flashes.impact(
+                        world,
+                        posed_part.world_from_local.transform_point3(center),
+                        age,
+                    );
+                }
+                if broken.is_some_and(|age| age >= breakup::LIFE) {
+                    for id in
+                        std::iter::once(instance).chain(cycle.iter().flat_map(|m| m.ids.iter()))
+                    {
+                        let mut item = world.instance(*id);
+                        item.world_from_local = HIDDEN;
+                        world.set_instance(*id, item);
+                    }
+                    continue;
+                }
                 if let Some(cycle) = cycle
-                    && let Some(sample) =
+                    && let Some(mut sample) =
                         super::cycle::sample(part, &view.state, &view.parts, memory)
                 {
                     let mut frame = posed_part.world_from_local;
@@ -852,12 +1096,31 @@ impl Robots {
                             * Mat4::from_translation(Vec3::new(0., 0.1, 0.10))
                             * Mat4::from_rotation_y(std::f32::consts::FRAC_PI_2);
                     }
-                    // Feeders ride the turntable, independent of the wrist pitch.
+                    if let Some(launch) = &mut sample.launch
+                        && !posed_part.detached
+                        && broken.is_none()
+                    {
+                        launch.bore = cycle.launch_frame(launch.age, frame);
+                        self.flashes.launch(world, frame, *launch);
+                    }
+                    // Recessed feeders stay in the chassis even while the arm tracks.
                     let deck = shooter_sim::aim::AimArm::carrying(&robot.build, part.id)
                         .and_then(|arm| arm.elbow)
                         .and_then(|elbow| robot.model.parts.iter().position(|p| p.id == elbow))
                         .filter(|_| !posed_part.detached)
-                        .map(|index| posed.parts[index].world_from_local);
+                        .map(|index| {
+                            let elbow = &robot.model.parts[index];
+                            if let Some(feed) = sample.feed
+                                && let Some(base) = elbow.parent
+                            {
+                                let neutral = posed.parts[base].world_from_local
+                                    * robot.model.parts[base].robot_from_local.inverse()
+                                    * elbow.robot_from_local;
+                                feed.deck(neutral)
+                            } else {
+                                posed.parts[index].world_from_local
+                            }
+                        });
                     cycle.draw(
                         world,
                         &self.cycles,
@@ -878,15 +1141,40 @@ impl Robots {
                                     } else {
                                         (1. - memory.hook_for / 0.4).max(0.)
                                     };
-                                    frame.transform_point3(Vec3::Y * 0.393).lerp(target, t)
+                                    let tip =
+                                        frame.transform_point3(Vec3::Y * 0.393).lerp(target, t);
+                                    if view.parts.exhibit.is_some() && t > 0. {
+                                        cable = Some(crate::scene::cable_pose(
+                                            frame.transform_point3(Vec3::Y * 0.283),
+                                            tip - frame.y_axis.truncate() * 0.06,
+                                        ));
+                                    }
+                                    tip
                                 }),
                             highlight: highlight(part.id),
+                            damaged: view.parts.worn(part.id),
                         },
                     );
+                    if let Some(age) = broken {
+                        let inverse = frame.inverse();
+                        for (i, id) in cycle.carried() {
+                            let mut item = world.instance(id);
+                            if item.world_from_local != HIDDEN {
+                                item.world_from_local = frame
+                                    * breakup::scatter(i, age)
+                                    * inverse
+                                    * item.world_from_local;
+                                world.set_instance(id, item);
+                            }
+                        }
+                    }
                     continue;
                 }
                 let (material, tint) = finish(world, part.id, entry);
-                let mesh = self.meshes[entry].select(robot.distant && !posed_part.detached);
+                let mesh = self.meshes[entry].select(
+                    robot.distant && !posed_part.detached,
+                    view.parts.worn(part.id),
+                );
                 let placed = Instance {
                     mesh,
                     material,
@@ -896,10 +1184,19 @@ impl Robots {
                 let bounds = self.meshes[entry].bounds;
                 if let (Some(skin), Some(palette)) = (skin, &posed_part.palette) {
                     // A second mesh sharing the pose can extend beyond this one.
-                    let visible = detail.is_none_or(|camera| {
-                        bounds.pose_visible(placed.world_from_local, palette, camera)
-                    }) || robot.shells.iter().any(|(host, _)| host == instance);
-                    if visible {
+                    let visible = broken.is_some()
+                        || detail.is_none_or(|camera| {
+                            bounds.pose_visible(placed.world_from_local, palette, camera)
+                        })
+                        || robot.shells.iter().any(|(host, ..)| host == instance);
+                    if let Some(age) = broken {
+                        let fragments: Vec<_> = palette
+                            .iter()
+                            .enumerate()
+                            .map(|(i, m)| breakup::scatter(i, age) * *m)
+                            .collect();
+                        world.set_skin(*skin, &fragments);
+                    } else if visible {
                         world.set_skin(*skin, palette);
                     }
                     world.set_instance_visible(*instance, placed, visible, tint);
@@ -910,21 +1207,34 @@ impl Robots {
             for ((instance, world_from_local), attachment) in
                 robot.mods.iter().zip(&posed.mods).zip(&robot.model.mods)
             {
+                if !posed.parts[attachment.part].detached {
+                    react(
+                        &mut self.flashes,
+                        world,
+                        robot.model.parts[attachment.part].id,
+                        attachment.entry,
+                        *world_from_local,
+                        None,
+                    );
+                }
                 let mut placed = world.instance(*instance);
-                let (material, tint) = finish(
-                    world,
-                    robot.model.parts[attachment.part].id,
-                    attachment.entry,
-                );
+                let owner = robot.model.parts[attachment.part].id;
+                let (material, tint) = finish(world, owner, attachment.entry);
+                let mesh = self.meshes[attachment.entry];
+                placed.mesh = mesh.select(robot.distant, view.parts.worn(owner));
                 placed.material = material;
-                placed.world_from_local = *world_from_local;
-                self.meshes[attachment.entry]
-                    .bounds
+                placed.world_from_local = match view.parts.broken_for(owner) {
+                    Some(t) if t >= breakup::LIFE => HIDDEN,
+                    Some(t) => *world_from_local * breakup::scatter(29, t),
+                    None => *world_from_local,
+                };
+                mesh.bounds
                     .place_tinted(world, *instance, placed, detail, tint);
             }
-            for &(host, shell) in &robot.shells {
+            for &(host, shell, owner, levels) in &robot.shells {
                 let host = world.instance(host);
                 let mut placed = world.instance(shell);
+                placed.mesh = levels.select(robot.distant, view.parts.worn(owner));
                 placed.world_from_local = host.world_from_local;
                 let tint = if host.material == self.highlight_material
                     || host.material == self.ghost_material
@@ -949,6 +1259,24 @@ impl Robots {
             for dock in &mut robot.docks {
                 dock.update(world, &posed.parts, &self.dock_meshes, placement);
             }
+            if let Some(exhibit) = view.parts.exhibit {
+                for muzzle in &posed.muzzles {
+                    self.flashes.discharge(
+                        world,
+                        muzzle,
+                        view.state.since_fired,
+                        memory.clock,
+                        exhibit.ignited,
+                    );
+                }
+            }
+            robot.live = live_root(view)
+                .filter(|_| {
+                    view.parts
+                        .frames
+                        .is_some_and(|f| f.installing.is_none() && f.build == view.build)
+                })
+                .map(|root| (root, posed.parts));
             drawn.push(Drawn {
                 slot: view.slot,
                 label: posed.animation.label(),
@@ -956,26 +1284,26 @@ impl Robots {
                 muzzles: posed.muzzles,
             });
         }
-        for (slot, robot) in self.slots.iter().enumerate() {
-            let Some(robot) = robot.as_ref().filter(|_| !shown[slot]) else {
+        for (slot, robot) in self.slots.iter_mut().enumerate() {
+            let Some(robot) = robot.as_mut().filter(|_| !shown[slot]) else {
                 continue;
             };
-            let instances = robot.instances.iter().map(|(instance, _)| *instance);
-            for instance in instances
-                .chain(robot.docks.iter().flat_map(super::dock::Dock::instances))
-                .chain(
-                    robot
-                        .cycles
-                        .iter()
-                        .flatten()
-                        .flat_map(|m| m.ids.iter().copied()),
-                )
-                .chain(robot.mods.iter().copied())
-                .chain(robot.shells.iter().map(|&(_, id)| id))
-            {
-                let mut hidden = world.instance(instance);
-                hidden.world_from_local = HIDDEN;
-                world.set_instance(instance, hidden);
+            robot.live = None;
+            robot.hide(world);
+        }
+        for i in (0..self.releases.len()).rev() {
+            let release = &mut self.releases[i];
+            let root = views
+                .iter()
+                .find(|view| view.slot == release.slot)
+                .and_then(live_root);
+            if !root.is_some_and(|root| {
+                let tint = self
+                    .finishes
+                    .tint(self.shell_material, release.owner.paint, 0);
+                release.advance(world, &self.dock_meshes, root, seconds, tint)
+            }) {
+                Self::remove(world, self.releases.swap_remove(i).owner);
             }
         }
         let live = dashboard.and_then(|(slot, vitals, paired)| {
@@ -983,6 +1311,26 @@ impl Robots {
             let model = &self.slots.get(usize::from(slot))?.as_ref()?.model;
             Some((frames.root(), model.chassis_half, vitals, paired))
         });
+        // The match scene supplies its own cables. The stand has no arena.
+        if cable.is_some() && self.exhibit_cable.is_none() {
+            let mesh = world.add_mesh(&MeshData::shape(render_engine::mesh::Shape::Cuboid(
+                Vec3::new(0.009, 0.009, 1.),
+            )));
+            let material =
+                world.add_material(&glowing(Vec3::new(0.18, 0.86, 1.).extend(1.), 4500.));
+            self.exhibit_cable = Some(world.add_instance(Instance {
+                mesh,
+                material,
+                world_from_local: HIDDEN,
+                skin: None,
+            }));
+        }
+        if let Some(id) = self.exhibit_cable {
+            let mut placed = world.instance(id);
+            placed.world_from_local = cable.unwrap_or(HIDDEN);
+            world.set_instance(id, placed);
+        }
+        self.flashes.finish(world);
         self.rear.update(world, live);
         Ok(drawn)
     }
@@ -991,6 +1339,106 @@ impl Robots {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use shooter_sim::{Arena, Intent, Session, salvage::Rebuild};
+
+    #[test]
+    #[ignore = "requires GPU and robot kits"]
+    fn every_weapon_switches_finish_from_health_without_a_hit_event() {
+        let mut gpu = crate::gpu::Gpu::offscreen(320, 180).unwrap();
+        let world = &mut gpu.world;
+        let mut robots = Robots::new(world, crate::robots::load::read().unwrap()).unwrap();
+        for weapon in shooter_sim::Weapon::ALL {
+            let mut arm = crate::builder::view::TurretDemo::new(weapon).unwrap();
+            let mut view = arm.advance(0., 0., 0.);
+            let id = view.state.held.part;
+            let damaged = [id];
+            let mut meshes = |hurt| {
+                view.parts.damaged = if hurt { &damaged } else { &[] };
+                robots.update(world, &[view], 0.).unwrap();
+                let robot = robots.slots[usize::from(view.slot)].as_ref().unwrap();
+                let index = robot
+                    .model
+                    .parts
+                    .iter()
+                    .position(|part| part.id == id)
+                    .unwrap();
+                std::iter::once(robot.instances[index].0)
+                    .chain(
+                        robot.cycles[index]
+                            .iter()
+                            .flat_map(|cycle| cycle.ids.iter().copied()),
+                    )
+                    .chain(robot.shells.iter().filter(|s| s.2 == id).map(|s| s.1))
+                    .map(|instance| world.instance(instance))
+                    .filter(|item| item.world_from_local != HIDDEN)
+                    .map(|item| item.mesh)
+                    .collect::<Vec<_>>()
+            };
+            let clean = meshes(false);
+            let worn = meshes(true);
+            assert_ne!(worn, clean, "{weapon:?}");
+            assert_eq!(meshes(false), clean, "{weapon:?}");
+        }
+    }
+
+    #[test]
+    #[ignore = "requires GPU and robot kits"]
+    fn storing_a_live_gun_releases_it_then_retires_its_instances() {
+        let mut gpu = crate::gpu::Gpu::offscreen(320, 180).unwrap();
+        let world = &mut gpu.world;
+        let mut robots = Robots::new(world, crate::robots::load::read().unwrap()).unwrap();
+        let mut session = Session::new(Arena::greybox()).unwrap();
+        session.rebuild(0, shooter_sim::robot::STANDARD).unwrap();
+        let mut draw = |robots: &mut Robots, world: &mut World, intent, seconds| {
+            session.tick(intent).unwrap();
+            let me = session.local();
+            let center = Vec3::from(me.center()) * crate::scene::METRES_PER_UNIT;
+            let frames = crate::robots::Frames::of_robot(&session.mechanics, 0, center).unwrap();
+            let view = RobotView {
+                slot: 0,
+                build: me.build,
+                glow: 0.,
+                highlight: None,
+                parts: PartStates {
+                    frames: Some(&frames),
+                    ..Default::default()
+                },
+                state: RobotState {
+                    center,
+                    forward: Vec3::Z,
+                    velocity: Vec3::ZERO,
+                    hook: None,
+                    since_fired: f32::INFINITY,
+                    fired: me.arsenal.held,
+                    held: me.arsenal.held,
+                    tube: 0,
+                    recent: Default::default(),
+                    energy: 1.,
+                    swing: None,
+                    dead_for: None,
+                },
+            };
+            robots.update(world, &[view], seconds).unwrap();
+        };
+        draw(&mut robots, world, Intent::IDLE, 0.);
+        draw(
+            &mut robots,
+            world,
+            Intent {
+                rebuild: Some(Rebuild::Store(PartId(7))),
+                ..Intent::IDLE
+            },
+            0.,
+        );
+        assert_eq!(robots.releases.len(), 1);
+        let id = robots.releases[0].pieces[0].0;
+        let start = world.instance(id).world_from_local.w_axis;
+        draw(&mut robots, world, Intent::IDLE, 0.53);
+        let distance = (world.instance(id).world_from_local.w_axis - start).length();
+        assert!((0.25..0.42).contains(&distance), "{distance}");
+        draw(&mut robots, world, Intent::IDLE, 0.1);
+        assert!(robots.releases.is_empty());
+    }
 
     fn material_changes(world: &mut World) -> (usize, usize) {
         let changes = world.world.mirror_changes(&[]);

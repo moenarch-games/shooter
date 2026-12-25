@@ -392,33 +392,6 @@ fn assert_bot_leaves_firing_position(build: Assembly) {
 }
 
 #[test]
-fn acid_persists_on_the_floor_and_corrosion_stops_after_ten_seconds() {
-    let mut build = STANDARD.candidate();
-    build.parts.iter_mut().find(|p| p.id == 10).unwrap().kind =
-        shooter_sim::robot::parts::ACID_SPRAYER.id.0;
-    let mut session = duel(BETA.validate(&build).unwrap(), STANDARD, None);
-    assert_eq!(fire_for(&mut session, &[10], Weapon::AcidSprayer, 3), 3);
-    let snap = session.snapshot();
-    assert_eq!(snap.acid.len(), 1);
-    assert_eq!(decode_snapshot(&encode_snapshot(&snap)).unwrap(), snap);
-    let (at, normal) = snap.acid[0];
-    assert!(normal[1] > 0.99);
-    session.stand(1, at).unwrap();
-    let before = session.fighters[1].parts;
-    for _ in 0..31 {
-        step(&mut session, &[]);
-    }
-    assert_ne!(session.fighters[1].parts, before);
-    session.stand(1, [0., 0., 600.]).unwrap();
-    for _ in 31..599 {
-        step(&mut session, &[]);
-    }
-    assert_eq!(session.snapshot().acid.len(), 1);
-    step(&mut session, &[]);
-    assert!(session.snapshot().acid.is_empty());
-}
-
-#[test]
 fn one_rail_trace_pierces_two_robots() {
     let mut session = duel(shooter_sim::robot::MARKSMAN, STANDARD, Some(STANDARD));
     session.stand(2, [0., 0., 300.]).unwrap();
@@ -468,6 +441,6 @@ fn both_new_weapons_keep_independent_loads_through_snapshots() {
             .arsenal
             .loads_at(session.ticks())
             .get(PartId(10)),
-        shooter_sim::weapons::Load::Flushing(_)
+        shooter_sim::weapons::Load::Acid(305)
     ));
 }
