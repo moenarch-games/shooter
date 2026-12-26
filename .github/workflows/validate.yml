@@ -34,7 +34,7 @@ jobs:
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # kira's cpal output (ALSA) and gilrs (udev) on Linux.
-      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@f0fbe4da3821e14ddb0048769b169ba07365910d # main
+      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
         with:
           packages: libasound2-dev libudev-dev
       - name: Check formatting
@@ -56,7 +56,7 @@ jobs:
           # The build job restores this one too: the same native dependencies.
           shared-key: native
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@f0fbe4da3821e14ddb0048769b169ba07365910d # main
+      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
         with:
           packages: libasound2-dev libudev-dev
       - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
@@ -86,7 +86,7 @@ jobs:
         with:
           shared-key: native
           save-if: false
-      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@f0fbe4da3821e14ddb0048769b169ba07365910d # main
+      - uses: moritzbrantner/reusable-workflows/.github/actions/install-system-packages@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
         with:
           packages: libasound2-dev libudev-dev
       - name: Build
@@ -113,7 +113,7 @@ jobs:
     needs: [lint, test, build, wasm]
     runs-on: ubuntu-latest
     steps:
-      - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@d6e2fe0d4f9decc88a0073a317cf3efbe12ee6d6
+      - uses: moritzbrantner/reusable-workflows/.github/actions/merge-ready@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
         with:
           needs: ${{ toJSON(needs) }}
           required: '["lint", "test", "build", "wasm"]'

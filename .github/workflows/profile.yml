@@ -27,7 +27,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@9c794cb35bed84d155b26557b1b1c77ea1ece69d
+    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
     with:
       bun_version: ""
       node_version: "24"
@@ -55,7 +55,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@9c794cb35bed84d155b26557b1b1c77ea1ece69d
+    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
     with:
       # Include the 95-minute software profile and the live checks that follow.
       timeout_minutes: 150
@@ -100,7 +100,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@9c794cb35bed84d155b26557b1b1c77ea1ece69d
+    uses: moritzbrantner/reusable-workflows/.github/workflows/validate-repo.yml@805e17fed9fd6ebe1fbe22a818bfc7c9209b735f # main
     with:
       node_version: "24"
       # ANGLE probes the system Vulkan loader for VK_KHR_surface and
