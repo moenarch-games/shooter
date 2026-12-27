@@ -374,7 +374,7 @@ fn forward(build: &Assembly, id: PartId) -> bool {
 mod tests {
     use super::*;
     use crate::robot::parts::{LASER, RAIL_GUN};
-    use crate::robot::{BRAWLER, STANDARD};
+    use crate::robot::{FULL_FRONT, STANDARD};
 
     fn item(kind: PartTypeId, health: u16) -> Salvage {
         Salvage {
@@ -409,11 +409,11 @@ mod tests {
 
     #[test]
     fn with_no_free_mount_it_replaces_the_held_weapon_or_is_refused() {
-        // The brawler's front is full. The laser takes the held
+        // Its front is full. The laser takes the held
         // flamethrower's socket, which drops with its own health.
-        let parts = PartDamage::fresh(&BRAWLER);
+        let parts = PartDamage::fresh(&FULL_FRONT);
         let flame = PartId(6);
-        let mounted = plan(&BRAWLER, &parts, Some(flame), &item(LASER.id, 33));
+        let mounted = plan(&FULL_FRONT, &parts, Some(flame), &item(LASER.id, 33));
         let mounted = mounted.expect("the laser replaces the flamethrower");
         assert_eq!(mounted.part, flame);
         let (kind, health, _) = mounted.replaced.unwrap();
@@ -425,7 +425,10 @@ mod tests {
             )
         );
         // There is no room on the front for a rail gun without a swap.
-        assert_eq!(plan(&BRAWLER, &parts, None, &item(RAIL_GUN.id, 60)), None);
+        assert_eq!(
+            plan(&FULL_FRONT, &parts, None, &item(RAIL_GUN.id, 60)),
+            None
+        );
     }
 
     #[test]

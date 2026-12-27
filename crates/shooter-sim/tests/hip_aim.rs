@@ -96,7 +96,7 @@ impl Player {
         #[allow(clippy::cast_precision_loss)]
         let view = aim(self.yaw, self.pitch).map(|axis| axis as f32 / 65_536.0);
         let along: f32 = axis.iter().zip(view).map(|(a, b)| a * b).sum();
-        Some(along.clamp(-1.0, 1.0).acos().to_degrees())
+        Some(libm::acosf(along.clamp(-1.0, 1.0)).to_degrees())
     }
 
     fn worst(&self) -> f32 {

@@ -48,6 +48,7 @@ fn rules() -> Rules {
     Rules {
         slots: 4,
         bots: false,
+        bot_presets: false,
         local: false,
         seed: 0,
         frag_limit: 1,

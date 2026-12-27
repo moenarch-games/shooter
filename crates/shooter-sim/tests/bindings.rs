@@ -887,6 +887,7 @@ fn a_client_predicts_its_turret_exactly_and_tampered_commands_change_nothing() {
     let rules = Rules {
         slots: 1,
         bots: false,
+        bot_presets: false,
         local: false,
         seed: 0,
         frag_limit: 0,

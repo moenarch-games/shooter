@@ -14,7 +14,7 @@ use shooter_sim::bindings::{
 use shooter_sim::mechanics::Layout;
 use shooter_sim::physics::Vec3i;
 use shooter_sim::robot::parts::{LASER, RAIL_GUN};
-use shooter_sim::robot::{BETA, BRAWLER, PartId, RAIL_RACK, STANDARD};
+use shooter_sim::robot::{BETA, FULL_FRONT, PartId, RAIL_RACK, STANDARD};
 use shooter_sim::salvage::{LIFETIME_TICKS, Salvage};
 use shooter_sim::weapons::{Select, cycled};
 use shooter_sim::wire::{decode_input, decode_snapshot, encode_input, encode_snapshot};
@@ -60,6 +60,7 @@ fn match_in(slots: u8, build: Assembly, map: Arena) -> Session {
     let rules = Rules {
         slots,
         bots: false,
+        bot_presets: false,
         local: false,
         seed: 0,
         frag_limit: 0,
@@ -275,8 +276,8 @@ fn a_claim_mounts_the_weapon_with_its_health_and_it_is_held_and_fires() {
 
 #[test]
 fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
-    // A brawler: its front is full. A laser replaces the turret shotgun, which drops.
-    let mut session = match_of(2, BRAWLER);
+    // Its front is full. A laser replaces the turret shotgun, which drops.
+    let mut session = match_of(2, FULL_FRONT);
     let mut laser = Salvage {
         carrier: None,
         bag_slot: 0,
@@ -300,12 +301,12 @@ fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
     let dropped = session.salvage.last().expect("the held weapon lies there");
     assert_eq!(
         BETA.part_type(dropped.kind).unwrap().id,
-        BRAWLER.part(held.part).unwrap().kind
+        FULL_FRONT.part(held.part).unwrap().kind
     );
     assert_eq!(dropped.from, 0);
     // The arm can carry the larger rail gun too. On the fixed flamethrower
     // mount the neighbouring blade blocks its second cell.
-    let mut session = match_of(2, BRAWLER);
+    let mut session = match_of(2, FULL_FRONT);
     laser.kind = RAIL_GUN.id;
     laser.health = 60;
     session.salvage.push(laser);
@@ -315,7 +316,7 @@ fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
         RAIL_GUN.id
     );
     // Select the fixed gun and try the same swap.
-    let mut session = match_of(2, BRAWLER);
+    let mut session = match_of(2, FULL_FRONT);
     step(
         &mut session,
         &[Intent {
@@ -523,8 +524,8 @@ fn the_weapon_cycle_and_groups_after_a_live_salvage() {
 
     // A salvaged copy that takes the held weapon's place keeps its part ID, so every group
     // naming that part fires the new weapon.
-    let mut session = match_of(2, BRAWLER);
-    let layout = Bindings::preset_of(&BRAWLER);
+    let mut session = match_of(2, FULL_FRONT);
+    let layout = Bindings::preset_of(&FULL_FRONT);
     let held = session.fighters[0].arsenal.held.part;
     session.salvage.push(Salvage {
         carrier: None,
@@ -754,14 +755,14 @@ fn releasing_the_magnet_cancels_the_pickup() {
 
 #[test]
 fn full_robot_retrieves_the_weapon_without_swapping() {
-    let mut session = match_of(2, BRAWLER);
+    let mut session = match_of(2, FULL_FRONT);
     session.salvage.push(loose_laser());
     let intent = magnetic_aim(&session, [0., 0., -260.]);
     for _ in 0..25 {
         step(&mut session, &[intent]);
     }
     assert!(session.local().hook.is_none());
-    assert_eq!(session.local().build, BRAWLER);
+    assert_eq!(session.local().build, FULL_FRONT);
     assert!(session.salvage[0].install.is_none());
     assert!((session.salvage[0].at.z + 800).abs() < 50);
 }

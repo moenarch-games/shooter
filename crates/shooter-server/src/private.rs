@@ -307,6 +307,7 @@ impl Rooms {
     async fn place(&self, code: &str, map: MapId, slots: u8) -> Result<(), RoomError> {
         let id = route_id(code);
         let simulation = DeathmatchHost::new(map, slots, seed_of(&id))
+            .and_then(DeathmatchHost::with_bot_presets)
             .map_err(|error| RoomError::Host(error.to_string()))?
             .with_handling(self.handling);
         let route = MatchId::new(id).map_err(|error| RoomError::Host(error.to_string()))?;

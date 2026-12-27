@@ -658,7 +658,10 @@ Mouse, touch and right stick share these camera speed limits. Excess motion
 is discarded each frame, so stopping or reversing takes effect immediately.
 With a fixed gun, a walker turns and walks with the view. With a gun on a joint, the default
 controls keep it on the reticle even in hip-fire, on legs, wheels and tracks alike. A target
-beyond the arm’s travel holds it at the nearer stop. A walker’s chassis follows at
+beyond the arm’s travel holds it at the nearer stop. On wheels and tracks an arm is a turret: it
+turns all the way round and leads the chassis' steering. Arms point at an enemy where it is, but
+at least 5 m out along the view when the reticle rests on scenery, so a wall sliding past never
+swings them. Without electricity an arm brakes and sinks slowly instead of flailing. A walker’s chassis follows at
 about 180°/s, turns faster near the arm’s travel limit and eases into alignment
 when the view settles. Walking and strafing follow the chassis through the turn.
 The large arm shares pitch equally between its elbow and wrist. Both shoulder arms
@@ -851,7 +854,9 @@ rack. A build is valid with one chassis root, no cycles, at most 32 parts and at
 150 build points, including weapons, mods and arm joints. There is no power, heat or cooling budget. The root
 chassis is the robot's vital part (Atlas D2.i89.1, #89): there is no separate control core, and a
 build naming the retired core (part code 30) is rejected as an unknown part. Nothing requires locomotion: tanks, four-legged dogs,
-humanoids, stationary turrets and grappling-only machines are all valid. Unconfigured simulation slots and bots start with
+humanoids, stationary turrets and grappling-only machines are all valid. In the matches
+people play, on a host or in practice, the bots play the six role presets, one after another by
+slot (`Rules::bot_presets`). Unconfigured simulation slots, scripts and replays keep
 the fixed-gun `standard` build. The client sends the player's chosen build, which the host validates (an invalid
 one rejects the command) and applies at that fighter's next spawn, never while it is alive, unless
 the robot has not played yet (no input applied since its person joined: the builder before the
@@ -890,16 +895,17 @@ directly started match (`--connect` / `--map`, `?connect=` / `?map=`) opens on i
 marked. On the left a tab for each group of parts (Robots, Body, Moving, Weapons, Power, Gear; keys 1
 to 6) opens a drawer with their pictures and build points, each chassis size once under a switch
 that makes the robot electric or fuelled, its root swapped in place (#130). Robots holds your saves
-and six armored presets. Each has a fuel tank, generator and at least one articulated aim arm.
+and six armored presets. Every gun on them rides an aim arm, two or three to a robot; only blades and
+the grapple sit on the chassis. The battery, fuel tank and generator are worn on the back.
 
 | Preset | Drive | Turret weapons | Mass | Points |
 | --- | --- | --- | ---: | ---: |
-| `ranger` (starter) | Two legs | SMG and double barrel, each on a long arm | 299 kg | 127 |
-| `interceptor` | Four wheels | Rapid-cycler SMG on a short arm | 324 kg | 121 |
-| `bulwark` | Tracks | Rail gun on a long arm and SMG on a short arm | 391 kg | 142 |
-| `stalker` | Four legs | Overcharged double barrel on a long arm | 292 kg | 114 |
-| `warden` | Two legs with field repair | Rail gun and long-barrel SMG, each on a long arm | 323 kg | 140 |
-| `brawler` | Two legs | Overcharged double barrel on a long arm above a fixed flamethrower | 285 kg | 126 |
+| `ranger` (starter) | Two legs | SMG and double barrel, each on a long arm | 309 kg | 127 |
+| `interceptor` | Four wheels | Rapid-cycler SMG and laser, each on a long arm | 374 kg | 147 |
+| `bulwark` | Tracks | Rail gun on a long arm between two SMGs on short arms; no battery | 383 kg | 148 |
+| `stalker` | Four legs | Overcharged double barrel and laser, each on a long arm | 317 kg | 141 |
+| `warden` | Two legs with field repair | Rail gun and long-barrel SMG, each on a long arm | 333 kg | 140 |
+| `brawler` | Two legs | Overcharged double barrel and flamethrower, each on a long arm | 311 kg | 132 |
 
 The Workshop also offers Twin SMG. Use `--loadout` or `?loadout=` to play any named
 blueprint, including `standard`. To add a preset, mark its entry in

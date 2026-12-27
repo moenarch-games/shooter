@@ -40,6 +40,7 @@ fn duel(a: Assembly, b: Assembly) -> Session {
     let rules = Rules {
         slots: 2,
         bots: false,
+        bot_presets: false,
         local: false,
         seed: 0,
         frag_limit: 0,

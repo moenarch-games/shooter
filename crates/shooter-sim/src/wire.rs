@@ -46,6 +46,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 53: arms aim past nearby scenery, turn all the way round on wheels and tracks and brake without
+/// power, which changes prediction.
 /// 52: longer laser burn with 16-bit heat, and arms that follow the aim from the hip.
 /// 51: larger build budget and higher leg capacity change validation and prediction.
 /// 50: expanded arenas change collision and the placement IDs in snapshots.
@@ -97,7 +99,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 52;
+pub const WIRE_VERSION: u8 = 53;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
