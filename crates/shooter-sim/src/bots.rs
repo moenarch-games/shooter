@@ -493,7 +493,16 @@ impl Bot {
         // On wheels or tracks alone it turns its chassis to the target with its own locomotion
         // (its chassis' guns fire along it) and cannot strafe or jump (shooter#58); the interim
         // movement drive faces a legged robot toward its aim, and it strafes and hops.
+        let turret = own.turrets[usize::from(weapon.index())];
         let (forward, strafe, jump, facing) = match own.heading {
+            // Its turret stays on the target whichever way the chassis goes, so in range it
+            // drives across the target's front, closing in at an angle, and never parks.
+            Some(heading) if turret && range >= 0 && distance < ROCKET_RANGE_UNITS => {
+                let across = if range > 0 { 8_192 } else { 16_384 };
+                let course = turned(yaw, -i32::from(self.strafe) * across);
+                let (forward, side) = steer(heading, course, 1);
+                (forward, side, false, true)
+            }
             Some(heading) => {
                 let (forward, side) = steer(heading, yaw, range);
                 let facing = turn(heading, yaw).abs() < GUN_CONE;
@@ -505,7 +514,6 @@ impl Bot {
                     } else {
                         forward
                     };
-                let turret = own.turrets[usize::from(weapon.index())];
                 (forward, side, false, facing || turret)
             }
             None => (range, self.strafe, self.rng.below(90) == 0, true),
