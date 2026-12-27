@@ -686,7 +686,7 @@ fn a_weapon_may_be_mounted_again_on_other_sockets_within_the_budget() {
         BETA.validate(&build(crowded)),
         Err(AssemblyError::Overlap(PartId(7), PartId(11)))
     );
-    // ...and the build points: along the free roof it costs 134 of the 118.
+    // ...and the build points: the fifth fits on the roof, a sixth exceeds 150.
     let mut over = ROCKET_POD.candidate().parts;
     over.push(turned(
         on(11, &ROCKET_LAUNCHER, 0, &CHASSIS_M, Face::PosZ, 0, 0),
@@ -694,11 +694,18 @@ fn a_weapon_may_be_mounted_again_on_other_sockets_within_the_budget() {
         0,
         0,
     ));
+    assert!(BETA.validate(&build(over.clone())).is_ok());
+    over.push(turned(
+        on(12, &ROCKET_LAUNCHER, 0, &CHASSIS_M, Face::PosZ, 0, 1),
+        3 * QUARTER,
+        0,
+        0,
+    ));
     assert_eq!(
         BETA.validate(&build(over)),
         Err(AssemblyError::OverBudget {
-            points: 134,
-            build_points: 118
+            points: 154,
+            build_points: 150
         })
     );
 }
@@ -890,7 +897,7 @@ fn budgets_hold_exactly_at_their_limits_and_fail_one_over() {
             build_points: 106
         })
     );
-    // Two plates fit the beta's 118 on the heavy build, a third passes it.
+    // The higher limit now admits a third plate on the heavy build.
     let mut plated = HEAVY.candidate();
     plated
         .parts
@@ -903,12 +910,17 @@ fn budgets_hold_exactly_at_their_limits_and_fail_one_over() {
         .parts
         .push(on(14, &ARMOR_PLATE, 0, &CHASSIS_M, Face::PosY, 2, 0));
     assert_eq!(
-        BETA.validate(&plated),
+        Catalog {
+            build_points: 118,
+            ..BETA
+        }
+        .validate(&plated),
         Err(AssemblyError::OverBudget {
             points: 119,
             build_points: 118
         })
     );
+    assert!(BETA.validate(&plated).is_ok());
     // No power or heat budget is left (D2.i70.3, D2.i70.4): the builds those once rejected (the
     // marksman with a second sensor, which overdrew the old core's 130 power, and the skirmisher's
     // cycler without a heat sink) are valid; energy limits them in play instead.
@@ -925,7 +937,7 @@ fn budgets_hold_exactly_at_their_limits_and_fail_one_over() {
 /// How many weapons (the grapple and the blade too) preset `name` mounts.
 fn preset_weapons(name: &str) -> usize {
     match name {
-        "standard" | "brawler" => 4,
+        "ranger" | "brawler" => 4,
         "interceptor" | "bulwark" | "warden" => 3,
         "stalker" => 2,
         _ => panic!("no preset {name}"),
@@ -956,14 +968,14 @@ fn the_named_loadouts_are_trees_with_their_mods_on_their_weapons() {
             .iter()
             .filter(|part| BETA.part_type(part.kind).unwrap().kind == Kind::Armor)
             .count();
-        assert!(name == "standard" || plates >= 2, "{name}: {plates} plates");
+        assert!(plates >= 2, "{name}: {plates} plates");
     }
-    // The presets are the standard build and five roles, each on its own locomotion or weapons.
+    // The presets are Ranger and five roles, each on its own locomotion or weapons.
     let names: Vec<&str> = LOADOUTS.iter().map(|(name, _)| *name).collect();
     assert_eq!(
         names,
         [
-            "standard",
+            "ranger",
             "interceptor",
             "bulwark",
             "stalker",
@@ -1120,10 +1132,8 @@ fn mount_normal([x, y, z, w]: [f32; 4]) -> [f32; 3] {
 }
 
 #[test]
-fn every_loadout_weapon_faces_the_aim_from_the_chassis() {
-    // The arm beams are gone (shooter#91): every weapon sits on the root chassis' front (or the
-    // warden's turret, shooter#183), its own +Z, along which the kit's muzzles and blade point,
-    // within a degree of the robot's forward (+X, the aim at rest).
+fn every_preset_has_aim_arms_and_faces_its_weapons_forward_at_rest() {
+    // Muzzles and blades point along their own +Z, within a degree of chassis +X.
     let forward = 1.0_f32.to_radians().cos();
     for (name, build) in LOADOUTS {
         assert!(
@@ -1135,6 +1145,7 @@ fn every_loadout_weapon_faces_the_aim_from_the_chassis() {
         );
         let placed = shooter_sim::mechanics::placements(&build);
         let mut weapons = 0;
+        let mut arms = 0;
         for (part, placement) in build.parts().iter().zip(&placed) {
             if !matches!(BETA.part_type(part.kind).unwrap().kind, Kind::Weapon(_)) {
                 continue;
@@ -1147,11 +1158,20 @@ fn every_loadout_weapon_faces_the_aim_from_the_chassis() {
                 // In front of the chassis, not inside it.
                 assert!(placement.centre[0] > 0.0, "{name}: {:?}", part.id);
             } else {
-                // On the warden's turret: the rotor's adapter.
-                assert_eq!(name, "warden");
+                assert!(
+                    aim::AimArm::carrying(&build, part.id).is_some(),
+                    "{name}: {:?}",
+                    part.id
+                );
+                arms += 1;
             }
         }
         assert_eq!(weapons, preset_weapons(name), "{name}");
+        let expected = match name {
+            "ranger" | "bulwark" | "warden" => 2,
+            _ => 1,
+        };
+        assert_eq!(arms, expected, "{name}");
     }
 }
 
@@ -1168,14 +1188,15 @@ fn the_alternative_loadouts_have_distinct_locomotion_and_valid_controls() {
     ] {
         let build = loadout(name).unwrap();
         let layout = Layout::of(&build);
-        assert_eq!(layout.actuators.len(), count, "{name}");
-        assert!(
-            layout
-                .actuators
-                .iter()
-                .all(|actuator| actuator.kind == Actuator::Locomotion(locomotion)),
-            "{name}"
-        );
+        let drives: Vec<_> = layout
+            .actuators
+            .iter()
+            .filter_map(|actuator| match actuator.kind {
+                Actuator::Locomotion(kind) => Some(kind),
+                Actuator::Joint(_) => None,
+            })
+            .collect();
+        assert_eq!(drives, vec![locomotion; count], "{name}");
         assert!(BETA.first(&build, gun).is_some(), "{name}");
         assert_eq!(Bindings::preset_of(&build).validate(&build), Ok(()));
     }

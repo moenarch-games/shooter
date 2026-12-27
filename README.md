@@ -160,8 +160,9 @@ A match started from the menu plays your active build: the robot you last readie
 Workshop's Done or a match's Ready), kept across restarts with your settings (natively the config
 directory's `shooter/active`, in the browser `localStorage`'s `shooter.active`, as a saved-build
 envelope). `--loadout` / `?loadout=` plays that loadout instead for the run without replacing it;
-with neither, the standard build. An active build the beta catalog now refuses plays the
-standard build, the menu saying why, and stays kept until the next Done or Ready. While the pointer is free (Escape, or ❚❚ on a touch screen) a Leave match button
+with neither, you start with Ranger. If an active build no longer passes validation, the menu
+explains why and plays Ranger. Your saved build stays intact until the next Done or Ready.
+While the pointer is free (Escape, or ❚❚ on a touch screen) a Leave match button
 at the top returns to the menu, which keeps your build, saved builds and settings. The commands
 and queries that start something directly skip the menu as before: `--connect` / `?connect=`
 (a hosted match) and `--map` / `?map=` (practice on that map) open the builder before the match,
@@ -498,10 +499,9 @@ and `shooter-replay record --mode MODE` records one in it. Replays record their 
 handling (and mode) and restore them; an unknown map ID is
 refused everywhere. The bot playtests, the deathmatch's bot checks and the physics timing runs run
 under `SHOOTER_HANDLING=arcade|assisted|simulation` too (default simulation), and `tests/handling.rs`
-times one ground-floor route per kit map walked under each preset (#223): the standard build crosses
-the proving cell's 45 m in 7.4 / 8.5 / 9.7 s (Arcade / Assisted / Simulation), the assembly
-works' 113 m in 19.2 / 21.9 / 24.8 s and the drydock's 191 m in 31.9 / 36.9 / 42.4 s; the loaded
-warden takes 7.8 / 10.4 / 14.2, 19.2 / 25.2 / 33.8 and 31.9 / 43.2 / 60.0 s.
+times a ground-floor route per kit map for three walkers under each handling preset (#223).
+Run `cargo test -p shooter-sim --release --test handling -- traversal --nocapture` for current
+times and any corners the scripted driver fails to clear within 90 seconds.
 
 **Arena destruction** (shooter#60). On a kit-built map the placements its map marks as
 destruction candidates (low cover, barriers, crates; doors once a map places one) are damageable
@@ -847,11 +847,11 @@ what they carry where they hold it, and losing a support loses everything on it.
 `ADAPTER_MAST` (a turned rail on an adapter) show them
 (`cargo test -p shooter-sim --test mount_rails`); the fifth scripted replay person plays the rail
 rack. A build is valid with one chassis root, no cycles, at most 32 parts and at most
-118 build points (110 until the loadouts' fuel tank and generator, #128), whatever weapons it mounts how often (two rail guns, four rocket launchers, #125); there is no power, heat or cooling budget. The root
+150 build points, including weapons, mods and arm joints. There is no power, heat or cooling budget. The root
 chassis is the robot's vital part (Atlas D2.i89.1, #89): there is no separate control core, and a
 build naming the retired core (part code 30) is rejected as an unknown part. Nothing requires locomotion: tanks, four-legged dogs,
-humanoids, stationary turrets and grappling-only machines are all valid. Every fighter starts as
-the standard build; a person's command may ask for another, which the host validates (an invalid
+humanoids, stationary turrets and grappling-only machines are all valid. Unconfigured simulation slots and bots start with
+the fixed-gun `standard` build. The client sends the player's chosen build, which the host validates (an invalid
 one rejects the command) and applies at that fighter's next spawn, never while it is alive, unless
 the robot has not played yet (no input applied since its person joined: the builder before the
 match), when it is that build at once.
@@ -889,27 +889,31 @@ directly started match (`--connect` / `--map`, `?connect=` / `?map=`) opens on i
 marked. On the left a tab for each group of parts (Robots, Body, Moving, Weapons, Power, Gear; keys 1
 to 6) opens a drawer with their pictures and build points, each chassis size once under a switch
 that makes the robot electric or fuelled, its root swapped in place (#130). Robots holds your saves
-and the presets to start from: the `standard` build and five
-armored roles (#183, [captures](docs/captures/183/), `robot_gallery`'s `presets.ppm`):
-`interceptor` (the rover's four wheels, a rapid-cycler SMG, blade and grapple, plates front and
-back), `bulwark` (the mini-tank's tracks, rail gun, SMG and blade beside a front plate, a back
-plate and a battery), `stalker` (a four-legged predator: the flat 80 × 40 × 20 cm chassis as a
-horizontal body on four legs at its corners, an overcharged shotgun and the blade, plates over
-its back and both flanks), `warden` (two legs, rail gun and grapple, a long-barrel SMG on a
-rotor turret on its roof that the mouse turns and the precision aim makes track, a repair module,
-plates front and back) and `brawler` (two legs, flamethrower, overcharged shotgun, blade and
-grapple, plates front and back). Each carries its own fuel tank and generator, fits the 118
-points and uses the same catalog, rules and controls as any build. The former named loadouts
-(`heavy`, `skirmisher`, `marksman`, `pyro`, `mechanic`, `stoker`, `robo-dog`, `rover`,
-`mini-tank`, `steer-car`) are fixtures now; `--loadout` / `?loadout=` still names any blueprint.
-In seeded bot playtests (5 and 10 fighters, 90 s, seed 3) no preset strands on the proving cell or
-the assembly works; fights are slow (1 to 5 kills), as for the other non-legged builds.
+and six armored presets. Each has a fuel tank, generator and at least one articulated aim arm.
+
+| Preset | Drive | Turret weapons | Mass | Points |
+| --- | --- | --- | ---: | ---: |
+| `ranger` (starter) | Two legs | SMG and double barrel, each on a long arm | 299 kg | 127 |
+| `interceptor` | Four wheels | Rapid-cycler SMG on a short arm | 324 kg | 121 |
+| `bulwark` | Tracks | Rail gun on a long arm and SMG on a short arm | 391 kg | 142 |
+| `stalker` | Four legs | Overcharged double barrel on a long arm | 292 kg | 114 |
+| `warden` | Two legs with field repair | Rail gun and long-barrel SMG, each on a long arm | 323 kg | 140 |
+| `brawler` | Two legs | Overcharged double barrel on a long arm above a fixed flamethrower | 285 kg | 126 |
+
+The Workshop also offers Twin SMG. Use `--loadout` or `?loadout=` to play any named
+blueprint, including `standard`. To add a preset, mark its entry in
+`crates/shooter-sim/content/blueprints.json` with `"preset": true`, keep the starter first,
+update the expected role and weapon counts in `tests/robot.rs` and regenerate the Workshop
+pictures with `scripts/part-pictures.sh`. The precision aim test checks every preset against
+an elevated target. The five specialist roles also play seeded matches on the Proving Cell
+and Assembly Works (`the_role_presets_play_without_stranding`).
+
 The dog uses the interim leg drive; the rover and mini-tank steer differentially on their own
 actuators (#169, [captures](docs/captures/169/): each in the Workshop, made active and in a
 practice match, from `menu_views`); the steer-car steers its rear wheels on its servos (#170,
 below). On the right is the part in hand or selected: what it is for, its figures (a gun's damage, range,
 rate and cost with its mod), its mods as buttons and what can be done with it. With neither it shows
-the whole robot: health, weight, electricity, recharge, fuel and weapons. The points used, and what
+the whole robot: health, weight, leg capacity where applicable, electricity, recharge, fuel and weapons. The points used, and what
 the part being placed would add, are along the top with Undo, Redo, Mirror, Controls and Done. What
 a build breaks, or what its powertrain cannot supply ("drive: combustion needs an engine"), is said
 over the robot's feet: the latter is advice only, the build stays valid.
@@ -1084,8 +1088,11 @@ but stays alive while its root chassis does. A lost leg, wheel or track comes of
 robot's bodies: it no longer holds it up (a robot whose legs are shot off drops onto its chassis
 and lies there), and the robot walks at the share of its locomotion it still has (three quarters
 on three of four legs); on its last leg it hops ahead at about 0.9 m/s (#58, Atlas D2.i58.2). A
-robot heavier than its legs carry (100 kg a leg, provisional) walks slower in proportion, down to
-half speed: the armoured warden and brawler at about three quarters.
+walker in Simulation carries 150 kg per connected leg at full speed. Beyond that rating,
+speed scales with capacity divided by weight, down to half speed. Ranger walks at full speed
+and Warden at about 93%. Assisted halves the load penalty and Arcade ignores it. On wheels
+or tracks, 350 kg gives the reference half-second acceleration. Heavier builds take longer to
+accelerate and turn wider at speed, with the same top speed and pivot rate.
 Snapshots carry every part's health (the lost parts follow from it), with a hit's part and each
 detachment as events; the client's prediction takes the host's part state, replays reproduce it
 and bots aim at their target's root chassis and switch off a lost gun.
@@ -1212,8 +1219,8 @@ parts disappear. Hit notices identify the weapon and part hit. Short messages
 explain blocked shots, show supplies gained and identify active arena modules.
 Arena modules activate on collection and use no bag slot.
 
-The expanded maps change collision and scenery IDs. Use matching hosts and clients
-(wire version 50) and replay format 40. The offscreen
+Build validation and load handling must match on hosts and clients. Use wire version 51
+and replay format 41. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 
@@ -1481,7 +1488,7 @@ with `--loadout <name>` natively or `&loadout=<name>` in the browser (the join o
 field): `standard`, `heavy` (with a battery: 160 electricity), `skirmisher` (rapid-cycler SMG,
 efficiency-coiled shotgun), `marksman` (long-barrel SMG, overcharged rail gun: three hits a
 front kill instead of four, on the root chassis) or `pyro` (long-barrel laser reaching 45 m,
-flamethrower, blade and grapple on the small chassis: 182 kg, 87 of 118 points, the root
+flamethrower, blade and grapple on the small chassis: 182 kg, 87 of 150 points, the root
 chassis' 100 electricity; it spawns holding the laser) or `mechanic` (the standard build with a
 repair module on the chassis' back, **Field repair**) or `stoker` (a combustion hybrid on the
 medium combustion chassis: an engine on its roof drives its legs on fuel, the flamethrower burns

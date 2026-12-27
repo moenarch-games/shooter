@@ -836,35 +836,17 @@ pub fn room_for_a_part(build: &Assembly) -> bool {
     build.parts().len() < MAX_PARTS
 }
 
-/// A build that lays out but costs more build points than the beta catalog allows: the
-/// standard build with a rail gun, a rocket launcher and a battery more on the chassis' back.
+/// The armory fixture lays out but exceeds the beta build budget.
 #[cfg(test)]
 pub(crate) fn over_budget() -> Assembly {
-    use shooter_sim::robot::parts::{BATTERY, CHASSIS_S, RAIL_GUN, ROCKET_LAUNCHER};
-    use shooter_sim::robot::{Face, STANDARD};
-    let mut bench = Workbench::new(STANDARD);
-    let back = |u, v| CHASSIS_S.socket(Face::NegX, u, v).unwrap();
-    for (kind, socket) in [
-        (RAIL_GUN.id, back(0, 0)),
-        (ROCKET_LAUNCHER.id, back(2, 0)),
-        (BATTERY.id, back(3, 0)),
-    ] {
-        bench.hand = Some(kind);
-        bench.place(PartId(0), socket).unwrap();
-    }
-    assert!(matches!(
-        bench.check(),
-        Err(AssemblyError::OverBudget { .. })
-    ));
-    *bench.draft()
+    shooter_sim::robot::ARMORY
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use shooter_sim::robot::parts::{
-        BATTERY, BEAM_LONG, CHASSIS_L, CHASSIS_M, CHASSIS_S, ENERGY_RIFLE, LASER, RAIL_GUN,
-        ROCKET_LAUNCHER, SHOTGUN, WHEEL,
+        BATTERY, BEAM_LONG, CHASSIS_L, CHASSIS_M, CHASSIS_S, ENERGY_RIFLE, LASER, SHOTGUN, WHEEL,
     };
     use shooter_sim::robot::{
         EFFICIENCY_COIL, Face, HEAVY, LONG_BARREL, OVERCHARGER, RAPID_CYCLER, STANDARD,
@@ -987,21 +969,19 @@ mod tests {
 
     #[test]
     fn going_over_the_budget_is_allowed_on_the_bench_but_not_valid() {
-        let mut bench = holding(&RAIL_GUN);
-        let back = |u, v| CHASSIS_S.socket(Face::NegX, u, v).unwrap();
-        bench.place(PartId(0), back(0, 0)).unwrap();
-        bench.hand = Some(ROCKET_LAUNCHER.id);
-        bench.place(PartId(0), back(2, 0)).unwrap();
-        assert!(bench.check().is_ok(), "117 of 118 points");
-        bench.hand = Some(BATTERY.id);
-        bench.place(PartId(0), back(3, 0)).unwrap();
+        let mut bench = Workbench::new(shooter_sim::robot::WARDEN);
+        assert!(bench.check().is_ok());
+        bench.hand = Some(SHOTGUN.id);
+        bench
+            .place(PartId(0), CHASSIS_M.socket(Face::PosX, 1, 2).unwrap())
+            .unwrap();
         let budget = bench.budget();
         assert!(budget.points > budget.build_points, "{budget:?}");
         assert!(matches!(
             bench.check(),
             Err(AssemblyError::OverBudget { .. })
         ));
-        // Taking the battery off makes it valid again.
+        // Taking the shotgun off makes it valid again.
         bench.remove().unwrap();
         assert!(bench.check().is_ok());
     }

@@ -6,7 +6,7 @@
 //! cargo run -p shooter-client --release --example robot_gallery -- <directory>
 //! ```
 //!
-//! writes `rifle.ppm` (the energy rifle at rest), `presets.ppm` (the presets: the standard build and the five roles, shooter#183),
+//! writes `rifle.ppm` (the energy rifle at rest), `presets.ppm` (the presets: Ranger and the five roles, shooter#183),
 //! `loadouts.ppm` (the five former named loadouts and the mechanics fixtures: the biped, the
 //! robo-dog and the paired turret with its rotor and hinge turned by the simulation),
 //! `poses.ppm` (the standard build as the simulation poses it: standing, two moments of its
@@ -238,7 +238,7 @@ fn main() -> Result<(), String> {
         &out.join("loadouts.ppm"),
     )?;
 
-    // The presets a person picks from (shooter#183): the standard build and the five roles, each
+    // The presets a person picks from (shooter#183): Ranger and the five roles, each
     // as the simulation spawns it, a little further apart (the wheeled and tracked ones are wide).
     let presets: Vec<Assembly> = shooter_sim::robot::LOADOUTS
         .iter()

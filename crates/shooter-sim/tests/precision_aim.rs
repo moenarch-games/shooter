@@ -805,21 +805,65 @@ fn a_turret_keeps_tracking_while_its_chassis_moves() {
         worst < 0.1,
         "the barrel stays on the target: {worst} rad, {off:?}"
     );
+}
 
-    // The warden, a default build, tracks with its roof turret's rotor on the same button.
-    let warden = shooter_sim::robot::loadout("warden").unwrap();
-    let layout = Layout::of(&warden);
-    let preset = Bindings::preset(&layout);
-    assert_eq!(preset.check(&layout), Ok(()));
-    let actions = preset.act(&layout, &mut BindingState::default(), aim_held());
-    assert!(actions.motors.tracking());
-    assert!(
-        layout
-            .actuators
-            .iter()
-            .filter(|actuator| matches!(actuator.kind, shooter_sim::mechanics::Actuator::Joint(_)))
-            .all(|actuator| actuator_tracks(&actions.motors, actuator.part))
-    );
+#[test]
+fn every_preset_tracks_and_fires_from_all_its_arms() {
+    let point = [-250., 450., 1_500.];
+    for (name, build) in shooter_sim::robot::LOADOUTS {
+        let mut session = host(build);
+        let layout = Layout::of(&build);
+        let preset = Bindings::preset_of(&build);
+        assert_eq!(preset.validate(&build), Ok(()), "{name}");
+        track(&mut session, point, 120, |session, tick| {
+            if tick < 90 {
+                return;
+            }
+            for gun in BETA.weapons(&build) {
+                if aim::AimArm::carrying(&build, gun.part).is_some() {
+                    let error = off_target(session, gun.part, point);
+                    assert!(
+                        libm::cosf(error) >= CONVERGENCE_COS,
+                        "{name}: {:?} off by {error} rad on tick {tick}",
+                        gun.part
+                    );
+                }
+            }
+        });
+        let pressed = Pressed {
+            buttons: (1 << AIM_BUTTON) | (1 << ALL_GUNS_BUTTON),
+            ..Pressed::default()
+        };
+        let actions = preset.act(&layout, &mut BindingState::default(), pressed);
+        let (yaw, pitch) = aiming_at(&session, point);
+        input(
+            &mut session,
+            121,
+            Intent {
+                yaw,
+                pitch,
+                motors: actions.motors,
+                triggers: actions.triggers,
+                ..Intent::IDLE
+            },
+        );
+        session.step().unwrap();
+        for gun in BETA.weapons(&build) {
+            let Some(arm) = aim::AimArm::carrying(&build, gun.part) else {
+                continue;
+            };
+            for joint in arm.joints() {
+                assert!(actuator_tracks(&actions.motors, joint), "{name}: {joint:?}");
+            }
+            assert!(
+                session.events.iter().any(
+                    |e| matches!(e, shooter_sim::Event::Fired {part, ..} if *part == gun.part)
+                ),
+                "{name}: {:?} did not fire",
+                gun.part
+            );
+        }
+    }
 }
 
 fn actuator_tracks(motors: &Motors, part: PartId) -> bool {

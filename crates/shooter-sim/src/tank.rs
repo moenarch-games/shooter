@@ -17,6 +17,8 @@ pub const WHEEL_SPEED_UNITS: f32 = 500.0;
 pub const TRACK_SPEED_UNITS: f32 = 420.0;
 /// Reference ticks to cruising speed. Braking takes half as long.
 pub const WINDUP_TICKS: f32 = 30.0;
+/// Mass in kg at which the drive takes exactly the reference windup time.
+pub const REFERENCE_MASS_KG: f32 = 350.0;
 /// How fast A and D turn it (radians a second): a half turn in about half a second.
 pub const TURN_RATE: f32 = 6.0;
 
@@ -78,7 +80,8 @@ pub(crate) fn drive(
     handling: Handling,
 ) -> ([f32; 3], f32) {
     let mass = f32::from(u16::try_from(kg).unwrap_or(u16::MAX));
-    let load = ((mass - 300.) / 180.).clamp(-1., 1.) * f32::from(handling.load) / 1000.;
+    let load =
+        ((mass - REFERENCE_MASS_KG) / 180.).clamp(-1., 1.) * f32::from(handling.load) / 1000.;
     let ticks = WINDUP_TICKS + 5. * load;
     let v = accelerate(heading, velocity, input.0, top, ticks);
     let speed_squared = ((v[0] * v[0] + v[2] * v[2]) / (top * top).max(1.)).min(1.);
@@ -142,6 +145,7 @@ mod tests {
             drive([1., 0.], [speed, 0., 0.], (forward, -1), 600., kg, handling)
         };
         let sim = Handling::SIMULATION;
+        assert_eq!(response(350, 0., 1, sim).0[0], 600. / WINDUP_TICKS);
         assert!(response(160, 0., 1, sim).0[0] > response(470, 0., 1, sim).0[0]);
         assert!(response(160, 600., 1, sim).1 > response(470, 600., 1, sim).1);
         assert_eq!(response(470, 0., 0, sim).1, TURN_RATE);

@@ -203,7 +203,7 @@ pub struct Traction {
 
 /// What a leg carries at full speed (kg, provisional, shooter#58): a robot heavier than its
 /// connected legs carry walks slower in proportion, down to half speed.
-pub const LEG_CAPACITY_KG: u32 = 100;
+pub const LEG_CAPACITY_KG: u32 = 150;
 /// A robot on one leg hops (Atlas D2.i74.1, D2.i58.2): each hop leaves the ground at 1.8 m/s
 /// (about 16 cm up and 0.37 s in the air)...
 pub const HOP_RISE_SUBUNITS_PER_TICK: i32 = subunits_per_tick(180);
@@ -219,11 +219,17 @@ impl Traction {
         stride: Some(0),
     };
 
+    /// Mass in kg carried without load slowdown in Simulation handling.
+    #[must_use]
+    pub fn capacity_kg(legs: u8) -> u32 {
+        u32::from(legs) * LEG_CAPACITY_KG
+    }
+
     /// Its speed for carrying `load_kg` on `legs` legs, in thousandths: all of it within
     /// [`LEG_CAPACITY_KG`] a leg, less in proportion beyond, never under half.
     #[must_use]
     pub fn load_permille(legs: u8, load_kg: u32) -> u16 {
-        let capacity = u32::from(legs) * LEG_CAPACITY_KG;
+        let capacity = Self::capacity_kg(legs);
         let permille = (capacity * 1_000).checked_div(load_kg).unwrap_or(1_000);
         u16::try_from(permille.clamp(500, 1_000)).unwrap_or(1_000)
     }

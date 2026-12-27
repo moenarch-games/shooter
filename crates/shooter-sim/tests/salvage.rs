@@ -275,7 +275,7 @@ fn a_claim_mounts_the_weapon_with_its_health_and_it_is_held_and_fires() {
 
 #[test]
 fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
-    // A brawler: its front is full. A laser swaps with its held flamethrower, which drops.
+    // A brawler: its front is full. A laser replaces the turret shotgun, which drops.
     let mut session = match_of(2, BRAWLER);
     let mut laser = Salvage {
         carrier: None,
@@ -303,10 +303,30 @@ fn with_no_free_mount_the_held_weapon_is_swapped_or_the_claim_refused() {
         BRAWLER.part(held.part).unwrap().kind
     );
     assert_eq!(dropped.from, 0);
-    // A rail gun fits nowhere: refused, and it stays.
+    // The arm can carry the larger rail gun too. On the fixed flamethrower
+    // mount the neighbouring blade blocks its second cell.
     let mut session = match_of(2, BRAWLER);
     laser.kind = RAIL_GUN.id;
     laser.health = 60;
+    session.salvage.push(laser);
+    press(&mut session, &[0]);
+    assert_eq!(
+        session.fighters[0].build.part(held.part).unwrap().kind,
+        RAIL_GUN.id
+    );
+    // Select the fixed gun and try the same swap.
+    let mut session = match_of(2, BRAWLER);
+    step(
+        &mut session,
+        &[Intent {
+            select: Some(Select::Weapon(shooter_sim::Weapon::Flamethrower)),
+            ..Intent::IDLE
+        }],
+    );
+    assert_eq!(
+        session.fighters[0].arsenal.held.weapon,
+        shooter_sim::Weapon::Flamethrower
+    );
     session.salvage.push(laser);
     let before = session.fighters[0].build;
     press(&mut session, &[0]);
