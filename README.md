@@ -336,7 +336,8 @@ supplies and routine bot waypoints stay outside the rooms. See the [Drydock entr
   the north and the south wall runs a 3 m observation gallery, 4 m deep, with low cover and a
   railing at its edge and thrusters on it, reached by a 12 m ramp along the side wall, a jump pad
   in front of it (8.85 m/s up, 4.5 m/s toward it) or the
-  grapple (hooked on the wall above it, from the stage); under it a 2.6 m high passage runs from
+  grapple from the stage, hooked onto the span between the workshop roofs. Under the gallery a
+  2.6 m high passage runs from
   behind its ramp to a control booth, a 7 m room in the corner with a doorway onto the floor and
   one into the passage, each screened by a 2 m blast screen with a way out at least 2.4 m wide.
   A 4 m deep test bay in each side wall (behind a screen of its own, open north and south), a

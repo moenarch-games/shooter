@@ -21,7 +21,7 @@
 //! - **3 m:** an observation gallery along the north (and the south) wall, 4 m deep, with low
 //!   cover and a railing at its edge, instrument pipes on the wall behind it and thrusters on it:
 //!   a 12 m ramp climbs it along the side wall, a jump pad in front of it throws a fighter onto
-//!   it, and the grapple reaches it by the wall above it.
+//!   it, and the grapple reaches it by the span between the workshop roofs.
 //!
 //! The stage, the assembly lines, the booths and the ramps cut sightlines over the central floor.
 //! The booths have two doorways, the passages under the galleries open along their whole length
@@ -127,6 +127,20 @@ fn stage() -> Vec<Placement> {
 /// The north half's placements (the south half is the same turned half a turn).
 fn north() -> Vec<Placement> {
     let mut out = Vec::new();
+    // Bridge the workshop roofs at the service lane. The original grapple
+    // from the stage needs a high face here, within reach above the gallery.
+    for x in [-200, 200] {
+        out.push(place(Module::HullRib, x, 420, -CIRCUIT - 30, Turn::None));
+    }
+    for x in [-300, -100, 100, 300] {
+        out.push(place(
+            Module::WallTallUpper,
+            x,
+            500,
+            -CIRCUIT - 30,
+            Turn::None,
+        ));
+    }
     // The north gallery: a 20 m deck, 4 m deep, along the north wall from the west wall to x 4 m.
     for i in 0..10 {
         out.push(place(
