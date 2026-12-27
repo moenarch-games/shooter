@@ -918,7 +918,10 @@ Click a part and it shows where it fits best (`builder::placing`): guns up front
 wheels low and outside, plates in front, supplies behind, beside its like on the other side. It
 faces the way it works on every mount, read off the shipped builds, so a gun on a flank still points
 forward. The view turns to it. Enter or Place puts it there; or click any lit mount to place a copy, or
-drag the part from its card. Sockets hidden behind other parts are not shown. The
+drag the part from its card. Teal rings show compatible mounts. An orange plus marks the
+anchor and orange squares mark the other visible sockets the part will occupy. The camera
+leaves room for the suggested part, including a complete aim arm. Hovering over a different
+mount keeps the camera still. Sockets hidden behind other parts are not shown. The
 socket under the pointer is the cell of the face the pointer is over, found by a ray from the
 camera through the pointer into the parts' boxes (#124), so crowded faces, cells beside a taken
 footprint, large parts and turned parents resolve to the cell actually under it; over a part
@@ -1180,7 +1183,8 @@ to your previous aim. The match continues and you can take damage.
 - Pick a part and move the mouse towards the robot. A [translucent model](docs/captures/workshop/cursor.jpg)
   follows the pointer. **Teal rings** mark visible mounts where that part fits. Move near a ring
   to snap the model into place and see its orientation. The [active ring](docs/captures/workshop/desktop-reassemble.jpg)
-  turns orange with a plus. Click once or drop the card there to install. On touch, drag the card
+  turns orange with a plus. Orange squares show additional visible sockets the part needs,
+  including any extra space for its mod. Click once or drop the card there to install. On touch, drag the card
   or tap a mount to preview it and tap again to install.
 - **V** or Enter uses the previewed mount. Away from the robot the shortcut uses the suggested
   mount, preferring the previous location of a lost part and then the best free socket.

@@ -64,7 +64,7 @@ use super::{
 };
 use crate::camera::FOV_Y;
 use crate::gfx::World;
-use crate::overlay::palette::{GRAPHITE, MUTED, OLIVE, ORANGE, PALE, RED, STEEL};
+use crate::overlay::palette::{GRAPHITE, MUTED, OLIVE, ORANGE, PALE, RED, STEEL, TEAL};
 use crate::overlay::{Painter, mod_name, prose_width, srgb, text_width};
 use crate::robots::track::rest_frame;
 use crate::robots::{RobotState, RobotView, Robots};
@@ -367,6 +367,30 @@ impl Camera {
             size,
             scale: size.y / units_high,
         }
+    }
+
+    /// Distance along this view that leaves a margin around every corner.
+    /// The stage is off centre, so a corner nearer the eye also sees more
+    /// of the sideways slide that centres the robot between the panels.
+    fn fit_distance(
+        &self,
+        corners: impl Iterator<Item = Vec3>,
+        target: Vec3,
+        stage: Rect,
+        fill: f32,
+    ) -> f32 {
+        let half = Vec2::new(stage.width, stage.height).max(Vec2::ONE) * 0.5;
+        let offset = Vec2::new(stage.x, stage.y) + half - self.size / (2. * self.scale);
+        let focal = self.focal * self.size.y / (2. * self.scale);
+        corners
+            .map(|corner| {
+                let delta = corner - target;
+                let depth = delta.dot(self.back);
+                let across = Vec2::new(delta.dot(self.right), -delta.dot(self.up));
+                let extent = (across * focal + offset * depth).abs() / (half * fill);
+                depth + extent.max_element()
+            })
+            .fold(0., f32::max)
     }
 
     /// Where `point` is drawn (layout units), if it is in front of the camera.
@@ -1043,22 +1067,12 @@ impl Builder {
             return self.bench.propose_move(moving, parent, socket, turn);
         }
         let mut proposal = self.bench.propose(kind, parent, socket, turn);
-        if let Some(field) = &self.field {
-            let item = field.nearby.iter().find(|i| Some(i.id) == field.selected)?;
-            proposal.part.modification = item.modification;
+        if self.field.is_some() {
             // The Workshop allows over-budget drafts. A live click has to
-            // pass the match's full rules immediately, including the mod.
-            proposal.verdict = proposal.verdict.and_then(|build| {
-                let mut candidate = build.candidate();
-                if let Some(part) = candidate
-                    .parts
-                    .iter_mut()
-                    .find(|p| p.id == proposal.part.id.0)
-                {
-                    part.modification = item.modification.map(|m| m.0);
-                }
-                BETA.validate(&candidate)
-            });
+            // pass the match's full rules, with the same mod as the footprint.
+            proposal.verdict = proposal
+                .verdict
+                .and_then(|build| BETA.validate(&build.candidate()));
         }
         if let Some(size) = self.arm.filter(|_| kind == ROTOR.id) {
             proposal.footprint = BENCH.arm_footprint(draft, parent, socket, turn);
@@ -1849,32 +1863,61 @@ impl Builder {
         } else {
             boxes(&draft)
         };
-        let (low, high) = parts.iter().flat_map(PartBox::corners).fold(
+        self.swing();
+        // Leave room for the Workshop suggestion (including a whole arm),
+        // never the changing hover. Moving to a socket must not move it away.
+        let suggestion = self
+            .pinned
+            .and_then(|pin| self.held_proposal(pin.part, pin.socket));
+        let preview = suggestion
+            .as_ref()
+            .filter(|_| frames.is_none())
+            .and_then(|p| p.verdict.as_ref().ok())
+            .map(boxes);
+        // In the field keep the outlined missing parts in view, too.
+        let missing = self.field.iter().zip(frames).flat_map(|(field, frames)| {
+            field
+                .lost
+                .iter()
+                .map(|(_, was)| placed_box(*was, frames.root()))
+        });
+        let corners = preview
+            .as_deref()
+            .unwrap_or(&parts)
+            .iter()
+            .copied()
+            .chain(missing)
+            .flat_map(|part| part.corners());
+        let (low, high) = corners.clone().fold(
             (Vec3::splat(f32::MAX), Vec3::splat(f32::MIN)),
             |(low, high), corner| (low.min(corner), high.max(corner)),
         );
         let mut target = (low + high) / 2.0;
-        if frames.is_some() && !self.compact() {
-            target.y -= (high.y - low.y) * 0.10;
-        }
         // Far enough that the robot fits the room between the panels.
         let stage = self.stage_rect();
         let high_units = self.units_high();
         #[allow(clippy::cast_precision_loss)]
         let wide_units = self.size.0 as f32 / self.scale();
-        let share = (stage.height.min(stage.width * 1.5) / high_units).clamp(0.3, 1.0);
-        let reach = ((high - low).length() / 2.0).max(0.3);
-        let near = if self.compact() || self.field.is_some() {
-            0.76
-        } else {
-            0.86
-        };
+        // Orbit about world up so a leaning or toppling robot never rolls the view.
+        let azimuth = self.azimuth;
+        let direction = Vec3::new(
+            self.elevation.cos() * azimuth.cos(),
+            self.elevation.sin(),
+            self.elevation.cos() * azimuth.sin(),
+        );
+        let lens = Camera::new(direction, Vec3::ZERO, self.size, high_units);
+        // The live stage already excludes the HUD and its gutters. On
+        // the bench leave room for the toolbars and overhanging meshes.
+        let fill = if frames.is_some() { 0.96 } else { 0.88 };
+        let fit = lens.fit_distance(corners, target, stage, fill);
+        // Keep enough stand-off for a very small build or one seen end-on.
+        let reach = (high - low).length() * 0.5;
         let ease = if self.seconds > 0.0 {
             1.0 - (-8.0 * self.seconds).exp()
         } else {
             1.0
         };
-        let distance = (reach * 1.9 + 0.35) * self.zoom * (near / share);
+        let distance = fit.max(reach * 1.25 + 0.25) * self.zoom;
         let distance = self
             .distance
             .map_or(distance, |now| now + (distance - now) * ease);
@@ -1890,14 +1933,6 @@ impl Builder {
         let aside = (subject - target) * ((1.0 - self.zoom) * 1.8).clamp(0.0, 1.0);
         self.aside += (aside - self.aside) * ease;
         target += self.aside;
-        self.swing();
-        // Orbit about world up so a leaning or toppling robot never rolls the view.
-        let azimuth = self.azimuth;
-        let direction = Vec3::new(
-            self.elevation.cos() * azimuth.cos(),
-            self.elevation.sin(),
-            self.elevation.cos() * azimuth.sin(),
-        );
         // Below the chassis, slide along the floor instead of zooming into
         // the robot as the camera boom points down.
         let mut desired = target + direction * distance;
@@ -1925,7 +1960,13 @@ impl Builder {
         let slide = straight.right * (-centre.x * depth * wide_units / high_units)
             + straight.up * (-centre.y * depth);
         self.eye += slide;
-        self.camera = Camera::new(self.eye, target + slide, self.size, high_units);
+        // The slide itself can cross a workshop ceiling after the boom
+        // lifted over a wall. Shorten along the shifted ray, preserving aim.
+        if let Some(world) = world {
+            let reach = crate::camera::clear_reach(world, target, self.eye);
+            self.eye = target + (self.eye - target).clamp_length_max(reach);
+        }
+        self.camera = Camera::new(self.eye, self.eye - straight.back, self.size, high_units);
         // Project the socket previews and pointer rays through the exact lens
         // used for this frame, including while entering live build mode.
         if let Some(frames) = frames
@@ -1997,14 +2038,11 @@ impl Builder {
         self.proposal = if quiet {
             None
         } else {
-            let pinned = self
-                .pinned
-                .filter(|_| !self.dragging || self.on_panel())
-                .map(|pin| (pin.part, pin.socket));
-            pointed
-                .map(|spot| (spot.part, spot.socket))
-                .or(pinned)
-                .and_then(|(part, socket)| self.held_proposal(part, socket))
+            match pointed {
+                Some(spot) => self.held_proposal(spot.part, spot.socket),
+                None if !self.dragging || self.on_panel() => suggestion,
+                None => None,
+            }
         };
         if let Some(proposal) = &self.proposal {
             self.preview_frame = transform(proposal.parent(), true);
@@ -2077,8 +2115,8 @@ impl Builder {
                 dotted_box(&mut painter, &project, part, srgb(MUTED, 0.6));
             }
         }
-        self.bench_targets(&mut painter);
         self.blueprint(&mut painter, &project);
+        self.bench_targets(&mut painter);
         self.panels(&mut painter, kit_missing.as_deref());
 
         // The bench's lamp comes over the person's left shoulder: the side they work on is lit,
@@ -2095,34 +2133,73 @@ impl Builder {
         (scene, painter.quads)
     }
 
-    /// Workshop socket cells. A live match has its own moving targets.
-    fn bench_targets(&self, painter: &mut Painter) {
-        let holding = self.bench.hand.is_some();
-        for spot in &self.spots {
-            if !spot.visible {
-                continue;
-            }
-            let (size, color) = if holding && spot.fits {
-                let size = if self.fingers { 13.0 } else { 9.0 };
-                (size, srgb(OLIVE, 0.95))
-            } else if holding {
-                continue;
+    /// Lit sockets and their pick regions use the same projected centres.
+    /// Paint the active ring last so a crowded neighbour cannot hide it.
+    fn mount_targets(&self, painter: &mut Painter, snapped: bool) {
+        let preview = self
+            .proposal
+            .as_ref()
+            .filter(|p| snapped && p.verdict.is_ok());
+        let mut focus = None;
+        let mark = |painter: &mut Painter, at: Vec2, active: bool| {
+            let outer = if active {
+                13.
+            } else if self.fingers {
+                10.
             } else {
-                (3.0, srgb(PALE, 0.35))
+                8.
             };
-            let corner = spot.at - Vec2::splat(size / 2.0);
-            if holding {
-                // A dark rim, to stand out on a yellow robot.
+            let mut disc = |radius: f32, colour, opacity| {
                 painter.round_rect(
-                    corner.x - 1.5,
-                    corner.y - 1.5,
-                    size + 3.0,
-                    size + 3.0,
-                    size / 2.0 + 1.5,
-                    srgb(GRAPHITE, 0.8),
+                    at.x - radius,
+                    at.y - radius,
+                    radius * 2.,
+                    radius * 2.,
+                    radius,
+                    srgb(colour, opacity),
                 );
+            };
+            disc(outer + 2., GRAPHITE, 0.95);
+            disc(outer, if active { ORANGE } else { TEAL }, 1.);
+            disc(outer - 3., GRAPHITE, 0.95);
+            if active {
+                painter.rect(at.x - 6., at.y - 1.5, 12., 3., srgb(PALE, 1.));
+                painter.rect(at.x - 1.5, at.y - 6., 3., 12., srgb(PALE, 1.));
+            } else {
+                disc(2., PALE, 1.);
             }
-            painter.round_rect(corner.x, corner.y, size, size, size / 2.0, color);
+        };
+        for spot in self.spots.iter().filter(|spot| spot.visible) {
+            if let Some(p) = preview.filter(|p| p.parent() == spot.part) {
+                if p.socket() == spot.socket {
+                    focus = Some(spot.at);
+                    continue;
+                }
+                // A second seat may be unable to serve as an anchor itself.
+                if p.footprint.contains(&spot.socket) {
+                    let at = spot.at;
+                    painter.round_rect(at.x - 9., at.y - 9., 18., 18., 4., srgb(GRAPHITE, 0.95));
+                    painter.frame(at.x - 7., at.y - 7., 14., 14., 3., srgb(ORANGE, 1.));
+                    continue;
+                }
+            }
+            if spot.fits {
+                mark(painter, spot.at, false);
+            }
+        }
+        if let Some(at) = focus {
+            mark(painter, at, true);
+        }
+    }
+
+    fn bench_targets(&self, painter: &mut Painter) {
+        if self.bench.hand.is_some() {
+            self.mount_targets(painter, true);
+        } else {
+            for spot in self.spots.iter().filter(|spot| spot.visible) {
+                let corner = spot.at - Vec2::splat(1.5);
+                painter.round_rect(corner.x, corner.y, 3., 3., 1.5, srgb(PALE, 0.35));
+            }
         }
     }
 
@@ -2141,7 +2218,9 @@ impl Builder {
                 RED
             };
             let parent = proposal.parent();
-            self.footprint(painter, parent, &proposal.footprint, srgb(colour, 0.9));
+            if proposal.verdict.is_err() {
+                self.footprint(painter, parent, &proposal.footprint, srgb(colour, 0.9));
+            }
             for (cell, holder) in &proposal.blocked {
                 if let Some(spot) = self.spot(parent, *cell)
                     && spot.facing
@@ -2160,7 +2239,9 @@ impl Builder {
                     srgb(colour, 1.0),
                 );
             }
-            if let Some(spot) = self.spot(parent, proposal.socket()) {
+            if proposal.verdict.is_err()
+                && let Some(spot) = self.spot(parent, proposal.socket())
+            {
                 painter.frame(
                     spot.at.x - 7.0,
                     spot.at.y - 7.0,
@@ -2322,6 +2403,37 @@ mod tests {
 
     fn armed_walker(size: ArmSize) -> shooter_sim::Session {
         walker_with_gun(size, shooter_sim::robot::parts::ENERGY_RIFLE.id)
+    }
+
+    #[test]
+    fn both_arm_previews_fit_and_hover_keeps_the_roof_still() {
+        for size in [ArmSize::Small, ArmSize::Large] {
+            let mut b = Builder::new(shooter_sim::mechanics::fixtures::biped(), Stage::Workshop);
+            b.look_from(0.1, 1.0);
+            b.act(Target::AimArm(size));
+            b.mouse(false, false);
+            b.frame(None, 1280, 720, 0.);
+            let preview = b.proposal().unwrap().verdict.unwrap();
+            let stage = b.stage_rect();
+            for corner in boxes(&preview).iter().flat_map(PartBox::corners) {
+                assert!(stage.contains(b.camera.screen(corner).unwrap()));
+            }
+            let view = b.view_line();
+            for u in [0, 1] {
+                let socket = CHASSIS_L.socket(Face::PosZ, u, 1).unwrap();
+                assert!(b.point_at(PartId(0), socket));
+                b.frame(None, 1280, 720, 0.);
+                assert_eq!(b.view_line(), view);
+                let proposal = b.proposal().unwrap();
+                assert_eq!(proposal.socket(), socket);
+                assert_eq!(proposal.footprint.len(), 2);
+                assert!(proposal.verdict.is_ok());
+            }
+            let expected = b.proposal().unwrap().verdict.unwrap();
+            b.mouse(false, true);
+            b.mouse(false, false);
+            assert_eq!(b.bench.draft(), &expected);
+        }
     }
 
     #[test]
