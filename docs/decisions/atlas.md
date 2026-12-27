@@ -1484,6 +1484,10 @@ whether resupply locks movement or firing (Q2.i123.3).
   shotgun carries the efficiency coil instead of the heat sink, standard and marksman unchanged.
 - **Q2.i46.5**: Layout details of the three arenas: topology, destructible pieces, pickup points
   and each map's player capacity (D2.i46.11, D2.i46.12).
+  The owner requested larger maps with more corners and rooms to rebuild under cover
+  (2026-12-27). This supersedes the earlier sizes below for the playable arenas. The current
+  layout adds roofed, two-exit rooms beyond the resupply lanes or at the ends of the halls.
+  Their protection comes from solid cover. Dimensions and room counts remain tunable.
   Defaults in use until decided (shooter#48, #82): the map catalog (`shooter_sim::maps`) holds
   two interim greybox maps, the default `greybox-yard` (76 m, a raised walkway, recommending 6 to
   12 players, 14 spawn points; owner request #82) and the 40 m `greybox`, the test

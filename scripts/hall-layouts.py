@@ -71,8 +71,16 @@ def overhead(parts):
             hall_parts.PARTS.setdefault(p["key"], (size, simpler(builder)))
 
 
+def extend_ends(hall):
+    """Leave a cross aisle and 10 m for the kit-built rooms at either end.
+    Keep the ramps, machinery and freight lanes where they meet the crossing."""
+    hall["depth"] += 24
+    return hall
+
+
 def terminal():
-    yard = plan("terminal", 40, 56, 73)
+    yard = extend_ends(plan("terminal", 40, 56, 73))
+    end = yard["depth"] // 2
     # Open a cross aisle between the quay and the two long stacks. Keep the
     # centre under the hoist open and stagger the southern loading islands.
     parts = yard["parts"]
@@ -94,15 +102,21 @@ def terminal():
             ]
         )
         # Glazed barriers above the low quay keep jumpers inside the play area.
-        for z in range(-26, 28, 4):
+        for z in range(-end + 2, end, 4):
             parts.append(part("observation", s * 20.34, z, -s % 4, 1.35))
         for x in range(-18, 20, 4):
-            parts.append(part("observation", x, s * 28.34, 1 + s, 1.35))
+            parts.append(part("observation", x, s * (end + 0.34), 1 + s, 1.35))
+        # A second bank keeps the boundary above the new roofs.
+        for x in range(-18, 20, 4):
+            parts.append(part("observation", x, s * (end + 0.34), 1 + s, 5.61))
+        for z in range(end - 14, end, 4):
+            for side in (-1, 1):
+                parts.append(part("observation", side * 20.34, s * z, -side % 4, 5.61))
     return yard
 
 
 def laboratory():
-    lab = plan("laboratory", 32, 48, 73)
+    lab = extend_ends(plan("laboratory", 32, 48, 73))
     # Interleave the specimen banks with transverse cuts into the outside aisles.
     parts = lab["parts"]
     parts[:] = [
@@ -121,11 +135,15 @@ def laboratory():
                 part("bench", s * 3, 18, 1),
             ]
         )
+    # The north observation windows overlook the rooms from above the canopy.
+    for p in parts:
+        if p["key"] == "observation" and p["turn"] == 0:
+            p["at"][1:] = [4.25, -lab["depth"] / 2 + 0.38]
     return lab
 
 
 def foundry():
-    hall = plan("foundry", 40, 56, 73)
+    hall = extend_ends(plan("foundry", 40, 56, 73))
     # Both lifts run, half a cycle apart. They open the passage roofs north of the ramps. A
     # second crossing in front of the furnace joins the roofs and drops onto the casting line,
     # which carries its riders back to the middle.
@@ -173,6 +191,11 @@ def foundry():
         parts.append(part("gantry", x, 16, 0, 8.52))
     parts.append(part("hoist", -4, 16, 0, 5.02))
     parts.append(part("ladle", 0, 24))
+    # Move the wall fittings with the shell, above the room roofs.
+    for p in parts:
+        x, y, z = p["at"]
+        if abs(z) > 27 and (p["key"] in ("louvre", "cables") or p["key"].startswith("sign-sector")):
+            p["at"] = [x, max(y, 5.4), z + (12 if z > 0 else -12)]
     overhead(parts)
     return hall
 

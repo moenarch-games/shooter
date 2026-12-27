@@ -258,7 +258,10 @@ impl Station {
 
     pub(crate) fn weapon(self, half: i32) -> crate::robot::PartType {
         use crate::robot::parts;
-        let outside = self.center.x.abs().max(self.center.z.abs()) == half - REACH_UNITS;
+        // The service circuit still stocks the long-range guns. The new rooms
+        // sit beyond it, between the circuit and the perimeter wall.
+        let outside = self.center.x.abs().max(self.center.z.abs())
+            == half - crate::rooms::DEPTH - REACH_UNITS;
         match self.resource {
             Resource::Energy if outside => parts::RAIL_GUN,
             Resource::Energy => parts::LASER,

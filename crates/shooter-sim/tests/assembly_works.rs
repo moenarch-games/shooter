@@ -148,14 +148,14 @@ fn high_places() -> [(&'static str, Vec3i); 6] {
 }
 
 /// No high place commands the floor and none hides from it: from each one a fighter sees at most
-/// half of the floor within 30 m (a bot's sight, the rail gun's useful reach) and at least a
+/// half of the combat floor within 30 m (a bot's sight, the rail gun's useful reach) and at least a
 /// sixth of it (sight is mutual: that much of the floor can shoot back). shooter#152 measured
 /// the bridge's middle at 43% before its changes and 42% after, the tower at 27% and 26%.
 #[test]
 fn the_high_ground_sees_and_is_seen_from_the_floor() {
     let arena = Arena::assembly_works();
     let world = arena.build_world(shooter_sim::player::GRAVITY).unwrap();
-    let floor = playtest::floor_points(&arena);
+    let floor = playtest::combat_floor(&arena);
     for (name, at) in high_places() {
         let seen = seen_from(&world, at, &floor, 3_000).len();
         let share = seen as f32 / floor.len() as f32;

@@ -498,10 +498,17 @@ pub fn drive_route(
     (session.local().feet(), highest)
 }
 
-/// Where a fighter can stand on `arena`'s floor, on a 2 m grid: no piece taller than a step
-/// stands there.
-pub fn floor_points(arena: &Arena) -> Vec<Vec3i> {
-    let half = arena.half_size - 100;
+/// Keep the same combat floor sample as the maps grow. Roofed workshops
+/// outside the resupply circuit should neither dilute a dominant perch's
+/// share nor count as places expected to return fire.
+pub fn combat_floor(arena: &Arena) -> Vec<Vec3i> {
+    let edge = arena
+        .stations
+        .iter()
+        .map(|s| s.center.x.abs().max(s.center.z.abs()))
+        .max()
+        .unwrap();
+    let half = edge + shooter_sim::resupply::REACH_UNITS - 100;
     let mut out = Vec::new();
     let mut x = -half;
     while x <= half {

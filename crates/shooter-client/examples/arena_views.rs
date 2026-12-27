@@ -11,7 +11,8 @@
 //! writes `overview.ppm` and `view-1.ppm`, `view-2.ppm`, … (the map's [`views`]) into the
 //! directory (default `target/arena-views`); the map defaults to `assembly-works` (or
 //! `proving-cell`, `drydock`). With `thumbnail` it writes only the main menu's preview of the
-//! map, `<map>.png` (shooter#154), as checked in under `crates/shooter-client/assets/maps`:
+//! map, `<map>.png` (shooter#154), as checked in under `crates/shooter-client/assets/maps`.
+//! With `workshop` it shows the approach and the view inside a northern rebuilding room.
 //!
 //! ```text
 //! for map in proving-cell assembly-works drydock; do
@@ -346,7 +347,23 @@ fn main() -> Result<(), String> {
                 (center + Vec3::new(2.4, 1.8, 3.2), center),
             )
         });
-    let shots = shots.chain(close);
+    let mut shots: Vec<_> = shots.chain(close).collect();
+    if mode.as_deref() == Some("workshop") {
+        let anchor = arena
+            .repair_anchors
+            .iter()
+            .min_by_key(|p| p.z)
+            .ok_or("no workshop")?;
+        #[allow(clippy::cast_precision_loss)]
+        let at = Vec3::new(anchor.x as f32 * 0.01, 1.8, anchor.z as f32 * 0.01);
+        shots = vec![
+            ("doors".into(), (at + Vec3::new(1.0, 0.4, 10.0), at)),
+            (
+                "inside".into(),
+                (at - Vec3::new(2.4, 0., 5.2), at + Vec3::X),
+            ),
+        ];
+    }
     for (name, (eye, target)) in shots {
         let lighting = shooter_client::scene::Lighting::of(map);
         let mut scene =

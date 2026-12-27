@@ -2,7 +2,7 @@
 //! robotic assembly factory repurposed for combat (owner decisions on shooter#52), built from
 //! asset-tooling's arena kit ([`crate::arena_kit`]).
 //!
-//! A 68 m square hall inside 10 m walls, point-symmetric (every placement in the north half has a
+//! An 88 m square hall inside 10 m walls, point-symmetric (every placement in the north half has a
 //! twin turned half a turn round the centre in the south), on three levels:
 //!
 //! - **Ground:** the central assembly floor, broken up by assembly cells (2 m barriers, 1.2 m
@@ -20,7 +20,7 @@
 //!   its foot or by the grapple.
 //!
 //! No long open lane runs the length of the hall: the mezzanines' parapets, the tower, the bay
-//! walls and the floor's 4 m pillars cut every sightline under about 35 m, and each high place
+//! walls and the floor's 4 m pillars break up sightlines across the central floor, and each high place
 //! is reached by at least two routes and seen from the other levels.
 //!
 //! Fourteen spawn points, none in sight of another, each facing its way out (shooter#152: a
@@ -34,8 +34,9 @@ use crate::physics::Vec3i;
 use crate::pickups::{ArenaModule, ModulePad};
 use crate::resupply::{self, Resource, Station};
 
-/// The floor spans ±34 m.
-pub const HALF_SIZE: i32 = 3_400;
+/// The service circuit and the rooms beyond it.
+const CIRCUIT: i32 = 3_400;
+pub const HALF_SIZE: i32 = CIRCUIT + crate::rooms::DEPTH;
 /// The perimeter's 60 cm walls stand just outside the floor.
 const WALL_LINE: i32 = HALF_SIZE + 30;
 /// The decks' top (3 m): a walkway section sits on its supports at 2.6 m.
@@ -243,12 +244,18 @@ impl Arena {
         // Under the bridge's middle, the 2 m assembly cradle (asset-tooling#838: the platform
         // block's walkable box).
         let middle = [place(Module::AssemblyCradle, 0, 0, 0, Turn::None)];
+        let rooms = crate::rooms::Workshops::square(HALF_SIZE, &[-1_600, 1_600]).screens(&[
+            // Screen the ends of the charging bays and the cross aisle behind the containers.
+            (2_810, -580, Turn::None),
+            (-350, -2_910, Turn::Half),
+        ]);
         let placements: Vec<Placement> = perimeter()
             .into_iter()
             .chain(middle)
             .chain(north.iter().copied())
             .chain(north.iter().map(|placement| placement.turned_half()))
-            .chain(resupply::screens(HALF_SIZE))
+            .chain(resupply::screens(CIRCUIT))
+            .chain(rooms.parts)
             .collect();
         let pieces = arena_kit::pieces(&placements);
         // Beside the bridge, 8.85 m/s up and 4.5 m/s toward it: over its edge onto its middle. At the
@@ -309,6 +316,9 @@ impl Arena {
             Vec3i::new(-3_100, 0, -3_100),
             Vec3i::new(3_100, 0, -3_100),
             Vec3i::new(3_200, 0, 0),
+            // Round the new screens, back toward the two bay entrances.
+            Vec3i::new(-900, 0, -3_100),
+            Vec3i::new(2_620, 0, -730),
             // The mezzanine ramp's foot and top, the deck and the bridge.
             Vec3i::new(-1_700, 0, -50),
             Vec3i::new(-1_700, DECK_TOP, -1_600),
@@ -372,6 +382,7 @@ impl Arena {
                     .iter()
                     .map(|point| Vec3i::new(-point.x, point.y, -point.z)),
             )
+            .chain(rooms.anchors)
             .collect();
         Self {
             half_size: HALF_SIZE,
@@ -391,7 +402,7 @@ impl Arena {
             // in the floor's east cell by its barrier, under the mezzanine's open end. None
             // within 9 m of a spawn point.
             stations: resupply::circuit(
-                HALF_SIZE,
+                CIRCUIT,
                 &[
                     Station {
                         center: Vec3i::new(2_050, 0, -400),

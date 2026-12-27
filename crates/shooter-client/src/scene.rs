@@ -196,7 +196,7 @@ fn build_inner(
     let mut instances = Vec::new();
     let placed = match art.filter(|_| !arena.placements.is_empty() || hall.is_some()) {
         Some(art) => Some(match hall {
-            Some(id) => art.hall(world, id),
+            Some(id) => art.hall(world, id, arena),
             None => art.draw(world, arena),
         }),
         None => {
