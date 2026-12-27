@@ -644,15 +644,27 @@ pub fn turn_about(axis: [f32; 3], from: [f32; 3], to: [f32; 3]) -> Option<i32> {
     Some(i32::from(angle as i16))
 }
 
+/// How far ahead of its muzzle (units, level, along the view) an arm's target is at least. A
+/// view steeply down puts the target under or behind the gun, where its heading means nothing
+/// and the rotor would swing about after it.
+const ARM_AHEAD_UNITS: f32 = 60.0;
+/// Past this heading (binary, 150°) a limited rotor stays at the stop it is on, so a target
+/// crossing behind the robot does not send the arm to the other stop and back.
+const ARM_BEHIND: i32 = 27_307;
+
 /// The servo angle (binary, 65 536 a turn) a tracking joint is told this tick (shooter#132,
 /// [`crate::mechanics::Command::Track`]): the angle that turns the first connected gun it
-/// carries (in part-ID order) to point from its muzzle at `point` (the camera's target), as
-/// far as a turn about its own axis can, from its `angle` now (radians, from its bodies) and
-/// within its `limits` (radians; a hinge or an arm's rotor). A target beyond its limits holds
-/// it at the nearer limit: the joint refuses the rest, and the gun's shots then converge only
-/// within their cone ([`aimed`]). A joint that carries no connected gun, or whose gun or target
-/// lies along its axis, holds where it is. `None` when `joint` is not a connected joint in
-/// `parts` (its robot's connected parts where they are, [`crate::Fighter::hitboxes`]).
+/// carries (in part-ID order) to point from its muzzle at `point` (the camera's target, seen
+/// along `yaw`), as far as a turn about its own axis can, from what `state` says of it: a
+/// joint's angle now (radians, from its bodies) and its limits (radians; a hinge or an arm's
+/// rotor). A target beyond its limits holds it at the nearer limit: the joint refuses the rest,
+/// and the gun's shots then converge only within their cone ([`aimed`]). A joint that carries no
+/// connected gun, or whose gun or target lies along its axis, holds where it is. `None` when
+/// `joint` is not a connected joint in `parts` (its robot's connected parts where they are,
+/// [`crate::Fighter::hitboxes`]).
+///
+/// An [`AimArm`]'s hinges take the target's elevation whatever its rotor still has to turn, and
+/// its elbow and wrist halve the pitch between them.
 ///
 /// The joint turns toward the angle at its servo's speed and torque and only while the pool
 /// pays its draw ([`crate::mechanics`]): the angle is a target, never a pose.
@@ -661,55 +673,72 @@ pub fn track(
     build: &Assembly,
     parts: &Hitboxes,
     joint: PartId,
-    angle: f32,
-    limits: Option<[f32; 2]>,
+    state: impl Fn(PartId) -> Option<(f32, Option<[f32; 2]>)>,
     point: [f32; 3],
+    yaw: u16,
 ) -> Option<i16> {
     let built = build.part(joint)?;
     let Kind::Joint(kind) = BETA.part_type(built.kind)?.kind else {
         return None;
     };
-    let joint_box = parts.boxes.iter().find(|part| part.part == joint)?;
+    let axes = |id: PartId| {
+        parts
+            .boxes
+            .iter()
+            .find(|part| part.part == id)
+            .map(|part| part.axes)
+    };
     let axis = match kind {
-        Joint::Hinge => joint_box.axes[0],
-        Joint::Rotor => joint_box.axes[2],
+        Joint::Hinge => axes(joint)?[0],
+        Joint::Rotor => axes(joint)?[2],
     };
     let binary = |radians: f32| -> i32 {
         #[allow(clippy::cast_possible_truncation)]
         let turns = (radians * (32_768.0 / std::f32::consts::PI)).round() as i32;
         turns
     };
+    let (angle, limits) = state(joint)?;
     let now = binary(angle);
-    let carried = |part: PartId| {
-        let mut at = build.part(part);
-        while let Some(mount) = at.and_then(|part| part.mount) {
-            if mount.parent == joint {
-                return true;
-            }
-            at = build.part(mount.parent);
-        }
-        false
-    };
     let (turn, arm) = BETA
         .weapons(build)
-        .filter(|instance| instance.weapon.gun() && carried(instance.part))
+        .filter(|instance| instance.weapon.gun() && carries(build, joint, instance.part))
         .find_map(|instance| {
             let gun = muzzle(build, parts, instance)?;
-            let turn = turn_about(axis, gun.axis?, sub(point, gun.at))?;
-            Some((turn, AimArm::carrying(build, instance.part)))
+            let barrel = gun.axis?;
+            let mut toward = sub(point, gun.at);
+            let arm = AimArm::carrying(build, instance.part);
+            if let Some(up) = arm.and_then(|arm| axes(arm.rotor)).map(|axes| axes[2]) {
+                let (x, z) = trig::direction(yaw);
+                let ahead = unit([x, 0, z]);
+                let short = ARM_AHEAD_UNITS - dot(toward, ahead);
+                if short > 0.0 {
+                    toward = add(toward, scale(ahead, short));
+                }
+                if kind == Joint::Hinge {
+                    toward = elevated(axis, up, barrel, toward);
+                }
+            }
+            Some((turn_about(axis, barrel, toward)?, arm))
         })
         .unwrap_or((0, None));
-    // Two pitch servos see the same error. Share the correction so the elbow
-    // and wrist together aim once, without oscillating past the target.
-    let turn = if kind == Joint::Hinge
-        && arm.is_some_and(|a| a.elbow.is_some() && (a.elbow == Some(joint) || a.wrist == joint))
-    {
-        turn / 2
-    } else {
-        turn
-    };
     // A joint's angle grows turning what it carries right-handed about its part's axis.
     let wanted = now + turn;
+    // Two pitch servos see the same error. Each takes half of the pitch the pair needs, so
+    // they aim once together and neither creeps to its stop against the other.
+    let partner = arm
+        .filter(|_| kind == Joint::Hinge)
+        .and_then(|arm| match arm.elbow {
+            Some(elbow) if elbow == joint => Some(arm.wrist),
+            elbow if arm.wrist == joint => elbow,
+            _ => None,
+        });
+    let wanted = match partner.and_then(|other| Some((state(other)?.0, dot(axis, axes(other)?[0]))))
+    {
+        Some((other, along)) if along > 0.9 => (wanted + binary(other)) / 2,
+        Some((other, along)) if along < -0.9 => (wanted - binary(other)) / 2,
+        Some(_) => now + turn / 2,
+        None => wanted,
+    };
     // A reversal across the yaw seam can add up to more than half a turn.
     // Choose the equivalent heading before applying the rotor's travel stops.
     let wanted = if kind == Joint::Rotor {
@@ -718,12 +747,51 @@ pub fn track(
         wanted
     };
     let wanted = match limits {
+        Some([_, high]) if kind == Joint::Rotor && wanted.abs() > ARM_BEHIND && now > 0 => {
+            binary(high)
+        }
+        Some([low, _]) if kind == Joint::Rotor && wanted.abs() > ARM_BEHIND && now < 0 => {
+            binary(low)
+        }
         Some([low, high]) => wanted.clamp(binary(low), binary(high)),
         None => wanted,
     };
     // A rotor turns without end: the angle wraps like the servo's.
     #[allow(clippy::cast_possible_truncation)]
     Some(wanted as i16)
+}
+
+/// Whether `part` is mounted on `joint`, directly or through others.
+#[must_use]
+pub fn carries(build: &Assembly, joint: PartId, part: PartId) -> bool {
+    let mut at = build.part(part);
+    while let Some(mount) = at.and_then(|part| part.mount) {
+        if mount.parent == joint {
+            return true;
+        }
+        at = build.part(mount.parent);
+    }
+    false
+}
+
+/// `toward` turned about `up` into the plane a hinge on `hinge` swings `barrel` through, on the
+/// side the barrel points: the same elevation, whatever heading the rotor has yet to reach.
+fn elevated(hinge: [f32; 3], up: [f32; 3], barrel: [f32; 3], toward: [f32; 3]) -> [f32; 3] {
+    let side = normalize_or(cross(hinge, up), [0.0; 3]);
+    // A barrel straight up or down has no side of its own: the target's.
+    let facing = if dot(side, barrel).abs() > 0.1 {
+        dot(side, barrel)
+    } else {
+        dot(side, toward)
+    };
+    let side = if facing < 0.0 {
+        scale(side, -1.0)
+    } else {
+        side
+    };
+    let rise = dot(toward, up);
+    let level = length(sub(toward, scale(up, rise)));
+    add(scale(up, rise), scale(side, level))
 }
 
 /// The yaw and pitch that put the camera's centre ray (the reticle) on `point` from a fighter

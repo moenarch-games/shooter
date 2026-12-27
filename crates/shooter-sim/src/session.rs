@@ -2578,9 +2578,15 @@ impl Session {
                         Some(point) => {
                             let hitboxes = fighter.hitboxes();
                             commanded.resolved(|part| {
-                                let (angle, limits) = self.mechanics.joint(id, part)?;
-                                aim::track(&fighter.build, &hitboxes, part, angle, limits, point)
-                                    .map(crate::mechanics::Command::Angle)
+                                aim::track(
+                                    &fighter.build,
+                                    &hitboxes,
+                                    part,
+                                    |joint| self.mechanics.joint(id, joint),
+                                    point,
+                                    fighter.intent.yaw,
+                                )
+                                .map(crate::mechanics::Command::Angle)
                             })
                         }
                         None => commanded,
@@ -2718,9 +2724,15 @@ impl Session {
                         Some(point) => {
                             let hitboxes = fighter.hitboxes();
                             commanded.resolved(|part| {
-                                let (angle, limits) = self.mechanics.joint(id, part)?;
-                                aim::track(&fighter.build, &hitboxes, part, angle, limits, point)
-                                    .map(crate::mechanics::Command::Angle)
+                                aim::track(
+                                    &fighter.build,
+                                    &hitboxes,
+                                    part,
+                                    |joint| self.mechanics.joint(id, joint),
+                                    point,
+                                    fighter.intent.yaw,
+                                )
+                                .map(crate::mechanics::Command::Angle)
                             })
                         }
                         None => commanded,

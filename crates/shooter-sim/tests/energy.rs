@@ -383,8 +383,9 @@ fn the_generator_restarts_a_starved_weapon() {
     // shorter: the pool is the limit).
     assert_eq!(fired_at, [75, 150, 225]);
 
-    // The laser drains the pool (0.6 a tick against 0.4) and, once it is dry, sputters at what
-    // the generator makes: it never fires on a charge it cannot pay.
+    // The laser runs on the generator while its robot stands (0.35 a tick against 0.4) but drains
+    // the pool while it walks and, once that is dry, sputters at what the generator makes: it
+    // never fires on a charge it cannot pay.
     let mut session = duel();
     build(&mut session, ARMORY);
     let mut sequence = 0;
@@ -406,19 +407,17 @@ fn the_generator_restarts_a_starved_weapon() {
     }
     let hold = Intent {
         fire: true,
+        forward: 1,
         select: None,
         ..laser
     };
     // Start near empty so starvation precedes thermal shutdown.
     session.fighters[0].energy = 10 * MILLI;
-    // A shot needs 0.6 before generation returns 0.4, so 48 fire uninterrupted.
-    let mut beams = 0;
-    for _ in 0..48 {
-        beams += act(&mut session, &mut sequence, hold).len();
+    for _ in 0..24 {
+        assert_eq!(act(&mut session, &mut sequence, hold).len(), 1);
     }
-    assert_eq!(beams, 48);
     let mut sputter = Vec::new();
-    for _ in 0..12 {
+    for _ in 0..120 {
         sputter.push(act(&mut session, &mut sequence, hold).len());
     }
     assert!(sputter.contains(&0) && sputter.contains(&1), "{sputter:?}");
@@ -430,6 +429,7 @@ fn the_generator_restarts_a_starved_weapon() {
             &mut sequence,
             Intent {
                 fire: false,
+                forward: 0,
                 ..hold
             },
         );

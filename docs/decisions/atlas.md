@@ -1335,6 +1335,15 @@ whether resupply locks movement or firing (Q2.i123.3).
   to click. The selected part follows the pointer as a ghost until it snaps to a visible mount.
   The live picker gives nearby compatible sockets priority over occupied cells. The player
   confirms the placement and the match still validates it.
+- **Hip aim and the laser's burn** (owner, 2026-12-27). Guns on joints must not swing about
+  while the aim button is up. The default Aim binding now tracks with every joint that carries a
+  gun on every drive, where wheels and tracks used to steer theirs by a mouse offset that turned
+  with the chassis. The movement drive's change of velocity reaches a robot's jointed bodies in
+  the same tick, so starting, stopping and strafing no longer whip the arms. Elbow and wrist
+  split the pitch evenly, and a target under the muzzle is taken 60 cm ahead of it. The laser
+  burns 9 s from cold, then cools for 3 s (it was 2 s and 2 s). It draws 0.35 electricity a tick,
+  down from 0.6, so a walking robot with a generator can finish a burn. Damage and range are
+  unchanged. Provisional: the draw and the cooling time.
 - **Supply routes** (2026-12-19, provisional). Widen the three square kit maps by
   6 m on each side. Keep the centre routes and add paired stations and staggered
   screens with `resupply::circuit` and `screens`. Retain the gallery layouts.

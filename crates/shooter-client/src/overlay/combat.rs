@@ -683,7 +683,7 @@ mod tests {
         v.energy = 10;
         m.load = Load::Laser {
             locked: true,
-            ticks: 20,
+            heat: 20,
         };
         assert_eq!(denial(&m, &v), Some("Overheated"));
         m.armed = false;
