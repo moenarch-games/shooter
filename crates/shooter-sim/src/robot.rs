@@ -855,6 +855,10 @@ pub fn loadout(name: &str) -> Option<Assembly> {
         .map(|blueprint| blueprint.build)
 }
 
+/// The first Workshop preset starts new players. Unconfigured simulation slots and
+/// scripted matches retain the fixed-mount standard build.
+pub const STARTER: Assembly = LOADOUTS[0].1;
+
 impl Default for Assembly {
     fn default() -> Self {
         STANDARD
@@ -945,7 +949,7 @@ impl Assembly {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Budget {
     pub parts: u32,
-    /// Total mass (no limit: nothing carries it yet, shooter#73).
+    /// Total mass in kg. Load affects handling but does not disqualify a build.
     pub mass: u32,
     /// The electricity storage (whole units): the root chassis' and every battery's.
     pub capacity: u32,
@@ -955,6 +959,8 @@ pub struct Budget {
     pub burn: u32,
     /// The root chassis' native power (electric when there is no chassis root).
     pub power: Power,
+    /// Legs supporting the intact build at full speed.
+    pub legs: u8,
     /// How many engines it mounts.
     pub engines: u32,
     pub points: u32,
@@ -1626,6 +1632,7 @@ impl Catalog {
                 match kind.kind {
                     Kind::Chassis(power) if part.mount.is_none() => budget.power = power,
                     Kind::Engine => budget.engines += 1,
+                    Kind::Locomotion(Locomotion::Leg) => budget.legs += 1,
                     _ => {}
                 }
             }

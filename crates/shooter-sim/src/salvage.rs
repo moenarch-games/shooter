@@ -409,7 +409,7 @@ mod tests {
 
     #[test]
     fn with_no_free_mount_it_replaces_the_held_weapon_or_is_refused() {
-        // The brawler's front is full and its budget nearly spent: the laser takes the held
+        // The brawler's front is full. The laser takes the held
         // flamethrower's socket, which drops with its own health.
         let parts = PartDamage::fresh(&BRAWLER);
         let flame = PartId(6);
@@ -424,8 +424,7 @@ mod tests {
                 crate::robot::parts::FLAMETHROWER.health
             )
         );
-        // A rail gun is two cells and 20 points: no room on the front, and in place of the
-        // flamethrower it is over budget or blocked.
+        // There is no room on the front for a rail gun without a swap.
         assert_eq!(plan(&BRAWLER, &parts, None, &item(RAIL_GUN.id, 60)), None);
     }
 

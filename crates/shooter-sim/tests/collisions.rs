@@ -571,21 +571,30 @@ fn a_legless_robot_resting_on_its_body_stays_put_when_steered() {
 
 #[test]
 fn a_wide_robot_slides_past_a_walker_without_interlocking() {
-    let mut world = Mechanics::for_match(&arena(false).statics(), match_gravity()).unwrap();
-    let tracked = shooter_sim::robot::loadout("bulwark").unwrap();
-    let upright = [0.0, 0.0, 0.0, 1.0];
-    world
-        .spawn_at(0, tracked, [-300.0, 0.0, 0.0], upright)
-        .unwrap();
-    world.spawn_at(1, STANDARD, [0.0; 3], upright).unwrap();
-    let mut closest = f32::MAX;
-    for _ in 0..100 {
-        world.drive(0, [500.0, 0.0, 0.0], [0.0; 3]).unwrap();
-        world.step(&[]).unwrap();
-        let [x, _, z] = world.root(0).unwrap().position;
-        let [other_x, _, other_z] = world.root(1).unwrap().position;
-        closest = closest.min((x - other_x).hypot(z - other_z));
+    for (name, walker, separation) in [
+        ("mini-tank", STANDARD, 70.0),
+        ("bulwark", STANDARD, 68.0),
+        ("bulwark", shooter_sim::robot::STARTER, 68.0),
+    ] {
+        let mut world = Mechanics::for_match(&arena(false).statics(), match_gravity()).unwrap();
+        let tracked = shooter_sim::robot::loadout(name).unwrap();
+        let upright = [0.0, 0.0, 0.0, 1.0];
+        world
+            .spawn_at(0, tracked, [-300.0, 0.0, 0.0], upright)
+            .unwrap();
+        world.spawn_at(1, walker, [0.0; 3], upright).unwrap();
+        let mut closest = f32::MAX;
+        for _ in 0..100 {
+            world.drive(0, [500.0, 0.0, 0.0], [0.0; 3]).unwrap();
+            world.step(&[]).unwrap();
+            let [x, _, z] = world.root(0).unwrap().position;
+            let [other_x, _, other_z] = world.root(1).unwrap().position;
+            closest = closest.min((x - other_x).hypot(z - other_z));
+        }
+        assert!(
+            (separation - 0.1..separation + 2.0).contains(&closest),
+            "{name} separation {closest} (expected {separation})"
+        );
+        assert!(world.root(0).unwrap().position[0] > 300.0);
     }
-    assert!((69.9..72.0).contains(&closest), "separation {closest}");
-    assert!(world.root(0).unwrap().position[0] > 300.0);
 }

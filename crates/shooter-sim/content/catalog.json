@@ -1,5 +1,5 @@
 {
-  "build_points": 118,
+  "build_points": 150,
   "parts": [
     { "code": 1, "key": "robot.chassis.20x40x80", "name": "CHASSIS_S", "label": "Chassis 20x40x80", "kind": "chassis.electric", "cells": [1, 2, 4], "sockets": "all", "mass": 60, "points": 10, "health": 270,
       "note": "20 × 40 × 80 cm: 28 sockets. A chassis' health is what a root chassis needs as the robot's vital part (D2.i89.1): within (255, 318], four unmodded rail hits (85) and three overcharged ones (106) kill from the front." },

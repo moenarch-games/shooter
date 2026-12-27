@@ -97,10 +97,9 @@ fn game(
 }
 
 /// The loadout to play as: natively `--loadout <name>`, in the browser `?loadout=<name>`, one of
-/// [`shooter_sim::robot::BLUEPRINTS`]: a preset (`standard`, `interceptor`, `bulwark`, `stalker`,
-/// `warden`, `brawler`) or a fixture (`heavy`, `skirmisher`, `marksman`, `pyro`, `mechanic`,
-/// `stoker`, `robo-dog`, `rover`, `mini-tank`, `steer-car`, ...); none asks for nothing (the
-/// standard build).
+/// [`shooter_sim::robot::BLUEPRINTS`]: a preset (`ranger`, `interceptor`, `bulwark`, `stalker`,
+/// `warden`, `brawler`) or a fixture (`standard`, `heavy`, `skirmisher`, `marksman`, `pyro`, `mechanic`,
+/// `stoker`, `robo-dog`, `rover`, `mini-tank`, `steer-car`, ...). New players start with Ranger.
 ///
 /// # Errors
 ///
@@ -484,7 +483,7 @@ pub fn run() {
         Some(build) => app.with_active(build),
         None => app,
     };
-    let build = build.unwrap_or_default();
+    let build = build.unwrap_or(shooter_sim::robot::STARTER);
     let app = match room {
         Some(code) if !direct => app.with_room(&code),
         _ => app,

@@ -263,8 +263,7 @@ fn the_validator_refuses_overlaps_cycles_disconnected_children_and_overspending_
         BETA.validate(&unsupported),
         Err(AssemblyError::UnknownParent(PartId(5)))
     );
-    // The rails cost build points: the rack with one more shotgun on an adapter is over the
-    // budget.
+    // The rack with an extra shotgun and adapter fits only under the raised budget.
     let rich = plus(
         &RAIL_RACK,
         [
@@ -272,8 +271,13 @@ fn the_validator_refuses_overlaps_cycles_disconnected_children_and_overspending_
             on(12, &SHOTGUN, 11, &ADAPTER, (Face::PosZ, 0, 0), 0),
         ],
     );
+    assert!(BETA.validate(&rich).is_ok());
     assert_eq!(
-        BETA.validate(&rich),
+        shooter_sim::robot::Catalog {
+            build_points: 118,
+            ..BETA
+        }
+        .validate(&rich),
         Err(AssemblyError::OverBudget {
             points: 123,
             build_points: 118

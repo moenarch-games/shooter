@@ -588,13 +588,18 @@ fn the_legged_assist_follows_the_legs_and_the_load() {
     use shooter_sim::player::{Traction, WALK_SPEED_UNITS_PER_SECOND};
     #[allow(clippy::cast_precision_loss)]
     let walk_speed = WALK_SPEED_UNITS_PER_SECOND as f32 / 100.0;
+    assert_eq!(Traction::load_permille(2, 300), 1_000);
+    assert_eq!(Traction::load_permille(2, 450), 666);
+    assert_eq!(Traction::load_permille(2, 700), 500);
+    let (starter, _) = walk(shooter_sim::robot::STARTER, false, 3);
+    assert!((starter - walk_speed).abs() < 0.2, "{starter}");
     let (standard, _) = walk(STANDARD, false, 3);
     assert!((standard - walk_speed).abs() < 0.2, "{standard}");
     let warden = shooter_sim::robot::loadout("warden").unwrap();
     let load = shooter_sim::mechanics::load(&warden, |_| true);
     let expected = walk_speed * f32::from(Traction::load_permille(2, load)) / 1_000.0;
     let (warden, _) = walk(warden, false, 3);
-    assert!(expected < walk_speed * 0.8, "{load} kg");
+    assert!(expected < walk_speed, "{load} kg");
     assert!(
         (warden - expected).abs() < 0.2,
         "{warden} against {expected}"

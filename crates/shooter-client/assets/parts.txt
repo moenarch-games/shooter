@@ -35,7 +35,7 @@ weapon.laser
 weapon.flamethrower
 arm.small
 arm.large
-build.standard
+build.ranger
 build.interceptor
 build.bulwark
 build.stalker

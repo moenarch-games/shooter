@@ -760,6 +760,10 @@ whether resupply locks movement or firing (Q2.i123.3).
   assembly works strand none (`the_role_presets_play_without_stranding`); kills are slow.
   The flat chassis is drawn as the small chassis' model laid forward until the kit models it;
   browser captures and a coordinated quadruped gait (#58, #73) are not done.
+  **Turret presets (2026-12-27).** Ranger starts new players. The original `standard` stays
+  available to scripts and existing saves. All six presets use ordinary rotor and hinge parts.
+  The shared budget rises to 150 points to leave room for joints and additional gear. Longer
+  arms on walkers kept both barrels inside the convergence cone in the elevated-target test.
 - **D2.i184.1** (owner, 2026-12-04, with decision 3 of 2026-12-05 as corrected: C, full
   battlefield reconstruction; shooter#184; tracks shooter#45, #56, #61, #62, #71, #73, #74;
   supersedes D2.i46.13's post-beta salvage and the no-live-reconstruction restriction for live
@@ -891,10 +895,9 @@ whether resupply locks movement or firing (Q2.i123.3).
   physically. D2.i74.1's actuator-only gate before the drive retires for legs is retired: the
   measured actuator-only legs (Q2.i58.2) stay a research path, not a gate.
   **Shipped (shooter#58):** the wished speeds scale by the connected locomotion's share (three of
-  four legs: three quarters) and by the load: `player::LEG_CAPACITY_KG` (100 kg, provisional) a
-  connected leg at full speed, slower in proportion beyond, never under half (the warden and the
-  brawler, 283 and 259 kg on two legs, walk at about 71 % and 77 %; the quadrupeds and the light
-  bipeds at full). A refused locomotion draw still stands the robot (shooter#128). On one
+  four legs: three quarters) and by the load. Each connected leg supports
+  `player::LEG_CAPACITY_KG` at full speed, raised from 100 to 150 kg for turret presets
+  (2026-12-27). Heavier walkers slow in proportion, down to half speed. A refused locomotion draw still stands the robot (shooter#128). On one
   connected leg a robot hops (D2.i74.1's one-leg travel): each hop leaves the ground at 1.8 m/s
   and 0.9 m/s toward where it means to go, unsteered in the air, with no air jump, about
   0.9 m/s over the ground. A bot stuck walking or strafing backs out aside, so a hopper wedged in
@@ -1291,9 +1294,10 @@ whether resupply locks movement or firing (Q2.i123.3).
   40 cm. New builds use the same rule. Check narrow doors, sliding past corners and turn times
   in `tests/handling.rs`. Walkers turn toward aim at up to 12, 20 and 40 rad/s in Simulation,
   Assisted and Arcade. Wheels and tracks pivot at 6 rad/s in either direction.
-  In Simulation, connected mass scales acceleration time from 25 ticks at 120 kg to 35
-  at 480 kg. Braking takes half as long. Steering at top speed eases by 6–18 percent
-  over that range. The handling load knob scales the difference from a 300 kg robot.
+  In Simulation, connected mass scales acceleration time from 25 ticks at 170 kg to 35
+  at 530 kg. Braking takes half as long. Steering at top speed eases by 6–18 percent
+  over that range. The reference mass rose from 300 to 350 kg for the turret presets
+  (2026-12-27). The handling load knob scales the difference from that mass.
   Wheel travel and foot placement follow short scenery probes on the client.
 - **Combat camera** (2026-12-19, extends D2.i102.1). Only the rendered view moves around
   obstructions. Keep the simulation's targeting ray and muzzle checks independent of frame

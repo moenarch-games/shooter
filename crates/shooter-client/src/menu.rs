@@ -2635,8 +2635,8 @@ mod tests {
 
     #[test]
     fn the_robot_line_names_a_loadout_or_a_custom_build() {
-        use shooter_sim::robot::{BULWARK, STANDARD};
-        assert!(robot_line(&STANDARD, None).contains("standard loadout"));
+        use shooter_sim::robot::{BULWARK, STARTER};
+        assert!(robot_line(&STARTER, None).contains("ranger loadout"));
         assert!(robot_line(&BULWARK, None).contains("bulwark loadout"));
         assert_eq!(
             robot_line(&BULWARK, Some("SCOUT")),

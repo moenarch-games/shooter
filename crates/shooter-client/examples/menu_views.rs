@@ -5,7 +5,7 @@
 //! `SHOOTER_MENU_PUBLIC=1` Play Online joins the deployed public host instead, shooter#156), a practice match with a chosen count, and the Workshop's active build (shooter#155):
 //! a loadout put on the bench, saved under a name and made active with Done, an edit dropped with
 //! Back, the client restarted on the same stores still playing it, a practice match with it and
-//! nothing connecting, then the robo-dog, rover and mini-tank presets each made active from the
+//! nothing connecting, then every player preset made active from the
 //! Workshop and played in a practice match (shooter#169), and Private Match (shooter#157: with no
 //! host it says why; with `SHOOTER_MENU_PRIVATE_HOST` a room created, joined by invitation and
 //! full, [`private_matches`]). Every step checks what the app then plays (map, fighters and build) and
@@ -24,7 +24,7 @@ use shooter_client::builder::saved::{self, MemoryBuilds, SavedBuilds};
 use shooter_client::gpu::Gpu;
 use shooter_client::prefs::{MemoryPrefs, PrefStore};
 use shooter_sim::MapId;
-use shooter_sim::robot::{BRAWLER, BULWARK, INTERCEPTOR, LOADOUTS, STALKER, WARDEN};
+use shooter_sim::robot::{INTERCEPTOR, LOADOUTS, RANGER, STALKER};
 use std::rc::Rc;
 use winit::keyboard::KeyCode;
 
@@ -177,6 +177,10 @@ fn main() -> Result<(), String> {
         "the app opens on the menu, nothing playing",
     )?;
     run.check(run.menu()?["screen"] == "Main", "the main page shows")?;
+    run.check(
+        run.app.active() == (RANGER, ""),
+        "a fresh profile starts on Ranger",
+    )?;
     run.shoot("menu")?;
 
     // Optional map IDs after the output directory run just those practice matches.
@@ -400,7 +404,7 @@ fn main() -> Result<(), String> {
         )?;
     }
 
-    // The Workshop's active build (shooter#155): the marksman loadout on the bench, saved as
+    // The Workshop's active build (shooter#155): the stalker loadout on the bench, saved as
     // SCOUT and made active with Done, all without a match or a connection.
     let leave = run.app.leave_at().ok_or("no Leave button")?;
     run.app.click(leave.x, leave.y);
@@ -491,17 +495,8 @@ fn main() -> Result<(), String> {
     )?;
     run.shoot("practice-active-build")?;
 
-    // The warden, brawler and bulwark presets (shooter#169, #183): each put on the bench from the
-    // Workshop's START FROM list, made active with Done and played in a practice match.
-    for (name, build) in [
-        ("warden", WARDEN),
-        ("brawler", BRAWLER),
-        ("bulwark", BULWARK),
-    ] {
-        let index = LOADOUTS
-            .iter()
-            .position(|(key, _)| *key == name)
-            .ok_or("no such loadout")?;
+    // Exercise every player preset through the Workshop, Done and a practice match.
+    for (index, (name, build)) in LOADOUTS.into_iter().enumerate() {
         let leave = run.app.leave_at().ok_or("no Leave button")?;
         run.app.click(leave.x, leave.y);
         run.frames(2)?;
@@ -517,11 +512,17 @@ fn main() -> Result<(), String> {
         run.frames(20)?;
         run.shoot(&format!("workshop-{name}"))?;
         run.click_bench("Ready")?;
+        // The shelf recognises the Stalker saved earlier, even when picked by preset.
+        let (saved, label) = if build == STALKER {
+            ("SCOUT", String::from("SCOUT"))
+        } else {
+            ("", format!("{name} loadout"))
+        };
         run.check(
-            run.app.active() == (build, "")
+            run.app.active() == (build, saved)
                 && run.menu()?["robot"]
                     .as_str()
-                    .is_some_and(|line| line.contains(&format!("{name} loadout"))),
+                    .is_some_and(|line| line.contains(&label)),
             &format!("Done makes the {name} the active build"),
         )?;
         run.click("Practice")?;

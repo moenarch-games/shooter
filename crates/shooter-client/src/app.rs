@@ -74,16 +74,16 @@ const MAX_TICKS_PER_FRAME: u32 = 8;
 /// free).
 const MATCH_LABEL_SECONDS: f32 = 6.0;
 
-/// `build` if the beta catalog takes it, else the standard build: a match from the menu always
+/// `build` if the beta catalog takes it, else the starter build: a match from the menu always
 /// starts on a valid robot.
-fn valid_or_standard(build: shooter_sim::Assembly) -> shooter_sim::Assembly {
+fn valid_or_starter(build: shooter_sim::Assembly) -> shooter_sim::Assembly {
     match shooter_sim::robot::BETA.validate(&build.candidate()) {
         Ok(build) => build,
         Err(error) => {
             crate::log(&format!(
-                "the build is refused ({error}): the standard build plays"
+                "the build is refused ({error}): the starter build plays"
             ));
-            shooter_sim::Assembly::default()
+            shooter_sim::robot::STARTER
         }
     }
 }
@@ -411,7 +411,7 @@ impl App {
             pictures: None,
             touch_look: false,
             density: 1.0,
-            active: shooter_sim::Assembly::default(),
+            active: shooter_sim::robot::STARTER,
             active_name: String::new(),
             prefs,
             builds: saved::platform(),
@@ -517,10 +517,10 @@ impl App {
 
     /// The main menu's matches play `build` (`--loadout` / `?loadout`) with its preset controls
     /// for this run, until the Workshop or a Ready changes it, the active build kept from before
-    /// left as it is; a build the beta catalog refuses falls back to the standard one.
+    /// left as it is; a build the beta catalog refuses falls back to the starter.
     #[must_use]
     pub fn with_active(mut self, build: shooter_sim::Assembly) -> Self {
-        self.active = valid_or_standard(build);
+        self.active = valid_or_starter(build);
         self.active_name.clear();
         self.driver = Driver::default();
         self.show_active();
@@ -528,7 +528,7 @@ impl App {
     }
 
     /// The active build kept from before (shooter#155), with its control layout: none kept is
-    /// the standard build, and one that no longer plays is too, the menu saying why (it stays
+    /// the starter build, and one that no longer plays is too, the menu saying why (it stays
     /// kept until the next Done or Ready replaces it).
     fn restore_active(&mut self) {
         match saved::read_active(self.prefs.as_ref()) {
@@ -542,9 +542,8 @@ impl App {
                 }
             }
             Some(Err(error)) => {
-                let notice = format!(
-                    "Your active robot no longer plays ({error}): the standard build plays"
-                );
+                let notice =
+                    format!("Your active robot no longer plays ({error}): the starter build plays");
                 crate::log(&notice);
                 self.menu.notice = Some(notice);
             }
@@ -614,7 +613,7 @@ impl App {
             .game
             .as_ref()
             .and_then(Game::configured)
-            .unwrap_or_default();
+            .unwrap_or(shooter_sim::robot::STARTER);
         self.builder = Some(self.builder_on(build, Stage::BetweenLives));
         self.capture(false);
         self.controls.release_all();
@@ -1271,7 +1270,7 @@ impl App {
             pictures: None,
             touch_look: false,
             density: 1.0,
-            active: shooter_sim::Assembly::default(),
+            active: shooter_sim::robot::STARTER,
             active_name: String::new(),
             prefs,
             builds,
@@ -3944,14 +3943,14 @@ mod tests {
     }
 
     #[test]
-    fn the_menu_plays_a_valid_build_or_the_standard_one() {
-        assert_eq!(super::valid_or_standard(HEAVY), HEAVY);
-        // Over the beta's budget: refused, the standard build plays.
+    fn the_menu_plays_a_valid_build_or_the_starter() {
+        assert_eq!(super::valid_or_starter(HEAVY), HEAVY);
+        // Over the beta's budget: refused, the starter build plays.
         assert!(
             shooter_sim::robot::BETA
                 .validate(&ARMORY.candidate())
                 .is_err()
         );
-        assert_eq!(super::valid_or_standard(ARMORY), STANDARD);
+        assert_eq!(super::valid_or_starter(ARMORY), shooter_sim::robot::STARTER);
     }
 }

@@ -62,7 +62,7 @@ impl Tab {
     /// The picture on it.
     const fn picture(self) -> &'static str {
         match self {
-            Self::Builds => "build.standard",
+            Self::Builds => "build.ranger",
             Self::Body => "robot.chassis.40x40x80",
             Self::Moving => "robot.leg",
             Self::Guns => "weapon.energy-rifle",
@@ -1598,7 +1598,7 @@ fn robot_figures(build: &Assembly) -> Vec<(&'static str, String)> {
         .map(|kind| u32::from(kind.health))
         .sum();
     let recharge = budget.burn * Pool::of(build).electricity_per_fuel();
-    vec![
+    let mut figures = vec![
         (
             "Runs on",
             if budget.power == Power::Electric {
@@ -1610,10 +1610,17 @@ fn robot_figures(build: &Assembly) -> Vec<(&'static str, String)> {
         ("Parts", format!("{} of {MAX_PARTS}", budget.parts)),
         ("Health", health.to_string()),
         ("Weight", format!("{} kg", budget.mass)),
+    ];
+    if budget.legs > 0 {
+        let rating = shooter_sim::player::Traction::capacity_kg(budget.legs);
+        figures.push(("Leg capacity", format!("{rating} kg")));
+    }
+    figures.extend([
         ("Electricity", budget.capacity.to_string()),
         ("Recharge", format!("{recharge} / s")),
         ("Fuel", budget.fuel.to_string()),
-    ]
+    ]);
+    figures
 }
 
 /// A part's figures, what matters most about it first.
