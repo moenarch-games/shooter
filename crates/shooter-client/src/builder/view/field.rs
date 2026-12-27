@@ -22,8 +22,6 @@ const NUMBERS: [KeyCode; PAGE] = [
     KeyCode::Digit5,
     KeyCode::Digit6,
 ];
-/// What is new or on its way.
-const TEAL: u32 = crate::overlay::palette::TEAL;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Field {
@@ -42,7 +40,7 @@ pub(super) struct Field {
     /// The build the person set out with, to put back what it lost.
     blueprint: Option<Assembly>,
     /// What it had that the robot has not: the part and where it was.
-    lost: Vec<(shooter_sim::robot::Part, Placement)>,
+    pub(super) lost: Vec<(shooter_sim::robot::Part, Placement)>,
     /// The next lost part the person can put back, and whether they asked for all of them.
     back: Option<Rebuild>,
     putting_back: bool,
@@ -159,7 +157,11 @@ pub(super) fn unobstructed(
         return desired;
     }
     let clipped = span.normalize_or(Vec3::Z) * clear.max(0.01);
-    let lift = (length * length - clipped.length_squared()).max(0.).sqrt();
+    // A grazing wall should not pitch the camera up as soon as the
+    // clearance margin kicks in. Ease into the full lift as it closes in.
+    let margin = shooter_sim::aim::CAMERA_CLEARANCE_UNITS * METRES_PER_UNIT;
+    let full = (length * length - clipped.length_squared()).max(0.).sqrt();
+    let lift = full.min(2. * (length - clear - margin).max(0.));
     let raised = clipped + Vec3::Y * lift;
     let reach = crate::camera::clear_reach(world, target, target + raised);
     if reach > clipped.length() {
@@ -309,54 +311,6 @@ impl Builder {
             modification: item.modification,
             frame,
         })
-    }
-
-    /// Lit sockets and their pick regions use the same projected centres.
-    /// Paint the active ring last so a crowded neighbour cannot hide it.
-    fn mount_targets(&self, painter: &mut Painter, snapped: bool) {
-        let mut focus = None;
-        let mut mark = |at: Vec2, active: bool| {
-            let outer = if active {
-                13.
-            } else if self.fingers {
-                10.
-            } else {
-                8.
-            };
-            let mut disc = |radius: f32, colour, opacity| {
-                painter.round_rect(
-                    at.x - radius,
-                    at.y - radius,
-                    radius * 2.,
-                    radius * 2.,
-                    radius,
-                    srgb(colour, opacity),
-                );
-            };
-            disc(outer + 2., GRAPHITE, 0.95);
-            disc(outer, if active { ORANGE } else { TEAL }, 1.);
-            disc(outer - 3., GRAPHITE, 0.95);
-            if active {
-                painter.rect(at.x - 6., at.y - 1.5, 12., 3., srgb(PALE, 1.));
-                painter.rect(at.x - 1.5, at.y - 6., 3., 12., srgb(PALE, 1.));
-            } else {
-                disc(2., PALE, 1.);
-            }
-        };
-        for spot in self.spots.iter().filter(|spot| spot.visible && spot.fits) {
-            if snapped
-                && self.proposal.as_ref().is_some_and(|p| {
-                    p.parent() == spot.part && p.socket() == spot.socket && p.verdict.is_ok()
-                })
-            {
-                focus = Some(spot.at);
-            } else {
-                mark(spot.at, false);
-            }
-        }
-        if let Some(at) = focus {
-            mark(at, true);
-        }
     }
 
     /// The part lit on the robot: the one selected, else the one under the mouse.
@@ -537,7 +491,9 @@ impl Builder {
         field.just_changed = false;
         field.selected = item.map(|i| i.id);
         let kind = item.map(|i| i.kind);
-        self.bench.hand = kind;
+        if let Some(item) = item {
+            self.bench.take_with_mod(item.kind, item.modification);
+        }
         self.bench.turn = Orientation::IDENTITY;
         self.bench.selected = None;
         self.auto = true;
@@ -1132,6 +1088,11 @@ mod tests {
         let clipped = unobstructed(&world, target, target - Vec3::Z * 3.);
         assert!(clipped.z > -1.5 && clipped.z < 0.);
         assert!(clipped.y > target.y && clipped.distance(target) > 2.8);
+        let grazing = unobstructed(&world, target, target - Vec3::Z * 1.51);
+        assert!(
+            grazing.y - target.y < 0.05,
+            "a small zoom must not swing overhead"
+        );
     }
 
     fn live_frames() -> Frames {
@@ -1142,6 +1103,37 @@ mod tests {
             center: Vec3::new(7., 1., -5.),
             bodies: vec![(Vec3::new(7., 1.2, -5.), Quat::from_rotation_y(0.35))],
             parts: vec![],
+        }
+    }
+
+    #[test]
+    fn orbit_fills_the_free_stage_and_zoom_separates_the_targets() {
+        for size in [(1280, 720), (915, 412)] {
+            let mut b = Builder::field(STANDARD, "G".into());
+            b.sync_field(
+                STANDARD,
+                PartDamage::fresh(&STANDARD),
+                SalvageScene::of(MapId::DEFAULT).items(),
+                true,
+                None,
+            );
+            b.orbit(&mut live_frames(), None, size, 0.);
+            let stage = b.field_stage();
+            let mut top = stage.y + stage.height;
+            let mut bottom = stage.y;
+            for corner in b.parts.iter().flat_map(PartBox::corners) {
+                let at = b.camera.screen(corner).unwrap();
+                assert!(stage.contains(at), "{at:?} outside {stage:?}");
+                top = top.min(at.y);
+                bottom = bottom.max(at.y);
+            }
+            assert!(bottom - top > stage.height * 0.85);
+            let mut lit = b.spots.iter().filter(|s| s.visible && s.fits);
+            let (a, c) = (*lit.next().unwrap(), *lit.next().unwrap());
+            b.wheel(2.);
+            b.orbit(&mut live_frames(), None, size, 0.);
+            let projected = |s: Spot| b.spot(s.part, s.socket).unwrap().at;
+            assert!(projected(a).distance(projected(c)) > a.at.distance(c.at));
         }
     }
 
@@ -1172,11 +1164,11 @@ mod tests {
             .copied()
             .collect();
         assert!(lit.len() >= 2);
-        for spot in &builder.spots {
-            assert_eq!(
-                markers.iter().any(|at| at.distance(spot.at) < 1.),
-                spot.fits && spot.visible
-            );
+        // A hidden cell can project onto the same pixel as a visible
+        // one. Check one marker per visible fit, in drawing order.
+        assert_eq!(markers.len(), lit.len());
+        for (marker, spot) in markers.iter().zip(&lit) {
+            assert!(marker.distance(spot.at) < 1.);
         }
         // As the view turns, an occupied cell can project closer than
         // the part that fits. The lit target still owns the click.
@@ -1192,6 +1184,36 @@ mod tests {
         let picked = builder.pick().unwrap();
         assert_eq!(picked.at, available.at);
         assert!(picked.visible && picked.fits);
+    }
+
+    #[test]
+    fn the_live_preview_marks_the_extra_socket_of_a_heavy_mod() {
+        use shooter_sim::robot::{LONG_BARREL, parts::CHASSIS_L};
+        let build = shooter_sim::mechanics::fixtures::biped();
+        let mut b = Builder::field(build, "G".into());
+        let mut laser = SalvageScene::of(MapId::DEFAULT).items()[0];
+        laser.modification = Some(LONG_BARREL);
+        b.sync_field(build, PartDamage::fresh(&build), vec![laser], true, None);
+        let mut frames = live_frames();
+        frames.build = build;
+        b.look_from(0.45, 0.2);
+        b.orbit(&mut frames.clone(), None, (1280, 720), 0.);
+        let socket = CHASSIS_L
+            .socket(shooter_sim::robot::Face::PosX, 1, 1)
+            .unwrap();
+        assert!(b.point_at(PartId(0), socket));
+        let view = b.orbit(&mut frames, None, (1280, 720), 0.);
+        let p = b.proposal().unwrap();
+        assert_eq!(p.part.modification, laser.modification);
+        assert_eq!(p.footprint.len(), 2);
+        let other = *p.footprint.iter().find(|&&id| id != socket).unwrap();
+        let at = b.spot(PartId(0), other).unwrap().at;
+        assert!(view.overlay.iter().any(|item| matches!(item,
+            Item::Rect {position, size, color, ..} if *color == srgb(ORANGE, 1.)
+                && (*position + *size * 0.5).distance(at) < 8.
+        )));
+        assert_eq!(view.build, p.verdict.unwrap());
+        assert_eq!(b.bench.draft(), &build);
     }
 
     #[test]

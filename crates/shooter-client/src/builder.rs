@@ -526,8 +526,12 @@ impl Workbench {
 
     /// Takes a new part of `kind` in hand.
     pub fn take(&mut self, kind: PartTypeId) {
+        self.take_with_mod(kind, None);
+    }
+
+    fn take_with_mod(&mut self, kind: PartTypeId, modification: Option<ModId>) {
         self.hand = Some(kind);
-        self.hand_mod = None;
+        self.hand_mod = modification.map(|id| (kind, id));
     }
 
     /// The mod the part in hand comes with.
@@ -546,10 +550,7 @@ impl Workbench {
     /// Takes another of part `id` in hand, with its mod.
     pub fn take_copy(&mut self, id: PartId) {
         if let Some(part) = self.draft.part(id) {
-            self.hand = Some(part.kind);
-            self.hand_mod = part
-                .modification
-                .map(|modification| (part.kind, modification));
+            self.take_with_mod(part.kind, part.modification);
         }
     }
 
