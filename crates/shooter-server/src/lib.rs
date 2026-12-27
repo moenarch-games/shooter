@@ -85,6 +85,19 @@ impl DeathmatchHost {
             .map_err(failed)
     }
 
+    /// This match with its bots on the role presets ([`Rules::bot_presets`]), as the hosted
+    /// matches have them; replays keep the reference build. Made before the first tick.
+    ///
+    /// # Errors
+    ///
+    /// If the arena does not build.
+    pub fn with_bot_presets(self) -> Result<Self, SimulationError> {
+        let map = self.session.map.unwrap_or(MapId::DEFAULT);
+        Session::on_map(map, self.session.rules.with_bot_presets())
+            .map(|session| Self { session })
+            .map_err(failed)
+    }
+
     #[must_use]
     pub const fn session(&self) -> &Session {
         &self.session
@@ -273,6 +286,7 @@ pub fn build_host_with_room(
             .map_err(BuildError::Simulation)?
             .with_handling(spec.handling)
             .with_mode(spec.mode)
+            .and_then(DeathmatchHost::with_bot_presets)
             .map_err(BuildError::Simulation)?;
         host.insert(route, MatchRuntime::new(simulation, reconnect_grace_ticks))
             .map_err(|failure| BuildError::Host(failure.into_parts().0))?;

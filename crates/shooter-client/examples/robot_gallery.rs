@@ -244,36 +244,40 @@ fn main() -> Result<(), String> {
         .iter()
         .map(|(_, build)| *build)
         .collect();
-    let preset_frames: Vec<Frames> = presets
-        .iter()
-        .enumerate()
-        .map(|(index, build)| simulated(*build, 0, 0, stand, &standing(at(index, 2.4), toward)))
-        .collect::<Result<_, _>>()?;
-    let views: Vec<RobotView> = presets
-        .iter()
-        .zip(&preset_frames)
-        .enumerate()
-        .map(|(index, (build, frames))| RobotView {
-            slot: u8::try_from(index).unwrap_or(0),
-            build: *build,
-            state: standing(at(index, 2.4), toward),
-            glow: 0.0,
-            highlight: None,
-            parts: PartStates {
-                frames: Some(frames),
-                ..PartStates::default()
-            },
-        })
-        .collect();
-    let middle = at(2, 2.4) - Vec3::X * 1.2 + Vec3::Y * 0.9;
-    shoot(
-        &mut gpu,
-        &mut robots,
-        &views,
-        middle + Vec3::new(-4.5, 2.2, -6.5),
-        middle,
-        &out.join("presets.ppm"),
-    )?;
+    // From the front, then turned round: the power plant each wears on its back.
+    for (file, toward) in [("presets.ppm", toward), ("presets-back.ppm", -toward)] {
+        let stood = |index| standing(at(index, 1.7), toward);
+        let preset_frames: Vec<Frames> = presets
+            .iter()
+            .enumerate()
+            .map(|(index, build)| simulated(*build, 0, 0, stand, &stood(index)))
+            .collect::<Result<_, _>>()?;
+        let views: Vec<RobotView> = presets
+            .iter()
+            .zip(&preset_frames)
+            .enumerate()
+            .map(|(index, (build, frames))| RobotView {
+                slot: u8::try_from(index).unwrap_or(0),
+                build: *build,
+                state: stood(index),
+                glow: 0.0,
+                highlight: None,
+                parts: PartStates {
+                    frames: Some(frames),
+                    ..PartStates::default()
+                },
+            })
+            .collect();
+        let middle = at(2, 1.7) - Vec3::X * 0.85 + Vec3::Y * 1.1;
+        shoot(
+            &mut gpu,
+            &mut robots,
+            &views,
+            middle + Vec3::new(-1.0, 1.4, -5.6),
+            middle,
+            &out.join(file),
+        )?;
+    }
 
     // The standard build as the simulation poses it, then what it does on top (the weapons'
     // states, the procedural death, a part shot off).

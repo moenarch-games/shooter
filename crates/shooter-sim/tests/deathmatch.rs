@@ -153,6 +153,7 @@ fn duel_rules() -> Rules {
     Rules {
         slots: 2,
         bots: false,
+        bot_presets: false,
         local: false,
         seed: 0,
         frag_limit: 2,
@@ -1978,4 +1979,36 @@ fn hit_rates_by_movement() {
         }
         println!("{mode}: {hits}/{shots} hits");
     }
+}
+
+/// In the matches people play the bots are the role presets by slot; a person's slot goes back to
+/// its preset when they leave.
+#[test]
+fn bots_play_the_role_presets_in_the_matches_people_play() {
+    use shooter_sim::robot::LOADOUTS;
+    let rules = Rules::deathmatch(5).with_bot_presets();
+    let mut session = Session::with_rules(Arena::greybox(), rules).unwrap();
+    let preset = |slot: usize| LOADOUTS[slot % LOADOUTS.len()].1;
+    for (slot, fighter) in session.fighters.iter().enumerate() {
+        assert_eq!(
+            (fighter.build, fighter.configured),
+            (preset(slot), preset(slot))
+        );
+    }
+    let slot = usize::from(session.join(77).unwrap().unwrap());
+    assert_eq!(session.fighters[slot].build, STANDARD);
+    assert!(session.leave(77).unwrap());
+    assert_eq!(session.fighters[slot].build, preset(slot));
+
+    // Both teams get the same roles.
+    let rules = rules.in_mode(shooter_sim::Mode::ControlPoint);
+    let session = Session::with_rules(Arena::greybox(), rules).unwrap();
+    let builds = |team: u8| {
+        let of_team = session
+            .fighters
+            .iter()
+            .filter(move |fighter| shooter_sim::control::team_of(fighter.slot) == team);
+        of_team.map(|fighter| fighter.build).collect::<Vec<_>>()
+    };
+    assert_eq!(builds(0), builds(1));
 }

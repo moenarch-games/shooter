@@ -937,9 +937,9 @@ fn budgets_hold_exactly_at_their_limits_and_fail_one_over() {
 /// How many weapons (the grapple and the blade too) preset `name` mounts.
 fn preset_weapons(name: &str) -> usize {
     match name {
-        "ranger" | "brawler" => 4,
-        "interceptor" | "bulwark" | "warden" => 3,
-        "stalker" => 2,
+        "ranger" => 4,
+        "bulwark" | "stalker" | "warden" | "brawler" => 3,
+        "interceptor" => 2,
         _ => panic!("no preset {name}"),
     }
 }
@@ -1167,11 +1167,22 @@ fn every_preset_has_aim_arms_and_faces_its_weapons_forward_at_rest() {
             }
         }
         assert_eq!(weapons, preset_weapons(name), "{name}");
-        let expected = match name {
-            "ranger" | "bulwark" | "warden" => 2,
-            _ => 1,
-        };
-        assert_eq!(arms, expected, "{name}");
+        // Guns ride arms: only a blade or a grapple sits on a preset's chassis.
+        let guns = BETA
+            .weapons(&build)
+            .filter(|instance| instance.weapon.gun())
+            .count();
+        assert_eq!(arms, guns, "{name}");
+        assert_eq!(arms, if name == "bulwark" { 3 } else { 2 }, "{name}");
+        // The power plant is worn behind: on the back, or the hindquarters of a low robot.
+        for (part, placement) in build.parts().iter().zip(&placed) {
+            if matches!(
+                BETA.part_type(part.kind).unwrap().kind,
+                Kind::Battery | Kind::FuelTank | Kind::Generator
+            ) {
+                assert!(placement.centre[0] < 0.0, "{name}: {:?}", part.id);
+            }
+        }
     }
 }
 
@@ -1301,6 +1312,7 @@ fn duel() -> Session {
     let rules = Rules {
         slots: 2,
         bots: false,
+        bot_presets: false,
         local: false,
         seed: 0,
         frag_limit: 0,

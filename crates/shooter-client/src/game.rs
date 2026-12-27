@@ -96,6 +96,7 @@ impl Game {
     }
 
     fn with_rules(map: MapId, rules: Rules) -> Self {
+        let rules = rules.with_bot_presets();
         let session = Session::on_map(map, rules).expect("a catalogued map builds");
         let snapshot = session.snapshot();
         Self::Practice {

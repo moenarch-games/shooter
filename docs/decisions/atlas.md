@@ -1344,6 +1344,16 @@ whether resupply locks movement or firing (Q2.i123.3).
   burns 9 s from cold, then cools for 3 s (it was 2 s and 2 s). It draws 0.35 electricity a tick,
   down from 0.6, so a walking robot with a generator can finish a burn. Damage and range are
   unchanged. Provisional: the draw and the cooling time.
+- **Turrets and bot builds** (owner, 2026-12-28). Guns bolted to the chassis are a niche strategy:
+  every gun of the six presets rides an aim arm, and batteries, fuel tanks and generators belong on
+  the back. In the matches people play the bots now play those presets by slot
+  (`Rules::bot_presets`), where every bot used to be the fixed-gun `standard`; scripts, tests and
+  replays keep `standard`. Arms no longer turn to a wall or floor closer than 5 m but point along
+  the view (an enemy is still aimed at where it is), so a gun a metre from a wall fires beside the
+  reticle by about its own offset from the camera. On wheels and tracks an arm has no yaw stop, is
+  stronger and leads the chassis' turn; a bot there keeps driving across its target while the turret
+  fires, instead of parking to shoot. An unpowered arm brakes. The presets cost the host about
+  twice the `standard` bots' tick time and snapshot size.
 - **Supply routes** (2026-12-19, provisional). Widen the three square kit maps by
   6 m on each side. Keep the centre routes and add paired stations and staggered
   screens with `resupply::circuit` and `screens`. Retain the gallery layouts.

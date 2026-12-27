@@ -244,6 +244,7 @@ fn predicts_exactly(build: Assembly) {
         Rules {
             slots: 1,
             bots: false,
+            bot_presets: false,
             local: false,
             seed: 0,
             frag_limit: 0,

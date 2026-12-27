@@ -57,6 +57,7 @@ fn match_of(builds: &[Assembly], wall: bool) -> Session {
     let rules = Rules {
         slots: u8::try_from(builds.len()).unwrap(),
         bots: false,
+        bot_presets: false,
         local: false,
         seed: 0,
         frag_limit: 0,
@@ -462,6 +463,7 @@ mod interactions {
         let rules = Rules {
             slots: 1,
             bots: false,
+            bot_presets: false,
             local: false,
             seed: 0,
             frag_limit: 0,

@@ -67,6 +67,7 @@ fn cell(stations: Vec<Station>, builds: &[Assembly], time_limit_ticks: u32) -> S
     let rules = Rules {
         slots: u8::try_from(builds.len()).unwrap(),
         bots: false,
+        bot_presets: false,
         local: false,
         seed: 0,
         frag_limit: 0,

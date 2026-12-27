@@ -116,7 +116,7 @@ fn the_presets_change_how_fast_legged_robots_walk_and_turn() {
     let loaded = walk(warden, Handling::SIMULATION, false);
     let half = walk(warden, Handling::ASSISTED, false);
     let free = walk(warden, Handling::ARCADE, false);
-    assert!((0.9..0.96).contains(&(loaded / walk_speed)), "{loaded}");
+    assert!((0.88..0.96).contains(&(loaded / walk_speed)), "{loaded}");
     assert!(
         (half / 1.15 - (loaded + walk_speed) * 0.5).abs() < 0.12,
         "{half} against {loaded}"

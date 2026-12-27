@@ -137,6 +137,10 @@ pub struct Rules {
     pub slots: u8,
     /// Bots fill the slots no person holds.
     pub bots: bool,
+    /// The bots play the role presets ([`crate::robot::LOADOUTS`]), one after another by slot, as
+    /// the matches people play have it. Otherwise (scripts, replays and tests) each plays the
+    /// fixed-gun reference build.
+    pub bot_presets: bool,
     /// Slot 0 starts held by [`LOCAL_PLAYER`] (practice and scripts).
     pub local: bool,
     /// Seeds the bots.
@@ -160,6 +164,7 @@ impl Rules {
         Self {
             slots: 1,
             bots: false,
+            bot_presets: false,
             local: true,
             seed: 0,
             frag_limit: 0,
@@ -177,6 +182,7 @@ impl Rules {
         Self {
             slots: DEATHMATCH_SLOTS,
             bots: true,
+            bot_presets: false,
             local: false,
             seed,
             frag_limit: FRAG_LIMIT,
@@ -201,6 +207,32 @@ impl Rules {
     #[must_use]
     pub const fn in_mode(self, mode: Mode) -> Self {
         Self { mode, ..self }
+    }
+
+    /// These rules with the bots on the role presets ([`Rules::bot_presets`]).
+    #[must_use]
+    pub const fn with_bot_presets(self) -> Self {
+        Self {
+            bot_presets: true,
+            ..self
+        }
+    }
+
+    /// The fighter `pilot` starts in `slot` with: a bot's build is its own from the start.
+    fn fighter(&self, slot: u8, pilot: Pilot) -> Fighter {
+        let mut fighter = Fighter::new(slot, pilot);
+        if self.bot_presets && matches!(fighter.pilot, Pilot::Bot(_)) {
+            // Teams alternate by slot, so each gets the same roles in turn.
+            let turn = match self.mode {
+                Mode::Deathmatch => slot,
+                Mode::ControlPoint => slot / 2,
+            };
+            let presets = crate::robot::LOADOUTS;
+            let (_, build) = presets[usize::from(turn) % presets.len()];
+            fighter.build = build;
+            fighter.configured = build;
+        }
+        fighter
     }
 }
 
@@ -1322,7 +1354,7 @@ impl Session {
                 } else {
                     Pilot::Open
                 };
-                Fighter::new(slot, pilot)
+                rules.fighter(slot, pilot)
             })
             .collect();
         let mut session = Self {
@@ -2268,7 +2300,7 @@ impl Session {
             }
         }
         let open = pilot == Pilot::Open;
-        *fighter = Fighter::new(fighter.slot, pilot);
+        *fighter = self.rules.fighter(fighter.slot, pilot);
         if !open {
             let at = self.spawn_point_for(slot);
             self.spawn(slot, at)?;
@@ -2468,7 +2500,7 @@ impl Session {
             .collect();
         // Where each person whose joints track the aim this tick (shooter#132) has the camera's
         // target, among the others as they saw them: what those joints turn toward.
-        let aim_points: Vec<Option<[f32; 3]>> = (0..self.fighters.len())
+        let aim_points: Vec<Option<aim::Point>> = (0..self.fighters.len())
             .map(|slot| {
                 let fighter = &self.fighters[slot];
                 (playing && fighter.alive() && fighter.intent.motors.tracking())
@@ -2584,7 +2616,7 @@ impl Session {
                                     part,
                                     |joint| self.mechanics.joint(id, joint),
                                     point,
-                                    fighter.intent.yaw,
+                                    (fighter.intent.yaw, fighter.intent.pitch),
                                 )
                                 .map(crate::mechanics::Command::Angle)
                             })
@@ -2730,7 +2762,7 @@ impl Session {
                                     part,
                                     |joint| self.mechanics.joint(id, joint),
                                     point,
-                                    fighter.intent.yaw,
+                                    (fighter.intent.yaw, fighter.intent.pitch),
                                 )
                                 .map(crate::mechanics::Command::Angle)
                             })
@@ -3156,6 +3188,16 @@ impl Session {
                     armed: Weapon::ALL.map(|weapon| {
                         fighter.parts.armed(&fighter.build, weapon)
                             && ammo::loaded(&fighter.ammo, weapon)
+                    }),
+                    turrets: Weapon::ALL.map(|weapon| {
+                        let mut copies = BETA
+                            .weapons(&fighter.build)
+                            .filter(|copy| copy.weapon == weapon)
+                            .peekable();
+                        copies.peek().is_some()
+                            && copies.all(|copy| {
+                                aim::AimArm::carrying(&fighter.build, copy.part).is_some()
+                            })
                     }),
                     team: self.control.map(|_| control::team_of(fighter.slot)),
                 }
@@ -3968,10 +4010,10 @@ impl Session {
     /// Where `slot`'s camera's centre ray meets the arena or another fighter's part as its person
     /// saw them ([`aim::target`]): its intended target, what its tracking joints aim at
     /// (shooter#132).
-    fn aim_point(&self, slot: usize) -> [f32; 3] {
+    fn aim_point(&self, slot: usize) -> aim::Point {
         let fighter = &self.fighters[slot];
         let seen = self.seen_by(slot);
-        aim::aimed(
+        let target = aim::aimed(
             &self.world,
             fighter.eye(),
             None,
@@ -3981,8 +4023,11 @@ impl Session {
             |hit| slot_of(hit).is_none(),
             seen.iter().map(|(other, _, parts)| (*other, parts)),
         )
-        .target
-        .end
+        .target;
+        aim::Point {
+            at: target.end,
+            scenery: target.fighter.is_none(),
+        }
     }
 
     /// Fires `weapon` from `slot` ([`aim`]): the camera picks the intended target among the
