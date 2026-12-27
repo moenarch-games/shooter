@@ -644,18 +644,30 @@ pub fn turn_about(axis: [f32; 3], from: [f32; 3], to: [f32; 3]) -> Option<i32> {
     Some(i32::from(angle as i16))
 }
 
-/// How far ahead of its muzzle (units, level, along the view) an arm's target is at least. A
-/// view steeply down puts the target under or behind the gun, where its heading means nothing
-/// and the rotor would swing about after it.
+/// How far ahead of its muzzle (units, along the view) an arm takes a target on the scenery to
+/// be at least. The camera looks over a shoulder, so a wall or floor close by lies well to the
+/// side of the gun: turning to that very point swung the arms whenever cover slid past the
+/// reticle. At 5 m a barrel this far from the camera's ray stays within its convergence cone.
+const ARM_SCENERY_UNITS: f32 = 500.0;
+/// The same for the level distance of any target: a view steeply down puts it under or behind
+/// the gun, where its heading means nothing and the rotor would swing about after it.
 const ARM_AHEAD_UNITS: f32 = 60.0;
 /// Past this heading (binary, 150°) a limited rotor stays at the stop it is on, so a target
 /// crossing behind the robot does not send the arm to the other stop and back.
 const ARM_BEHIND: i32 = 27_307;
 
+/// What a tracking joint aims at ([`track`]): where its person's camera ray ends (units), on
+/// the scenery (or at its range) or on a fighter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Point {
+    pub at: [f32; 3],
+    pub scenery: bool,
+}
+
 /// The servo angle (binary, 65 536 a turn) a tracking joint is told this tick (shooter#132,
 /// [`crate::mechanics::Command::Track`]): the angle that turns the first connected gun it
 /// carries (in part-ID order) to point from its muzzle at `point` (the camera's target, seen
-/// along `yaw`), as far as a turn about its own axis can, from what `state` says of it: a
+/// along `yaw` and `pitch`), as far as a turn about its own axis can, from what `state` says of it: a
 /// joint's angle now (radians, from its bodies) and its limits (radians; a hinge or an arm's
 /// rotor). A target beyond its limits holds it at the nearer limit: the joint refuses the rest,
 /// and the gun's shots then converge only within their cone ([`aimed`]). A joint that carries no
@@ -664,7 +676,8 @@ const ARM_BEHIND: i32 = 27_307;
 /// [`crate::Fighter::hitboxes`]).
 ///
 /// An [`AimArm`]'s hinges take the target's elevation whatever its rotor still has to turn, and
-/// its elbow and wrist halve the pitch between them.
+/// its elbow and wrist halve the pitch between them. It aims at a fighter where it is, but past
+/// scenery nearer than [`ARM_SCENERY_UNITS`], so walls going by never swing it.
 ///
 /// The joint turns toward the angle at its servo's speed and torque and only while the pool
 /// pays its draw ([`crate::mechanics`]): the angle is a target, never a pose.
@@ -674,8 +687,8 @@ pub fn track(
     parts: &Hitboxes,
     joint: PartId,
     state: impl Fn(PartId) -> Option<(f32, Option<[f32; 2]>)>,
-    point: [f32; 3],
-    yaw: u16,
+    point: Point,
+    (yaw, pitch): (u16, i16),
 ) -> Option<i16> {
     let built = build.part(joint)?;
     let Kind::Joint(kind) = BETA.part_type(built.kind)?.kind else {
@@ -705,9 +718,16 @@ pub fn track(
         .find_map(|instance| {
             let gun = muzzle(build, parts, instance)?;
             let barrel = gun.axis?;
-            let mut toward = sub(point, gun.at);
+            let mut toward = sub(point.at, gun.at);
             let arm = AimArm::carrying(build, instance.part);
             if let Some(up) = arm.and_then(|arm| axes(arm.rotor)).map(|axes| axes[2]) {
+                if point.scenery {
+                    let view = unit(weapons::aim(yaw, pitch));
+                    let short = ARM_SCENERY_UNITS - dot(toward, view);
+                    if short > 0.0 {
+                        toward = add(toward, scale(view, short));
+                    }
+                }
                 let (x, z) = trig::direction(yaw);
                 let ahead = unit([x, 0, z]);
                 let short = ARM_AHEAD_UNITS - dot(toward, ahead);

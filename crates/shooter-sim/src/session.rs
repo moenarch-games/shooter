@@ -2468,7 +2468,7 @@ impl Session {
             .collect();
         // Where each person whose joints track the aim this tick (shooter#132) has the camera's
         // target, among the others as they saw them: what those joints turn toward.
-        let aim_points: Vec<Option<[f32; 3]>> = (0..self.fighters.len())
+        let aim_points: Vec<Option<aim::Point>> = (0..self.fighters.len())
             .map(|slot| {
                 let fighter = &self.fighters[slot];
                 (playing && fighter.alive() && fighter.intent.motors.tracking())
@@ -2584,7 +2584,7 @@ impl Session {
                                     part,
                                     |joint| self.mechanics.joint(id, joint),
                                     point,
-                                    fighter.intent.yaw,
+                                    (fighter.intent.yaw, fighter.intent.pitch),
                                 )
                                 .map(crate::mechanics::Command::Angle)
                             })
@@ -2730,7 +2730,7 @@ impl Session {
                                     part,
                                     |joint| self.mechanics.joint(id, joint),
                                     point,
-                                    fighter.intent.yaw,
+                                    (fighter.intent.yaw, fighter.intent.pitch),
                                 )
                                 .map(crate::mechanics::Command::Angle)
                             })
@@ -3968,10 +3968,10 @@ impl Session {
     /// Where `slot`'s camera's centre ray meets the arena or another fighter's part as its person
     /// saw them ([`aim::target`]): its intended target, what its tracking joints aim at
     /// (shooter#132).
-    fn aim_point(&self, slot: usize) -> [f32; 3] {
+    fn aim_point(&self, slot: usize) -> aim::Point {
         let fighter = &self.fighters[slot];
         let seen = self.seen_by(slot);
-        aim::aimed(
+        let target = aim::aimed(
             &self.world,
             fighter.eye(),
             None,
@@ -3981,8 +3981,11 @@ impl Session {
             |hit| slot_of(hit).is_none(),
             seen.iter().map(|(other, _, parts)| (*other, parts)),
         )
-        .target
-        .end
+        .target;
+        aim::Point {
+            at: target.end,
+            scenery: target.fighter.is_none(),
+        }
     }
 
     /// Fires `weapon` from `slot` ([`aim`]): the camera picks the intended target among the

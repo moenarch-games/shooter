@@ -112,6 +112,12 @@ const TYRE: f32 = 0.8;
 const FRICTION: f32 = 0.5;
 /// A hinge part turns within a quarter turn either way.
 const HINGE_LIMITS: [f32; 2] = [-FRAC_PI_2, FRAC_PI_2];
+/// How much stronger an aim arm's joints are on wheels or tracks, for a heavy gun to keep up with
+/// the chassis turning under it.
+const TURRET_TORQUE: u16 = 6;
+/// How long (seconds) a position servo trails a target moving steadily: a turret's rotor leads its
+/// chassis' turn by as much, so its gun stays on the view while the robot steers.
+const SERVO_LAG: f32 = 0.075;
 /// A leg's hip and knee limits (radians, about its own X axis; positive swings the foot
 /// toward the leg's −Y).
 const HIP_LIMITS: [f32; 2] = [-1.2, 1.2];
@@ -721,6 +727,8 @@ pub struct Layout {
     pub guns: Vec<PartId>,
     /// Connected joints carrying a gun, which follow the view in the preset even from the hip.
     pub(crate) aim_joints: Vec<PartId>,
+    /// The joints of its aim arms, with or without a gun on them: without power these brake.
+    arm_joints: Vec<PartId>,
 }
 
 /// The quaternion that turns a capsule's local Y onto a part's local Z.
@@ -800,6 +808,11 @@ impl Layout {
             segments: Vec::new(),
             guns: Vec::new(),
             aim_joints: Vec::new(),
+            arm_joints: parts
+                .iter()
+                .filter_map(|part| crate::aim::AimArm::at(build, part.id))
+                .flat_map(crate::aim::AimArm::joints)
+                .collect(),
         };
         let body_of = |part: &Part| {
             groups
@@ -2473,7 +2486,13 @@ impl Mechanics {
         }
         // Install travel stops on the actual match joints. They also constrain
         // manual bindings. Standalone mechanics measures the raw authored parts.
+        // A walker's chassis turns after its view and brings the arm along; on wheels or tracks
+        // it goes its own way under the guns, so an arm there is a turret: no travel stops, and
+        // quick enough to stay on the view through the drive's sharpest turn.
         if self.characters.is_some() {
+            let turret = layout.legs().next().is_none();
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let steering = (crate::tank::TURN_RATE * 10.0) as u16;
             for gun in BETA.weapons(&build) {
                 let Some(arm) = crate::aim::AimArm::carrying(&build, gun.part) else {
                     continue;
@@ -2481,7 +2500,7 @@ impl Mechanics {
                 for actuator in &mut layout.actuators {
                     if actuator.part == arm.rotor {
                         let yaw = f32::from(arm.size().yaw_degrees()).to_radians();
-                        layout.hinges[actuator.hinges[0]].limits = Some([-yaw, yaw]);
+                        layout.hinges[actuator.hinges[0]].limits = (!turret).then_some([-yaw, yaw]);
                     }
                     if arm.size() == crate::aim::ArmSize::Large
                         && arm.joints().any(|id| id == actuator.part)
@@ -2493,6 +2512,12 @@ impl Mechanics {
                             let pitch = std::f32::consts::FRAC_PI_4;
                             layout.hinges[actuator.hinges[0]].limits = Some([-pitch, pitch]);
                         }
+                    }
+                    if turret && actuator.part == arm.rotor {
+                        actuator.drive.rate += steering;
+                    }
+                    if turret && arm.joints().any(|id| id == actuator.part) {
+                        actuator.drive.torque *= TURRET_TORQUE;
                     }
                 }
             }
@@ -2723,6 +2748,10 @@ impl Mechanics {
                     .map(|steering| steering.actuator.part)
                     .collect()
             };
+            let spin = self
+                .world
+                .motion(robot.body(0))
+                .map_or(0.0, |root| root.angular_velocity[1]);
             let mut leg = 0;
             for (at, actuator) in robot.layout.actuators.iter().enumerate() {
                 let command = controls.commands[usize::from(actuator.part.0)];
@@ -2797,6 +2826,15 @@ impl Mechanics {
                             } else {
                                 angle
                             };
+                            let turret = self.characters.is_some()
+                                && actuator.kind == Actuator::Joint(Joint::Rotor)
+                                && robot.layout.arm_joints.contains(&actuator.part)
+                                && robot.layout.hinges[actuator.hinges[0]].limits.is_none();
+                            let angle = if turret {
+                                angle - spin * SERVO_LAG
+                            } else {
+                                angle
+                            };
                             let drive = servo(angle);
                             if is_leg {
                                 vec![drive, servo(0.0)]
@@ -2850,6 +2888,16 @@ impl Mechanics {
                             max_torque,
                         })
                         .collect()
+                } else if self.characters.is_some()
+                    && robot.layout.arm_joints.contains(&actuator.part)
+                {
+                    // An aim arm brakes without power and sinks slowly: hanging loose, it
+                    // flailed about with every move of the chassis.
+                    let brake = MotorDrive::Rate {
+                        rate: 0.0,
+                        max_torque,
+                    };
+                    vec![brake; actuator.hinges.len()]
                 } else {
                     vec![MotorDrive::Off; actuator.hinges.len()]
                 };

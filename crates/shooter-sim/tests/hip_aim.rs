@@ -4,10 +4,10 @@
 use shooter_sim::aim::AimArm;
 use shooter_sim::bindings::{AIM_BUTTON, BindingState, Bindings, Pressed};
 use shooter_sim::mechanics::Layout;
-use shooter_sim::robot::parts::{ENERGY_RIFLE, LASER};
+use shooter_sim::robot::parts::{ENERGY_RIFLE, LASER, ROCKET_LAUNCHER};
 use shooter_sim::robot::{Assembly, BETA, LOADOUTS, PartId, STARTER};
-use shooter_sim::weapons::{LASER_BURN_TICKS, LASER_COOLING};
-use shooter_sim::{Arena, Event, Intent, Select, Session, Weapon, trig};
+use shooter_sim::weapons::{LASER_BURN_TICKS, LASER_COOLING, aim};
+use shooter_sim::{Arena, Event, Intent, MapId, Rules, Select, Session, Weapon, trig};
 
 /// A person on an open floor whose keys and mouse go through their build's preset layout.
 struct Player {
@@ -28,7 +28,11 @@ impl Player {
         arena.pads.clear();
         arena.posts.clear();
         arena.half_size = 6_000;
-        let mut session = Session::new(arena).unwrap();
+        Self::on(arena, build)
+    }
+
+    fn on(arena: Arena, build: Assembly) -> Self {
+        let mut session = Session::with_rules(arena, Rules::solo()).unwrap();
         assert!(session.configure(0, build));
         let yaw = session.local().heading();
         Self {
@@ -86,12 +90,41 @@ impl Player {
         degrees(heading.wrapping_sub(self.yaw))
     }
 
+    /// The angle between `gun`'s barrel and the view, in degrees, pitch included.
+    fn astray(&self, gun: PartId) -> Option<f32> {
+        let axis = self.session.local().muzzle(Select::Part(gun))?.axis?;
+        #[allow(clippy::cast_precision_loss)]
+        let view = aim(self.yaw, self.pitch).map(|axis| axis as f32 / 65_536.0);
+        let along: f32 = axis.iter().zip(view).map(|(a, b)| a * b).sum();
+        Some(along.clamp(-1.0, 1.0).acos().to_degrees())
+    }
+
     fn worst(&self) -> f32 {
         self.arms()
             .iter()
             .map(|(gun, _)| self.off(*gun).abs())
             .fold(0.0, f32::max)
     }
+}
+
+/// `build` with the first gun it has on an arm swapped for the bazooka, its barrel ahead.
+fn with_bazooka(build: &Assembly) -> Assembly {
+    let gun = BETA
+        .weapons(build)
+        .find(|gun| AimArm::carrying(build, gun.part).is_some())
+        .unwrap()
+        .part;
+    let mut candidate = build.candidate();
+    let part = candidate
+        .parts
+        .iter_mut()
+        .find(|part| part.id == gun.0)
+        .unwrap();
+    part.kind = ROCKET_LAUNCHER.id.0;
+    part.modification = None;
+    let mount = part.mount.as_mut().unwrap();
+    (mount.yaw, mount.pitch, mount.roll) = (32_768, 0, 0);
+    BETA.validate(&candidate).unwrap()
 }
 
 fn degrees(turn: u16) -> f32 {
@@ -172,7 +205,7 @@ fn guns_follow_the_mouse_and_the_steering_on_every_drive() {
             for _ in 0..ticks {
                 player.tick(1, strafe, [0; 2], false);
                 assert!(
-                    player.worst() < 45.0,
+                    player.worst() < 25.0,
                     "{name} looks {}° away",
                     player.worst()
                 );
@@ -226,6 +259,79 @@ fn looking_at_your_feet_keeps_the_guns_ahead() {
                 let off = player.off(gun);
                 assert!(off.abs() < 50.0, "{name} {gun:?} swung {off}°");
             }
+        }
+    }
+}
+
+/// Walking, steering and looking about at random for a minute between a real map's walls, where
+/// the camera's target jumps from cover close by to the far side and back: every barrel stays on
+/// the view, the heavy bazooka's too, and none jerks.
+#[test]
+fn guns_stay_on_the_view_among_walls() {
+    for (name, preset) in LOADOUTS {
+        for build in [preset, with_bazooka(&preset)] {
+            let mut player = Player::on(MapId::Foundry.arena(), build);
+            let guns: Vec<PartId> = player.arms().iter().map(|(gun, _)| *gun).collect();
+            let mut last = vec![None; guns.len()];
+            let mut random: u32 = 7;
+            let (mut forward, mut strafe, mut mouse) = (0, 0, [0; 2]);
+            for tick in 0..3_600 {
+                if tick % 25 == 0 {
+                    random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    let pick = |shift: u32| (random >> shift) as usize & 3;
+                    forward = [1, 1, 0, -1][pick(16)];
+                    strafe = [0, 1, -1, 0][pick(18)];
+                    mouse = [[0, 6, -6, 0][pick(20)], [0, 1, -1, 0][pick(22)]];
+                }
+                if (i32::from(player.pitch) - mouse[1] * 40).abs() > 9_000 {
+                    mouse[1] = 0;
+                }
+                player.tick(forward, strafe, mouse, false);
+                if tick < 60 {
+                    continue;
+                }
+                for (gun, last) in guns.iter().zip(&mut last) {
+                    let Some(astray) = player.astray(*gun) else {
+                        continue;
+                    };
+                    assert!(astray < 32.0, "{name} {gun:?} {astray}° off on tick {tick}");
+                    let jerk = last.map_or(0.0, |last: f32| (astray - last).abs());
+                    assert!(jerk < 8.0, "{name} {gun:?} jerked {jerk}° on tick {tick}");
+                    *last = Some(astray);
+                }
+            }
+        }
+    }
+}
+
+/// Out of electricity an arm brakes: its gun's weight sinks it slowly, and it never flails about.
+#[test]
+fn an_arm_without_power_sinks_slowly() {
+    for (name, build) in LOADOUTS {
+        let mut player = Player::new(build);
+        for _ in 0..30 {
+            player.tick(0, 0, [0; 2], false);
+        }
+        let angles = |player: &Player| -> Vec<f32> {
+            player
+                .arms()
+                .iter()
+                .flat_map(|(_, arm)| arm.joints())
+                .map(|joint| player.session.mechanics.joint(0, joint).unwrap().0)
+                .collect()
+        };
+        let mut before = angles(&player);
+        for tick in 0..240 {
+            let fighter = &mut player.session.fighters[0];
+            (fighter.energy, fighter.fuel) = (0, 0);
+            let strafe = if tick / 30 % 2 == 0 { 1 } else { -1 };
+            player.tick(strafe, strafe, [0; 2], false);
+            let after = angles(&player);
+            for (before, after) in before.iter().zip(&after) {
+                let moved = (before - after).to_degrees().abs();
+                assert!(moved < 1.5, "{name}: a dead joint moved {moved}° in a tick");
+            }
+            before = after;
         }
     }
 }
