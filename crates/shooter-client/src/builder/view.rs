@@ -244,6 +244,7 @@ struct Spot {
     /// Where it is on screen (layout units), and whether it faces the camera.
     at: Vec2,
     facing: bool,
+    fits: bool,
     /// Whether the camera sees it: it faces the camera and no part is in front of it.
     visible: bool,
     world: Vec3,
@@ -256,6 +257,8 @@ const HALF_CELL: f32 = CELL_MM as f32 / 2_000.0;
 /// How far (layout units) from a lit socket the pointer still snaps to it when its ray meets no
 /// socket face.
 const SNAP_REACH: f32 = 14.0;
+/// Live mounts can move under the pointer as the robot walks.
+const FIELD_REACH: f32 = 24.0;
 /// The same for a finger.
 const FINGER_REACH: f32 = 34.0;
 
@@ -793,9 +796,8 @@ impl Builder {
         let Some(at) = self
             .spots
             .iter()
-            .zip(&self.fits)
-            .find(|(spot, fits)| **fits && spot.visible)
-            .map(|(spot, _)| spot.at)
+            .find(|spot| spot.fits && spot.visible)
+            .map(|spot| spot.at)
         else {
             return false;
         };
@@ -875,14 +877,13 @@ impl Builder {
         let sockets: Vec<_> = self
             .spots
             .iter()
-            .zip(self.fits.iter().chain(std::iter::repeat(&false)))
-            .filter(|(spot, _)| spot.visible)
-            .map(|(spot, fits)| {
+            .filter(|spot| spot.visible)
+            .map(|spot| {
                 serde_json::json!({
                     "part": spot.part.0,
                     "socket": spot.socket.0,
                     "at": at(spot.at),
-                    "fits": fits,
+                    "fits": spot.fits,
                 })
             })
             .collect();
@@ -962,6 +963,8 @@ impl Builder {
     const fn reach(&self) -> f32 {
         if self.fingers {
             FINGER_REACH
+        } else if self.field.is_some() {
+            FIELD_REACH
         } else {
             SNAP_REACH
         }
@@ -972,9 +975,8 @@ impl Builder {
         let at = self.pointer();
         self.spots
             .iter()
-            .zip(&self.fits)
-            .filter(|(spot, fits)| **fits && spot.visible)
-            .map(|(spot, _)| (spot, spot.at.distance(at)))
+            .filter(|spot| spot.fits && spot.visible)
+            .map(|spot| (spot, spot.at.distance(at)))
             .filter(|(_, distance)| *distance < self.reach())
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(spot, _)| *spot)
@@ -983,13 +985,13 @@ impl Builder {
     /// The socket under the pointer, while a part is in hand, whether the part fits it or not:
     /// the socket cell the pointer's ray meets on the first part box it meets; where that is no
     /// socket face (a part without sockets there, or nothing), the nearest lit socket within
-    /// [`Self::reach`] of the pointer. A finger is too blunt for a cell: it means the nearest lit
-    /// socket first.
+    /// [`Self::reach`] of the pointer. In a moving match and on touch, the nearest
+    /// visible lit target takes precedence over a neighbouring blocked cell.
     fn pick(&self) -> Option<Spot> {
         if self.bench.hand.is_none() || self.on_panel() {
             return None;
         }
-        if self.fingers
+        if (self.fingers || self.field.is_some())
             && let Some(spot) = self.nearest_lit()
         {
             return Some(spot);
@@ -1001,7 +1003,11 @@ impl Builder {
             let cell = self
                 .spots
                 .iter()
-                .filter(|spot| spot.part == part.part && spot.normal.dot(normal) > 0.9)
+                .filter(|spot| {
+                    spot.part == part.part
+                        && spot.normal.dot(normal) > 0.9
+                        && (self.field.is_none() || spot.visible)
+                })
                 .map(|spot| {
                     let off = part.rotation.inverse() * (spot.world - point);
                     (spot, off.abs().max_element())
@@ -1804,12 +1810,13 @@ impl Builder {
     }
 
     /// One projection for drawing and picking. On the bench the robot is
-    /// at rest. In a match each socket rides its actual moving body.
+    /// at rest. In a match each socket rides its actual moving body. Return
+    /// the hovered socket separately from the fallback keyboard suggestion.
     fn prepare_view(
         &mut self,
         frames: Option<&crate::robots::Frames>,
         world: Option<&shooter_sim::physics::World>,
-    ) -> Assembly {
+    ) -> (Assembly, Option<Spot>) {
         let draft = *self.bench.draft();
         let socket_spots = sockets(&draft);
         self.refresh_fits(&socket_spots);
@@ -1942,11 +1949,15 @@ impl Builder {
         let project = move |point: Vec3| camera.screen(point);
         self.spots = socket_spots
             .iter()
-            .filter_map(|spot| {
+            // Projection can discard a socket behind the camera. Keep its fit
+            // paired with its own cell, including during the entry sweep.
+            .zip(&self.fits)
+            .filter_map(|(spot, &fits)| {
                 let frame = transform(spot.part, true);
                 let world = frame.transform_point3(Vec3::from(spot.centre) * METRES_PER_UNIT);
                 let normal = frame.transform_vector3(Vec3::from(spot.normal));
                 Some(Spot {
+                    fits,
                     part: spot.part,
                     socket: spot.socket,
                     at: project(world)?,
@@ -1978,29 +1989,32 @@ impl Builder {
         // What is shown: the placement under the pointer, else where the part is pinned, if the
         // rules take it, else the bench's build.
         let quiet = self.field.as_ref().is_some_and(|field| field.just_changed);
+        let pointed = if quiet || self.orbit.is_some() || (self.fingers && !self.dragging) {
+            None
+        } else {
+            self.pick()
+        };
         self.proposal = if quiet {
             None
         } else {
-            let pointed = if self.orbit.is_some() || (self.fingers && !self.dragging) {
-                None
-            } else {
-                self.pick().map(|spot| (spot.part, spot.socket))
-            };
             let pinned = self
                 .pinned
                 .filter(|_| !self.dragging || self.on_panel())
                 .map(|pin| (pin.part, pin.socket));
             pointed
+                .map(|spot| (spot.part, spot.socket))
                 .or(pinned)
                 .and_then(|(part, socket)| self.held_proposal(part, socket))
         };
         if let Some(proposal) = &self.proposal {
             self.preview_frame = transform(proposal.parent(), true);
         }
-        self.proposal
+        let shown = self
+            .proposal
             .as_ref()
             .and_then(|proposal| proposal.verdict.ok())
-            .unwrap_or(draft)
+            .unwrap_or(draft);
+        (shown, pointed)
     }
 
     /// The frame: the robot on the bench (or what a placement would make) drawn by `robots` in
@@ -2017,7 +2031,7 @@ impl Builder {
         self.seconds = seconds;
         let draft = *self.bench.draft();
         self.controls.follow(&draft);
-        let shown = self.prepare_view(None, None);
+        let (shown, _) = self.prepare_view(None, None);
         self.hover = if self.fingers { None } else { self.target() };
         let target = self.eye - self.camera.back;
         let scale = self.scale();
@@ -2063,6 +2077,7 @@ impl Builder {
                 dotted_box(&mut painter, &project, part, srgb(MUTED, 0.6));
             }
         }
+        self.bench_targets(&mut painter);
         self.blueprint(&mut painter, &project);
         self.panels(&mut painter, kit_missing.as_deref());
 
@@ -2080,24 +2095,17 @@ impl Builder {
         (scene, painter.quads)
     }
 
-    /// The sockets the camera sees (those the part in hand fits lit), the placement under the
-    /// pointer (its box and footprint; refused, in red with the cells another part holds and
-    /// that part's box marked) and the selected part's box and footprint.
-    fn blueprint(&self, painter: &mut Painter, project: &dyn Fn(Vec3) -> Option<Vec2>) {
+    /// Workshop socket cells. A live match has its own moving targets.
+    fn bench_targets(&self, painter: &mut Painter) {
         let holding = self.bench.hand.is_some();
-        for (spot, fits) in self.spots.iter().zip(&self.fits) {
+        for spot in &self.spots {
             if !spot.visible {
                 continue;
             }
-            let live = self.field.is_some();
-            let (size, color) = if holding && *fits {
-                let size = match (self.fingers, live) {
-                    (true, _) => 13.0,
-                    (false, false) => 9.0,
-                    (false, true) => 6.0,
-                };
+            let (size, color) = if holding && spot.fits {
+                let size = if self.fingers { 13.0 } else { 9.0 };
                 (size, srgb(OLIVE, 0.95))
-            } else if live || holding {
+            } else if holding {
                 continue;
             } else {
                 (3.0, srgb(PALE, 0.35))
@@ -2116,6 +2124,10 @@ impl Builder {
             }
             painter.round_rect(corner.x, corner.y, size, size, size / 2.0, color);
         }
+    }
+
+    /// The previewed or selected part's box and footprint.
+    fn blueprint(&self, painter: &mut Painter, project: &dyn Fn(Vec3) -> Option<Vec2>) {
         // The placement under the pointer: where its box would be (the simulation's placement,
         // the same whether the rules take it or not) and the cells its footprint reserves.
         if let Some(proposal) = &self.proposal {

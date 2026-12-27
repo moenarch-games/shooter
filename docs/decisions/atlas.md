@@ -1327,6 +1327,10 @@ whether resupply locks movement or firing (Q2.i123.3).
   mount orders one after the other. One layout serves both screen sizes (`builder::view::panels`);
   a finger's gestures are `builder::view::touch`. The control layout's panel stays desktop only,
   since a phone plays on the page's fixed buttons.
+- **Reassemble targeting** (owner, 2026-12-27). Highlight available mounts and make them easier
+  to click. The selected part follows the pointer as a ghost until it snaps to a visible mount.
+  The live picker gives nearby compatible sockets priority over occupied cells. The player
+  confirms the placement and the match still validates it.
 - **Supply routes** (2026-12-19, provisional). Widen the three square kit maps by
   6 m on each side. Keep the centre routes and add paired stations and staggered
   screens with `resupply::circuit` and `screens`. Retain the gallery layouts.

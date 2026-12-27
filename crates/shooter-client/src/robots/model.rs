@@ -230,7 +230,7 @@ impl Model {
     }
 
     /// Mod `id` on the weapon `part` (kit entry `weapon`, catalog key `on`).
-    fn modification(
+    pub(super) fn modification(
         kit: &KitData,
         id: shooter_sim::robot::ModId,
         weapon: usize,

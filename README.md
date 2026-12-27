@@ -1158,9 +1158,14 @@ to your previous aim. The match continues and you can take damage.
   themselves. Try rotating the part or freeing a mount.
 - **G** opens the bar with carried parts first, followed by nearby floor parts
   you can still fit directly, with their pictures and health. **Q / E** cycle across pages, **1–6**
-  select a visible card, and Tab advances a page. A picked part shows where the robot lost one like
-  it, else on the best free mount, facing the way it works. **V** or Enter mounts it there; a click on
-  another lit mount or a card dragged onto one mounts it there instead.
+  select a visible card, and Tab advances a page.
+- Pick a part and move the mouse towards the robot. A [translucent model](docs/captures/workshop/cursor.jpg)
+  follows the pointer. **Teal rings** mark visible mounts where that part fits. Move near a ring
+  to snap the model into place and see its orientation. The [active ring](docs/captures/workshop/desktop-reassemble.jpg)
+  turns orange with a plus. Click once or drop the card there to install. On touch, drag the card
+  or tap a mount to preview it and tap again to install.
+- **V** or Enter uses the previewed mount. Away from the robot the shortcut uses the suggested
+  mount, preferring the previous location of a lost part and then the best free socket.
   R, Y and F rotate yaw, pitch and roll. Shift reverses rotation and Ctrl
   makes a fine adjustment. Right-click clears the selection.
 - There are no modes: click a part of the robot to see its health and **C** (Take off) puts it in the
