@@ -272,6 +272,19 @@ impl Mounted {
             .zip(cycle.pieces.iter().map(|&(mesh, _)| &cycle.meshes[mesh].0))
     }
 
+    pub fn bounds(
+        &self,
+        library: &Library,
+    ) -> impl Iterator<Item = (InstanceId, super::detail::Bounds)> {
+        let meshes = &library.0[self.index];
+        self.ids.iter().copied().zip(
+            CYCLES[self.index]
+                .pieces
+                .iter()
+                .map(|&(i, _)| meshes[i].1.bounds),
+        )
+    }
+
     pub fn idle(&self, world: &mut World, library: &Library, frame: Mat4, distant: bool) {
         let cycle = &CYCLES[self.index];
         let rest = match cycle.weapon {

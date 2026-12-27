@@ -2,6 +2,7 @@
 //! and per fighter slot the instances (and, for skinned parts, joint palettes) of its build and
 //! its weapons' mods, rebuilt when its build changes and posed every frame ([`super::pose`]).
 
+mod cursor;
 use super::detail::{self, Levels};
 use super::kit::{Bundle, KitData, KitMaterial};
 use super::model::Model;
@@ -9,6 +10,7 @@ use super::pose::{self, Muzzle, PartStates, RobotState};
 use super::weapon::Memory;
 use crate::gfx::{AlphaMode, StandardMaterial};
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, SkinId, TextureId, World};
+pub(crate) use cursor::Ghost;
 use render_engine::glam::{Mat4, Vec3, Vec4};
 use render_engine::mesh::MeshData;
 use shooter_sim::Assembly;
@@ -231,6 +233,7 @@ pub struct Robots {
     /// The glow a part lit for field repair is drawn in.
     highlight_material: MaterialId,
     ghost_material: MaterialId,
+    cursor: Option<cursor::CursorModel>,
     models: HashMap<Assembly, Rc<Model>>,
     slots: Vec<Option<SlotRobot>>,
     /// The salvage lying about (shooter#184), by item ID: its kit model's instance and skin.
@@ -473,6 +476,7 @@ impl Robots {
                 painted,
                 made: HashMap::new(),
             },
+            cursor: None,
             ghost_material: world.add_material(&glowing(Vec4::new(0.04, 0.64, 1., 0.42), 4200.)),
             highlight_material: world
                 .add_material(&glowing(Vec4::new(0.08, 0.64, 0.38, 1.0), HIGHLIGHT_NITS)),
@@ -735,10 +739,15 @@ impl Robots {
         world: &mut World,
         views: &[RobotView],
         seconds: f32,
-        ghost: Option<(u8, PartId)>,
+        ghost: Option<(u8, Ghost)>,
         dashboard: Option<(u8, &crate::overlay::Vitals, bool)>,
         camera: Option<detail::View>,
     ) -> Result<Vec<Drawn>, String> {
+        self.show_cursor(world, ghost.map(|(_, preview)| preview));
+        let ghost = ghost.and_then(|(slot, preview)| match preview {
+            Ghost::Mounted(id) => Some((slot, id)),
+            Ghost::Cursor { .. } => None,
+        });
         self.clock += seconds;
         let mut drawn = Vec::with_capacity(views.len());
         let mut shown = vec![false; self.slots.len()];
@@ -1377,7 +1386,7 @@ mod tests {
         view.highlight = Some(id);
         for (ghost, material) in [
             (None, robots.highlight_material),
-            (Some((view.slot, id)), robots.ghost_material),
+            (Some((view.slot, Ghost::Mounted(id))), robots.ghost_material),
         ] {
             robots
                 .update_with_ghost(&mut world, &[view], 0., ghost, None, None)

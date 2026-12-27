@@ -74,12 +74,16 @@ fn main() -> Result<(), String> {
     let initial = read(&app);
     assert_eq!(initial["hand"], "weapon.laser");
     save(&app, "nearby")?;
+    app.builder_hover(430., 300.);
+    frame(&mut app)?;
+    save(&app, "cursor-laser")?;
     app.press(KeyCode::KeyQ);
     assert_eq!(read(&app)["hand"], "weapon.rail-gun");
     app.press(KeyCode::KeyE);
     assert_eq!(read(&app)["hand"], "weapon.laser");
     app.press(KeyCode::Digit2);
     frame(&mut app)?;
+    save(&app, "cursor-rail")?;
     let selected = read(&app);
     assert_eq!(selected["hand"], "weapon.rail-gun");
     let socket = selected["sockets"]
@@ -93,6 +97,8 @@ fn main() -> Result<(), String> {
     app.builder_hover(coord(0), coord(1));
     frame(&mut app)?;
     assert_eq!(read(&app)["build"], initial["build"]);
+    assert_eq!(read(&app)["proposal"]["socket"], socket["socket"]);
+    assert_eq!(read(&app)["proposal"]["parent"], socket["part"]);
     save(&app, "ghost")?;
     app.click(coord(0), coord(1));
     if detail {

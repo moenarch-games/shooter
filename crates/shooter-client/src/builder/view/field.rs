@@ -8,6 +8,7 @@
 //! after the other.
 use super::panels::{Type, centred, fitting, outline};
 use super::*;
+use crate::robots::draw::Ghost;
 use shooter_sim::damage::PartDamage;
 use shooter_sim::robot::RawMount;
 use shooter_sim::salvage::{self, Rebuild, Salvage};
@@ -175,7 +176,7 @@ pub(crate) struct FieldView {
     pub overlay: Vec<Item>,
     pub build: Assembly,
     pub highlight: Option<PartId>,
-    pub ghost: Option<PartId>,
+    pub ghost: Option<Ghost>,
 }
 
 impl Builder {
@@ -195,7 +196,8 @@ impl Builder {
     ) -> FieldView {
         self.size = size;
         self.seconds = seconds;
-        let build = self.prepare_view(Some(frames), world);
+        let (build, pointed) = self.prepare_view(Some(frames), world);
+        let cursor = self.cursor_ghost(pointed);
         self.hover = if self.fingers { None } else { self.target() };
         let mut painter = Painter {
             quads: Vec::new(),
@@ -215,11 +217,19 @@ impl Builder {
             }
         }
         self.blueprint(&mut painter, &project);
+        if self.bench.hand.is_some() {
+            self.mount_targets(&mut painter, cursor.is_none());
+        }
         if let Some(field) = &self.field {
             self.field_overlay(&mut painter, field);
         }
-        let ghost = self.proposal.as_ref().filter(|p| p.verdict.is_ok());
-        if let Some(proposal) = ghost {
+        // Off a target the pin is still the keyboard shortcut, but only
+        // draw the part once. The floating model never enters the assembly.
+        let mounted = self
+            .proposal
+            .as_ref()
+            .filter(|p| cursor.is_none() && p.verdict.is_ok());
+        if let Some(proposal) = mounted {
             // A ghost has no simulated body. Put it on the very same frame as the socket.
             let base = frames.bodies.len();
             frames.bodies.push((
@@ -237,9 +247,115 @@ impl Builder {
             forward: -self.camera.back,
             fov: 2. * self.camera.focal.recip().atan(),
             overlay: painter.quads,
-            build,
-            ghost: ghost.map(|p| p.part.id),
+            build: if cursor.is_some() {
+                *self.bench.draft()
+            } else {
+                build
+            },
+            ghost: cursor.or_else(|| mounted.map(|p| Ghost::Mounted(p.part.id))),
             highlight: self.field_highlight(),
+        }
+    }
+
+    /// Project the pointer back through the same lens used to pick sockets.
+    /// Keep a small, constant screen size with the centre just clear of the tip.
+    fn cursor_ghost(&self, pointed: Option<Spot>) -> Option<Ghost> {
+        let kind = self.bench.hand?;
+        let field = self.field.as_ref()?;
+        if self.orbit.is_some()
+            || (self.fingers && !self.dragging)
+            || !self.field_stage().contains(self.pointer())
+            || self.on_panel()
+            || (pointed.is_some() && self.placeable())
+        {
+            return None;
+        }
+        let item = field
+            .nearby
+            .iter()
+            .find(|item| Some(item.id) == field.selected)?;
+        let camera = self.camera;
+        let stage = self.field_stage();
+        let size = stage
+            .width
+            .min(stage.height)
+            .min(if self.compact() { 68. } else { 100. });
+        let pointer = self.pointer();
+        let centre = (pointer + Vec2::new(0.5, -0.35) * size).clamp(
+            Vec2::new(stage.x, stage.y) + Vec2::splat(size * 0.5),
+            Vec2::new(stage.x + stage.width, stage.y + stage.height) - Vec2::splat(size * 0.5),
+        );
+        let ray = camera.ray(centre * camera.scale);
+        let depth = 0.35;
+        let centre = camera.eye + ray * (depth / -ray.dot(camera.back));
+        let width = size * 2. * depth / (camera.focal * self.units_high());
+        let basis = Mat4::from_cols(
+            camera.right.extend(0.),
+            camera.up.extend(0.),
+            camera.back.extend(0.),
+            centre.extend(1.),
+        );
+        let turn = self.bench.turn;
+        let angle = std::f32::consts::TAU / 65536.;
+        let frame = basis
+            * Mat4::from_scale(Vec3::splat(width))
+            * Mat4::from_rotation_y(-0.55)
+            * Mat4::from_rotation_z(-1.28)
+            * Mat4::from_rotation_y(f32::from(turn.yaw) * angle)
+            * Mat4::from_rotation_z(-f32::from(turn.pitch) * angle)
+            * Mat4::from_rotation_x(f32::from(turn.roll) * angle);
+        Some(Ghost::Cursor {
+            kind,
+            modification: item.modification,
+            frame,
+        })
+    }
+
+    /// Lit sockets and their pick regions use the same projected centres.
+    /// Paint the active ring last so a crowded neighbour cannot hide it.
+    fn mount_targets(&self, painter: &mut Painter, snapped: bool) {
+        let mut focus = None;
+        let mut mark = |at: Vec2, active: bool| {
+            let outer = if active {
+                13.
+            } else if self.fingers {
+                10.
+            } else {
+                8.
+            };
+            let mut disc = |radius: f32, colour, opacity| {
+                painter.round_rect(
+                    at.x - radius,
+                    at.y - radius,
+                    radius * 2.,
+                    radius * 2.,
+                    radius,
+                    srgb(colour, opacity),
+                );
+            };
+            disc(outer + 2., GRAPHITE, 0.95);
+            disc(outer, if active { ORANGE } else { TEAL }, 1.);
+            disc(outer - 3., GRAPHITE, 0.95);
+            if active {
+                painter.rect(at.x - 6., at.y - 1.5, 12., 3., srgb(PALE, 1.));
+                painter.rect(at.x - 1.5, at.y - 6., 3., 12., srgb(PALE, 1.));
+            } else {
+                disc(2., PALE, 1.);
+            }
+        };
+        for spot in self.spots.iter().filter(|spot| spot.visible && spot.fits) {
+            if snapped
+                && self.proposal.as_ref().is_some_and(|p| {
+                    p.parent() == spot.part && p.socket() == spot.socket && p.verdict.is_ok()
+                })
+            {
+                focus = Some(spot.at);
+            } else {
+                mark(spot.at, false);
+            }
+        }
+        if let Some(at) = focus {
+            mark(at, true);
         }
     }
 
@@ -451,7 +567,9 @@ impl Builder {
     pub(super) fn field_key(&mut self, code: KeyCode) -> Option<Action> {
         let field = self.field.as_mut()?;
         if let Some(n) = NUMBERS.iter().position(|k| *k == code) {
-            return self.field_act(Target::Bag(n));
+            let action = self.field_act(Target::Bag(n));
+            self.dragging = false;
+            return action;
         }
         match code {
             KeyCode::Escape => return Some(Action::Back),
@@ -1016,20 +1134,162 @@ mod tests {
         assert!(clipped.y > target.y && clipped.distance(target) > 2.8);
     }
 
-    #[test]
-    fn orbit_then_drag_a_card_to_a_live_socket() {
-        let mut builder = Builder::field(STANDARD, "G".into());
-        let items = SalvageScene::of(MapId::GreyboxYard).items();
-        let selected = items[1].id;
-        builder.sync_field(STANDARD, PartDamage::fresh(&STANDARD), items, true, None);
-        let mut frames = Frames {
+    fn live_frames() -> Frames {
+        Frames {
             build: STANDARD,
             installing: None,
             lost: 0,
             center: Vec3::new(7., 1., -5.),
             bodies: vec![(Vec3::new(7., 1.2, -5.), Quat::from_rotation_y(0.35))],
             parts: vec![],
+        }
+    }
+
+    #[test]
+    fn only_visible_fits_light_up_and_nearest_wins_even_over_a_blocked_cell() {
+        let mut builder = Builder::field(STANDARD, "G".into());
+        let items = SalvageScene::of(MapId::DEFAULT).items();
+        builder.sync_field(STANDARD, PartDamage::fresh(&STANDARD), items, true, None);
+        builder.cursor_moved(210., 280.);
+        let view = builder.orbit(&mut live_frames(), None, (1280, 720), 0.);
+        let markers: Vec<_> = view
+            .overlay
+            .iter()
+            .filter_map(|item| match item {
+                Item::Rect {
+                    position,
+                    size,
+                    color,
+                    ..
+                } if *color == srgb(TEAL, 1.) => Some(*position + *size * 0.5),
+                _ => None,
+            })
+            .collect();
+        let lit: Vec<_> = builder
+            .spots
+            .iter()
+            .filter(|spot| spot.fits && spot.visible)
+            .copied()
+            .collect();
+        assert!(lit.len() >= 2);
+        for spot in &builder.spots {
+            assert_eq!(
+                markers.iter().any(|at| at.distance(spot.at) < 1.),
+                spot.fits && spot.visible
+            );
+        }
+        // As the view turns, an occupied cell can project closer than
+        // the part that fits. The lit target still owns the click.
+        let mut blocked = lit[0];
+        blocked.fits = false;
+        let mut available = lit[1];
+        available.at = blocked.at + Vec2::X * 18.;
+        let mut hidden = available;
+        hidden.at = blocked.at;
+        hidden.visible = false;
+        builder.spots = vec![blocked, hidden, available];
+        builder.put_pointer(blocked.at);
+        let picked = builder.pick().unwrap();
+        assert_eq!(picked.at, available.at);
+        assert!(picked.visible && picked.fits);
+    }
+
+    #[test]
+    fn cursor_follows_the_scaled_window_and_snaps_before_a_single_click() {
+        let mut builder = Builder::field(STANDARD, "G".into());
+        let items = SalvageScene::of(MapId::DEFAULT).items();
+        let kind = items[1].kind;
+        let id = items[1].id;
+        builder.sync_field(STANDARD, PartDamage::fresh(&STANDARD), items, true, None);
+        builder.resize(1920, 1080);
+        builder.key(KeyCode::Digit2);
+        let mut previous = None;
+        for x in [300., 450.] {
+            builder.cursor_moved(x, 420.);
+            let mut frames = live_frames();
+            let view = builder.orbit(&mut frames, None, (1280, 720), 0.);
+            let Some(Ghost::Cursor {
+                kind: held, frame, ..
+            }) = view.ghost
+            else {
+                panic!("a free part follows the pointer");
+            };
+            assert_eq!(held, kind);
+            let centre = builder.camera.screen(frame.w_axis.truncate()).unwrap();
+            let offset = centre - builder.pointer();
+            assert!(offset.length() < 80.);
+            if let Some(last) = previous {
+                assert!(offset.distance(last) < 0.01);
+            }
+            previous = Some(offset);
+            assert!(frames.parts.is_empty());
+            assert_eq!(view.build, STANDARD);
+            assert!(builder.take_rebuild().is_none());
+        }
+
+        let spot = builder
+            .spots
+            .iter()
+            .filter(|s| s.visible && s.fits)
+            .min_by(|a, b| a.at.x.total_cmp(&b.at.x))
+            .copied()
+            .unwrap();
+        // Just beyond the original 14-unit snap radius, away from other targets.
+        builder.put_pointer(spot.at - Vec2::X * 21.);
+        let view = builder.orbit(&mut live_frames(), None, (1280, 720), 0.);
+        assert!(matches!(view.ghost, Some(Ghost::Mounted(_))));
+        let mount = builder.proposal().unwrap().part.mount.unwrap();
+        assert_eq!((mount.parent, mount.socket), (spot.part, spot.socket));
+        assert!(builder.take_rebuild().is_none());
+        builder.mouse(false, true);
+        builder.mouse(false, false);
+        assert_eq!(
+            builder.take_rebuild(),
+            Some(Rebuild::Mount {
+                item: id,
+                at: raw_mount(mount.parent, mount.socket, mount.orientation),
+            })
+        );
+        assert!(builder.take_rebuild().is_none());
+        assert_eq!(*builder.bench.draft(), STANDARD);
+    }
+
+    #[test]
+    fn a_free_ghost_keeps_the_keyboard_suggestion_and_cancels_without_an_order() {
+        let mut builder = Builder::field(STANDARD, "G".into());
+        let items = SalvageScene::of(MapId::DEFAULT).items();
+        builder.sync_field(STANDARD, PartDamage::fresh(&STANDARD), items, true, None);
+        builder.cursor_moved(320., 300.);
+        let show = |b: &mut Builder| b.orbit(&mut live_frames(), None, (1280, 720), 0.);
+        assert!(matches!(
+            show(&mut builder).ghost,
+            Some(Ghost::Cursor { .. })
+        ));
+        builder.mouse(true, true);
+        builder.mouse(true, false);
+        assert!(show(&mut builder).ghost.is_none());
+        assert!(builder.take_rebuild().is_none());
+
+        builder.key(KeyCode::Digit1);
+        assert!(matches!(
+            show(&mut builder).ghost,
+            Some(Ghost::Cursor { .. })
+        ));
+        let pin = builder.pinned.unwrap();
+        builder.key(KeyCode::KeyV);
+        let Some(Rebuild::Mount { at, .. }) = builder.take_rebuild() else {
+            panic!("keyboard mounts the suggestion")
         };
+        assert_eq!((at.parent, at.socket), (pin.part.0, pin.socket.0));
+    }
+
+    #[test]
+    fn orbit_then_drag_a_card_to_a_live_socket() {
+        let mut builder = Builder::field(STANDARD, "G".into());
+        let items = SalvageScene::of(MapId::GreyboxYard).items();
+        let selected = items[1].id;
+        builder.sync_field(STANDARD, PartDamage::fresh(&STANDARD), items, true, None);
+        let mut frames = live_frames();
         let before = builder.orbit(&mut frames, None, (1280, 720), 0.0);
         builder.cursor_moved(40., 200.);
         builder.mouse(true, true);
@@ -1059,7 +1319,9 @@ mod tests {
         assert!(builder.point_at_a_fitting_socket());
         let spot = builder.pick().unwrap();
         let preview = builder.orbit(&mut frames.clone(), None, (1280, 720), 0.0);
-        let ghost = preview.ghost.expect("socket previews the loose part");
+        let Some(Ghost::Mounted(ghost)) = preview.ghost else {
+            panic!("socket previews the loose part");
+        };
         assert!(preview.build.part(ghost).is_some());
         assert!(builder.bench.draft().part(ghost).is_none());
         assert!(builder.take_rebuild().is_none());

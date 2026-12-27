@@ -103,6 +103,13 @@ impl Bounds {
         }
     }
 
+    /// The corners enclosing a posed mesh, including after its CPU vertices
+    /// have been released following upload.
+    pub fn limits(self, frame: Mat4) -> (Vec3, Vec3) {
+        let placed = self.transformed(frame);
+        (placed.center - placed.half, placed.center + placed.half)
+    }
+
     fn intersects_view(self, camera: View) -> bool {
         let center = self.center - camera.eye;
         // A little slack at each plane for rounding and camera bob.
