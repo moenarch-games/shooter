@@ -810,7 +810,7 @@ impl Robots {
                 } else if part.key == "weapon.laser" {
                     let (heat, locked) = view.parts.loads.get(id).heat();
                     if locked {
-                        Some(self.laser_cooling[usize::from((heat / 12) % 2)])
+                        Some(self.laser_cooling[usize::from((heat / 36) % 2)])
                     } else if heat >= shooter_sim::weapons::LASER_LIMIT / 4 * 3 {
                         Some(self.laser_hot)
                     } else if view.state.since_shot(shooter_sim::Instance {

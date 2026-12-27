@@ -461,9 +461,9 @@ impl Vitals {
                         shooter_sim::weapons::Load::Reloading(_) => {
                             u32::from(shooter_sim::weapons::RELOAD_TICKS)
                         }
-                        shooter_sim::weapons::Load::Laser { locked: true, .. } => {
-                            u32::from(shooter_sim::weapons::LASER_LIMIT)
-                        }
+                        shooter_sim::weapons::Load::Laser { locked: true, .. } => u32::from(
+                            shooter_sim::weapons::laser_cooldown(shooter_sim::weapons::LASER_LIMIT),
+                        ),
                         _ => tuning.refire_ticks(instance.weapon),
                     },
                     cost: tuning.energy(instance.weapon),
@@ -912,15 +912,9 @@ fn dual_readouts(painter: &mut Painter, vitals: &Vitals, right: f32, pair: &[Ins
                 1. - f32::from(left) / f32::from(RELOAD_TICKS),
                 ORANGE,
             ),
-            (
-                Load::Laser {
-                    ticks,
-                    locked: true,
-                },
-                _,
-            ) => (
+            (Load::Laser { heat, locked: true }, _) => (
                 "Cooling".into(),
-                f32::from(ticks) / f32::from(LASER_LIMIT),
+                f32::from(heat) / f32::from(LASER_LIMIT),
                 RED,
             ),
             (_, Readiness::LowEnergy) => (

@@ -611,12 +611,12 @@ fn reload_and_laser_shutdown_resume_on_the_predictors_clock() {
         .find(|p| p.kind == ENERGY_RIFLE.id.0)
         .unwrap()
         .kind = LASER.id.0;
-    for (build, weapon) in [
-        (STANDARD, Weapon::EnergyRifle),
-        (BETA.validate(&candidate).unwrap(), Weapon::Laser),
+    for (build, weapon, held) in [
+        (STANDARD, Weapon::EnergyRifle, 120),
+        (BETA.validate(&candidate).unwrap(), Weapon::Laser, 550),
     ] {
         let mut session = host(build);
-        for sequence in 1..=120 {
+        for sequence in 1..=held {
             session.queue(
                 PERSON,
                 Input {
@@ -637,20 +637,16 @@ fn reload_and_laser_shutdown_resume_on_the_predictors_clock() {
         assert_eq!(gun.weapon, weapon);
         use shooter_sim::weapons::Load;
         let left = match (weapon, saved.loads.get(gun.part)) {
-            (Weapon::EnergyRifle, Load::Reloading(ticks))
-            | (
-                Weapon::Laser,
-                Load::Laser {
-                    ticks,
-                    locked: true,
-                },
-            ) => ticks,
+            (Weapon::EnergyRifle, Load::Reloading(ticks)) => u16::from(ticks),
+            (Weapon::Laser, Load::Laser { heat, locked: true }) => {
+                shooter_sim::weapons::laser_cooldown(heat)
+            }
             state => panic!("missing lockout {state:?}"),
         };
         let mut resumed = shooter_sim::weapons::Arsenal::default();
         resumed.resume(1000, &saved);
         assert_eq!(resumed.cooldown_of(gun, 1000), u32::from(left));
-        for elapsed in 0..=120 {
+        for elapsed in 0..=180 {
             assert_eq!(
                 resumed.cooldowns(1000 + elapsed),
                 session.fighters[0]

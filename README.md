@@ -656,11 +656,12 @@ one undoable edit. Its joints are ordinary parts for damage, power and saved bui
 
 Mouse, touch and right stick share these camera speed limits. Excess motion
 is discarded each frame, so stopping or reversing takes effect immediately.
-With a fixed gun, a walker turns and walks with the view. With an aim arm, the default controls
-keep the arm tracking the reticle even in hip-fire. The chassis follows at
+With a fixed gun, a walker turns and walks with the view. With a gun on a joint, the default
+controls keep it on the reticle even in hip-fire, on legs, wheels and tracks alike. A target
+beyond the arm’s travel holds it at the nearer stop. A walker’s chassis follows at
 about 180°/s, turns faster near the arm’s travel limit and eases into alignment
 when the view settles. Walking and strafing follow the chassis through the turn.
-The large arm shares pitch between its elbow and wrist. Both shoulder arms
+The large arm shares pitch equally between its elbow and wrist. Both shoulder arms
 track together in dual mode. Wheel and track steering stays on A and D.
 Custom layouts can put tracking on a separate switch or toggle.
 
@@ -734,7 +735,7 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | 2 | Rail gun | A piercing beam every 1.2 s, 85 damage per robot up to 100 m or solid cover |
 | 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
 | 4 | Double barrel | Both barrels fire together every 0.9 s. Each shell sends 10 pellets in a fixed 4.5° spread at 240 m/s. Pellets deal 8 damage each up close and lose speed and damage over 25 m |
-| 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m |
+| 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m. It burns 9 s from cold, then overheats and cools for 3 s. Let go early and it cools three times as fast as it heated |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
 | 7 | Pump gun | Eight shells in the drum. Hold to fire every 0.4 s. Release to refill after the pump stroke, 0.5 s per missing shell. An empty drum refills automatically. |
 | 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The spray leaves corrosive patches on the ground. |
@@ -1025,9 +1026,9 @@ electricity comes from nothing. Every named loadout carries a tank on its chassi
 the sensor with a generator on it (the fixtures too). Robots spawn fully charged with half a tank on maps with fuel stations.
 On maps without a fuel supply they start with full tanks. Generators and stations
 (#129, below) are the only ways to replenish these stores. Every consumer pays electricity: an SMG bolt 2, a rail shot 30, a rocket 20, a grapple
-hook 10, a blade swing 5, a shotgun blast 12, the laser 0.6 every tick it burns (36 a second,
-more than a generator makes), a repair 15 a second, and the motors by their work (below):
-walking costs by speed and load, standing nothing. The flamethrower burns fuel instead: 0.5 every
+hook 10, a blade swing 5, a shotgun blast 12, the laser 0.35 every tick it burns (21 a second,
+a little less than a generator makes, so it can finish a burn on the move), a repair 15 a second, and the motors
+by their work (below): walking costs by speed and load, standing nothing. The flamethrower burns fuel instead: 0.5 every
 tick (30 a second, a tank's 1000 in about half a minute). A request is granted whole or
 not at all: with too little electricity the shot, swing or hook simply does not happen (no
 cooldown is spent), a walk does not start (the robot stands, its legs at rest), and each works
@@ -1219,8 +1220,8 @@ parts disappear. Hit notices identify the weapon and part hit. Short messages
 explain blocked shots, show supplies gained and identify active arena modules.
 Arena modules activate on collection and use no bag slot.
 
-Build validation and load handling must match on hosts and clients. Use wire version 51
-and replay format 41. The offscreen
+Build validation and load handling must match on hosts and clients. Use wire version 52
+and replay format 42. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 
@@ -1284,8 +1285,8 @@ ordinary layout suggested from what is mounted where and correcting nothing: W s
 forward and S back, D and A turn the legs differentially; W rolls each wheel and track the way its
 axle rolls it ahead (a wheel on the front or back rolls the robot sideways: its mounting says
 so), A and D differentially; the mouse's horizontal offset turns every rotor and its vertical
-offset every hinge, so two joint axes aim a turret. **Steering motors** (#170): a hinge or rotor
-turning about the robot's vertical that carries a wheel with a level axle steers it, and the
+offset every hinge that carries no gun (one that does follows the aim, below). **Steering
+motors** (#170): a hinge or rotor turning about the robot's vertical that carries a wheel with a level axle steers it, and the
 preset finds it from what it carries, not from a vehicle class: A and D hold such servos at
 15 % of a quarter turn (about 13.5°, provisional) the way that turns the rolling robot left or
 right (wheels ahead of its other axles into the turn, wheels behind them out of it), back to
@@ -1304,8 +1305,8 @@ servo angle that points the first gun the joint carries at the camera's target, 
 joint's own axis can and clamped to its limits (a hinge a quarter turn either way, a rotor
 without end); the joint gets there at its servo's speed and torque, paying its draw from the
 pool, and a joint that has lost its gun holds where it is, a lost or unpowered one aims nothing.
-The default Aim binding tracks walker arms continuously. On other joints, holding Aim
-tracks the reticle and releasing it restores mouse offset control. In the builder K (or Controls) opens the
+The default Aim binding tracks continuously with every joint that carries a gun. On other joints,
+holding Aim tracks the reticle and releasing it restores mouse offset control. In the builder K (or Controls) opens the
 controls panel in the inspector's place: pick a binding, press Key... and a key (or Mouse to cycle
 the mouse inputs), change its mode, command, inversion and strength, click a part on the robot
 and Part +/- or Flip Part, New for a new binding on the selected part (on a gun: a fire binding),

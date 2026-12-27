@@ -34,7 +34,7 @@
 //!
 //! **Tracking the aim** (shooter#132). A tracking binding ([`Output::Track`]) names joints:
 //! while held (or toggled on) each is told [`Command::Track`] instead of what else binds it.
-//! The preset Aim binding continuously tracks arm joints on walkers, including in hip-fire.
+//! The preset Aim binding tracks every joint that carries a gun continuously, hip-fire included.
 //! The input carries only that word; the host resolves it from its own state into a servo angle
 //! within the joint's limits that turns the gun the joint carries toward the person's camera
 //! target ([`crate::aim::track`]), so the joint turns at its servo's speed and on the pool's
@@ -645,8 +645,8 @@ impl Bindings {
     /// - **Other joints**: every rotor follows the mouse's horizontal offset and every hinge its
     ///   vertical offset (up raises), so two joint axes aim a turret; the offset stays when the
     ///   mouse stops. Held, the right mouse button (the precision aim's, shooter#132) makes every
-    ///   joint track the camera's target instead ([`Output::Track`]). Walker aim arms track
-    ///   continuously with the default binding.
+    ///   joint track the camera's target instead ([`Output::Track`]). Joints that carry
+    ///   a gun track continuously with the default binding, whatever moves the robot.
     ///
     /// - **Guns** (shooter#127): the middle mouse button fires every gun at once, one weapon
     ///   group; the left button's primary trigger fires the held copy as before.
@@ -907,8 +907,9 @@ impl Bindings {
                 continue;
             }
             if binding.output == Output::Track {
-                // On walkers the normal Aim binding keeps the arms on the reticle
-                // even in hip-fire. Rebound switches and toggles retain their own behaviour.
+                // The normal Aim binding keeps the guns on the reticle even in hip-fire:
+                // an offset would turn them with the chassis under them. Rebound switches
+                // and toggles retain their own behaviour.
                 let follow =
                     binding.source == Source::Button(AIM_BUTTON) && binding.mode == Mode::Hold;
                 for target in &binding.targets {

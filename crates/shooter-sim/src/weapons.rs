@@ -187,9 +187,9 @@ impl Weapon {
     /// What one activation costs from the robot's pool of its [`Weapon::resource`], in
     /// milli-units ([`crate::energy`]): a shot, a swing, a hook, or one tick of a continuous
     /// weapon. Provisional (Atlas Q2.i70.1). With a generator making 24 a second the rifle (20
-    /// a second), rockets (25), rail gun (25) and shotgun (13) can almost or fully keep firing;
-    /// the laser (36) drains the electricity, the flamethrower (30) burns a tank's 1000 fuel in
-    /// about half a minute.
+    /// a second), rockets (25), rail gun (25), shotgun (13) and laser (21) can almost or fully
+    /// keep firing, so a walking robot can finish the laser's nine-second burn; the flamethrower
+    /// (30) burns a tank's 1000 fuel in about half a minute.
     #[must_use]
     pub const fn energy(self) -> u32 {
         match self {
@@ -201,7 +201,7 @@ impl Weapon {
             Self::Shotgun => 12_000,
             Self::PumpGun => 6000,
             Self::AcidSprayer => 180,
-            Self::Laser => 600,
+            Self::Laser => 350,
             Self::Flamethrower => 500,
         }
     }
@@ -503,7 +503,19 @@ impl Volley {
     }
 }
 
-pub const LASER_LIMIT: u8 = 120;
+/// How long a cool laser burns before it overheats: 9 s.
+pub const LASER_BURN_TICKS: u16 = 540;
+/// Heat a laser sheds each tick it is off. Firing adds one a tick on balance.
+pub const LASER_COOLING: u16 = 3;
+/// Heat at which a laser shuts down until it is cold again, 3 s later.
+pub const LASER_LIMIT: u16 = LASER_BURN_TICKS + LASER_COOLING;
+
+/// Ticks a laser at `heat` takes to cool completely.
+#[must_use]
+pub const fn laser_cooldown(heat: u16) -> u16 {
+    heat.div_ceil(LASER_COOLING)
+}
+
 pub const RIFLE_MAG: u8 = 18;
 pub const RELOAD_TICKS: u8 = 90;
 
@@ -526,7 +538,8 @@ pub enum Load {
     Flushing(u16),
     Reloading(u8),
     Laser {
-        ticks: u8,
+        /// Up to [`LASER_LIMIT`].
+        heat: u16,
         locked: bool,
     },
 }
@@ -536,10 +549,12 @@ impl Load {
         let decay = |ticks: u8| ticks.saturating_sub(u8::try_from(elapsed).unwrap_or(u8::MAX));
         match self {
             Self::Reloading(t) if decay(t) > 0 => Self::Reloading(decay(t)),
-            Self::Laser { ticks, locked } if decay(ticks) > 0 => Self::Laser {
-                ticks: decay(ticks),
-                locked,
-            },
+            Self::Laser { heat, locked } if elapsed < u32::from(laser_cooldown(heat)) => {
+                Self::Laser {
+                    heat: heat - LASER_COOLING * elapsed as u16,
+                    locked,
+                }
+            }
             Self::Refilling { missing, left } if decay(left) > 0 => Self::Refilling {
                 missing,
                 left: decay(left),
@@ -580,9 +595,9 @@ impl Load {
     }
 
     #[must_use]
-    pub fn heat(self) -> (u8, bool) {
+    pub fn heat(self) -> (u16, bool) {
         match self {
-            Self::Laser { ticks, locked } => (ticks, locked),
+            Self::Laser { heat, locked } => (heat, locked),
             _ => (0, false),
         }
     }
@@ -649,11 +664,11 @@ impl Loads {
                 }
             }
             Weapon::Laser => {
-                let ticks = (prior.heat().0 + 2).min(LASER_LIMIT);
-                let locked = ticks == LASER_LIMIT;
+                let heat = (prior.heat().0 + LASER_COOLING + 1).min(LASER_LIMIT);
+                let locked = heat == LASER_LIMIT;
                 (
-                    Load::Laser { ticks, locked },
-                    if locked { u16::from(LASER_LIMIT) } else { 0 },
+                    Load::Laser { heat, locked },
+                    if locked { laser_cooldown(heat) } else { 0 },
                 )
             }
             _ => return 0,
@@ -1766,22 +1781,22 @@ mod tests {
         let laser = Instance::new(7, Weapon::Laser);
         let other = Instance::new(8, Weapon::Laser);
         let mut arsenal = Arsenal::default();
-        for tick in 0..119 {
+        for tick in 0..540 {
             assert_eq!(fire(&mut arsenal, &[laser], tick), [laser]);
         }
         assert_eq!(
-            arsenal.loads_at(118).get(laser.part).heat(),
+            arsenal.loads_at(539).get(laser.part).heat(),
             (LASER_LIMIT, true)
         );
-        assert_eq!(fire(&mut arsenal, &[laser, other], 119), [other]);
+        assert_eq!(fire(&mut arsenal, &[laser, other], 540), [other]);
         let mut predicted = Arsenal::default();
-        predicted.resume(150, &arsenal.cooldowns(150));
-        for tick in 150..238 {
+        predicted.resume(600, &arsenal.cooldowns(600));
+        for tick in 600..720 {
             assert_eq!(arsenal.cooldowns(tick), predicted.cooldowns(tick));
             assert!(fire(&mut predicted, &[laser], tick).is_empty());
         }
-        assert_eq!(fire(&mut predicted, &[laser], 238), [laser]);
-        assert_eq!(predicted.loads_at(240).get(laser.part), Load::Ready);
+        assert_eq!(fire(&mut predicted, &[laser], 720), [laser]);
+        assert_eq!(predicted.loads_at(722).get(laser.part), Load::Ready);
     }
 
     #[test]

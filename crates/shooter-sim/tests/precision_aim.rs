@@ -178,8 +178,19 @@ fn the_preset_tracks_with_every_joint_on_the_right_button_beside_the_weapon_grou
     assert_eq!(actions.motors.get(HINGE_PART), Some(Command::Track));
     assert!(actions.motors.tracking());
     assert_eq!(actions.triggers.parts(), [BARREL]);
-    // Let go: the offset the mouse left steers them again.
+    // Let go: the joints carry a gun, so they stay on the view from the hip.
     let actions = preset.act(&layout, &mut state, Pressed::default());
+    assert_eq!(actions.motors.get(ROTOR_PART), Some(Command::Track));
+    assert_eq!(actions.motors.get(HINGE_PART), Some(Command::Track));
+    assert!(actions.triggers.parts().is_empty());
+    // On a switch of its own the aim is the person's to let go: the offset steers them then.
+    let mut switched = preset.clone();
+    for binding in &mut switched.bindings {
+        if binding.output == Output::Track {
+            binding.mode = Mode::Toggle;
+        }
+    }
+    let actions = switched.act(&layout, &mut state, Pressed::default());
     assert!(matches!(
         actions.motors.get(ROTOR_PART),
         Some(Command::Angle(angle)) if angle != 0

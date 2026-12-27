@@ -719,7 +719,7 @@ pub struct Layout {
     /// The guns among its parts (not the blade or the grapple module), in part-ID order: what
     /// a fire binding may name (shooter#127).
     pub guns: Vec<PartId>,
-    /// Connected aim-arm axes on walkers, automatically following the view in the preset.
+    /// Connected joints carrying a gun, which follow the view in the preset even from the hip.
     pub(crate) aim_joints: Vec<PartId>,
 }
 
@@ -1027,13 +1027,18 @@ impl Layout {
             .filter(|part| matches!(part_type(part).kind, Kind::Weapon(weapon) if weapon.gun()))
             .map(|part| part.id)
             .collect();
-        if layout.legs().next().is_some() {
-            for &gun in &layout.guns {
-                if let Some(arm) = crate::aim::AimArm::carrying(build, gun) {
-                    layout.aim_joints.extend(arm.joints());
-                }
-            }
-        }
+        layout.aim_joints = layout
+            .actuators
+            .iter()
+            .filter(|actuator| matches!(actuator.kind, Actuator::Joint(_)))
+            .map(|actuator| actuator.part)
+            .filter(|&joint| {
+                layout
+                    .guns
+                    .iter()
+                    .any(|&gun| crate::aim::carries(build, joint, gun))
+            })
+            .collect();
         layout
     }
 
@@ -1961,12 +1966,14 @@ impl Mechanics {
                     velocity[axis] = without;
                 }
             }
+            let before = self.world.motion(robot.body(0));
             self.world.follow(
                 robot.body(0),
                 position,
                 velocity.map(|v| v * hz),
                 robot.layout.legs().next().is_none(),
             )?;
+            Self::carry(&mut self.world, robot, before)?;
         }
         Ok(())
     }
@@ -2324,11 +2331,12 @@ impl Mechanics {
         angular_velocity: [f32; 3],
     ) -> Result<(), PhysicsError> {
         if self.characters.is_some()
-            && let Some(robot) = self.robot(slot)
+            && let Some(robot) = self.robots.iter().find(|robot| robot.slot == slot)
         {
-            return self
-                .world
-                .set_velocity(robot.body(0), velocity, angular_velocity);
+            let before = self.world.motion(robot.body(0));
+            self.world
+                .set_velocity(robot.body(0), velocity, angular_velocity)?;
+            return Self::carry(&mut self.world, robot, before);
         }
         let bodies = self.masses(slot);
         let Some(&(_, root, _)) = bodies.first() else {
@@ -2349,6 +2357,32 @@ impl Mechanics {
                 add(add(motion.velocity, dv), swing),
                 add(motion.angular_velocity, dw),
             )?;
+        }
+        Ok(())
+    }
+
+    /// Gives every body jointed to `robot`'s pivot the pivot's change of velocity since `before`.
+    /// The movement drive reaches full speed in a tick, and without this the arms' inertia whips
+    /// their guns round against servos far too weak to hold them. Turns are left to the servos:
+    /// an arm that lags its turning chassis stays where it aims.
+    fn carry(
+        world: &mut Articulated,
+        robot: &Robot,
+        before: Option<Motion>,
+    ) -> Result<(), PhysicsError> {
+        let (Some(before), Some(after)) = (before, world.motion(robot.body(0))) else {
+            return Ok(());
+        };
+        let change = sub(after.velocity, before.velocity);
+        if change == [0.0; 3] {
+            return Ok(());
+        }
+        for index in 1..robot.layout.bodies.len() {
+            let id = robot.body(index);
+            if let Some(motion) = world.motion(id) {
+                let velocity = add(motion.velocity, change);
+                world.set_velocity(id, velocity, motion.angular_velocity)?;
+            }
         }
         Ok(())
     }

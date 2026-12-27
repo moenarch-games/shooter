@@ -46,6 +46,7 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 52: longer laser burn with 16-bit heat, and arms that follow the aim from the hip.
 /// 51: larger build budget and higher leg capacity change validation and prediction.
 /// 50: expanded arenas change collision and the placement IDs in snapshots.
 /// 49: stable bag slots and the weapon responsible for each hit.
@@ -96,7 +97,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 51;
+pub const WIRE_VERSION: u8 = 52;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -506,10 +507,13 @@ impl Out {
                 Load::Acid(t) => (6 + (t >> 8) as u8, t as u8),
                 Load::Flushing(t) => (8 + (t >> 8) as u8, t as u8),
                 Load::Reloading(t) => (2, t),
-                Load::Laser { ticks, locked } => (if locked { 4 } else { 3 }, ticks),
+                Load::Laser { heat, locked } => (if locked { 4 } else { 3 }, heat as u8),
             };
             self.u8(tag);
             self.u8(value);
+            if let Load::Laser { heat, .. } = load {
+                self.u8((heat >> 8) as u8);
+            }
         }
         let refiring = cooldowns.refiring();
         self.u8(u8::try_from(refiring.len()).unwrap_or(u8::MAX));
@@ -707,10 +711,16 @@ impl In<'_> {
                 8 | 9 if (1..=301).contains(&ticks) => Load::Flushing(ticks),
                 1 if (1..RIFLE_MAG).contains(&value) => Load::Magazine(value),
                 2 if (1..=RELOAD_TICKS).contains(&value) => Load::Reloading(value),
-                3 | 4 if (1..=LASER_LIMIT).contains(&value) => Load::Laser {
-                    ticks: value,
-                    locked: tag == 4,
-                },
+                3 | 4 => {
+                    let heat = u16::from(value) + u16::from(self.u8()?) * 256;
+                    if !(1..=LASER_LIMIT).contains(&heat) {
+                        return Err(WireError::Malformed("invalid laser heat"));
+                    }
+                    Load::Laser {
+                        heat,
+                        locked: tag == 4,
+                    }
+                }
                 _ => return Err(WireError::Malformed("invalid weapon load")),
             };
             if !cooldowns.loads.push(part, load) {

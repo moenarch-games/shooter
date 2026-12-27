@@ -444,7 +444,11 @@ fn two_joint_axes_aim_a_turret_from_the_mouse_offset_and_hold_it() {
     let mut world = Mechanics::new(&floor()).unwrap();
     world.spawn(build, [0.0, 0.0, 0.0], 0).unwrap();
     let robot = world.robots()[0].layout.clone();
-    let preset = Bindings::preset(&robot);
+    // A layout without the aim binding: with it the joints carrying a gun follow the view.
+    let mut preset = Bindings::preset(&robot);
+    preset
+        .bindings
+        .retain(|binding| binding.output != Output::Track);
     let mut state = BindingState::default();
     // The mouse moves right and up for half a second, then stops: the rotor and the hinge go
     // to the offset it left and hold there.
