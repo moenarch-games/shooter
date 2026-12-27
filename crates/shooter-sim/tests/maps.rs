@@ -275,7 +275,7 @@ fn assert_walks_link_up(arena: &Arena) {
 }
 
 /// The assembly works (shooter#52) is a distinct, kit-built medium map: a stable ID and tag,
-/// between the greybox hall and the yard in size, every piece derived from its kit placements,
+/// between the cell and dock in size, every piece derived from its kit placements,
 /// inside the body IDs arena geometry may take, and the yard stays the default.
 #[test]
 fn the_assembly_works_is_the_kit_built_medium_map() {
@@ -287,7 +287,10 @@ fn the_assembly_works_is_the_kit_built_medium_map() {
     let works = Arena::assembly_works();
     assert_eq!(MapId::AssemblyWorks.arena(), works);
     let (greybox, yard) = (Arena::greybox(), Arena::greybox_yard());
-    assert!(greybox.half_size < works.half_size && works.half_size < yard.half_size);
+    assert!(
+        Arena::proving_cell().half_size < works.half_size
+            && works.half_size < Arena::drydock().half_size
+    );
     assert!(MapId::AssemblyWorks.capacity().fits(DEATHMATCH_SLOTS));
     assert!(works.spawn_points().len() >= 14);
     assert_eq!(works.pieces, arena_kit::pieces(&works.placements));
@@ -393,7 +396,7 @@ fn works_high_ground_has_routes_up() {
     }
 }
 
-/// The proving cell (shooter#53) is a distinct, kit-built small map: a stable ID and tag, smaller
+/// The proving cell (shooter#53) is a distinct, kit-built small map: a stable ID and tag, larger
 /// than the greybox hall, laid out for a duel to a 6-player skirmish yet with a spawn point for
 /// each default slot, every piece derived from its kit placements, inside the body IDs arena
 /// geometry may take, and the yard stays the default.

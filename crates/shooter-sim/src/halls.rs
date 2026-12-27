@@ -138,6 +138,7 @@ impl Hall {
         lanes: &[(i32, i32)],
         supplies: [(i32, i32); 3],
     ) -> Arena {
+        let rooms = crate::rooms::Workshops::ends(self.width, self.depth * 50);
         let pieces = self
             .blocks
             .iter()
@@ -150,6 +151,7 @@ impl Hall {
                 half: point(h),
                 rises: RampRise::NegZ,
             }))
+            .chain(crate::arena_kit::pieces(&rooms.parts))
             .collect();
         let mut spawns = Vec::new();
         let mut waypoints = Vec::new();
@@ -209,7 +211,7 @@ impl Hall {
         Arena {
             half_size: self.depth * 50,
             pieces,
-            placements: Vec::new(),
+            placements: rooms.parts,
             spawn: first.feet,
             spawn_yaw: first.yaw,
             spawns,
@@ -217,7 +219,7 @@ impl Hall {
             stations,
             pads: Vec::new(),
             posts: Vec::new(),
-            repair_anchors: Vec::new(),
+            repair_anchors: rooms.anchors,
             machinery: Machinery {
                 lifts: self
                     .lifts

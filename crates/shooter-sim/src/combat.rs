@@ -122,10 +122,16 @@ impl Plan {
                 }
             }
         }
-        connect_end_courts(&mut placements, &mut waypoints, self.depth);
+        let half = self.depth * 50 + 1_200;
+        connect_end_courts(&mut placements, &mut waypoints, half / 50);
+        extend_floor(&mut placements, self.width * 50, self.depth * 50, half);
+        // Stagger cover across the open space behind each gallery.
+        let rooms = crate::rooms::Workshops::ends(self.width, half)
+            .screens(&[(-900, -2_870, Turn::None), (1_040, -3_000, Turn::Half)]);
+        placements.extend(rooms.parts);
         let spawn = spawns.remove(0);
         Arena {
-            half_size: self.depth * 50,
+            half_size: half,
             pieces: arena_kit::pieces(&placements),
             placements,
             spawn: spawn.feet,
@@ -134,7 +140,7 @@ impl Plan {
             waypoints,
             pads: Vec::new(),
             posts: Vec::new(),
-            repair_anchors: Vec::new(),
+            repair_anchors: rooms.anchors,
             machinery: crate::machinery::Machinery::default(),
             module_pads: self
                 .pads
@@ -239,5 +245,39 @@ fn connect_end_courts(placements: &mut Vec<Placement>, points: &mut Vec<Vec3i>, 
                 points.push(Vec3i::new(side * x, y, end * z));
             }
         }
+    }
+}
+
+/// Move the end walls and lay the extra rows of the gallery's authored floor.
+/// Raise the perimeter above the new roofs.
+fn extend_floor(parts: &mut Vec<Placement>, width: i32, old: i32, half: i32) {
+    for p in &mut *parts {
+        if matches!(p.module, Module::WallTall | Module::WallCornerTall) && p.at.z.abs() == old + 30
+        {
+            p.at.z = p.at.z.signum() * (half + 30);
+        }
+    }
+    for end in [-1, 1] {
+        for z in (old + 100..half).step_by(200) {
+            for x in (-width + 100..width).step_by(200) {
+                parts.push(Placement::new(Module::Floor, [x, 0, end * z], Turn::None));
+            }
+            for side in [-1, 1] {
+                parts.push(Placement::new(
+                    Module::WallTall,
+                    [side * (width + 30), 0, end * z],
+                    Turn::Quarter,
+                ));
+            }
+        }
+    }
+    for i in 0..parts.len() {
+        let p = parts[i];
+        let upper = match p.module {
+            Module::WallTall => Module::WallTallUpper,
+            Module::WallCornerTall => Module::WallCornerTallUpper,
+            _ => continue,
+        };
+        parts.push(Placement::new(upper, [p.at.x, 500, p.at.z], p.turn));
     }
 }

@@ -2,7 +2,7 @@
 //! close-quarters arena, a purpose-built combat test facility (owner decisions on shooter#53),
 //! built from asset-tooling's arena kit ([`crate::arena_kit`]) like the assembly works.
 //!
-//! A 44 m square cell inside 10 m walls, point-symmetric (every placement in the north half has a
+//! A 64 m square cell inside 10 m walls, point-symmetric (every placement in the north half has a
 //! twin turned half a turn round the centre in the south), on three levels:
 //!
 //! - **Ground:** the test floor round the stage, with a 2 m barrier, an assembly line (a 2 m
@@ -21,10 +21,9 @@
 //! - **3 m:** an observation gallery along the north (and the south) wall, 4 m deep, with low
 //!   cover and a railing at its edge, instrument pipes on the wall behind it and thrusters on it:
 //!   a 12 m ramp climbs it along the side wall, a jump pad in front of it throws a fighter onto
-//!   it, and the grapple reaches it by the wall above it.
+//!   it, and the grapple reaches it by the span between the workshop roofs.
 //!
-//! The cell is small and its lines are short: the stage, the assembly lines, the booths and the
-//! ramps cut the sightlines over the floor, and nothing is more than a few seconds' sprint away.
+//! The stage, the assembly lines, the booths and the ramps cut sightlines over the central floor.
 //! The booths have two doorways, the passages under the galleries open along their whole length
 //! and the stage has two ramps, so no fight is forced down a one-way corridor; the high ground is
 //! reached by a ramp, a jump pad and the grapple each, and tracks climb both ramps. The booths',
@@ -45,8 +44,9 @@ use crate::physics::Vec3i;
 use crate::pickups::{ArenaModule, ModulePad};
 use crate::resupply::{self, Resource, Station};
 
-/// The floor spans ±22 m.
-pub const HALF_SIZE: i32 = 2_200;
+/// The service circuit and the rooms beyond it.
+const CIRCUIT: i32 = 2_200;
+pub const HALF_SIZE: i32 = CIRCUIT + crate::rooms::DEPTH;
 /// The perimeter's 60 cm walls stand just outside the floor.
 const WALL_LINE: i32 = HALF_SIZE + 30;
 /// The stage's top (2 m).
@@ -127,6 +127,20 @@ fn stage() -> Vec<Placement> {
 /// The north half's placements (the south half is the same turned half a turn).
 fn north() -> Vec<Placement> {
     let mut out = Vec::new();
+    // Bridge the workshop roofs at the service lane. The original grapple
+    // from the stage needs a high face here, within reach above the gallery.
+    for x in [-200, 200] {
+        out.push(place(Module::HullRib, x, 420, -CIRCUIT - 30, Turn::None));
+    }
+    for x in [-300, -100, 100, 300] {
+        out.push(place(
+            Module::WallTallUpper,
+            x,
+            500,
+            -CIRCUIT - 30,
+            Turn::None,
+        ));
+    }
     // The north gallery: a 20 m deck, 4 m deep, along the north wall from the west wall to x 4 m.
     for i in 0..10 {
         out.push(place(
@@ -223,12 +237,18 @@ impl Arena {
     #[must_use]
     pub fn proving_cell() -> Self {
         let north = north();
+        let rooms = crate::rooms::Workshops::square(HALF_SIZE, &[-1_000, 1_000]).screens(&[
+            // Cover the turn out of each gallery and the lane past the test bay.
+            (640, -1_770, Turn::None),
+            (1_820, 670, Turn::Quarter),
+        ]);
         let placements: Vec<Placement> = perimeter()
             .into_iter()
             .chain(stage())
             .chain(north.iter().copied())
             .chain(north.iter().map(|placement| placement.turned_half()))
-            .chain(resupply::screens(HALF_SIZE))
+            .chain(resupply::screens(CIRCUIT))
+            .chain(rooms.parts)
             .collect();
         let pieces = arena_kit::pieces(&placements);
         // In front of the gallery, 8.85 m/s up and 4.5 m/s north: over its edge onto its deck.
@@ -342,6 +362,7 @@ impl Arena {
             .iter()
             .copied()
             .chain(north_repairs.iter().copied().map(turned))
+            .chain(rooms.anchors)
             .collect();
         Self {
             half_size: HALF_SIZE,
@@ -361,7 +382,7 @@ impl Arena {
             // the floor west of the stage's north ramp by the crates; ammunition east of it by
             // the open floor's barrier. None within 5 m of a spawn point.
             stations: resupply::circuit(
-                HALF_SIZE,
+                CIRCUIT,
                 &[
                     Station {
                         center: Vec3i::new(300, DECK_TOP, -1_400),

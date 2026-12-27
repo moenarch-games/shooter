@@ -19,9 +19,9 @@ Not in the beta: accounts, more than 12 slots, a testing chamber, emergent self-
 physics-driven dismemberment beyond the authored part loss below, or team and objective modes
 beyond the one control point (#59).
 
-The main menu offers three kit-built arenas: the 68 m assembly works (medium), 44 m proving
-cell (small) and 92 m drydock (large). The 76 m greybox yard (still the default for a host
-and profile runs) and the 40 m greybox hall serve as test fixtures. Every fighter is a
+The main menu offers eight arenas, each with sheltered rooms for rebuilding.
+The 76 m greybox yard (still the default for a host and profile runs) and the 40 m greybox
+hall serve as test fixtures. Every fighter is a
 mechanical robot (its compound bodies on motorised joints) carried by the fast-movement rules.
 
 ## What a player does
@@ -73,10 +73,10 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   match list and joins the open match with the most people, else the assembly works. If it
   cannot join it says why and offers **Play Offline**: an in-process deathmatch on the assembly
   works with 12 fighters (you and eleven bots), labelled "Offline bot match, not online".
-- **Practice** shows the three kit-built arenas, previewed by renders of the real arenas
+- **Practice** shows the eight arenas, previewed by renders of the real arenas
   (`crates/shooter-client/assets/maps`, `--example arena_views -- <map> <dir> thumbnail`) with
-  their size and capacity from `shooter_sim::maps`: the proving cell (2 to 6 fighters), the
-  assembly works (4 to 12) and the drydock (8 to 12), each starting at its most (6, 12, 12).
+  their size and capacity from `shooter_sim::maps`. Proving Cell and Helix take 2 to 6 fighters,
+  Assembly Works 4 to 12, Drydock 8 to 12 and the remaining maps 4 to 8.
   Pick one and the count (you included; never beyond the map's spawn points) and Start. The
   greybox maps are test fixtures, not on the menu: `--map` / `?map=` still plays them.
   **Handling** (#223) picks how realistic the match moves, for everyone in it (bots too), and
@@ -117,7 +117,7 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   was; an invalid build cannot be Done, so it never replaces it (save it under a name to keep
   working on it).
 - **Private Match** (#157) makes a match of your own on the public host: one of Practice's
-  three arenas and how many slots (the same ranges), bots filling every slot nobody holds, and
+  eight arenas and how many slots (the same ranges), bots filling every slot nobody holds, and
   joins it at once; its label names the room code (`ABCD-2345`) and the invitation link
   (`https://moenarch-games.github.io/shooter/?room=ABCD-2345`). Friends open the link, start the
   native client with `--room ABCD-2345`, or type the code under Private Match and Join: no server
@@ -279,11 +279,23 @@ the client decodes locally and skips preparation. The live simulation still runs
 **Maps.** Every match is played on a map from one catalog in the simulation
 (`shooter_sim::maps`), which both clients and the host share: a stable ID, its arena
 (geometry, collision, spawn points, jump pads, module pickup pads, bot waypoints) and the player
-count it is laid out for. The beta's three arenas, the medium, the small and the large one, are
-in, built from asset-tooling's arena kit; two interim greybox maps stay:
+count it is laid out for.
+
+**Finding cover to rebuild.** Look for two teal banners under a strip-lit roof. Take either
+side passage, turn behind the wall and come back towards the banners. Press **G** there to
+reassemble. The walls and roof stop fire from the approaches and high ground even after the
+crates break. Keep an eye on the back passage. An opponent can follow you in, and you can
+leave through the other door. The room grants no immunity or automatic repairs.
+
+On Assembly Works and Proving Cell there are two workshops per side beyond the resupply
+lane. Drydock has three per side. On the five long maps there are two at each end. Spawns,
+supplies and routine bot waypoints stay outside the rooms. See the [Drydock entrances](docs/captures/workshops/doors.jpg),
+[Helix interior](docs/captures/workshops/inside.jpg) and [live installation in Assembly Works](docs/captures/workshops/mounted.jpg).
+
+**Square arenas and test maps.**
 
 - `assembly-works`, the medium arena (shooter#52; 4 to 12 players, 14 spawn points): a multilevel
-  robotic assembly factory repurposed for combat (the owner's choice of setting), a 68 m hall
+  robotic assembly factory repurposed for combat (the owner's choice of setting), an 88 m hall
   inside 10 m walls, point-symmetric. Its ground is the central assembly floor, broken up by 2 m
   barriers, 1.2 m low cover, a parts container, 4 m pillars and generators, with the assembly line
   under the bridge (a 2 m assembly cradle in the middle, an arm reaching into it and a 1 m
@@ -314,7 +326,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   [docs/captures/152](docs/captures/152).
 - `proving-cell`, the small close-quarters arena (shooter#53; 2 to 6 players, 12 spawn points so
   the default 12 slots still fit): a purpose-built combat test cell (the owner's choice of
-  setting), a 44 m square inside 10 m walls, point-symmetric, from the same kit as the works. In
+  setting), a 64 m square inside 10 m walls, point-symmetric, from the same kit as the works. In
   the middle stands the 2 m test stage, a 6 m dais with the rail capacitor at its centre and
   staggered low cover under the test rig (a pillar at each corner carrying a lit canopy at 6 m,
   the cell's landmark, a gantry crane head on its canopy over two pillars as its hoist), climbed
@@ -324,11 +336,12 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   the north and the south wall runs a 3 m observation gallery, 4 m deep, with low cover and a
   railing at its edge and thrusters on it, reached by a 12 m ramp along the side wall, a jump pad
   in front of it (8.85 m/s up, 4.5 m/s toward it) or the
-  grapple (hooked on the wall above it, from the stage); under it a 2.6 m high passage runs from
+  grapple from the stage, hooked onto the span between the workshop roofs. Under the gallery a
+  2.6 m high passage runs from
   behind its ramp to a control booth, a 7 m room in the corner with a doorway onto the floor and
   one into the passage, each screened by a 2 m blast screen with a way out at least 2.4 m wide.
   A 4 m deep test bay in each side wall (behind a screen of its own, open north and south), a
-  barrier and crates break up the floor. Nothing is far and fights are close; the booths have two
+  barrier and crates break up the floor. The booths have two
   doorways and the passages open along their length, so no fight is forced down a one-way
   corridor; no spawn point is in sight of another, and none holds a wheeled or tracked robot
   (shooter#151's playtests, `crates/shooter-sim/tests/proving_cell.rs`). Tracks and (since
@@ -338,7 +351,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   shooter#61. Views and frames: [docs/captures/53](docs/captures/53), polished layout
   [docs/captures/151](docs/captures/151).
 - `drydock`, the large long-sightline arena (shooter#55, #153; 8 to 12 players, 14 spawn
-  points): a repurposed spaceship shipyard (the owner's choice, Atlas D2.i55.1), a 92 m square
+  points): a repurposed spaceship shipyard (the owner's choice, Atlas D2.i55.1), a 112 m square
   inside 10 m walls, from the same kit, with hybrid symmetry (D2.i55.2): the dock floor, its
   lanes, spawn points, pickups and repair anchors are point-symmetric, while the two docked
   spacecraft, head to tail either side of a 32 m central industrial corridor on the same 12 m by
@@ -369,7 +382,7 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   its foot. Every hull top has several routes up besides the grapple on its masts (the gantry's
   two ramps and gangways for wheels and tracks, the pads, and the cutter's prow); each 6 m deck
   is in sight of the other ship's hull and of the gantries, the two answer each other across
-  the corridor, and each sees about as much of the floor as the other (18% within 40 m), so no
+  the corridor, and each sees about as much of the central floor as the other, so no
   hull top is an unanswered perch. All spawn points are on the ground, none is in sight of
   another, and those in the corridor face their ways out (shooter#153's playtests,
   `crates/shooter-sim/tests/drydock.rs`). Tracks climb onto both ships and the cutter's bridge;
@@ -392,13 +405,18 @@ in, built from asset-tooling's arena kit; two interim greybox maps stay:
   [docs/captures/82](docs/captures/82).
 - `greybox`, the first 40 m hall (2 to 12 players, 13 spawn points), kept unchanged as the test fixture.
 
+**Long arenas.**
+
+- `split` (40 × 88 m) and `cargo` (44 × 88 m) have staggered walls between the end galleries
+  and the workshops. Both recommend 4–8 players.
+
 **Industrial halls.**
 
-- `helix` (32 × 48 m, 2–6 recommended) is a vaulted laboratory. Cut across the specimen
+- `helix` (32 × 72 m, 2–6 recommended) is a vaulted laboratory. Cut across the specimen
   banks to break sightlines, or follow the illuminated aisle to the airlock.
-- `terminal` (40 × 56 m, 4–8 recommended) is an open freight yard. The north stacks leave
+- `terminal` (40 × 80 m, 4–8 recommended) is an open freight yard. The north stacks leave
   long crane lanes and a transverse cut. Staggered loading islands split the south approach.
-- `foundry` (40 × 56 m, 4–8 recommended) runs. Two freight lifts, half a round apart, open the
+- `foundry` (40 × 80 m, 4–8 recommended) runs. Two freight lifts, half a round apart, open the
   passage roofs north of the ramps. A second crossing joins the roofs in front of the furnace
   and drops onto the casting line, which carries its riders back to the control point.
 
@@ -1190,9 +1208,24 @@ parts disappear. Hit notices identify the weapon and part hit. Short messages
 explain blocked shots, show supplies gained and identify active arena modules.
 Arena modules activate on collection and use no bag slot.
 
-The host and client use wire version 49 and replay format 39. The offscreen
+The expanded maps change collision and scenery IDs. Use matching hosts and clients
+(wire version 50) and replay format 40. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
+
+To add workshops, use `Workshops::square` with offsets along each wall in centimetres or
+`Workshops::ends` for two rooms per end. Both build the same walls, ceiling and sheltered
+repair anchors from kit placements. Reserve 10 m of depth plus a clear approach. For Blender
+halls, extend the shell in `scripts/hall-layouts.py` and regenerate the scene and collision
+export together. Add the dimensions and room count to the workshop test. To check a map
+from the approach and then mount and remove a part inside, run
+
+```sh
+cargo test --locked -p shooter-sim --test workshops
+cargo build --locked -p shooter-client --example arena_views --example field_views
+heavy --gpu target/debug/examples/arena_views helix target/rooms/helix workshop
+heavy --gpu target/debug/examples/field_views target/rooms/helix/live workshop helix
+```
 
 **Collisions and debris** (`shooter_sim::mechanics`, Atlas D2.i70.10, #75; D2.i251.1, #251).
 Nothing a robot runs into and no fall damages it: rams, walls at speed and long falls only push

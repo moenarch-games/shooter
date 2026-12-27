@@ -78,10 +78,10 @@ fn high_places() -> [(&'static str, Vec3i); 7] {
     ]
 }
 
-/// The share of the dock floor each high place sees within `range`.
+/// The share of the combat floor each high place sees within `range`.
 fn sightlines(arena: &Arena, range: i32) -> Vec<(&'static str, f32)> {
     let world = arena.build_world(shooter_sim::player::GRAVITY).unwrap();
-    let floor = playtest::floor_points(arena);
+    let floor = playtest::combat_floor(arena);
     high_places()
         .into_iter()
         .map(|(name, at)| {
@@ -92,7 +92,7 @@ fn sightlines(arena: &Arena, range: i32) -> Vec<(&'static str, f32)> {
 }
 
 /// No high place commands the dock floor and none hides from it: from each one a fighter sees at
-/// most half of the floor within 40 m (half the dock across) and at least a tenth of it (sight
+/// most half of the combat floor within 40 m and at least a tenth of it (sight
 /// is mutual: that much of the floor can shoot back). Hybrid symmetry (D2.i55.2): the two ships'
 /// 6 m decks, foredecks and gantries each see about as much as their twin on the other ship,
 /// within 10 percentage points, though the ships differ.
@@ -101,7 +101,7 @@ fn the_high_ground_sees_and_is_seen_from_the_floor() {
     let seen = sightlines(&Arena::drydock(), 4_000);
     for (name, share) in &seen {
         println!(
-            "{name}: sees {:.0}% of the floor within 40 m",
+            "{name}: sees {:.0}% of the combat floor within 40 m",
             100.0 * share
         );
     }

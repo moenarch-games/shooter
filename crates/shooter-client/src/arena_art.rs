@@ -111,7 +111,7 @@ pub fn transform(placement: &Placement) -> Mat4 {
 }
 
 impl ArenaArt {
-    pub(crate) fn hall(&self, world: &mut World, map: shooter_sim::MapId) -> Placed {
+    pub(crate) fn hall(&self, world: &mut World, map: shooter_sim::MapId, arena: &Arena) -> Placed {
         let metal = self.meshes[&(Module::Wall, Variant::Intact)].1;
         let mut plates = Vec::new();
         let mut driven = Vec::new();
@@ -124,7 +124,7 @@ impl ArenaArt {
             plates,
             driven,
             dressing: Vec::new(),
-            authored: Vec::new(),
+            authored: self.place(world, arena),
         }
     }
 
@@ -195,6 +195,23 @@ impl ArenaArt {
             .expect("every module is uploaded")
     }
 
+    fn place(&self, world: &mut World, arena: &Arena) -> Vec<(InstanceId, Placement)> {
+        arena
+            .placements
+            .iter()
+            .map(|placement| {
+                let (mesh, material) = self.look(placement);
+                let id = world.add_instance(Instance {
+                    mesh,
+                    material,
+                    world_from_local: transform(placement),
+                    skin: None,
+                });
+                (id, *placement)
+            })
+            .collect()
+    }
+
     /// Retains `arena`'s floor plates and placed modules in `world`: they are drawn every frame.
     /// Returns the placed modules, whose looks [`ArenaArt::show`] follows.
     pub fn draw(&self, world: &mut World, arena: &Arena) -> Placed {
@@ -225,20 +242,7 @@ impl ArenaArt {
                 }));
             }
         }
-        let placements = arena
-            .placements
-            .iter()
-            .map(|placement| {
-                let (mesh, material) = self.look(placement);
-                let id = world.add_instance(Instance {
-                    mesh,
-                    material,
-                    world_from_local: transform(placement),
-                    skin: None,
-                });
-                (id, *placement)
-            })
-            .collect();
+        let placements = self.place(world, arena);
         // Generated halls already place signs on their own rectangular walls.
         let mut dressing: Vec<_> = if authored_floor {
             Vec::new()

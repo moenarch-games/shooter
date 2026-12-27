@@ -37,6 +37,7 @@ pub mod repair;
 pub mod resupply;
 pub mod rng;
 pub mod robot;
+mod rooms;
 pub mod salvage;
 pub mod scenarios;
 pub mod scenery;

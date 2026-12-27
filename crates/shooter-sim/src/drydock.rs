@@ -4,7 +4,7 @@
 //! assembly works: the ships' exterior hulls are the kit's hull modules, the dock machinery its
 //! walkways, ramps, platforms, containers and cover. No ship has an interior.
 //!
-//! A 92 m square dock inside 10 m walls with hybrid symmetry (D2.i55.2): the dock floor, its
+//! A 112 m square dock inside 10 m walls with hybrid symmetry (D2.i55.2): the dock floor, its
 //! lanes, spawn points, pickups and repair anchors are point-symmetric (every placement west of
 //! the centre line has a twin turned half a turn round the centre in the east), while the two
 //! ships lie head to tail on the same 12 m by 56 m footprint with distinct silhouettes, details,
@@ -58,8 +58,9 @@ use crate::physics::Vec3i;
 use crate::pickups::{ArenaModule, ModulePad};
 use crate::resupply::{self, Resource, Station};
 
-/// The floor spans ±46 m.
-pub const HALF_SIZE: i32 = 4_600;
+/// The service circuit and the rooms beyond it.
+const CIRCUIT: i32 = 4_600;
+pub const HALF_SIZE: i32 = CIRCUIT + crate::rooms::DEPTH;
 /// The perimeter's 60 cm walls stand just outside the floor.
 const WALL_LINE: i32 = HALF_SIZE + 30;
 /// The perimeter walls' height (10 m).
@@ -594,11 +595,13 @@ impl Arena {
     /// The drydock ([`crate::drydock`]): the large arena, built from the arena kit.
     #[must_use]
     pub fn drydock() -> Self {
+        let rooms = crate::rooms::Workshops::square(HALF_SIZE, &[-3_000, 0, 3_000]);
         let placements: Vec<Placement> = perimeter()
             .into_iter()
             .chain(west())
             .chain(east().into_iter().map(Placement::turned_half))
-            .chain(resupply::screens(HALF_SIZE))
+            .chain(resupply::screens(CIRCUIT))
+            .chain(rooms.parts)
             .collect();
         let pieces = arena_kit::pieces(&placements);
         let pads = FREIGHTER_PADS
@@ -736,6 +739,7 @@ impl Arena {
             .iter()
             .copied()
             .chain(west_repairs.iter().copied().map(turned))
+            .chain(rooms.anchors)
             .collect();
         Self {
             half_size: HALF_SIZE,
@@ -755,7 +759,7 @@ impl Arena {
             // covered flank) by its barrier, ammunition on the middle of the dock gantry (the
             // exposed high ground). None within 9 m of a spawn point.
             stations: resupply::circuit(
-                HALF_SIZE,
+                CIRCUIT,
                 &[
                     Station {
                         center: Vec3i::new(-700, 0, 2_000),

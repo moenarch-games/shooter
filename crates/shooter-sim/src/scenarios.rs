@@ -690,11 +690,11 @@ pub const CELL_PAD: Scenario = Scenario {
     ],
 };
 
-/// Aim about 16 degrees above horizontal from the stage at the north wall
-/// beyond the service lane. The rope pulls from the mounted grapple.
+/// Aim about 16 degrees above horizontal from the stage at the span
+/// between the north workshops. The rope pulls from the mounted grapple.
 const GALLERY_PITCH: i16 = 2_937;
 
-/// The proving cell from its stage's north edge: hook the north wall over the gallery, get reeled
+/// The proving cell from its stage's north edge: hook the span over the gallery, get reeled
 /// up and over the gallery's edge, let go and steer east along it (off the swing's drift toward the
 /// pipes) down onto its deck.
 pub const CELL_GRAPPLE: Scenario = Scenario {
@@ -722,7 +722,7 @@ pub const CELL_GRAPPLE: Scenario = Scenario {
                 grapple: true,
                 ..Intent::IDLE
             },
-            // Release as the robot clears the lip. The wall is now six
+            // Release as the robot clears the lip. The span is six
             // metres beyond the deck, so momentum carries it the rest of the way.
             110,
         ),

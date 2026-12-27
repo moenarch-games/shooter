@@ -1,7 +1,8 @@
 //! Live rebuild through the offscreen app: two parts picked up, one mounted where it is
 //! suggested, one of the robot's taken off and put back with one press, one dropped, and the
 //! match running on. `phone` draws it as on a phone held sideways and taps instead, `dock` films
-//! a part locking in and `orbit` a turn round the robot.
+//! a part locking in and `orbit` a turn round the robot. Pass `workshop <map>`
+//! to exercise live rebuilding in a sheltered room instead of at spawn.
 use shooter_client::{
     app::App, builder::saved::MemoryBuilds, game::Game, gpu::Gpu, prefs::MemoryPrefs,
 };
@@ -28,8 +29,27 @@ fn main() -> Result<(), String> {
     std::fs::create_dir_all(&out).map_err(|e| e.to_string())?;
     let mode = std::env::args().nth(2).unwrap_or_default();
     let (detail, phone) = (mode == "dock", mode == "phone");
-    let map = MapId::AssemblyWorks;
-    let scene = SalvageScene::of(map);
+    let (map, scene) = if mode == "workshop" {
+        let map = std::env::args()
+            .nth(3)
+            .ok_or("workshop needs a map")?
+            .parse::<MapId>()
+            .map_err(|error| error.to_string())?;
+        let at = map
+            .arena_template()
+            .repair_anchors
+            .iter()
+            .min_by_key(|p| p.z)
+            .ok_or("no workshop")?;
+        #[allow(clippy::cast_precision_loss)]
+        let scene = SalvageScene {
+            feet: [at.x as f32, 1., at.z as f32],
+            yaw: 32_768,
+        };
+        (map, scene)
+    } else {
+        (MapId::AssemblyWorks, SalvageScene::of(MapId::AssemblyWorks))
+    };
     let mut game = Game::staged(map);
     let mut items = scene.items();
     items[1].at = items[0].at;

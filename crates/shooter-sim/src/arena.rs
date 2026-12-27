@@ -96,7 +96,7 @@ const fn spawn_at(feet: [i32; 3], yaw: u16) -> Spawn {
 /// A whole arena: its floor extent, pieces, jump pads and where players spawn.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Arena {
-    /// The floor spans `±half_size` units on X and Z, inside the perimeter walls.
+    /// Half the floor depth in units. Rectangular maps have a narrower width.
     pub half_size: i32,
     pub pieces: Vec<Piece>,
     pub pads: Vec<JumpPad>,
@@ -115,12 +115,11 @@ pub struct Arena {
     /// ([`Arena::bot_points`]): corners, ramp ends and the walkway, where spawn points alone
     /// would leave a bot no straight walk on.
     pub waypoints: Vec<Vec3i>,
-    /// The arena kit's modules this arena is built from ([`crate::arena_kit`]), which the clients
-    /// draw; its [`Arena::pieces`] are derived from them. Empty on the greybox maps, whose pieces
-    /// are drawn as plain boxes.
+    /// Kit modules drawn by the clients and included in [`Arena::pieces`]. In
+    /// Blender halls these supplement the exported scene. Empty on greybox maps.
     pub placements: Vec<Placement>,
-    /// Where field repair stations stand (feet, units): anchors for shooter#61, which owns what
-    /// they do. Nothing uses them yet.
+    /// Sheltered repair positions (feet, units), including the workshops.
+    /// These are layout markers. They have no effect on repair rules.
     pub repair_anchors: Vec<Vec3i>,
     /// The lifts and belts, standing where the match's clock has them ([`crate::machinery`]).
     pub machinery: crate::machinery::Machinery,
