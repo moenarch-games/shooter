@@ -44,10 +44,7 @@ use std::fmt;
 
 /// The beta catalog with no build-point ceiling: every structural rule, so the bench always holds
 /// a build that lays out, while a build over budget is still being worked on.
-pub const BENCH: Catalog = Catalog {
-    build_points: u16::MAX,
-    ..BETA
-};
+pub const BENCH: Catalog = shooter_sim::robot::FIELD;
 
 /// A coarse step: a quarter turn.
 pub const COARSE: u16 = Orientation::QUARTER;

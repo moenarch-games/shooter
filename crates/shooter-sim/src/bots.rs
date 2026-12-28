@@ -11,7 +11,11 @@
 //! aims at its target's root chassis (the one part whose loss kills, [`crate::damage`]), and once a
 //! weapon part of its own is lost it fires the first gun it still has instead. It fires every copy
 //! of the gun it picks together, through the per-copy triggers a person's weapon group sends
-//! (shooter#127). Every random choice comes from its own seeded stream (SplitMix64,
+//! (shooter#127). With nobody to fight it provides for itself: it holds a resupply station when a
+//! store runs low, however far the station is, walks onto ammunition and modules it can use, and
+//! fetches loose weapons of kinds it lacks ([`Loot`]), pulling them in with its grapple module
+//! when it has one and mounting them on a free socket. It breaks a fight off to recharge once
+//! what it runs on is nearly gone. Every random choice comes from its own seeded stream (SplitMix64,
 //! `crate::rng`), so a match replays exactly.
 
 use crate::aim;
@@ -20,6 +24,8 @@ use crate::control::Zone;
 use crate::physics::{Vec3i, World};
 use crate::player::Intent;
 use crate::rng::Rng;
+use crate::robot::RawMount;
+use crate::salvage::Rebuild;
 use crate::session::slot_of;
 use crate::trig;
 use crate::weapons::{Instance, MAX_PITCH, Select, Triggers, Weapon};
@@ -77,6 +83,44 @@ pub const ZONE_MARGIN_UNITS: i32 = 100;
 /// ...then stands in it, looking round by this much a tick (binary yaw, about 0.7°).
 pub const HOLD_LOOK_PER_TICK: u16 = 128;
 
+/// It gives a loose weapon up after chasing it for 8 s, and leaves it alone for 20 s.
+pub const LOOT_PATIENCE_TICKS: u32 = 480;
+pub const LOOT_SHUN_TICKS: u32 = 1_200;
+/// It casts its grapple at a loose weapon twice, then walks.
+pub const LOOT_CASTS: u8 = 2;
+/// It casts within this much of its aim (binary yaw and pitch, about 0.2°).
+const CAST_CONE: i32 = 40;
+/// Without a gun it still turns on a foe this near with its blade rather than fetch one.
+const CORNERED_UNITS: i64 = 600;
+/// It heads for the same far-off point for at most 15 s before it looks again.
+const SEEK_TICKS: u32 = 900;
+
+const REROUTE_TICKS: u32 = 60;
+
+/// How a bot gets to a loose weapon.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Way {
+    /// In reach of its feet.
+    Here,
+    /// In sight of its grapple; `ready` once the module can cast.
+    Hook { ready: bool },
+    /// A clear walk.
+    Walk,
+    /// Somewhere else on the map: from waypoint to waypoint.
+    Far,
+}
+
+/// A loose weapon a bot fetches ([`crate::salvage`]): a kind it does not carry that fits a free
+/// socket.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Loot {
+    pub id: u16,
+    pub at: Vec3i,
+    /// Where it goes on the robot.
+    pub mount: RawMount,
+    pub way: Way,
+}
+
 /// The ways into `zone` a bot walks for: eight points round its middle, three fifths of the way
 /// to its edge, on its floor.
 fn entries(zone: Zone) -> [Vec3i; 8] {
@@ -101,6 +145,15 @@ pub struct Sight {
     pub movement_radius: i32,
     pub critical: bool,
     pub supplies: Option<(crate::resupply::Station, Vec3i)>,
+    /// The nearest station for a store that runs low, wherever it is.
+    pub depot: Option<Vec3i>,
+    /// What it runs on is nearly gone, and is still low.
+    pub drained: bool,
+    pub low: bool,
+    /// Ammunition or a module it can use, a short clear walk away.
+    pub item: Option<Vec3i>,
+    /// Its grapple holds a loose weapon.
+    pub pulling: bool,
     pub eye: Option<Vec3i>,
     pub chassis: Option<Vec3i>,
     /// Which way its chassis faces (binary yaw) when it steers it itself, on wheels or tracks
@@ -141,6 +194,21 @@ pub struct Bot {
     entry: Option<Vec3i>,
     /// The way into the zone it last gave up on, stuck: it tries another.
     blocked: Option<Vec3i>,
+    /// The loose weapon it fetches, since when, and its casts at it.
+    loot: Option<Loot>,
+    loot_since: u32,
+    casts: u8,
+    /// The loose weapon it gave up on, until when.
+    shunned: Option<(u16, u32)>,
+    /// It breaks off to recharge until its stores are no longer low.
+    recharging: bool,
+    /// Where it heads from waypoint to waypoint, until when, and the way there, its next step
+    /// last ([`route`]), found at `routed`.
+    seek: Option<(Vec3i, u32)>,
+    route: Vec<Vec3i>,
+    routed: Option<u32>,
+    /// It got stuck on its way to an item: it looks for none until then.
+    no_items_until: u32,
 }
 
 const fn mix(mut value: u64) -> u64 {
@@ -181,11 +249,20 @@ impl Bot {
             avoid: None,
             entry: None,
             blocked: None,
+            loot: None,
+            loot_since: 0,
+            casts: 0,
+            shunned: None,
+            recharging: false,
+            seek: None,
+            route: Vec::new(),
+            routed: None,
+            no_items_until: 0,
         }
     }
 
     /// It appeared at a spawn point facing `yaw`.
-    pub const fn spawned(&mut self, yaw: u16) {
+    pub fn spawned(&mut self, yaw: u16) {
         self.yaw = yaw;
         self.pitch = 0;
         self.target = None;
@@ -194,6 +271,44 @@ impl Bot {
         self.last = None;
         self.backing = 0;
         self.entry = None;
+        self.loot = None;
+        self.recharging = false;
+        self.seek = None;
+        self.route.clear();
+        self.routed = None;
+    }
+
+    pub(crate) const fn loot(&self) -> Option<Loot> {
+        self.loot
+    }
+
+    /// Whether it may still cast its grapple at loose weapon `id`.
+    pub(crate) fn casting(&self, id: u16) -> bool {
+        self.loot.is_none_or(|loot| loot.id != id) || self.casts < LOOT_CASTS
+    }
+
+    pub(crate) fn shuns(&self, id: u16, tick: u32) -> bool {
+        self.shunned
+            .is_some_and(|(item, until)| item == id && tick < until)
+    }
+
+    /// It leaves the loose weapon it fetches alone for a while.
+    pub(crate) fn shun(&mut self, tick: u32) {
+        if let Some(loot) = self.loot.take() {
+            self.shunned = Some((loot.id, tick + LOOT_SHUN_TICKS));
+        }
+    }
+
+    /// The loose weapon it fetches this tick, as the session found it.
+    pub(crate) fn fetches(&mut self, loot: Option<Loot>, tick: u32) {
+        if loot.map(|loot| loot.id) != self.loot.map(|loot| loot.id) {
+            self.loot_since = tick;
+            self.casts = 0;
+        }
+        self.loot = loot;
+        if loot.is_some() && tick - self.loot_since >= LOOT_PATIENCE_TICKS {
+            self.shun(tick);
+        }
     }
 
     fn signed(&mut self, bound: u32) -> i32 {
@@ -263,15 +378,55 @@ impl Bot {
         // A bot with no loaded gun keeps navigating rather than holding
         // firing distance. It can still close on a level foe with its blade.
         let armed = |weapon: Weapon| sights[me].armed[usize::from(weapon.index())];
+        let gun = Weapon::ROTATION.into_iter().any(armed);
+        let depot = sights[me].depot;
+        // Nearly out of what it runs on, it breaks off for a station and stays until it is no
+        // longer low.
+        self.recharging =
+            depot.is_some() && (sights[me].drained || (self.recharging && sights[me].low));
+        // The far-off point it heads for: a station, else a weapon when it has none left.
+        let far = depot.or(self
+            .loot
+            .filter(|loot| loot.way == Way::Far)
+            .map(|loot| loot.at));
+        if far.is_none() || self.seek.is_none_or(|(_, until)| tick >= until) {
+            let seek = far.map(|at| (at, tick + SEEK_TICKS));
+            if seek.is_some() || self.seek.is_some() {
+                self.waypoint = None;
+                self.entry = None;
+            }
+            self.seek = seek;
+            self.route.clear();
+            self.routed = None;
+        }
+        let recharging = self.recharging;
+        // Short of what it runs on, it makes no detours.
+        let short = depot.is_some() && sights[me].low;
+        let fetching = self
+            .loot
+            .is_some_and(|loot| loot.way == Way::Here || (!short && loot.way != Way::Far));
         let mut intent = match self
             .target
             .and_then(|target| sights[target].chassis.or(sights[target].center))
             .filter(|target| {
-                Weapon::ROTATION.into_iter().any(armed)
-                    || (armed(Weapon::EnergyBlade)
-                        && (target.y - eye.y).abs() < crate::player::EYE_HEIGHT_UNITS)
+                !recharging
+                    && (gun
+                        || (armed(Weapon::EnergyBlade)
+                            && (target.y - eye.y).abs() < crate::player::EYE_HEIGHT_UNITS
+                            && (!fetching
+                                || i64::try_from(trig::xz_length(
+                                    target.x - eye.x,
+                                    target.z - eye.z,
+                                ))
+                                .is_ok_and(|run| run < CORNERED_UNITS))))
             }) {
             Some(target) => self.fight(me, (eye, target), (world, arena), copies, sights[me], tick),
+            // The weapon on its rope is a second away.
+            None if sights[me].pulling => Intent {
+                yaw: self.yaw,
+                pitch: self.pitch,
+                ..Intent::IDLE
+            },
             None if let Some((station, approach)) = sights[me].supplies => {
                 let feet = Vec3i::new(
                     center.x,
@@ -288,16 +443,28 @@ impl Bot {
                     self.go(feet, approach, sights[me].heading)
                 }
             }
+            None if fetching && let Some(loot) = self.loot => {
+                self.fetch(loot, (center, eye), sights[me].heading, world)
+            }
+            None if !short
+                && tick >= self.no_items_until
+                && let Some(item) = sights[me].item =>
+            {
+                self.go(feet_of(center), item, sights[me].heading)
+            }
             None => self.wander(
                 center,
                 sights[me].heading,
                 sights[me].movement_radius,
                 arena,
                 goal,
+                tick,
             ),
         };
         // A bot can defend a station while holding the same input as a player.
         intent.resupply |= sights[me].supplies.is_some();
+        // The rope holds only while the key stays down, in a fight too.
+        intent.grapple |= sights[me].pulling;
         // Backing out, the way it last strafed as it backs: on wheels or tracks turning (shooter#133:
         // straight back, a chassis wedged in a corner drove back into it), on legs back and aside
         // (shooter#58: a robot hopping on one leg wedged in a corner hopped straight back into it).
@@ -312,7 +479,7 @@ impl Bot {
         // An empty walker can bounce back and forth on a lip without ever
         // making progress toward its next pickup or waypoint. Measure a longer
         // stride over a longer interval when it cannot stop to shoot.
-        let empty = heading.is_none() && !Weapon::ROTATION.into_iter().any(armed);
+        let empty = heading.is_none() && !gun;
         let (stride, patience) = if empty {
             (100, 3 * STUCK_TICKS)
         } else {
@@ -336,9 +503,19 @@ impl Bot {
             self.stuck += 1;
             if self.stuck >= patience {
                 self.stuck = 0;
-                self.avoid = self.waypoint.or(self.avoid);
+                // On a way somewhere, the step it could not get to.
+                let step = self
+                    .route
+                    .last()
+                    .and_then(|next| arena.bot_points().iter().position(|point| point == next));
+                self.avoid = step.or(self.waypoint).or(self.avoid);
                 self.blocked = self.entry.take().or(self.blocked);
                 self.waypoint = None;
+                self.routed = None;
+                self.shun(tick);
+                if sights[me].item.is_some() {
+                    self.no_items_until = tick + LOOT_SHUN_TICKS;
+                }
                 intent.jump = true;
                 // A capsule can slide along either wall of a corner. If reversing
                 // also failed, try the next diagonal instead of hopping in place.
@@ -545,7 +722,7 @@ impl Bot {
                 && armed(Weapon::EnergyBlade)
                 && run < MELEE_UNITS
                 && dy.abs() < crate::player::EYE_HEIGHT_UNITS,
-            // Bots never grapple (Atlas D2.8), module or not.
+            // Only for a loose weapon already on its rope ([`Bot::think`]).
             grapple: false,
             select: weapon.gun().then_some(Select::Weapon(weapon)),
             edit: false,
@@ -560,9 +737,52 @@ impl Bot {
         }
     }
 
+    /// It gets the loose weapon `loot`: mounts it where it stands, casts its grapple at it once
+    /// its aim has settled there, or walks to it.
+    fn fetch(
+        &mut self,
+        loot: Loot,
+        (center, eye): (Vec3i, Vec3i),
+        heading: Option<u16>,
+        world: &World,
+    ) -> Intent {
+        let still = |bot: &Self| Intent {
+            yaw: bot.yaw,
+            pitch: bot.pitch,
+            ..Intent::IDLE
+        };
+        match loot.way {
+            Way::Here => Intent {
+                rebuild: Some(Rebuild::Mount {
+                    item: loot.id,
+                    at: loot.mount,
+                }),
+                ..still(self)
+            },
+            Way::Hook { ready } => {
+                #[allow(clippy::cast_precision_loss)]
+                let units = |at: Vec3i| [at.x as f32, at.y as f32, at.z as f32];
+                let point = Vec3i::new(loot.at.x, loot.at.y + LOOT_HEIGHT_UNITS, loot.at.z);
+                let (yaw, pitch) = aim::at(Some(world), units(eye), units(point));
+                self.face(yaw, pitch);
+                let settled = turn(self.yaw, yaw).abs() <= CAST_CONE
+                    && (i32::from(self.pitch) - i32::from(pitch)).abs() <= CAST_CONE;
+                if ready && settled {
+                    self.casts += 1;
+                }
+                Intent {
+                    grapple: ready && settled,
+                    ..still(self)
+                }
+            }
+            Way::Walk | Way::Far => self.go(feet_of(center), loot.at, heading),
+        }
+    }
+
     /// With nobody to fight: in a control-point match (`goal`, shooter#59) it holds the zone,
     /// standing in it, or heads there (straight to a clear way in, else from waypoint to
-    /// waypoint toward it); otherwise it roams from waypoint to waypoint.
+    /// waypoint toward it); otherwise it roams from waypoint to waypoint. A far-off point it
+    /// needs ([`Bot::seek`]) comes before the zone, reached the same way.
     fn wander(
         &mut self,
         center: Vec3i,
@@ -570,13 +790,12 @@ impl Bot {
         radius: i32,
         arena: &Arena,
         goal: Option<Zone>,
+        tick: u32,
     ) -> Intent {
         let points = arena.bot_points();
-        let feet = Vec3i::new(
-            center.x,
-            center.y - crate::player::PLAYER_HALF_EXTENTS.y,
-            center.z,
-        );
+        let feet = feet_of(center);
+        let seek = self.seek.map(|(at, _)| at);
+        let goal = goal.filter(|_| seek.is_none());
         if let Some(zone) = goal {
             let inner = Zone {
                 radius: zone.radius - ZONE_MARGIN_UNITS,
@@ -618,6 +837,26 @@ impl Bot {
                 };
             }
         }
+        if let Some(at) = seek {
+            while self.route.last().is_some_and(reached) {
+                self.route.pop();
+            }
+            // Pushed off its way, it looks for another at most once a second.
+            let lost = self.routed.is_none_or(|routed| {
+                tick - routed >= REROUTE_TICKS
+                    && self
+                        .route
+                        .last()
+                        .is_none_or(|next| !arena.clear_walk_for(feet, *next, radius))
+            });
+            if lost {
+                self.route = route(arena, &points, feet, at, radius, self.avoid);
+                self.routed = Some(tick);
+            }
+            if let Some(next) = self.route.last() {
+                return self.go(feet, *next, heading);
+            }
+        }
         if self
             .waypoint
             .and_then(|index| points.get(index))
@@ -640,12 +879,12 @@ impl Bot {
                 .filter(|index| !reached(&points[*index]))
                 .filter(|index| arena.clear_walk_for(feet, points[*index], radius))
                 .collect();
-            // Heading for the zone, it picks among the waypoints nearer it than it is.
-            let open = match goal {
-                Some(zone) => {
+            // Heading somewhere, it picks among the waypoints nearer it than it is.
+            let open = match seek.or(goal.map(|zone| zone.base)) {
+                Some(end) => {
                     let off = |at: Vec3i| {
-                        trig::xz_length(at.x - zone.base.x, at.z - zone.base.z)
-                            + u64::from((at.y - zone.base.y).unsigned_abs())
+                        trig::xz_length(at.x - end.x, at.z - end.z)
+                            + u64::from((at.y - end.y).unsigned_abs())
                     };
                     let nearer: Vec<usize> = open
                         .iter()
@@ -702,6 +941,69 @@ impl Bot {
     }
 }
 
+/// The shortest way from `from` to `to` in clear walks over `points`: its last step first, its
+/// next one last; empty when there is none. A* that checks a walk only from the points it
+/// reaches: on the largest map's 118 points at most a few milliseconds, once a trip.
+fn route(
+    arena: &Arena,
+    points: &[Vec3i],
+    from: Vec3i,
+    to: Vec3i,
+    radius: i32,
+    avoid: Option<usize>,
+) -> Vec<Vec3i> {
+    let length = |a: Vec3i, b: Vec3i| {
+        trig::xz_length(a.x - b.x, a.z - b.z) + u64::from((a.y - b.y).unsigned_abs())
+    };
+    // `to` is the point after the last.
+    let end = points.len();
+    let at = |index: usize| points.get(index).copied().unwrap_or(to);
+    let mut run = vec![u64::MAX; end + 1];
+    let mut via = vec![None; end + 1];
+    let mut done = vec![false; end + 1];
+    if let Some(avoid) = avoid.filter(|index| *index < end) {
+        done[avoid] = true;
+    }
+    let (mut here, mut feet, mut walked) = (None, from, 0);
+    loop {
+        for next in 0..=end {
+            let through = walked + length(feet, at(next));
+            if !done[next] && through < run[next] && arena.clear_walk_for(feet, at(next), radius) {
+                run[next] = through;
+                via[next] = here;
+            }
+        }
+        let Some(nearest) = (0..=end)
+            .filter(|index| !done[*index] && run[*index] < u64::MAX)
+            .min_by_key(|index| (run[*index] + length(at(*index), to), *index))
+        else {
+            return Vec::new();
+        };
+        if nearest == end {
+            let mut steps = vec![to];
+            let mut step = via[end];
+            while let Some(index) = step {
+                steps.push(at(index));
+                step = via[index];
+            }
+            return steps;
+        }
+        done[nearest] = true;
+        (here, feet, walked) = (Some(nearest), at(nearest), run[nearest]);
+    }
+}
+
+/// How far above the floor a loose weapon is aimed at (units).
+pub(crate) const LOOT_HEIGHT_UNITS: i32 = 8;
+
+const fn feet_of(center: Vec3i) -> Vec3i {
+    Vec3i::new(
+        center.x,
+        center.y - crate::player::PLAYER_HALF_EXTENTS.y,
+        center.z,
+    )
+}
+
 /// Stop steering within roughly one tick of turn (5.7°). A wider dead zone
 /// than the gun cone can leave a bot neither turning nor firing.
 pub const STEER_CONE: i32 = 1_024;
@@ -747,13 +1049,7 @@ mod tests {
             center: Some(Vec3i::new(0, 90, 0)),
             movement_radius: 30,
             critical: false,
-            supplies: None,
-            eye: None,
-            chassis: None,
-            heading: None,
-            armed: [false; Weapon::ALL.len()],
-            turrets: [false; Weapon::ALL.len()],
-            team: None,
+            ..Sight::default()
         };
         let target = Vec3i::new(0, 90, 900);
         let world = arena.build_world(Vec3i::new(0, 0, 0)).unwrap();

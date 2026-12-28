@@ -385,19 +385,29 @@ fn each_hook_pays_its_energy_from_the_shared_pool_and_waits_its_interval() {
     assert!(waited + 2 >= Weapon::Grapple.refire_ticks() - 1, "{waited}");
 }
 
+/// Bots cast the grapple at loose weapons alone, never to move about.
 #[test]
-fn bots_never_grapple() {
-    let mut session =
-        Session::with_rules(Arena::greybox(), shooter_sim::Rules::deathmatch(7)).unwrap();
-    for _ in 0..600 {
+fn bots_grapple_only_for_loose_weapons() {
+    use shooter_sim::grapple::Target;
+    let mut session = Session::on_map(
+        shooter_sim::MapId::AssemblyWorks,
+        shooter_sim::Rules::deathmatch(7).with_bot_presets(),
+    )
+    .unwrap();
+    let (mut pulling, mut astray) = (0, 0);
+    for _ in 0..3_600 {
         session.step().unwrap();
-        assert!(
-            session
-                .fighters
-                .iter()
-                .all(|fighter| fighter.hook.is_none())
-        );
+        for hook in session.fighters.iter().filter_map(|fighter| fighter.hook) {
+            match hook.target {
+                Target::Weapon { .. } => pulling += 1,
+                _ => astray += 1,
+            }
+        }
     }
+    println!("{pulling} ticks pulling a weapon, {astray} on something else");
+    assert!(pulling > 0);
+    // Something got in the way: it lets go on the next tick.
+    assert!(astray * 20 < pulling);
 }
 
 /// The scripted people of the replays (`shooter-replay`) hold the grapple key now and then: a

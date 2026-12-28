@@ -73,7 +73,8 @@ pub struct SpawnStats {
     /// Respawns first hit by another fighter within 2 s (the match's first spawns, all at
     /// once, do not count).
     pub hit_early: u32,
-    /// Lived 20 s and never got [`STRANDED_UNITS`] from the spawn point.
+    /// Lived 20 s and never got [`STRANDED_UNITS`] from the spawn point, with something left to
+    /// drive on.
     pub stranded: u32,
 }
 
@@ -230,6 +231,8 @@ struct Life {
     tick: u32,
     met: bool,
     farthest: f32,
+    /// Every leg, wheel and track shot off: it stays put, but its spawn did not strand it.
+    crippled: bool,
 }
 
 fn flat(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -292,6 +295,7 @@ pub fn playtest_under(
                 tick: 0,
                 met: false,
                 farthest: 0.0,
+                crippled: false,
             })
         })
         .collect();
@@ -301,7 +305,7 @@ pub fn playtest_under(
         let stats = out.spawns.entry(life.spawn).or_default();
         stats.lives += 1;
         stats.respawns += u32::from(life.tick > 0);
-        if tick - life.tick >= 20 * HZ && life.farthest < STRANDED_UNITS {
+        if tick - life.tick >= 20 * HZ && life.farthest < STRANDED_UNITS && !life.crippled {
             stats.stranded += 1;
         }
     };
@@ -322,6 +326,7 @@ pub fn playtest_under(
                         tick,
                         met: false,
                         farthest: 0.0,
+                        crippled: false,
                     });
                 }
                 Event::Hit {
@@ -377,6 +382,7 @@ pub fn playtest_under(
                     out.crossed.push(tick);
                 }
                 if let Some(life) = lives[slot].as_mut() {
+                    life.crippled |= fighter.traction().connected == 0;
                     life.farthest = life.farthest.max(flat(feet, life.at));
                 }
             }

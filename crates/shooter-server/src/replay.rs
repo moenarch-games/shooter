@@ -27,6 +27,7 @@ use shooter_sim::{MapId, Mode, Session};
 use std::fmt;
 
 const MAGIC: &[u8; 4] = b"SHRP";
+/// 46: wire-56 snapshots: a refitted robot's starting mass, and live builds past the points.
 /// 45: wire-55 snapshots: a pickup pad holds a module, a catalog part or ammunition.
 /// 44: wire-54 frees the yaw stops of arms mounted on their side.
 /// 43: wire-53 arms aim past nearby scenery, turn freely on wheels and tracks and brake unpowered.
@@ -92,7 +93,7 @@ const MAGIC: &[u8; 4] = b"SHRP";
 /// robot's part healths, part hits and detachments); 7 carried wire 12 (shared energy charge,
 /// batteries, no heat), 6 wire 11 (robot builds as socket-grid component trees), 5 wire 10
 /// (module pickups), 4 wire 9 (robot builds with weapon mods).
-const FORMAT: u8 = 45;
+const FORMAT: u8 = 46;
 /// The magic, the format byte, the seed and the slot count; the map and the handling follow.
 const HEADER_BYTES: usize = MAGIC.len() + 1 + 8 + 1;
 /// The handling's knobs in the header, each a u16 big-endian in [`Handling::NAMES`]' order
