@@ -4,9 +4,18 @@
 //! module, and the module works on top of the build (a rail capacitor stacks on a rail gun's
 //! weapon mod); it never changes the build or its budgets.
 //!
-//! Where the pads are is map data ([`ModulePad`] anchors on [`crate::Arena::module_pads`]); the
-//! host owns everything else, one fixed tick at a time ([`crate::Session`]):
+//! Where the pads are and what can spawn on each is map data ([`catalogue`]: one file per map in
+//! `content/pickups/`, on [`crate::Arena::module_pads`]); the host owns everything else, one
+//! fixed tick at a time ([`crate::Session`]):
 //!
+//! - **Catalogue.** A pad lists its possible items ([`Entry`]): modules, whole weapons or other
+//!   catalog parts, and ammunition boxes, each with a weight and the time the pad stays empty
+//!   after it was taken. The host draws one by weight from the match's seeded stream at the
+//!   round's start and each time the pad is emptied; what lies there is the same for everyone.
+//! - **Parts and ammunition.** A part lies on its pad as a loose part and is picked up like one
+//!   ([`crate::salvage`]); left alone for [`crate::salvage::LIFETIME_TICKS`] it goes, so a pad
+//!   moves on when nobody wants its weapon. An ammunition box goes whole to the nearest living
+//!   robot in reach with room for some of it, which takes what fits.
 //! - **Spawn.** Every pad is ready at the start of a round (and of a match on a fresh map).
 //! - **Collection.** While a round is being played, after the world steps, a ready pad is taken
 //!   by the living fighter whose feet are within its reach ([`ModulePad::reach`]); when several
@@ -33,22 +42,26 @@
 //!   [`DROP_LIFETIME_TICKS`] (30 s) and is gone after that; dropping never touches a pad's clock.
 //! - **Round end.** The end of a round removes every drop; the fresh round (or a match on another
 //!   map) clears every carried module and readies every pad.
-//! - **Pad respawn.** A pad comes back [`PAD_RESPAWN_TICKS`] (30 s) after it was taken.
+//! - **Pad respawn.** A pad comes back after the taken item's [`Entry::returns`].
 //!
 //! The module list, the uses, the respawn time and the drops' lifetime are the shooter's
 //! provisional defaults (Atlas Q2.i46.3), chosen to be simple, not owner-approved balance.
 
+use crate::ammo::Rounds;
 use crate::fixed::subunits_per_tick;
+use crate::maps::MapId;
 use crate::physics::Vec3i;
 use crate::player::JUMP_VELOCITY_SUBUNITS_PER_TICK;
-use crate::robot::Tuning;
+use crate::rng::Rng;
+use crate::robot::{PartTypeId, Tuning};
 use crate::weapons::Weapon;
 
 /// The rail shots a rail capacitor boosts before it is spent.
 pub const RAIL_CAPACITOR_SHOTS: u8 = 5;
 /// The jumps thrusters boost before they are spent.
 pub const THRUSTER_JUMPS: u8 = 6;
-/// How long a pad stays empty after its module was taken: 30 s.
+/// How long a pad that only holds a module ([`ModulePad::of`]) stays empty after it was taken:
+/// 30 s. A map's catalogue says it for each of its items.
 pub const PAD_RESPAWN_TICKS: u32 = 30 * 60;
 /// How long a dropped module lies before it is gone: 30 s.
 pub const DROP_LIFETIME_TICKS: u32 = 30 * 60;
@@ -219,15 +232,101 @@ pub const fn jump(carried: Option<Carried>, charge: u32) -> (i32, bool) {
     }
 }
 
-/// Where a module lies on a map: map data, like its spawn points and jump pads.
+/// Something a pad can hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Item {
+    Module(ArenaModule),
+    /// A whole part of this catalog type, laid on the pad as a loose part ([`crate::salvage`]).
+    Part(PartTypeId),
+    /// A box of ammunition ([`crate::ammo`]).
+    Ammo(Rounds),
+}
+
+/// One line of a pad's catalogue.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Entry {
+    pub item: Item,
+    /// How often it comes: its share of the pad's total weight.
+    pub weight: u32,
+    /// The ticks the pad stays empty after it was taken.
+    pub returns: u32,
+}
+
+/// Where pickups spawn on a map and which: map data, like its spawn points and jump pads.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModulePad {
     /// The centre of the pad's top, on the ground it lies on (units).
     pub center: Vec3i,
-    pub module: ArenaModule,
+    /// Its catalogue, a module first.
+    pub items: &'static [Entry],
+}
+
+include!(concat!(env!("OUT_DIR"), "/pickups.rs"));
+
+/// The pads of `map`, from its catalogue (`content/pickups/<map ID>.json`).
+#[must_use]
+pub fn catalogue(map: MapId) -> Vec<ModulePad> {
+    match map {
+        MapId::Greybox => GREYBOX,
+        MapId::GreyboxYard => GREYBOX_YARD,
+        MapId::AssemblyWorks => ASSEMBLY_WORKS,
+        MapId::ProvingCell => PROVING_CELL,
+        MapId::Drydock => DRYDOCK,
+        MapId::Split => SPLIT,
+        MapId::Cargo => CARGO,
+        MapId::Helix => HELIX,
+        MapId::Terminal => TERMINAL,
+        MapId::Foundry => FOUNDRY,
+    }
+    .to_vec()
 }
 
 impl ModulePad {
+    /// A pad that only ever holds `module` (scripts and tests).
+    #[must_use]
+    pub const fn of(center: Vec3i, module: ArenaModule) -> Self {
+        const fn only(module: ArenaModule) -> [Entry; 1] {
+            [Entry {
+                item: Item::Module(module),
+                weight: 1,
+                returns: PAD_RESPAWN_TICKS,
+            }]
+        }
+        const RAIL_CAPACITOR: [Entry; 1] = only(ArenaModule::RailCapacitor);
+        const THRUSTERS: [Entry; 1] = only(ArenaModule::Thrusters);
+        Self {
+            center,
+            items: match module {
+                ArenaModule::RailCapacitor => &RAIL_CAPACITOR,
+                ArenaModule::Thrusters => &THRUSTERS,
+            },
+        }
+    }
+
+    /// The module it is known for, whatever lies on it now: the first in its catalogue.
+    #[must_use]
+    pub fn module(&self) -> ArenaModule {
+        self.items
+            .iter()
+            .find_map(|entry| match entry.item {
+                Item::Module(module) => Some(module),
+                _ => None,
+            })
+            .expect("every pad lists a module")
+    }
+
+    /// What spawns next, by weight: exactly one draw.
+    pub(crate) fn roll(&self, rng: &mut Rng) -> Entry {
+        let mut left = rng.below(self.items.iter().map(|entry| entry.weight).sum());
+        for entry in self.items {
+            if left < entry.weight {
+                return *entry;
+            }
+            left -= entry.weight;
+        }
+        unreachable!("the draw is below the total weight")
+    }
+
     /// The squared distance (whole units) from the pad's centre to feet at `feet`, when they are
     /// within its reach.
     #[must_use]
@@ -271,14 +370,30 @@ impl Drop {
     }
 }
 
-/// A pad in a match: its anchor and the ticks until its module is back (0: ready).
+/// A pad in a match: its anchor, what lies on it (or comes next while it is empty) and the ticks
+/// until it does (0: ready).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Pickup {
     pub pad: ModulePad,
+    pub holds: Entry,
     pub ready_in: u32,
 }
 
 impl Pickup {
+    /// What it held was taken: it stays empty for that item's time, and `next` comes after.
+    pub(crate) const fn empty(&mut self, next: Entry) {
+        self.ready_in = self.holds.returns;
+        self.holds = next;
+    }
+
+    /// Takes the state the host has: `item`, back in `ready_in` ticks.
+    pub fn adopt(&mut self, item: Item, ready_in: u32) {
+        if let Some(entry) = self.pad.items.iter().find(|entry| entry.item == item) {
+            self.holds = *entry;
+        }
+        self.ready_in = ready_in;
+    }
+
     #[must_use]
     pub const fn ready(&self) -> bool {
         self.ready_in == 0

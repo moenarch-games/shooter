@@ -54,8 +54,9 @@
 
 use crate::arena::{Arena, JumpPad, Spawn};
 use crate::arena_kit::{self, Module, Placement, Turn};
+use crate::maps::MapId;
 use crate::physics::Vec3i;
-use crate::pickups::{ArenaModule, ModulePad};
+use crate::pickups;
 use crate::resupply::{self, Resource, Station};
 
 /// The service circuit and the rooms beyond it.
@@ -720,20 +721,6 @@ impl Arena {
             )
             .collect();
         // The rail capacitor by the pylon's foot, the thrusters on each ship's 6 m deck.
-        let module_pads = vec![
-            ModulePad {
-                center: Vec3i::new(-500, 0, -300),
-                module: ArenaModule::RailCapacitor,
-            },
-            ModulePad {
-                center: Vec3i::new(SHIP_X + 200, STERN_TOP, 2_200),
-                module: ArenaModule::Thrusters,
-            },
-            ModulePad {
-                center: turned(Vec3i::new(SHIP_X + 50, STERN_TOP, 700)),
-                module: ArenaModule::Thrusters,
-            },
-        ];
         let west_repairs = [Vec3i::new(GANTRY_X, 0, 500), Vec3i::new(-3_700, 0, -400)];
         let repair_anchors = west_repairs
             .iter()
@@ -749,7 +736,7 @@ impl Arena {
             spawn: west_spawns[0].feet,
             spawn_yaw: west_spawns[0].yaw,
             spawns,
-            module_pads,
+            module_pads: pickups::catalogue(MapId::Drydock),
             waypoints,
             placements,
             repair_anchors,

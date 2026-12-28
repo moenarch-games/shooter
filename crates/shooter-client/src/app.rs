@@ -25,6 +25,7 @@ use crate::scene::{
 use render_engine::glam::{Mat4, Vec3};
 use shooter_sim::damage::{Hitboxes, PartDamage};
 use shooter_sim::physics::Vec3i;
+use shooter_sim::pickups::Item;
 use shooter_sim::player::{EYE_HEIGHT_UNITS, PLAYER_HALF_EXTENTS};
 use shooter_sim::robot::PartId;
 use shooter_sim::scenarios::{Staged, scripted_intent};
@@ -708,6 +709,21 @@ impl App {
         let notice = format!("Your robot plays, but could not be kept for next time: {error}");
         crate::log(&notice);
         Some(notice)
+    }
+
+    /// Reassembling does not hold back the self-destruct: its key goes past the bench.
+    fn field_destruct(&mut self, code: KeyCode) -> bool {
+        let bound = self
+            .controls
+            .keymap()
+            .stroke(crate::controls::SELF_DESTRUCT)
+            == Some(crate::controls::Stroke::Key(code));
+        if !bound || !self.in_field() {
+            return false;
+        }
+        self.controls.key_down(code, false);
+        self.controls.key_up(code);
+        true
     }
 
     fn in_field(&self) -> bool {
@@ -1468,6 +1484,7 @@ impl App {
                 self.controls.key_up(code);
                 self.open_rebuild();
             }
+        } else if self.field_destruct(code) {
         } else if let Some(builder) = &mut self.builder {
             let action = builder.key(code);
             self.builder_action(action);
@@ -2213,6 +2230,7 @@ impl App {
                 yaw: self.look.sim_yaw(),
                 pitch: self.look.kicked(self.shot_rise).sim_pitch(),
                 rebuild: self.builder.as_mut().and_then(Builder::take_rebuild),
+                destruct,
                 ..Intent::IDLE
             }
         } else if self.builder.is_some() {
@@ -2682,7 +2700,10 @@ impl App {
                     .pickups
                     .iter()
                     .filter(|pickup| pickup.ready_in == 0)
-                    .map(|pickup| (ground(pickup.center), pickup.module));
+                    .filter_map(|pickup| match pickup.item {
+                        Item::Module(module) => Some((ground(pickup.center), module)),
+                        _ => None,
+                    });
                 let drops = snapshot
                     .drops
                     .iter()
@@ -2690,10 +2711,17 @@ impl App {
                 pads.chain(drops)
             })
             .collect();
-        // The ammunition dead robots dropped (shooter#185).
+        // The ammunition dead robots dropped (shooter#185) and the pads' boxes.
         let ammo_boxes: Vec<Vec3> = snapshot
             .iter()
-            .flat_map(|snapshot| snapshot.ammo_drops.iter().map(|drop| ground(drop.at)))
+            .flat_map(|snapshot| {
+                let pads = snapshot
+                    .pickups
+                    .iter()
+                    .filter(|pickup| pickup.ready_in == 0 && matches!(pickup.item, Item::Ammo(_)));
+                let drops = snapshot.ammo_drops.iter().map(|drop| drop.at);
+                drops.chain(pads.map(|pickup| pickup.center)).map(ground)
+            })
             .collect();
         let me = local.and_then(|slot| snapshot.and_then(|snapshot| snapshot.slot(slot)));
         // Dead: the countdown, and Edit Robot (B) to suspend it.
@@ -3325,6 +3353,8 @@ impl App {
             ));
         } else if stranded {
             ui.extend(crate::overlay::stranded_hint(destruct_key, width, height));
+        } else if !touching && me.is_some_and(|me| me.alive) {
+            ui.extend(crate::overlay::destruct_hint(destruct_key, height));
         }
         if let Some(rounds) = ammo_here {
             ui.extend(crate::overlay::ammo_hint(rounds, width, height));
@@ -3747,6 +3777,12 @@ impl ApplicationHandler<GpuReady> for App {
                     } else {
                         self.controls.key_up(code);
                     }
+                    return;
+                }
+                if let (PhysicalKey::Code(code), ElementState::Pressed, false) =
+                    (event.physical_key, event.state, event.repeat)
+                    && self.field_destruct(code)
+                {
                     return;
                 }
                 if let (PhysicalKey::Code(code), ElementState::Pressed, Some(builder)) =

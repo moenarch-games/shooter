@@ -55,7 +55,7 @@ weapons.
 The current slice is a deathmatch in an arena (by default the greybox yard, below) with ramps,
 a raised level and jump pads onto it,
 eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; bots fill every slot no
-person holds. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 2 s (unless they press B, Edit Robot, below) at the spawn point
+person holds. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 10 s (unless they press B, Edit Robot, below) at the spawn point
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
 damage**): destroying its root chassis is the kill. Each fighter is drawn as its robot build (below, **Robot
@@ -184,8 +184,8 @@ screen (or Fire, All and Hook while held) looks. Around Fire are jump, precision
 toggle: the view zooms and turrets track the reticle), the grapple, the energy blade, crouch and
 every gun at once (All, the layout's middle-button group). A card for each gun switches to it.
 Pick up, Reassemble, Resupply, Repair and Edit Robot show only while they do something, as the client
-tells the page (`window.shooterTouchHud`); ⋯ has Reassemble at any time, the scores and
-self-destruct, and ❚❚ pauses. The
+tells the page (`window.shooterTouchHud`); ⋯ has Reassemble at any time and the scores, the
+red burst beside it is the self-destruct, and ❚❚ pauses. The
 drawn health moves to the top left, clear of the thumbs and a notch. The page keeps what they hold
 in `window.shooterTouch` and the client presses the same keys and mouse buttons a keyboard and
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
@@ -1112,7 +1112,8 @@ up: Backspace (a pad's Back button, the touch bar's Destruct button; rebindable 
 `robot.selfDestruct`) arms a 3 s countdown on the host and, pressed again during it, cancels it.
 It needs nothing (#182): a bare chassis, a robot stranded without electricity, fuel, legs or
 wheels that can turn, one that lost its weapons or modules, or one in the air arms it all the
-same, and comes back after the respawn delay like any dead robot. While a living robot is
+same, and comes back after the respawn delay like any dead robot. The HUD always names the key
+(the touch bar always has the button), and Reassemble lets it through. While a living robot is
 stranded (no connected locomotion, or nothing left or makeable to drive it) its HUD says so and
 names the bound key (the Destruct button on touch). Dying during the
 countdown, or the round ending, cancels it; a dead robot cannot arm. When it ends the robot dies
@@ -1524,14 +1525,25 @@ speed. Its bots roll ahead to turn (steered wheels turn a chassis only while the
 builder's "start from" list loads them too. The HUD shows the held
 weapon's mod and the status line every equipped one.
 
-**Module pickups.** A few powerful modules lie on pads at contested points of a map, placed in
-the map's data (`shooter_sim::pickups`, `Arena::module_pads`). Any robot that walks (or jumps
+**Pickup pads.** Pads at contested points of a map hold a module, a whole weapon or a box of
+ammunition. Each map has a catalogue, [`crates/shooter-sim/content/pickups/<map>.json`](crates/shooter-sim/content/pickups/):
+every pad's name, position and possible items, each with a `weight` (how often it comes) and
+`return_seconds` (how long the pad stays empty after it was taken). An item is a module
+(`pickup.…`), any part key from `catalog.json`, or `ammo` with its `rounds`; the build checks the
+files. The host draws from the catalogue at a round's start and each time a pad is emptied, from
+the match's seed, so everyone sees the same thing. A weapon is picked up like any loose part (**Live
+rebuilding**) and makes way for the next item after 30 s if nobody takes it; ammunition goes to the nearest
+robot in reach with room for it. Bots take modules and ammunition by walking over them, never
+weapons. Weights and times are provisional.
+
+**Modules.** Any robot that walks (or jumps
 low) onto a pad takes its module, whatever its build; the module works on top of the build and
 its mods and never changes the build. Two provisional modules: the *rail capacitor* (rail gun:
 150% damage, 75% refire time and 150% energy a shot, stacking on a rail mod; 5 boosted shots)
 and *thrusters* (every jump leaves at 6.75 m/s instead of 4.2: a 2.3 m jump onto
 the platform; 6 boosted jumps, each costing 15 energy; without the energy a jump is a plain one
-and keeps its use). On the greybox the capacitor lies on the platform's south-east corner, the perch
+and keeps its use). The first item in a pad's catalogue is the module it is known for, and gives its plate its
+colour. On the greybox the capacitor lies on the platform's south-east corner, the perch
 that sees the whole hall, and the thrusters in the open south-west quarter under its sightline;
 on the greybox yard the capacitor lies on the walkway's middle and thrusters on each platform;
 on the assembly works the capacitor lies on the gantry bridge's middle and thrusters on each crane
@@ -1542,13 +1554,13 @@ A module lasts until its uses are spent, its holder dies or the round ends (owne
 falling out of the arena takes it along); any living robot, whatever its build, takes the drop
 by walking onto it, the dead holder's effect is gone, and an untaken drop is gone after 30 s or
 at the round's end. A robot carries one module, and taking another replaces it. A pad is back
-30 s after it was taken, whatever happens to its module; every pad is ready at the start of a
+30 s after its module was taken, whatever happens to it; every pad is ready at the start of a
 round. When several robots reach a ready pad or a drop in the same tick the nearest (feet to its
 centre) takes it, then the lowest slot (pads first, then drops, oldest first). The host owns all
 of it; snapshots carry the pads, the drops and each fighter's module (wire version 18), clients
 predict taking a drop, the HUD's status line shows the carried module and its uses left, the
 feed announces pickups, drops and who took a drop with how many uses, and the pads are drawn as
-tinted plates with the module floating over them while it is there, a drop as the same module
+tinted plates with what they hold over them while it is there, a drop as the same module
 floating where it lies. Values are provisional (Atlas Q2.i46.3); the boosts are paid from the
 robot's shared energy pool (owner option B on #62).
 

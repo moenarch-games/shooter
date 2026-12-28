@@ -92,6 +92,7 @@ shooter#63.
 - **D2.i46.9** (owner, 2026-11-13): Some powerful weapon and movement modules spawn as pickups at
   contested arena points. Any robot can use them, with no compatibility gate; a build may exploit
   one better (for example grapple plus a sniper position). Their lifetime is open (Q2.i46.3).
+  Since 2026-12-28 (owner) each pad draws from a catalogue: see **Pickup catalogue**.
 - **D2.i46.10** (owner, 2026-11-13): The beta has more than one locomotion configuration (for
   example legs and wheels or tracks). Exotic machines (quadruped, hovering, spider) are later.
   Superseded by D2.i70.6 (four-leg robo-dogs are beta builds).
@@ -1371,6 +1372,20 @@ whether resupply locks movement or firing (Q2.i123.3).
   strafe decision using their own movement radius. At 85 chassis HP or less they prefer
   cover. Between engagements bots may order a mounted module to repair eligible damage,
   prioritising the chassis. Ordinary energy, range and interruption rules apply.
+- **Pickup catalogue** (owner, 2026-12-28; extends D2.i46.9): each pickup pad has a list of what can
+  spawn on it: modules, weapons and ammunition, with weights and return times, one file per map
+  (`content/pickups/<map ID>.json`, compiled by `build.rs`, `shooter_sim::pickups::catalogue`).
+  The host draws at the round's start and whenever a pad is emptied, from its own stream on the
+  match's seed. A pad's first entry is its module, on the maps' former positions. Weapons lie as loose
+  parts (origin `salvage::PAD_STOCK`) and expire after 30 s, so a pad nobody wants moves on;
+  bots do not pick them up. Snapshots carry what each pad holds, or gets next (wire 55, replay
+  format 45). Provisional: the lists, weights and times (modules 30 s, weapons 45 s, ammunition
+  20 s). Tests: `tests/pickups.rs`.
+- **Ten seconds dead** (owner, 2026-12-28): the respawn countdown is 10 s (was 2 s), for people and
+  bots alike (`session::RESPAWN_TICKS`). Edit Robot still suspends it (D2.i70.11).
+- **Self-destruct always at hand** (owner, 2026-12-28; refines D2.i123.10 and D2.i182.1): the host
+  always allowed it in every state of a living robot; now the HUD names its key all the time, not
+  only while stranded, the touch bar has a button, and it works while reassembling.
 
 ## 3. Platforms
 

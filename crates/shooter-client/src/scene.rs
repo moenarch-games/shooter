@@ -494,15 +494,15 @@ fn greybox(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
 
 /// Module pickup pads, on every map.
 fn module_pads(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
-    // Module pickup pads: dark plates as wide as their reach, tinted by the module they hold;
-    // the module itself floats over the plate while it is there ([`Actors`]).
+    // Module pickup pads: dark plates as wide as their reach, tinted by the module they
+    // are known for; what lies there now is drawn over the plate ([`Actors`]).
     #[allow(clippy::cast_precision_loss)]
     let reach = REACH_UNITS as f32 * METRES_PER_UNIT;
     let plate = floor_plate(world, reach);
     let mut finishes = std::collections::BTreeMap::new();
     for pad in &arena.module_pads {
-        let material = *finishes.entry(pad.module).or_insert_with(|| {
-            let rgb = module_tint(pad.module);
+        let material = *finishes.entry(pad.module()).or_insert_with(|| {
+            let rgb = module_tint(pad.module());
             material(world, (rgb * 0.3).to_array(), 0.4)
         });
         instances.push(world.add_instance(Instance {
@@ -1425,7 +1425,7 @@ mod tests {
         let mut pads = Vec::new();
         super::module_pads(&mut world, &arena, &mut pads);
         let modules: std::collections::HashSet<_> =
-            arena.module_pads.iter().map(|pad| pad.module).collect();
+            arena.module_pads.iter().map(|pad| pad.module()).collect();
         assert!(!pads.is_empty());
         assert_eq!(batches(&world, &pads), modules.len());
         assert!(pads.iter().all(|&pad| !world.casts_shadow(pad)));

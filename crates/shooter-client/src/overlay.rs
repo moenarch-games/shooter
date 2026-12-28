@@ -1374,6 +1374,25 @@ pub fn stranded_hint(key: &str, width: u32, height: u32) -> Vec<Item> {
     painter.quads
 }
 
+/// The self-destruct's key under the vitals for a frame `height` pixels high: any living robot may
+/// use it at any time, so it is always named.
+#[must_use]
+pub fn destruct_hint(key: &str, height: u32) -> Vec<Item> {
+    #[allow(clippy::cast_precision_loss)]
+    let mut painter = Painter {
+        quads: Vec::with_capacity(32),
+        scale: height as f32 / 720.0,
+    };
+    painter.label(
+        MARGIN,
+        BOTTOM + 8.0,
+        SMALL,
+        &format!("[{key}] self-destruct"),
+        srgb(MUTED, 1.0),
+    );
+    painter.quads
+}
+
 /// What the local robot does at the resupply station in its reach (shooter#129).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Resupply {

@@ -1,0 +1,22 @@
+{
+  "pads": [
+    { "name": "test stage", "at": [0, 200, 0], "items": [
+      { "item": "pickup.rail-capacitor", "weight": 4, "return_seconds": 30 },
+      { "item": "weapon.pump-gun", "weight": 2, "return_seconds": 45 },
+      { "item": "weapon.flamethrower", "weight": 2, "return_seconds": 45 },
+      { "item": "ammo", "rounds": { "shells": 16, "rockets": 6, "bullets": 72 }, "weight": 2, "return_seconds": 20 }
+    ] },
+    { "name": "north-west gallery", "at": [-1000, 300, -1400], "items": [
+      { "item": "pickup.thrusters", "weight": 5, "return_seconds": 30 },
+      { "item": "weapon.shotgun", "weight": 2, "return_seconds": 45 },
+      { "item": "weapon.energy-blade", "weight": 1, "return_seconds": 45 },
+      { "item": "ammo", "rounds": { "shells": 8, "rockets": 2, "bullets": 36 }, "weight": 2, "return_seconds": 20 }
+    ] },
+    { "name": "south-east gallery", "at": [1000, 300, 1400], "items": [
+      { "item": "pickup.thrusters", "weight": 5, "return_seconds": 30 },
+      { "item": "weapon.shotgun", "weight": 2, "return_seconds": 45 },
+      { "item": "weapon.energy-blade", "weight": 1, "return_seconds": 45 },
+      { "item": "ammo", "rounds": { "shells": 8, "rockets": 2, "bullets": 36 }, "weight": 2, "return_seconds": 20 }
+    ] }
+  ]
+}

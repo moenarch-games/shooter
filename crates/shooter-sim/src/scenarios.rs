@@ -146,10 +146,10 @@ pub const NO_AIR_JUMP: Scenario = Scenario {
 pub const THRUSTER_JUMP: Scenario = Scenario {
     name: "thruster jump onto a ledge",
     arena: || Arena {
-        module_pads: vec![ModulePad {
-            center: Vec3i::new(0, 0, -600),
-            module: ArenaModule::Thrusters,
-        }],
+        module_pads: vec![ModulePad::of(
+            Vec3i::new(0, 0, -600),
+            ArenaModule::Thrusters,
+        )],
         ..open([0, 0, -600], vec![block([0, 100, 0], [200, 100, 200])])
     },
     legs: &[
@@ -543,10 +543,10 @@ pub const WORKS_COVER: Scenario = Scenario {
     name: "the works' cover",
     arena: || Arena {
         spawn: Vec3i::new(-1_100, 0, -1_500),
-        module_pads: vec![ModulePad {
-            center: Vec3i::new(-1_100, 0, -1_500),
-            module: ArenaModule::Thrusters,
-        }],
+        module_pads: vec![ModulePad::of(
+            Vec3i::new(-1_100, 0, -1_500),
+            ArenaModule::Thrusters,
+        )],
         spawn_yaw: SOUTH,
         ..Arena::assembly_works()
     },

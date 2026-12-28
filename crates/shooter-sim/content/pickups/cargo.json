@@ -1,0 +1,20 @@
+{
+  "pads": [
+    { "name": "gallery", "at": [0, 300, 0], "items": [
+      { "item": "pickup.rail-capacitor", "weight": 4, "return_seconds": 30 },
+      { "item": "weapon.rail-gun", "weight": 2, "return_seconds": 45 },
+      { "item": "weapon.rocket-launcher", "weight": 2, "return_seconds": 45 },
+      { "item": "ammo", "rounds": { "shells": 16, "rockets": 6, "bullets": 72 }, "weight": 2, "return_seconds": 20 }
+    ] },
+    { "name": "west lane", "at": [-2100, 0, 0], "items": [
+      { "item": "pickup.thrusters", "weight": 5, "return_seconds": 30 },
+      { "item": "weapon.energy-rifle", "weight": 2, "return_seconds": 45 },
+      { "item": "ammo", "rounds": { "shells": 8, "rockets": 2, "bullets": 36 }, "weight": 3, "return_seconds": 20 }
+    ] },
+    { "name": "east lane", "at": [2100, 0, 0], "items": [
+      { "item": "pickup.thrusters", "weight": 5, "return_seconds": 30 },
+      { "item": "weapon.energy-rifle", "weight": 2, "return_seconds": 45 },
+      { "item": "ammo", "rounds": { "shells": 8, "rockets": 2, "bullets": 36 }, "weight": 3, "return_seconds": 20 }
+    ] }
+  ]
+}

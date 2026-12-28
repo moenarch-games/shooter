@@ -174,6 +174,20 @@ fn main() -> Result<(), String> {
     app.press(KeyCode::Escape);
     frame(&mut app)?;
     assert!(app.workbench_readout().is_none());
+    // The self-destruct works at the bench too, and its blast ends the rebuild.
+    app.press(KeyCode::KeyG);
+    frame(&mut app)?;
+    app.press(KeyCode::Backspace);
+    for _ in 0..60 {
+        app.offscreen_frame(1. / 60.)?;
+    }
+    assert!(app.workbench_readout().is_some());
+    save(&app, "destruct")?;
+    for _ in 0..180 {
+        app.offscreen_frame(1. / 60.)?;
+    }
+    assert!(app.workbench_readout().is_none());
+    save(&app, "destroyed")?;
     Ok(())
 }
 

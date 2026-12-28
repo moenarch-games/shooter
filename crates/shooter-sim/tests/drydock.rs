@@ -138,11 +138,19 @@ fn playtest_report() {
     }
 }
 
+/// Whether `share` of `kills` is more than half beyond chance (two standard errors): with the dead
+/// away for 10 s, a 90 s match has some 20 kills, and one or two over half say nothing.
+#[allow(clippy::cast_precision_loss)]
+fn most(share: f32, kills: u32) -> bool {
+    let kills = kills as f32;
+    share * kills - kills / 2.0 > kills.sqrt()
+}
+
 /// 8 and 12 fighters on each drive for 90 s. On every drive no respawn is killed within 3 s, and
 /// on legs, tracks and mixed builds no robot is stranded at a spawn point (shooter#153: the
 /// corridor's spawn points face their ways out and the one in the pylon's lee stands clear of
 /// it). On legs a fight is found within 20 s at the median, no one position (the open corridor
-/// aside) makes most of the kills and every fighter gets well away from where it started; on
+/// aside) clearly makes most of the kills and every fighter gets well away from where it started; on
 /// wheels, tracks or mixed builds the fighters fight and most of them roam. A wheeled robot may
 /// still sit out a spawn turning toward a waypoint behind it (a skid-steered chassis turns in
 /// place only slowly, shooter#170): at most one of its lives in the match.
@@ -171,7 +179,7 @@ fn skirmishes_and_full_matches_find_fights_without_spawn_traps() {
                 ),
                 (legs && median >= 20.0, format!("first contact {median} s")),
                 (
-                    legs && test.kills >= 6 && share > 0.5,
+                    legs && test.kills >= 6 && most(share, test.kills),
                     format!("{share} of kills from {top}"),
                 ),
                 (

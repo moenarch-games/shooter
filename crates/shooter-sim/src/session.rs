@@ -85,15 +85,14 @@ use crate::mechanics::{self, Controls, Footing as RobotFooting, Mechanics, Robot
 use crate::melee;
 use crate::physics::articulated::Pose;
 use crate::physics::{BodyId, PhysicsError, RayHit, SUBUNITS_PER_UNIT, Vec3i, World};
-use crate::pickups::{
-    self, ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop, PAD_RESPAWN_TICKS, Pickup,
-};
+use crate::pickups::{self, ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop, Item, Pickup};
 use crate::player::{
     EYE_HEIGHT_UNITS, Footing, GRAVITY, Intent, KILL_HEIGHT_UNITS, Motion, PLAYER_HALF_EXTENTS,
     STEP_UP, Traction,
 };
 use crate::repair::{self, Order, Outcome, Repair};
 use crate::resupply::{self, Resupplying};
+use crate::rng::Rng;
 use crate::robot::{Assembly, BETA, Kind, Locomotion, PartId, Tuning};
 use crate::salvage::{self, Salvage};
 use crate::scenery::{PlaceableState, Scenery};
@@ -102,8 +101,8 @@ use crate::weapons::{
 };
 use std::collections::VecDeque;
 
-/// Ticks a fighter stays dead: 2 s.
-pub const RESPAWN_TICKS: u32 = 120;
+/// Ticks a fighter stays dead: 10 s.
+pub const RESPAWN_TICKS: u32 = 10 * 60;
 /// A rocket's splash hurts its owner at this share of the damage (rocket jumps cost health).
 pub const SELF_SPLASH_PERCENT: i32 = 50;
 /// The furthest back a lag-compensated shot looks: 250 ms.
@@ -128,6 +127,8 @@ pub const FRAG_LIMIT: i32 = 15;
 pub const TIME_LIMIT_TICKS: u32 = 5 * 60 * 60;
 /// The scoreboard shows for 8 s between rounds.
 pub const INTERMISSION_TICKS: u32 = 8 * 60;
+/// Keeps the pads' draws ([`crate::pickups`]) apart from the bots' on the match's one seed.
+const PAD_STREAM: u64 = 0x7061_6473;
 /// The person playing the in-process practice match (and the scripted scenarios).
 pub const LOCAL_PLAYER: u32 = 0;
 
@@ -1196,7 +1197,7 @@ pub enum Event {
     SalvageRefused { slot: u8, id: u16 },
     /// `slot` died with `rounds` left, which lie where its feet were ([`crate::ammo`]).
     AmmoDropped { slot: u8, rounds: ammo::Rounds },
-    /// `slot` took `rounds` from what `from` dropped.
+    /// `slot` took `rounds` from what `from` dropped, or from a pad ([`salvage::PAD_STOCK`]).
     AmmoTaken {
         slot: u8,
         from: u8,
@@ -1290,6 +1291,8 @@ pub struct Session {
     bullets: Vec<Bullet>,
     /// The module pads, in the map's order ([`Arena::module_pads`]).
     pub pickups: Vec<Pickup>,
+    /// Draws what the pads hold ([`crate::pickups`]).
+    pad_rng: Rng,
     /// The modules dead carriers dropped, oldest first.
     pub drops: Vec<Drop>,
     /// The intact weapons lying on the floor, oldest first ([`crate::salvage`]).
@@ -1376,6 +1379,7 @@ impl Session {
             acid: Vec::new(),
             bullets: Vec::new(),
             pickups: Vec::new(),
+            pad_rng: Rng::from_state(rules.seed ^ PAD_STREAM),
             drops: Vec::new(),
             salvage: Vec::new(),
             next_salvage: 0,
@@ -3411,38 +3415,95 @@ impl Session {
             .arena
             .module_pads
             .iter()
-            .map(|&pad| Pickup { pad, ready_in: 0 })
+            .map(|&pad| Pickup {
+                pad,
+                holds: pad.roll(&mut self.pad_rng),
+                ready_in: 0,
+            })
             .collect();
+        for index in 0..self.pickups.len() {
+            self.lay_part(index);
+        }
     }
 
-    /// One tick of the module pads, after the world stepped: empty pads come back, and each ready
-    /// pad goes to the living fighter nearest its centre within its reach (the lowest slot on a
-    /// tie), in pad order.
+    /// Lays the catalog part pad `index` holds on it, if it holds one: a loose part from
+    /// [`salvage::PAD_STOCK`].
+    fn lay_part(&mut self, index: usize) {
+        let pickup = self.pickups[index];
+        if let Item::Part(kind) = pickup.holds.item
+            && let Some(part) = BETA.part_type(kind)
+        {
+            let at = pickup.pad.center;
+            self.add_part(kind, part.health, None, at, salvage::PAD_STOCK, None);
+        }
+    }
+
+    /// One tick of the pads, after the world stepped, in pad order: empty pads come back, and
+    /// what a ready pad holds goes to the living fighter nearest its centre within its reach
+    /// (the lowest slot on a tie; ammunition only to one with room for some). A part is claimed
+    /// as salvage: once it no longer lies there, its pad is empty.
     #[allow(clippy::cast_possible_truncation)]
     fn run_pickups(&mut self) {
         for index in 0..self.pickups.len() {
             let pickup = &mut self.pickups[index];
+            let empty = !pickup.ready();
             pickup.ready_in = pickup.ready_in.saturating_sub(1);
             if !pickup.ready() {
                 continue;
             }
-            let pad = pickup.pad;
+            let Pickup { pad, holds, .. } = *pickup;
+            if empty {
+                self.lay_part(index);
+            }
+            let room = |fighter: &Fighter| match holds.item {
+                Item::Ammo(rounds) => std::iter::zip(rounds, fighter.magazines())
+                    .zip(fighter.ammo)
+                    .any(|((lies, fits), has)| lies > 0 && has < fits),
+                _ => true,
+            };
             let taker = self
                 .fighters
                 .iter()
-                .filter(|fighter| fighter.alive())
+                .filter(|fighter| fighter.alive() && room(fighter))
                 .filter_map(|fighter| Some((pad.reach(whole(fighter.feet()))?, fighter.slot)))
-                .min();
-            let Some((_, slot)) = taker else {
-                continue;
-            };
-            self.pickups[index].ready_in = PAD_RESPAWN_TICKS;
-            self.fighters[usize::from(slot)].carried = Some(Carried::fresh(pad.module));
-            self.events.push(Event::ModuleTaken {
-                slot,
-                pad: index as u8,
-                module: pad.module,
-            });
+                .min()
+                .map(|(_, slot)| slot);
+            match (holds.item, taker) {
+                (Item::Part(_), _) => {
+                    if self.salvage.iter().any(|item| {
+                        item.from == salvage::PAD_STOCK && item.loose() && item.at == pad.center
+                    }) {
+                        continue;
+                    }
+                }
+                (Item::Module(module), Some(slot)) => {
+                    self.fighters[usize::from(slot)].carried = Some(Carried::fresh(module));
+                    self.events.push(Event::ModuleTaken {
+                        slot,
+                        pad: index as u8,
+                        module,
+                    });
+                }
+                (Item::Ammo(rounds), Some(slot)) => {
+                    let fighter = &mut self.fighters[usize::from(slot)];
+                    let capacity = fighter.magazines();
+                    let mut lies = AmmoDrop {
+                        at: pad.center,
+                        rounds,
+                        from: salvage::PAD_STOCK,
+                        expires_in: ammo::DROP_LIFETIME_TICKS,
+                    };
+                    let rounds = ammo::refill(&mut fighter.ammo, capacity, &mut lies);
+                    self.events.push(Event::AmmoTaken {
+                        slot,
+                        from: salvage::PAD_STOCK,
+                        rounds,
+                    });
+                }
+                (_, None) => continue,
+            }
+            let next = pad.roll(&mut self.pad_rng);
+            self.pickups[index].empty(next);
         }
         // Then the drops, oldest first, by the same rule; one not taken lies a tick less.
         let mut index = 0;

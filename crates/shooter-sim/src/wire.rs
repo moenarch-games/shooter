@@ -33,7 +33,7 @@ use crate::mechanics::{
 };
 use crate::physics::Vec3i;
 use crate::physics::articulated::{Child, Motion as BodyMotion, Pose, Shape};
-use crate::pickups::{ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop};
+use crate::pickups::{ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop, Item};
 use crate::player::{Intent, Motion};
 use crate::repair::{self, Order, Repair};
 use crate::robot::{
@@ -46,6 +46,7 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 55: a pickup pad holds a module, a catalog part or ammunition.
 /// 54: arms that do not rest upright with their gun ahead have no yaw stops, and on
 /// wheels and tracks faster hinges, which changes prediction.
 /// 53: arms aim past nearby scenery, turn all the way round on wheels and tracks and brake without
@@ -101,7 +102,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 54;
+pub const WIRE_VERSION: u8 = 55;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -214,12 +215,12 @@ impl FighterState {
     }
 }
 
-/// A module pad: where it lies (units, the map's anchor), its module and the ticks until the
-/// module is back (0: ready to take).
+/// A pickup pad: where it lies (units, the map's anchor), what it holds and the ticks until that
+/// is there (0: ready to take).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PickupState {
     pub center: Vec3i,
-    pub module: ArenaModule,
+    pub item: Item,
     pub ready_in: u32,
 }
 
@@ -409,7 +410,7 @@ impl Session {
                 .iter()
                 .map(|pickup| PickupState {
                     center: pickup.pad.center,
-                    module: pickup.pad.module,
+                    item: pickup.holds.item,
                     ready_in: pickup.ready_in,
                 })
                 .collect(),
@@ -528,6 +529,24 @@ impl Out {
     }
     fn module(&mut self, module: ArenaModule) {
         self.u8(module.tag());
+    }
+    fn item(&mut self, item: Item) {
+        match item {
+            Item::Module(module) => {
+                self.u8(0);
+                self.module(module);
+            }
+            Item::Part(kind) => {
+                self.u8(1);
+                self.u8(kind.0);
+            }
+            Item::Ammo(rounds) => {
+                self.u8(2);
+                for left in rounds {
+                    self.u16(left);
+                }
+            }
+        }
     }
     fn carried(&mut self, carried: Carried) {
         self.module(carried.module);
@@ -741,6 +760,19 @@ impl In<'_> {
     }
     fn module(&mut self) -> Result<ArenaModule, WireError> {
         ArenaModule::from_tag(self.u8()?).ok_or(WireError::Malformed("unknown module"))
+    }
+    fn item(&mut self) -> Result<Item, WireError> {
+        Ok(match self.u8()? {
+            0 => Item::Module(self.module()?),
+            1 => {
+                let kind = PartTypeId(self.u8()?);
+                BETA.part_type(kind)
+                    .ok_or(WireError::Malformed("unknown part on a pad"))?;
+                Item::Part(kind)
+            }
+            2 => Item::Ammo(self.rounds()?),
+            _ => return Err(WireError::Malformed("unknown pickup")),
+        })
     }
     /// A module and its uses left: at least one, at most a fresh one's.
     fn carried(&mut self) -> Result<Carried, WireError> {
@@ -1508,7 +1540,7 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         for axis in [pickup.center.x, pickup.center.y, pickup.center.z] {
             out.i32(axis);
         }
-        out.module(pickup.module);
+        out.item(pickup.item);
         out.u32(pickup.ready_in);
     }
     out.u8(count(snapshot.drops.len()));
@@ -1778,7 +1810,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         .map(|_| {
             Ok(PickupState {
                 center: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
-                module: input.module()?,
+                item: input.item()?,
                 ready_in: input.u32()?,
             })
         })

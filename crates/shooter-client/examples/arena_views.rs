@@ -245,7 +245,7 @@ fn main() -> Result<(), String> {
             #[allow(clippy::cast_precision_loss)]
             (
                 Vec3::new(p.x as f32, p.y as f32, p.z as f32) * 0.01,
-                pad.module,
+                pad.module(),
             )
         })
         .collect();

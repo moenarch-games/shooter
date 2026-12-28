@@ -374,13 +374,13 @@ fn works_high_ground_has_routes_up() {
     let capacitor = arena
         .module_pads
         .iter()
-        .find(|pad| pad.module.class() == Class::Weapon)
+        .find(|pad| pad.module().class() == Class::Weapon)
         .unwrap();
     assert_eq!(capacitor.center, Vec3i::new(0, DECK_TOP, 0));
     let towers: Vec<_> = arena
         .module_pads
         .iter()
-        .filter(|pad| pad.module.class() == Class::Movement)
+        .filter(|pad| pad.module().class() == Class::Movement)
         .collect();
     assert_eq!(towers.len(), 2);
     for tower in towers {
@@ -500,13 +500,13 @@ fn cell_high_ground_has_routes_up() {
     let capacitor = arena
         .module_pads
         .iter()
-        .find(|pad| pad.module.class() == Class::Weapon)
+        .find(|pad| pad.module().class() == Class::Weapon)
         .unwrap();
     assert_eq!(capacitor.center, Vec3i::new(0, STAGE_TOP, 0));
     let thrusters: Vec<_> = arena
         .module_pads
         .iter()
-        .filter(|pad| pad.module.class() == Class::Movement)
+        .filter(|pad| pad.module().class() == Class::Movement)
         .collect();
     assert_eq!(thrusters.len(), 2);
     for gallery in thrusters {
@@ -631,7 +631,7 @@ fn drydock_hulls_are_reached_and_answered() {
     let thrusters: Vec<_> = arena
         .module_pads
         .iter()
-        .filter(|pad| pad.module.class() == Class::Movement)
+        .filter(|pad| pad.module().class() == Class::Movement)
         .collect();
     assert_eq!(thrusters.len(), 2);
     assert!(thrusters.iter().all(|pad| pad.center.y == STERN_TOP));
@@ -639,7 +639,7 @@ fn drydock_hulls_are_reached_and_answered() {
         arena
             .module_pads
             .iter()
-            .any(|pad| pad.module.class() == Class::Weapon && pad.center.y == 0)
+            .any(|pad| pad.module().class() == Class::Weapon && pad.center.y == 0)
     );
     for ship in [SHIP_X, -SHIP_X] {
         assert!(

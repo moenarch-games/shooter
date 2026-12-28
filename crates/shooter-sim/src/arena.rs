@@ -8,9 +8,10 @@
 //! Lengths are centimetre units, as in physics-engine (`length_unit` 100). Y is up; the floor's top is at 0.
 
 use crate::arena_kit::Placement;
+use crate::maps::MapId;
 use crate::physics::RampRise;
 use crate::physics::{BodyId, PhysicsError, RigidBody, Vec3i, World};
-use crate::pickups::{ArenaModule, ModulePad};
+use crate::pickups::{self, ModulePad};
 
 /// One fixed piece of arena geometry.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -258,16 +259,6 @@ impl Arena {
         // the ramps, the jump pads or a grapple. The thrusters lie in the open south-west
         // quarter between the two ramps' feet, under the perch's sightline: whoever takes them
         // is exposed to it, and their 2.25 m jump climbs straight onto the platform.
-        let module_pads = vec![
-            ModulePad {
-                center: Vec3i::new(300, 200, 300),
-                module: ArenaModule::RailCapacitor,
-            },
-            ModulePad {
-                center: Vec3i::new(-1_000, 0, 1_000),
-                module: ArenaModule::Thrusters,
-            },
-        ];
         Self {
             half_size,
             pieces,
@@ -278,7 +269,7 @@ impl Arena {
             // Half a turn: facing -Z, toward the platform.
             spawn_yaw: 32_768,
             spawns,
-            module_pads,
+            module_pads: pickups::catalogue(MapId::Greybox),
             waypoints: Vec::new(),
             placements: Vec::new(),
             repair_anchors: Vec::new(),
@@ -413,20 +404,6 @@ impl Arena {
                     .map(|point| Vec3i::new(-point.x, point.y, -point.z)),
             )
             .collect();
-        let module_pads = vec![
-            ModulePad {
-                center: Vec3i::new(0, 300, 0),
-                module: ArenaModule::RailCapacitor,
-            },
-            ModulePad {
-                center: Vec3i::new(2_600, 200, -2_700),
-                module: ArenaModule::Thrusters,
-            },
-            ModulePad {
-                center: Vec3i::new(-2_600, 200, 2_700),
-                module: ArenaModule::Thrusters,
-            },
-        ];
         Self {
             half_size,
             pieces,
@@ -435,7 +412,7 @@ impl Arena {
             spawn: north_spawns[0].feet,
             spawn_yaw: north_spawns[0].yaw,
             spawns,
-            module_pads,
+            module_pads: pickups::catalogue(MapId::GreyboxYard),
             waypoints,
             placements: Vec::new(),
             repair_anchors: Vec::new(),

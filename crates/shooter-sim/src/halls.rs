@@ -3,8 +3,9 @@
 use crate::{
     Arena, Piece, Spawn,
     machinery::{Belt, Lift, Machinery},
+    maps::MapId,
     physics::{RampRise, Vec3i},
-    pickups::{ArenaModule, ModulePad},
+    pickups,
     resupply::{Resource, Station},
     trig::yaw_from_vector,
 };
@@ -30,6 +31,7 @@ include!("hall_data.rs");
 
 pub(crate) fn foundry() -> Arena {
     let mut arena = FOUNDRY.match_floor(
+        MapId::Foundry,
         &[
             (700, -1900),
             (1600, -2400),
@@ -72,17 +74,12 @@ pub(crate) fn foundry() -> Arena {
         ]);
     }
     arena.waypoints.push(Vec3i::new(0, 300, -1600));
-    // The thrusters reward the ride up.
-    for pad in &mut arena.module_pads {
-        if pad.module == ArenaModule::Thrusters {
-            pad.center = Vec3i::new(0, 300, -1600);
-        }
-    }
     arena
 }
 
 pub(crate) fn terminal() -> Arena {
     TERMINAL.match_floor(
+        MapId::Terminal,
         &[
             (850, -2200),
             (1000, 400),
@@ -105,6 +102,7 @@ pub(crate) fn terminal() -> Arena {
 }
 pub(crate) fn helix() -> Arena {
     LABORATORY.match_floor(
+        MapId::Helix,
         &[
             (640, -2100),
             (1230, -960),
@@ -134,6 +132,7 @@ fn point([x, y, z]: [i32; 3]) -> Vec3i {
 impl Hall {
     fn match_floor(
         &self,
+        map: MapId,
         starts: &[(i32, i32)],
         lanes: &[(i32, i32)],
         supplies: [(i32, i32); 3],
@@ -247,16 +246,7 @@ impl Hall {
                     .collect(),
                 clock: 0,
             },
-            module_pads: vec![
-                ModulePad {
-                    center: Vec3i::new(0, 300, 400),
-                    module: ArenaModule::RailCapacitor,
-                },
-                ModulePad {
-                    center: Vec3i::new(0, 0, 1100),
-                    module: ArenaModule::Thrusters,
-                },
-            ],
+            module_pads: pickups::catalogue(map),
         }
     }
 }

@@ -147,6 +147,8 @@ pub const LIFETIME_TICKS: u32 = 30 * 60;
 pub const MAX_ITEMS: usize = 16;
 /// Floor stock supplied by a station, outside the fighter slot range.
 pub const STATION_STOCK: u8 = u8::MAX;
+/// What a pickup pad laid out ([`crate::pickups`]), until claimed. It expires like any loose part.
+pub const PAD_STOCK: u8 = u8::MAX - 1;
 /// Slots per fighter, independent of the floor item limit.
 pub const CAPACITY: usize = 6;
 
@@ -197,7 +199,7 @@ pub struct Salvage {
     pub modification: Option<ModId>,
     /// Where it lies (whole units).
     pub at: Vec3i,
-    /// The slot it came off, or [`STATION_STOCK`] until claimed.
+    /// The slot it came off, or [`STATION_STOCK`] or [`PAD_STOCK`] until claimed.
     pub from: u8,
     /// The ticks it still lies.
     pub expires_in: u32,
@@ -209,9 +211,9 @@ impl Salvage {
         self.carrier.is_none() && self.install.is_none()
     }
 
-    /// Once taken, a station weapon follows ordinary drop and expiry rules.
+    /// Once taken, a station's or pad's part follows ordinary drop and expiry rules.
     pub(crate) fn claim_stock(&mut self, slot: u8) {
-        if self.from == STATION_STOCK {
+        if matches!(self.from, STATION_STOCK | PAD_STOCK) {
             self.from = slot;
         }
     }

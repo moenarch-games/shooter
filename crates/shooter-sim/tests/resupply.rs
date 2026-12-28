@@ -382,7 +382,7 @@ fn every_kit_built_map_places_paired_resources_clear_of_spawns() {
 #[test]
 #[allow(clippy::cast_precision_loss)]
 fn station_weapons_can_be_collected_and_restock_without_renumbering() {
-    use shooter_sim::salvage::{LIFETIME_TICKS, Rebuild, STATION_STOCK};
+    use shooter_sim::salvage::{LIFETIME_TICKS, PAD_STOCK, Rebuild, STATION_STOCK};
     for map in [
         MapId::ProvingCell,
         MapId::AssemblyWorks,
@@ -391,7 +391,9 @@ fn station_weapons_can_be_collected_and_restock_without_renumbering() {
         MapId::Cargo,
     ] {
         let mut game = Session::on_map(map, Rules::solo()).unwrap();
-        let initial = game.salvage.clone();
+        let initial: Vec<_> = (game.salvage.iter().copied())
+            .filter(|item| item.from != PAD_STOCK)
+            .collect();
         assert_eq!(initial.len(), game.arena.stations.len());
         for (i, item) in initial.iter().enumerate() {
             assert!(game.arena.stations[i].reach(item.at).is_some());
@@ -496,6 +498,8 @@ fn provision_matches_the_map_and_restarts_with_fresh_stock() {
             game.tick(Intent::IDLE).unwrap();
         }
         assert_eq!(game.local().fuel, fuel);
-        assert_eq!(game.salvage.len(), count);
+        let stock = game.salvage.iter();
+        let stock = stock.filter(|item| item.from == shooter_sim::salvage::STATION_STOCK);
+        assert_eq!(stock.count(), count);
     }
 }
