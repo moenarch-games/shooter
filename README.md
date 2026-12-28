@@ -659,7 +659,10 @@ is discarded each frame, so stopping or reversing takes effect immediately.
 With a fixed gun, a walker turns and walks with the view. With a gun on a joint, the default
 controls keep it on the reticle even in hip-fire, on legs, wheels and tracks alike. A target
 beyond the arm’s travel holds it at the nearer stop. On wheels and tracks an arm is a turret: it
-turns all the way round and leads the chassis' steering. Arms point at an enemy where it is, but
+turns all the way round and leads the chassis' steering. The travel in the table is for an upright
+arm whose gun rests ahead; one mounted on another face or turned aside has no yaw stops, so it can
+reach the view from there. On wheels and tracks a side arm still trails hard steering: use the
+roof. Arms point at an enemy where it is, but
 at least 5 m out along the view when the reticle rests on scenery, so a wall sliding past never
 swings them. Without electricity an arm brakes and sinks slowly instead of flailing. A walker’s chassis follows at
 about 180°/s, turns faster near the arm’s travel limit and eases into alignment

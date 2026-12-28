@@ -4,8 +4,13 @@
 use shooter_sim::aim::AimArm;
 use shooter_sim::bindings::{AIM_BUTTON, BindingState, Bindings, Pressed};
 use shooter_sim::mechanics::Layout;
-use shooter_sim::robot::parts::{ENERGY_RIFLE, LASER, ROCKET_LAUNCHER};
-use shooter_sim::robot::{Assembly, BETA, LOADOUTS, PartId, STARTER};
+use shooter_sim::robot::parts::{
+    CHASSIS_S, ENERGY_RIFLE, HINGE, LASER, LEG, ROCKET_LAUNCHER, ROTOR,
+};
+use shooter_sim::robot::{
+    Assembly, BETA, Candidate, Face, LOADOUTS, PartId, PartType, RawMount, RawPart, STARTER,
+    SocketId,
+};
 use shooter_sim::weapons::{LASER_BURN_TICKS, LASER_COOLING, aim};
 use shooter_sim::{Arena, Event, Intent, MapId, Rules, Select, Session, Weapon, trig};
 
@@ -263,43 +268,117 @@ fn looking_at_your_feet_keeps_the_guns_ahead() {
     }
 }
 
-/// Walking, steering and looking about at random for a minute between a real map's walls, where
-/// the camera's target jumps from cover close by to the far side and back: every barrel stays on
-/// the view, the heavy bazooka's too, and none jerks.
+/// `build` walks or steers and looks about at random for a minute between a real map's walls,
+/// where the camera's target jumps from cover close by to the far side and back: every barrel
+/// stays on the view and none jerks.
+fn roam(name: &str, build: Assembly) {
+    let mut player = Player::on(MapId::Foundry.arena(), build);
+    let guns: Vec<PartId> = player.arms().iter().map(|(gun, _)| *gun).collect();
+    assert!(!guns.is_empty(), "{name}");
+    let mut last = vec![None; guns.len()];
+    let mut random: u32 = 7;
+    let (mut forward, mut strafe, mut mouse) = (0, 0, [0; 2]);
+    for tick in 0..3_600 {
+        if tick % 25 == 0 {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let pick = |shift: u32| (random >> shift) as usize & 3;
+            forward = [1, 1, 0, -1][pick(16)];
+            strafe = [0, 1, -1, 0][pick(18)];
+            mouse = [[0, 6, -6, 0][pick(20)], [0, 1, -1, 0][pick(22)]];
+        }
+        if (i32::from(player.pitch) - mouse[1] * 40).abs() > 9_000 {
+            mouse[1] = 0;
+        }
+        // Whatever its power plant: running dry has its own test.
+        player.session.fighters[0].energy = 100_000;
+        player.tick(forward, strafe, mouse, false);
+        if tick < 60 {
+            continue;
+        }
+        for (gun, last) in guns.iter().zip(&mut last) {
+            let Some(astray) = player.astray(*gun) else {
+                continue;
+            };
+            assert!(astray < 32.0, "{name} {gun:?} {astray}° off on tick {tick}");
+            let jerk = last.map_or(0.0, |last: f32| (astray - last).abs());
+            assert!(jerk < 8.0, "{name} {gun:?} jerked {jerk}° on tick {tick}");
+            *last = Some(astray);
+        }
+    }
+}
+
+/// The heavy bazooka on an arm too.
 #[test]
 fn guns_stay_on_the_view_among_walls() {
     for (name, preset) in LOADOUTS {
-        for build in [preset, with_bazooka(&preset)] {
-            let mut player = Player::on(MapId::Foundry.arena(), build);
-            let guns: Vec<PartId> = player.arms().iter().map(|(gun, _)| *gun).collect();
-            let mut last = vec![None; guns.len()];
-            let mut random: u32 = 7;
-            let (mut forward, mut strafe, mut mouse) = (0, 0, [0; 2]);
-            for tick in 0..3_600 {
-                if tick % 25 == 0 {
-                    random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    let pick = |shift: u32| (random >> shift) as usize & 3;
-                    forward = [1, 1, 0, -1][pick(16)];
-                    strafe = [0, 1, -1, 0][pick(18)];
-                    mouse = [[0, 6, -6, 0][pick(20)], [0, 1, -1, 0][pick(22)]];
-                }
-                if (i32::from(player.pitch) - mouse[1] * 40).abs() > 9_000 {
-                    mouse[1] = 0;
-                }
-                player.tick(forward, strafe, mouse, false);
-                if tick < 60 {
-                    continue;
-                }
-                for (gun, last) in guns.iter().zip(&mut last) {
-                    let Some(astray) = player.astray(*gun) else {
-                        continue;
-                    };
-                    assert!(astray < 32.0, "{name} {gun:?} {astray}° off on tick {tick}");
-                    let jerk = last.map_or(0.0, |last: f32| (astray - last).abs());
-                    assert!(jerk < 8.0, "{name} {gun:?} jerked {jerk}° on tick {tick}");
-                    *last = Some(astray);
-                }
+        roam(name, preset);
+        roam(name, with_bazooka(&preset));
+    }
+}
+
+/// A walker on the small chassis with a laser on an arm on `face`, the arm turned `quarters`.
+/// `None` where the arm does not fit.
+fn side_arm(face: Face, quarters: u16, long: bool) -> Option<Assembly> {
+    let part = |id: u8, kind: &PartType, mount: Option<(u8, SocketId, u16, u16)>| RawPart {
+        id,
+        kind: kind.id.0,
+        mount: mount.map(|(parent, socket, yaw, pitch)| RawMount {
+            parent,
+            socket: socket.0,
+            yaw,
+            pitch,
+            roll: 0,
+        }),
+        modification: None,
+    };
+    let top = |kind: &PartType| kind.socket(Face::PosZ, 0, 0).unwrap();
+    let leg = |v| {
+        CHASSIS_S
+            .socket(Face::NegZ, 0, v)
+            .or(CHASSIS_S.socket(Face::NegZ, v, 0))
+    };
+    (0..4)
+        .flat_map(|u| (0..4).map(move |v| (u, v)))
+        .filter_map(|(u, v)| CHASSIS_S.socket(face, u, v))
+        .find_map(|socket| {
+            let mut parts = vec![
+                part(0, &CHASSIS_S, None),
+                part(1, &LEG, Some((0, leg(0)?, 0, 0))),
+                part(2, &LEG, Some((0, leg(1)?, 0, 0))),
+                part(3, &ROTOR, Some((0, socket, quarters * 16_384, 0))),
+                part(4, &HINGE, Some((3, top(&ROTOR), 16_384, 0))),
+            ];
+            if long {
+                parts.push(part(5, &HINGE, Some((4, top(&HINGE), 0, 0))));
             }
+            let wrist = if long { 5 } else { 4 };
+            parts.push(part(6, &LASER, Some((wrist, top(&HINGE), 49_152, 16_384))));
+            BETA.validate(&Candidate::of(parts)).ok()
+        })
+}
+
+/// An arm need not stand on the roof with its gun resting ahead: on the narrow side of a small
+/// chassis it only fits with its gun resting up or down, a quarter turn from where it aims.
+#[test]
+fn a_walkers_arms_follow_the_view_from_every_face() {
+    for face in [Face::PosY, Face::NegY, Face::PosX, Face::NegX, Face::PosZ] {
+        for long in [false, true] {
+            let mut fitted = 0;
+            for quarters in 0..4 {
+                let Some(build) = side_arm(face, quarters, long) else {
+                    continue;
+                };
+                fitted += 1;
+                let name = format!("{face:?} turned {quarters}, long {long}");
+                let mut player = Player::new(build);
+                for _ in 0..120 {
+                    player.tick(0, 0, [0; 2], false);
+                }
+                let astray = player.astray(PartId(6)).unwrap();
+                assert!(astray < 3.0, "{name}: {astray}° off at rest");
+                roam(&name, build);
+            }
+            assert!(fitted >= 2, "{face:?}, long {long}: {fitted}");
         }
     }
 }

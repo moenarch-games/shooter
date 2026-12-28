@@ -92,6 +92,7 @@ use crate::robot::{
     PartId, PartType, SocketId,
 };
 use crate::trig::{TRIG_ONE, cos, sin};
+use crate::weapons::Instance;
 
 /// A cell's edge in units (centimetres).
 #[allow(clippy::cast_precision_loss)]
@@ -581,6 +582,30 @@ pub fn placements(build: &Assembly) -> Vec<Placement> {
         .zip(build.parts())
         .map(|((_, frame), part)| placed(part, frame))
         .collect()
+}
+
+/// `vector` turned by the quaternion `[x, y, z, w]`.
+fn turned_by([x, y, z, w]: [f32; 4], vector: [f32; 3]) -> [f32; 3] {
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let twice = cross([x, y, z], vector).map(|v| 2.0 * v);
+    let again = cross([x, y, z], twice);
+    [0, 1, 2].map(|k| vector[k] + w * twice[k] + again[k])
+}
+
+/// Whether `gun` points ahead while the joints under it rest.
+fn rests_ahead(build: &Assembly, gun: Instance) -> bool {
+    let at = build.parts().iter().position(|part| part.id == gun.part);
+    at.is_some_and(|at| {
+        let mut barrel = [0.0; 3];
+        barrel[gun.weapon.barrel()] = 1.0;
+        turned_by(placements(build)[at].orientation, barrel)[0] > 0.9
+    })
 }
 
 /// Where `part` (its kind, mod and mount, whatever its ID) would be placed in `build`'s frame
@@ -2488,7 +2513,9 @@ impl Mechanics {
         // manual bindings. Standalone mechanics measures the raw authored parts.
         // A walker's chassis turns after its view and brings the arm along; on wheels or tracks
         // it goes its own way under the guns, so an arm there is a turret: no travel stops, and
-        // quick enough to stay on the view through the drive's sharpest turn.
+        // quick enough to stay on the view through the drive's sharpest turn. Nor has an arm any
+        // stops that does not rest upright with its gun ahead (one on the chassis' side, say):
+        // its rotor has further to turn just to face forward.
         if self.characters.is_some() {
             let turret = layout.legs().next().is_none();
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -2497,10 +2524,15 @@ impl Mechanics {
                 let Some(arm) = crate::aim::AimArm::carrying(&build, gun.part) else {
                     continue;
                 };
+                let upright = layout.actuators.iter().any(|actuator| {
+                    actuator.part == arm.rotor && layout.hinges[actuator.hinges[0]].axis[1] > 0.9
+                });
                 for actuator in &mut layout.actuators {
                     if actuator.part == arm.rotor {
                         let yaw = f32::from(arm.size().yaw_degrees()).to_radians();
-                        layout.hinges[actuator.hinges[0]].limits = (!turret).then_some([-yaw, yaw]);
+                        let ahead = upright && rests_ahead(&build, gun);
+                        layout.hinges[actuator.hinges[0]].limits =
+                            (!turret && ahead).then_some([-yaw, yaw]);
                     }
                     if arm.size() == crate::aim::ArmSize::Large
                         && arm.joints().any(|id| id == actuator.part)
@@ -2513,10 +2545,11 @@ impl Mechanics {
                             layout.hinges[actuator.hinges[0]].limits = Some([-pitch, pitch]);
                         }
                     }
-                    if turret && actuator.part == arm.rotor {
-                        actuator.drive.rate += steering;
-                    }
                     if turret && arm.joints().any(|id| id == actuator.part) {
+                        // Off the upright its hinges have to keep up with the steering too.
+                        if actuator.part == arm.rotor || !upright {
+                            actuator.drive.rate += steering;
+                        }
                         actuator.drive.torque *= TURRET_TORQUE;
                     }
                 }
@@ -2827,11 +2860,13 @@ impl Mechanics {
                                 angle
                             };
                             let turret = self.characters.is_some()
+                                && robot.layout.legs().next().is_none()
                                 && actuator.kind == Actuator::Joint(Joint::Rotor)
-                                && robot.layout.arm_joints.contains(&actuator.part)
-                                && robot.layout.hinges[actuator.hinges[0]].limits.is_none();
+                                && robot.layout.arm_joints.contains(&actuator.part);
                             let angle = if turret {
-                                angle - spin * SERVO_LAG
+                                // Only as far as it turns about the chassis' own axis.
+                                let along = robot.layout.hinges[actuator.hinges[0]].axis[1];
+                                angle - spin * along * SERVO_LAG
                             } else {
                                 angle
                             };
