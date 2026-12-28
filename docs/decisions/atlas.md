@@ -1352,7 +1352,10 @@ whether resupply locks movement or firing (Q2.i123.3).
   the view (an enemy is still aimed at where it is), so a gun a metre from a wall fires beside the
   reticle by about its own offset from the camera. On wheels and tracks an arm has no yaw stop, is
   stronger and leads the chassis' turn; a bot there keeps driving across its target while the turret
-  fires, instead of parking to shoot. An unpowered arm brakes. The presets cost the host about
+  fires, instead of parking to shoot. An unpowered arm brakes. Arms on
+  the chassis' sides, front or back, or turned aside, have no yaw stops either: their guns rest up to
+  half a turn from the view. On wheels and tracks a side arm trails hard steering by up to about
+  70°. The presets cost the host about
   twice the `standard` bots' tick time and snapshot size.
 - **Supply routes** (2026-12-19, provisional). Widen the three square kit maps by
   6 m on each side. Keep the centre routes and add paired stations and staggered
