@@ -28,6 +28,7 @@ weapon.rail-gun
 weapon.rocket-launcher
 weapon.grapple-hook
 weapon.energy-blade
+weapon.energy-sword
 weapon.shotgun
 weapon.pump-gun
 weapon.acid-sprayer

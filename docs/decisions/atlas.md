@@ -1402,7 +1402,23 @@ whether resupply locks movement or firing (Q2.i123.3).
   until another is half again as near, fires the next best gun for the range when it lacks the
   first, and on legs walks where it means to while its view still comes round. In twelve 90 s
   preset matches the SMG hit 48 % of its rounds (was 59 %), the laser 38 % of its ticks (was
-  52 %), with 209 kills (was 266). Provisional: the numbers. Replay format 47. `bots::ease`.
+  52 %), with 209 kills (was 266). Provisional: the numbers. Replay format 48. `bots::ease`.
+- **Playtest requests of 2026-12-29** (owner; wire 58, replay format 49). Numbers are provisional.
+  - Refuelling, recharging and taking on ammunition need no key: a robot that stands still in a
+    station's reach refills (supersedes the held binding of D2.i123.6; Q2.i123.3 is moot). Standing
+    still is asking for no move, on the ground. Bots no longer refill while they strafe in a fight.
+  - More legs, wheels and tracks on the ground are faster: 5 % for each beyond two, up to eight
+    (refines D2.i58.2, D2.i238.1 and D2.i250.1). `mechanics::grounded_drives`.
+  - The energy blade swings where it is mounted, not at the eye (supersedes that part of
+    D2.i102.1). The energy sword is a second part of its weapon: 4 m and 90 damage.
+  - Acid damages the parts it is on: the stream the part it hits, a pool every part standing in it.
+  - A bazooka blast does 65 at its centre (was 100); its push stays, so rocket jumps do too.
+  - Nobody leaves a map: robots meet invisible walls above the perimeter and a lid over the halls.
+  - What a robot loses in the air falls to the ground below it.
+  - A weapon the magnet brings in is picked up: mounted if a socket is free, else carried
+    (refines D2.i104.2). B opens Reassemble and G picks up; they were the other way round.
+  - First person is a choice in Settings (refines D2.i46.1 and D2.i102.1): the host then aims from
+    the eye.
 - **No weight limit in a match** (owner, 2026-12-28; refines D2.i184.1): the build points and the
   load bound only the robot a fighter starts with. In a match a mount passes every other rule
   (`robot::FIELD`: sockets, footprints, 32 parts), and the locomotion never carries more than the

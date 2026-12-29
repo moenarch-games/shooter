@@ -54,7 +54,7 @@ weapons.
 
 The current slice is a deathmatch in an arena (by default the greybox yard, below) with ramps,
 a raised level and jump pads onto it,
-eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; offline bots fill every slot no
+eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade, a longer energy sword and the grapple hook, a mounted module on its own key. Twelve slots by default; offline bots fill every slot no
 person holds, online only where the players choose them. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 10 s (unless they press B, Edit Robot, below) at the spawn point
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
@@ -150,7 +150,7 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   development host's certificate (natively its PEM file, in the browser its SHA-256), typed in
   place natively and into the page's prompts in the browser, then Connect. **Controls**
   (#74) rebinds every action but moving and firing (jump, sprint, crouch, the blade, the
-  grapple, precision aim, the weapon cycle and select keys, repair, salvage, resupply and the
+  grapple, precision aim, the weapon cycle and select keys, repair, reassemble, pick up and the
   self-destruct): click one and press its new key or mouse button (Escape keeps the old one); a
   key another action already holds is refused with its name, and Reset brings the defaults
   back. The rebinding replaces the action's main key; its pad button and second key stay. It is
@@ -186,7 +186,7 @@ stick wherever it lands and sprints when it pushes forward past the ring. Draggi
 screen (or Fire, All and Hook while held) looks. Around Fire are jump, precision aim (Aim, a
 toggle: the view zooms and turrets track the reticle), the grapple, the energy blade, crouch and
 every gun at once (All, the layout's middle-button group). A card for each gun switches to it.
-Pick up, Reassemble, Resupply, Repair and Edit Robot show only while they do something, as the client
+Pick up, Reassemble, Repair and Edit Robot show only while they do something, as the client
 tells the page (`window.shooterTouchHud`); ⋯ has Reassemble at any time and the scores, the
 red burst beside it is the self-destruct, and ❚❚ pauses. The
 drawn health moves to the top left, clear of the thumbs and a notch. The page keeps what they hold
@@ -578,7 +578,7 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 (no air jump or slide since #133, Atlas D2.i133.2), Shift sprints, C crouches, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
-**Self-destruct**); B opens live rebuilding with what is in your bag or in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
+**Self-destruct**); B opens live rebuilding with what is in your bag or in reach (below, **Live rebuilding**); standing still at an arena's station refills its energy, fuel or ammunition (below,
 **Resupply stations**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
@@ -611,6 +611,15 @@ the carried module and its uses left, the kill and pickup feed, banners and the 
 still text: the page's overlay in the browser and the window title natively.
 
 Screenshots: [docs/captures/92](docs/captures/92).
+
+**Boundaries.** Invisible walls stand above every map's perimeter, and a lid over the roofed halls
+(`MapId::bounds`), so no grapple, jump pad or rocket carries a robot out. Only robots and their
+debris meet them: shots, hooks and cameras pass.
+
+**First person.** Settings → View shows the match from the robot's eye (1.65 m up on its axis)
+instead of over its shoulder; your own robot is not drawn then. The input says so and the host aims
+from the eye as well, so the centre of the screen is where your shots go. Reassembling and being
+dead stay in third person.
 
 **Camera and aim.** In open space the combat camera sits 1.8 m behind the eye, 0.6 m to the
 right and 0.3 m above it, with a 62° vertical field of view. Near walls or pillars it tries a
@@ -745,12 +754,12 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | --- | --- | --- |
 | 1 | SMG | Bullets travel 12 m per tick, 12 damage, 10 shots a second |
 | 2 | Rail gun | A piercing beam every 1.2 s, 85 damage per robot up to 100 m or solid cover |
-| 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
+| 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 65 splash damage within 3 m, and a push |
 | 4 | Double barrel | Both barrels fire together every 0.9 s. Each shell sends 10 pellets in a fixed 4.5° spread at 240 m/s. Pellets deal 8 damage each up close and lose speed and damage over 25 m |
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m. It burns 9 s from cold, then overheats and cools for 3 s. Let go early and it cools three times as fast as it heated |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
 | 7 | Pump gun | Eight shells in the drum. Hold to fire every 0.4 s. Release to refill after the pump stroke, 0.5 s per missing shell. An empty drum refills automatically. |
-| 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The spray leaves corrosive patches on the ground. |
+| 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The stream does 1 damage a tick (60 a second) to the part it hits, and leaves corrosive patches on the ground. |
 
 Each SMG starts with 18 bullets loaded and 54 in reserve. Its five amber indicators
 dim as the magazine empties and turn red for the last few rounds. After shot 18
@@ -779,9 +788,10 @@ indexes its drum in reverse during a refill. On a long arm, the feeder rises fro
 the chassis, the acid tank docks nozzle down and the bazooka extends vertically
 over a hatch one cell behind the rotor. The wrist supports the bazooka at its grip.
 
-Acid follows a falling path until it meets cover. Floor patches last ten seconds
-from the last spray. Every half second a robot standing in acid takes 8 damage
-on its nearest part. Overlapping pools do not multiply damage. The shooter and
+Acid follows a falling path until it meets cover or a robot, whose part there it eats at.
+Floor patches last ten seconds from the last spray and are 1.1 m in radius. Every half second
+every part standing in one takes 8 damage: the feet and wheels in it, a tracked robot's low hull,
+not a hull above it and nothing in a jump. Overlapping pools do not multiply damage. The shooter and
 teammates are immune. A match retains up to 128 patches.
 
 Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns
@@ -802,7 +812,7 @@ standing or crouching, your aim settles within 0.3 s. Damage and refire are unch
 Rocket jump by firing at your feet as you jump, with a launcher a hinge has turned down (#132;
 a fixed launcher keeps pointing ahead): the blast throws you 5 m or more up (the bazooka turned
 down holds its muzzle at the floor, so the blast is right under you). Your own
-rocket hurts you at half damage (a rocket jump costs every part near your feet up to 50, the legs most).
+rocket hurts you at half damage (a rocket jump costs every part near your feet up to 32, the legs most).
 
 **The magnetic grapple** (#104, Atlas D2.i104.1, D2.i104.2) mounts on a free socket
 for 10 kg and 10 build points. Hold F with any weapon selected to fire the magnet
@@ -836,9 +846,11 @@ pull up the assembly works' crane tower (the profile run's `--scene swing` / `?s
 
 V (or the mouse's back button) swings the energy blade, a quick melee attack whatever gun you
 hold: 50 damage (four swings kill), every 0.5 s, and the gun is ready again 0.3 s after a swing.
-A swing strikes everyone within 2.5 m across the ground, 50° either side of where you face and
-from 1 m below your feet to 2 m above them, unless the arena is in the way, and shoves them 3.75 m/s
-away. The reach, arc and height band are the values of mmorpg's player swing. Your swing
+A swing leaves the blade where it is mounted: it strikes everyone within 2.5 m across the ground,
+50° either side of where you face and from 2.65 m below the blade to 35 cm above it, each on the
+part nearest the blade, unless the arena is in the way, and shoves them 3.75 m/s away. The **energy
+sword** is an 80 cm blade on the same key: 90 damage within 4 m for 9 energy a swing (the blade
+5), at 18 kg and 15 build points. A robot with both swings the sword. Your swing
 is drawn and heard as soon as you press; the host decides what it strikes.
 
 **Robot builds.** The simulation already knows the beta's free-form robot build
@@ -1107,7 +1119,9 @@ robot's bodies: it no longer holds it up (a robot whose legs are shot off drops 
 and lies there), and the robot walks at the share of its locomotion it still has (three quarters
 on three of four legs); on its last leg it hops ahead at about 0.9 m/s (#58, Atlas D2.i58.2). A
 walker in Simulation carries 150 kg per connected leg at full speed. Beyond that rating,
-speed scales with capacity divided by weight, down to half speed. Ranger walks at full speed
+speed scales with capacity divided by weight, down to half speed. The more legs, wheels and tracks stand
+on the ground, the faster: two carry a robot at its full speed, each one more adds 5 %, up to eight
+(`Traction::standing_permille`). Ranger walks at full speed
 and Warden at about 93%. Assisted halves the load penalty and Arcade ignores it. On wheels
 or tracks, 350 kg gives the reference half-second acceleration. Heavier builds take longer to
 accelerate and turn wider at speed, with the same top speed and pivot rate.
@@ -1171,18 +1185,17 @@ lane the charging stations offer rail guns and ammunition stations offer rocket
 launchers. These weapons use the same pickup, magnet and rebuild controls as
 salvage. Empty locations restock together every 30 seconds.
 
-Holding X (the touch bar's Resupply button; rebindable as `robot.resupply`) within its reach
-refills a tick at a time: 30 electricity or 120 fuel a second, or one round of every type the
+Standing still on the ground within its reach (no move key; looking, aiming and firing are free)
+refills by itself, a tick at a time: 30 electricity or 120 fuel a second, or one round of every type the
 robot has a magazine for five times a second, never past the connected batteries, tanks and
-magazines. Letting go, leaving the reach, dying and the round's end stop it; nothing restricts
-movement or firing meanwhile. A station serves one robot at a time, the nearest holder (then the
+magazines. Moving, leaving the reach, dying and the round's end stop it. A station serves one robot at a time, the nearest (then the
 lowest slot), so a contested station is fought over; a robot that is full, or has no storage for
 the resource (no tank, no magazine), takes nothing and keeps nobody out. In reach the HUD says
-"HOLD [X] TO REFILL …", "REFILLING …" or "NO ROOM FOR …" in the station's colour; a station in use
+"STAND STILL TO REFILL …", "REFILLING …" or "NO ROOM FOR …" in the station's colour; a station in use
 lights up for everyone and the robot it serves hears a soft tone. Snapshots carry the station
 serving each fighter and for how long, so prediction and replays agree.
 Bots short on supplies can make an open detour of up to 18 m on their level.
-They can defend a station while refilling. Values are provisional (Atlas Q2.i123.2). The staged
+Values are provisional (Atlas Q2.i123.2). The staged
 `--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
