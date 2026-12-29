@@ -804,6 +804,7 @@ async function privateMatches() {
   const hash = process.env.SHOOTER_MENU_CERTHASH ? `&certHash=${process.env.SHOOTER_MENU_CERTHASH}` : "";
   const opened = async (query) => {
     page = await open({ viewport: { width: 1280, height: 720 } });
+    await page.addInitScript(() => localStorage.setItem("shooter.name", "Tester"));
     await page.goto(`${base}?publicHost=${encodeURIComponent(host)}${renderer}${hash}${query}`, { waitUntil: "load" });
     return page;
   };
@@ -822,8 +823,8 @@ async function privateMatches() {
   await shoot("private-page");
   await click(state, "CreatePrivate");
   state = await until(
-    (s) => s.screen === "Match" && !s.inProcess && s.map === "proving-cell" && s.fighters === 2 && s.people >= 1,
-    "Create makes a 2-fighter room on the proving cell and joins it",
+    (s) => s.screen === "Match" && !s.inProcess && s.map === "proving-cell" && s.fighters === 1 && s.people === 1,
+    "Create makes a room on the proving cell and joins it, no bot in its other slot",
   );
   const code = /Private match ([0-9A-Z]{4}-[0-9A-Z]{4})/.exec(state.label ?? "")?.[1];
   check(code, "its label names the room code", state);
@@ -944,6 +945,17 @@ try {
   // the menu says it could not join and offers Play Offline: a 12-fighter bot match on the
   // assembly works in the page, labelled as not online.
   await click(state, "PlayOnline");
+  state = await until((s) => s.screen === "Online" && s.bots === false, "Play Online opens, players only");
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await click(state, "FindMatch");
+  state = await until((s) => /player name/.test(s.notice ?? ""), "no match is looked for without a player name");
+  check(state.online === "idle", "nothing is asked of the host yet", state);
+  page.once("dialog", (dialog) => dialog.accept("Tester"));
+  await click(state, "Name");
+  state = await until((s) => s.name === "Tester" && !s.notice, "the name is typed into the page's prompt");
+  await settle();
+  await shoot("play-online-page");
+  await click(state, "FindMatch");
   if (publicHost) {
     state = await until(
       (s) => s.screen === "Match" && !s.inProcess && s.map !== null && s.fighters > 0,
@@ -958,6 +970,8 @@ try {
     state = await until((s) => s.screen === "Main", "Leave ends the public match");
     // And Play Online again joins again.
     await click(state, "PlayOnline");
+    state = await until((s) => s.screen === "Online" && s.name === "Tester", "Play Online keeps the name");
+    await click(state, "FindMatch");
     state = await until(
       (s) => s.screen === "Match" && !s.inProcess && s.map !== null && s.fighters > 0,
       "Play Online joins a public match again",

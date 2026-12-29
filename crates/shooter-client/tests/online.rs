@@ -30,7 +30,7 @@ struct Host {
 impl Host {
     /// `lane` keeps parallel tests on their own ports and files.
     fn start(lane: u16) -> Self {
-        Self::serving(lane, "dm=greybox".parse().unwrap())
+        Self::serving(lane, "dm=greybox+bots".parse().unwrap())
     }
 
     /// A host on lane `lane` serving `spec` (its route ID must be `dm`).
@@ -457,7 +457,7 @@ fn the_builder_s_builds_reach_the_host_before_the_match_and_between_lives() {
 fn two_clients_see_a_hosted_control_point() {
     let spec = shooter_server::MatchSpec {
         mode: shooter_sim::Mode::ControlPoint,
-        .."dm=assembly-works".parse().unwrap()
+        .."dm=assembly-works+bots".parse().unwrap()
     };
     let host = Host::serving(4, spec);
     let (mut first, mut second) = (host.connect(None), host.connect(None));
@@ -505,7 +505,7 @@ fn one_host_serves_the_three_kit_built_arenas() {
     ];
     let specs = arenas
         .map(|(id, map)| {
-            format!("{id}={}:{}", map.as_str(), map.capacity().max)
+            format!("{id}={}:{}+bots", map.as_str(), map.capacity().max)
                 .parse()
                 .unwrap()
         })
@@ -578,10 +578,12 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
     let create = Ask::Create {
         map: MapId::ProvingCell,
         fighters: 2,
+        bots: false,
     };
     let made = ask_host(&base, &host.cert, &create).unwrap();
     assert!(made.created);
     assert_eq!((made.room.map, made.room.slots), (MapId::ProvingCell, 2));
+    assert!(!made.room.bots, "none were asked for");
     let code = made.room.code.clone();
     assert_eq!(normalise(&code).as_deref(), Some(code.as_str()));
     assert_eq!(made.url, format!("{}/room-{code}", host.matches));
@@ -609,7 +611,8 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
     assert_eq!(found.url, made.url);
     let mut games = [&made.url, &found.url].map(|url| Host::joining(url.clone(), &host.cert, None));
     let deadline = Instant::now() + Duration::from_secs(45);
-    while Instant::now() < deadline && !games.iter().all(|game| game.local_slot().is_some()) {
+    // No bots hold the slots, so both people in it are all of it.
+    while Instant::now() < deadline && !games.iter().all(|game| game.slots() == Some(2)) {
         for game in &mut games {
             game.tick(Intent::IDLE).unwrap();
         }
@@ -697,6 +700,7 @@ fn idle_expiry_never_retires_a_room_someone_joined_since_the_sweep_looked() {
     let create = Ask::Create {
         map: MapId::ProvingCell,
         fighters: 2,
+        bots: false,
     };
     let made = ask_host(&base, &host.cert, &create).unwrap();
     let code = made.room.code.clone();
@@ -766,8 +770,7 @@ fn idle_expiry_never_retires_a_room_someone_joined_since_the_sweep_looked() {
 }
 
 /// Play Online against the deployed public host (shooter#156), over the network: its match list
-/// reads, the match it leads to admits this client into a slot of its own while bots hold the
-/// others, on the map the list named, and a lost connection rejoins that slot. Needs the network
+/// reads, the match without bots it leads to admits this client into a slot of its own, on the map the list named, and a lost connection rejoins that slot. Needs the network
 /// and the deployed host, so it runs only when asked:
 /// `cargo test -p shooter-client --test online -- --ignored public_host`
 /// (`SHOOTER_PUBLIC_HOST=https://host:port/<prefix>` points it at another publicly trusted host).
@@ -776,7 +779,7 @@ fn idle_expiry_never_retires_a_room_someone_joined_since_the_sweep_looked() {
 fn the_public_host_admits_play_online_and_resumes_a_lost_connection() {
     use shooter_client::public::{Lookup, host};
     let read = || {
-        let mut lookup = Lookup::start(host());
+        let mut lookup = Lookup::start(host(), false);
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             if let Some(outcome) = lookup.poll() {
@@ -810,7 +813,6 @@ fn the_public_host_admits_play_online_and_resumes_a_lost_connection() {
         Some(found.listed.map),
         "the host's map is the listed one"
     );
-    assert_eq!(snapshot.fighters.len(), usize::from(found.listed.slots));
     let people = snapshot
         .fighters
         .iter()
@@ -825,7 +827,7 @@ fn the_public_host_admits_play_online_and_resumes_a_lost_connection() {
         "{people} people, {bots} bots in {} slots",
         found.listed.slots
     );
-    assert!(people >= 1 && people + bots == usize::from(found.listed.slots));
+    assert!(people >= 1 && people <= usize::from(found.listed.slots) && bots == 0);
     // The list counts this client now.
     let listed = read();
     if listed.listed.id == found.listed.id {

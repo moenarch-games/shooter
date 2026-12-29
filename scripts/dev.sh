@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Local online play in one command: a development certificate, the deathmatch host
-# (shooter-server, WebTransport on UDP 4433) and clients joining it. Bots fill the slots the
-# clients leave. Ctrl-C (or closing the last native client) stops everything.
+# (shooter-server, WebTransport on UDP 4433) and clients joining it. Only people play in
+# it (SHOOTER_MATCH_IDS=dm+bots: bots fill the slots they leave). A client without a player name
+# yet asks for one first. Ctrl-C (or closing the last native client) stops everything.
 #
 #   scripts/dev.sh        # host + one native client
 #   scripts/dev.sh 2      # host + two native clients in the same match

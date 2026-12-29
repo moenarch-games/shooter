@@ -790,7 +790,7 @@ impl App {
     fn menu_choice(&mut self, choice: Option<Choice>) {
         if choice
             .as_ref()
-            .is_some_and(|choice| *choice != Choice::PlayOnline)
+            .is_some_and(|choice| !matches!(choice, Choice::PlayOnline { .. }))
         {
             // Something else instead: Play Online stops looking.
             self.lookup = None;
@@ -838,9 +838,9 @@ impl App {
                 };
                 self.start_match(Game::bot_match(map, fighters, handling, mode), label);
             }
-            Some(Choice::PlayOnline) => {
+            Some(Choice::PlayOnline { bots }) => {
                 let host = self.public_host.clone().unwrap_or_else(crate::public::host);
-                self.lookup = Some(crate::public::Lookup::start(host));
+                self.lookup = Some(crate::public::Lookup::start(host, bots));
             }
             Some(Choice::Private(ask)) => {
                 let host = self.public_host.clone().unwrap_or_else(crate::public::host);
@@ -966,6 +966,15 @@ impl App {
     #[must_use]
     pub fn with_room(mut self, code: &str) -> Self {
         let choice = self.menu.join_room(code);
+        self.menu_choice(choice);
+        self
+    }
+
+    /// Joins the hosted match at `url` as Settings' developer connection does: a direct start
+    /// (`--connect`, `?connect=`) without a player name, which the page then asks for.
+    #[must_use]
+    pub fn with_connection(mut self, url: &str, certificate: &str) -> Self {
+        let choice = self.menu.join_url(url, certificate);
         self.menu_choice(choice);
         self
     }
@@ -3224,7 +3233,12 @@ impl App {
         let label = self
             .match_label
             .as_deref()
-            .filter(|_| leave.is_some() || self.match_seconds < MATCH_LABEL_SECONDS);
+            .filter(|_| leave.is_some() || self.match_seconds < MATCH_LABEL_SECONDS)
+            // Alone in a hosted match without bots.
+            .or_else(|| {
+                (!game.in_process() && game.slots() == Some(1))
+                    .then_some("Waiting for other players")
+            });
         // The handling panel over a match in this process (shooter#223).
         let tuning = game
             .handling()
