@@ -1565,8 +1565,20 @@ impl Session {
         Ok(())
     }
 
+    /// Where something let go at `at` (units) comes to lie: on the first of the arena's surfaces
+    /// below it, else where it is.
+    fn landing(&self, at: [f32; 3]) -> Vec3i {
+        const REACH: f32 = 6_000.0;
+        let down = [0.0, -REACH, 0.0];
+        let hit = self
+            .world
+            .cast_ray(at, down, |body| body.0 < FIRST_PLAYER_BODY);
+        let [x, y, z] = at;
+        whole([x, hit.map_or(y, |hit| y - REACH * hit.fraction), z])
+    }
+
     /// The weapons `slot`'s robot loses this tick with health left lie as salvage where their
-    /// parts were, on the floor at its feet ([`crate::salvage`]): what its robot in the world still
+    /// parts were, on the ground below them ([`crate::salvage`]): what its robot in the world still
     /// carries and the fighter no longer does (everything when it died), while a round is played
     /// and unless it fell out of the arena. A destroyed weapon leaves nothing.
     fn salvage_lost(&mut self, slot: usize) -> Result<(), PhysicsError> {
@@ -1592,7 +1604,6 @@ impl Session {
         if newly == 0 || fighter.feet()[1] < KILL_HEIGHT_UNITS as f32 {
             return Ok(());
         }
-        let floor = whole(fighter.feet()).y;
         let frames = self.mechanics.part_frames(id)?;
         let mut fresh = Vec::new();
         for (index, part) in fighter.build.parts().iter().enumerate() {
@@ -1606,8 +1617,7 @@ impl Session {
             let Some((_, frame)) = frames.iter().find(|(id, _)| *id == part.id) else {
                 continue;
             };
-            let mut at = whole(frame.position);
-            at.y = floor;
+            let at = self.landing(frame.position);
             fresh.push((part.kind, health, part.modification, at));
         }
         for (kind, health, modification, at) in fresh {
@@ -1699,9 +1709,10 @@ impl Session {
 
     fn release_inventory(&mut self, slot: usize) {
         let f = &self.fighters[slot];
+        let at = self.landing(f.center());
         for item in &mut self.salvage {
             if item.carrier == Some(f.slot) {
-                item.release(whole(f.feet()));
+                item.release(at);
             }
         }
         self.limit_floor();
@@ -1855,12 +1866,13 @@ impl Session {
             .filter_map(|s| s.install.map(|i| i.slot))
             .collect();
         for index in (0..self.salvage.len()).rev() {
-            let item = &mut self.salvage[index];
-            let Some(mut install) = item.install else {
+            let Some(mut install) = self.salvage[index].install else {
                 continue;
             };
             let fighter = &self.fighters[usize::from(install.slot)];
-            item.at = whole(fighter.feet());
+            let at = self.landing(fighter.center());
+            let item = &mut self.salvage[index];
+            item.at = at;
             let (build, parts) = salvage::connected(&fighter.build, &fighter.parts);
             if !fighter.alive() || build.part(PartId(install.at.parent)).is_none() {
                 item.install = None;
@@ -1957,7 +1969,7 @@ impl Session {
                 });
                 continue;
             }
-            let at = whole(fighter.feet());
+            let at = self.landing(fighter.center());
             self.refit(slot, mounted.build, mounted.parts)?;
             let fighter = &mut self.fighters[usize::from(slot)];
             if let Some(weapon) = item.weapon()
@@ -1992,7 +2004,7 @@ impl Session {
                 && let Some(part) = fighter.build.part(id)
             {
                 let slot = fighter.slot;
-                let at = whole(fighter.feet());
+                let at = self.landing(fighter.center());
                 if matches!(fighter.intent.rebuild, Some(Rebuild::Store(_))) {
                     self.add_part(part.kind, health, part.modification, at, slot, Some(slot));
                 } else {
@@ -2001,12 +2013,13 @@ impl Session {
                 self.refit(slot, build, parts)?;
             } else if fighter.alive()
                 && let Some(Rebuild::Discard(id)) = fighter.intent.rebuild
-                && let Some(item) = self
+                && let Some(index) = self
                     .salvage
-                    .iter_mut()
-                    .find(|i| i.id == id && i.carrier == Some(fighter.slot))
+                    .iter()
+                    .position(|i| i.id == id && i.carrier == Some(fighter.slot))
             {
-                item.release(whole(fighter.feet()));
+                let at = self.landing(fighter.center());
+                self.salvage[index].release(at);
                 self.events.push(Event::SalvageDropped {
                     id,
                     from: fighter.slot,
@@ -3910,20 +3923,22 @@ impl Session {
     fn kill(&mut self, victim: usize, killer: Option<usize>, weapon: Option<Weapon>) {
         // Its robot leaves the world once this tick's step is done ([`Session::settle_robots`]).
         self.release_inventory(victim);
+        // What it leaves behind lies on the ground below it, also when it dies in the air.
+        let ground = self.landing(self.fighters[victim].center());
         let fighter = &mut self.fighters[victim];
         fighter.hook = None;
         fighter.repair = None;
         // Death cancels a self-destruct countdown.
         fighter.destruct = None;
         // A carried module's effect ends with its carrier, and the module (its uses left) lies
-        // where its feet were, while a round is played and unless it fell out of the arena.
+        // below it, while a round is played and unless it fell out of the arena.
         #[allow(clippy::cast_precision_loss)]
         if let Some(carried) = fighter.carried.take()
             && matches!(self.phase, Phase::Playing { .. })
             && fighter.feet()[1] >= KILL_HEIGHT_UNITS as f32
         {
             self.drops.push(Drop {
-                center: whole(fighter.feet()),
+                center: ground,
                 carried,
                 from: fighter.slot,
                 expires_in: DROP_LIFETIME_TICKS,
@@ -3933,7 +3948,7 @@ impl Session {
                 carried,
             });
         }
-        // Its rounds left lie where its feet were, while a round is played and unless it fell
+        // Its rounds left lie below it, while a round is played and unless it fell
         // out of the arena (shooter#185); it holds none until it respawns.
         let fighter = &mut self.fighters[victim];
         let rounds = std::mem::take(&mut fighter.ammo);
@@ -3944,7 +3959,7 @@ impl Session {
         {
             let slot = fighter.slot;
             self.ammo_drops.push(AmmoDrop {
-                at: whole(fighter.feet()),
+                at: ground,
                 rounds,
                 from: slot,
                 expires_in: ammo::DROP_LIFETIME_TICKS,

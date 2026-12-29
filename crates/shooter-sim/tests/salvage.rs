@@ -196,6 +196,18 @@ fn intact_weapons_that_come_off_lie_as_items_and_destroyed_ones_do_not() {
 }
 
 #[test]
+fn weapons_lost_in_the_air_lie_on_the_ground_below() {
+    let mut session = match_of(2, STANDARD);
+    session.stand(1, [0.0, 700.0, 0.0]).unwrap();
+    let items = cut_rail(&mut session);
+    assert_eq!(items.len(), 4);
+    assert!(session.fighters[1].feet()[1] > 600.0, "it still flies");
+    for item in &items {
+        assert!(item.at.y.abs() < 20, "on the floor: {:?}", item.at);
+    }
+}
+
+#[test]
 fn a_robot_destroyed_leaves_its_intact_weapons() {
     let mut session = match_of(2, STANDARD);
     // The rifle is damaged first: its item keeps what it has left.

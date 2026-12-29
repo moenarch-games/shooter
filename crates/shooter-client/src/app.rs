@@ -2854,7 +2854,8 @@ impl App {
             }
             self.tracker.seen(me.slot, at, forward, me.build, me.held);
             let frame = robots::track::rest_frame(&me.build, at, forward);
-            self.tracker.parts(me.slot, &me.build, &me.parts, frame);
+            self.tracker
+                .parts(me.slot, &me.build, &me.parts, frame, game.world());
             if view.center.is_some() {
                 let moved = Vec3::from(self.center) - Vec3::from(self.previous_center);
                 let (fired, tube) = self.tracker.fired(me.slot);
@@ -2920,8 +2921,13 @@ impl App {
                 self.tracker
                     .seen(fighter.slot, at, view.forward, fighter.build, fighter.held);
                 let frame = robots::track::rest_frame(&fighter.build, at, view.forward);
-                self.tracker
-                    .parts(fighter.slot, &fighter.build, &fighter.parts, frame);
+                self.tracker.parts(
+                    fighter.slot,
+                    &fighter.build,
+                    &fighter.parts,
+                    frame,
+                    game.world(),
+                );
                 let (fired, tube) = self.tracker.fired(fighter.slot);
                 robot_views.push(RobotView {
                     slot: fighter.slot,
@@ -2950,11 +2956,18 @@ impl App {
             fighters.push(view);
         }
         for (slot, remains) in self.tracker.dead() {
+            // One destroyed in the air falls to the ground below it.
+            let fallen = game
+                .world()
+                .and_then(|world| robots::track::above_ground(world, remains.center))
+                .map_or(0.0, |below| {
+                    robots::track::fallen(remains.dead_for, below - robots::pose::HALF_HEIGHT)
+                });
             robot_views.push(RobotView {
                 slot,
                 build: remains.build,
                 state: RobotState {
-                    center: remains.center,
+                    center: remains.center - Vec3::Y * fallen,
                     forward: remains.forward,
                     velocity: Vec3::ZERO,
                     hook: None,
