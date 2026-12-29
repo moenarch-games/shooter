@@ -1234,10 +1234,14 @@ mod tests {
     fn a_walk_goes_where_it_means_to_whichever_way_the_view_points() {
         for off in 0..=u16::MAX {
             let (forward, strafe) = walk(0, off);
-            let (x, z) = (f64::from(-strafe), f64::from(forward));
-            let along = x.atan2(z).rem_euclid(std::f64::consts::TAU);
-            let wanted = f64::from(off) / 65_536. * std::f64::consts::TAU;
-            assert!((along - wanted).cos() > 0.92, "{off}: {forward} {strafe}");
+            let keys = Intent {
+                forward,
+                strafe,
+                ..Intent::IDLE
+            };
+            let (x, z) = crate::player::wish_direction(keys).unwrap();
+            let along = trig::yaw_from_vector(x, z).unwrap();
+            assert!(turn(along, off).abs() <= 4_100, "{off}: {forward} {strafe}");
         }
     }
 
