@@ -8,7 +8,7 @@ use shooter_sim::physics::Vec3i;
 use shooter_sim::player::{EYE_HEIGHT_UNITS, GRAVITY};
 use shooter_sim::session::DEATHMATCH_SLOTS;
 use shooter_sim::wire::{WireError, decode_snapshot, encode_snapshot};
-use shooter_sim::{Arena, Event, MapId, Phase, Piece, Rules, Session, Spawn, UnknownMap};
+use shooter_sim::{Arena, Event, Intent, MapId, Phase, Piece, Rules, Session, Spawn, UnknownMap};
 
 /// How high (units) a jump pad's throw rises under the match's gravity (shooter#58: the routes
 /// hold by height, not by launch speed).
@@ -764,4 +764,77 @@ fn assert_built_from_the_kit(arena: &Arena) {
         .partition(|piece| kit.contains(piece));
     assert_eq!(derived, kit);
     assert_eq!(machines.len(), 2 * arena.stations.len());
+}
+
+/// Nobody leaves the map (owner, 2026-12-29): thrown over any wall or corner, or up at a hall's
+/// roof, a robot stays inside, on legs, wheels and tracks, also once a crate has broken; and a
+/// shot over the wall still meets nothing there.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn no_robot_leaves_a_map() {
+    use shooter_sim::robot::BLUEPRINTS;
+    let build = |name: &str| BLUEPRINTS.iter().find(|b| b.name == name).unwrap().build;
+    for map in MapId::ALL {
+        let (width, depth) = map.dimensions();
+        let half = [width as f32 * 50.0, depth as f32 * 50.0];
+        let top = map
+            .arena()
+            .pieces
+            .iter()
+            .map(|piece| piece.center().y + piece.half().y)
+            .max()
+            .unwrap() as f32;
+        for (name, broken) in [("standard", false), ("rover", false), ("mini-tank", true)] {
+            for (x, z) in [
+                (1.0, 0.0),
+                (-1.0, 0.0),
+                (0.0, 1.0),
+                (0.0, -1.0),
+                (1.0, 1.0),
+                (-1.0, 1.0),
+            ] {
+                let mut session = Session::on_map(map, Rules::solo()).unwrap();
+                session.rebuild(0, build(name)).unwrap();
+                if broken {
+                    let last = session
+                        .scenery
+                        .placeables()
+                        .iter()
+                        .position(|p| p.damageable());
+                    if let Some(index) = last {
+                        session.scenery.hurt(index, 10_000);
+                        session.tick(Intent::IDLE).unwrap();
+                    }
+                }
+                // Above the walls, or in a hall just under its roof.
+                let height = if map.is_hall() { 500.0 } else { top + 100.0 };
+                let from = [x * (half[0] - 150.0), height, z * (half[1] - 150.0)];
+                session.stand(0, from).unwrap();
+                session
+                    .launch(0, [x * 2_500.0, 1_500.0, z * 2_500.0])
+                    .unwrap();
+                for tick in 0..300 {
+                    session.tick(Intent::IDLE).unwrap();
+                    let [x, y, z] = session.local().feet();
+                    assert!(
+                        x.abs() < half[0] && z.abs() < half[1] && y > -50.0,
+                        "{map} {name}: at {x} {y} {z} after {tick} ticks"
+                    );
+                    if map.is_hall() {
+                        assert!(y < top, "{map} {name}: through the roof at {y}");
+                    }
+                }
+            }
+        }
+        // Rays go on where robots do not.
+        if !map.is_hall() {
+            let session = Session::on_map(map, Rules::solo()).unwrap();
+            let from = [0.0, top + 300.0, 0.0];
+            let over = [half[0] + 2_000.0, 0.0, 0.0];
+            assert!(
+                session.world.cast_ray(from, over, |_| true).is_none(),
+                "{map}"
+            );
+        }
+    }
 }

@@ -1430,12 +1430,14 @@ impl Session {
             rules.slots = rules.slots.min(control::MAX_SLOTS);
         }
         let scenery = Scenery::of(&arena);
-        let statics = scenery.statics(&arena);
+        let mut statics = scenery.statics(&arena);
         let mut world = World::new(GRAVITY);
         for body in &statics {
             world.add_body(body.clone())?;
         }
         world.set_step_up(Some(STEP_UP));
+        // Only the robots meet the map's bounds: shots, hooks and cameras pass.
+        statics.extend(map.into_iter().flat_map(MapId::bounds));
         let mechanics = Mechanics::for_match(&statics, match_gravity())?;
         let fighters = (0..rules.slots)
             .map(|slot| {
@@ -2151,7 +2153,7 @@ impl Session {
 
     /// The robots' statics: the arena's pieces as they stand ([`Scenery::statics`]) and, after
     /// them in post order, every standing target dummy as a fixed box of its size where its
-    /// body is. The dummies walk in the physics world ([`crate::dummies`]); the robots meet them
+    /// body is, then the map's bounds ([`MapId::bounds`]). The dummies walk in the physics world ([`crate::dummies`]); the robots meet them
     /// here, so a robot driving or rolling into one stops against it as against cover.
     fn robot_statics(&self) -> Vec<crate::physics::RigidBody> {
         let mut statics = self.scenery.statics(&self.arena);
@@ -2163,6 +2165,7 @@ impl Session {
                 PLAYER_HALF_EXTENTS,
             ))
         }));
+        statics.extend(self.map.into_iter().flat_map(MapId::bounds));
         statics
     }
 
