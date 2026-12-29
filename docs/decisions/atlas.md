@@ -1442,6 +1442,15 @@ whether resupply locks movement or firing (Q2.i123.3).
   nobody holds stay open, and someone alone reads "Waiting for other players". Offline matches
   keep their bots. Tests: `menu::tests::nothing_online_starts_without_a_player_name`,
   `tests::a_match_without_bots_is_only_its_people`, `public::tests`, `tests/online.rs`.
+- **Rotating maps** (owner, 2026-12-30; revises D2.i156.1): by default the public host's matches
+  change maps, so that the different maps come up. Provisional, the simplest reading: a match
+  whose spec says `rotation` plays each round on the next of the eight kit-built and hall maps,
+  passing over those too small for the people in it, and the public host runs two of them, one
+  for people only and one with bots, instead of one match per map. Private matches and practice
+  stay on the map chosen for them. `docs/hosting.md`, Map rotation. Tests:
+  `tests::a_rotating_match_plays_every_map_in_turn`,
+  `tests::the_rotation_passes_over_maps_too_small_for_the_people_there`,
+  `status::tests::a_rotating_match_is_listed_on_its_map`.
 
 ## 3. Platforms
 

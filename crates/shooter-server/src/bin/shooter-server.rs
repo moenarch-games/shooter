@@ -4,7 +4,7 @@
 //! | --- | --- | --- |
 //! | `SHOOTER_PORT` | 4433 | UDP port |
 //! | `SHOOTER_CERT_PEM`, `SHOOTER_KEY_PEM` | `cert.pem`, `key.pem` | TLS identity |
-//! | `SHOOTER_MATCH_IDS` | `dm` | comma-separated matches, one deathmatch each: `<id>` (on the greybox) or `<id>=<map>`, either with `:<slots>` (default 12, at most one per map spawn point) and then `+bots` for bots in the slots nobody holds (else only people play in it) |
+//! | `SHOOTER_MATCH_IDS` | `dm` | comma-separated matches, one deathmatch each: `<id>` (on the greybox), `<id>=<map>` or `<id>=rotation` (another map every round), each with `:<slots>` (default 12, at most one per map spawn point) and then `+bots` for bots in the slots nobody holds (else only people play in it) |
 //! | `SHOOTER_ROUTE_PREFIX` | `/shooter` | matches are at `<prefix>/matches/<id>` |
 //! | `SHOOTER_ALLOWED_ORIGINS` | none | comma-separated browser origins (unset: any client) |
 //! | `SHOOTER_STATUS_PORT` | `SHOOTER_PORT` | TCP port of the public match list, HTTPS at `<prefix>/status` with the same certificate (`shooter_server::status`, shooter#156); `0`: none (and no private matches) |
@@ -150,8 +150,9 @@ async fn main() -> Result<(), Box<dyn Error>> {
     };
     for spec in &matches {
         println!(
-            "deathmatch on {} with {} slots{} ({} players recommended) at https://localhost:{port}{prefix}/matches/{}",
+            "deathmatch on {}{} with {} slots{} ({} players recommended) at https://localhost:{port}{prefix}/matches/{}",
             spec.map,
+            if spec.rotates { " first" } else { "" },
             spec.slots,
             if spec.bots { " and bots" } else { "" },
             spec.map.capacity(),

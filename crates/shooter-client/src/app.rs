@@ -1760,8 +1760,8 @@ impl App {
             .then(|| format!("{error}: the arena is drawn as boxes"))
     }
 
-    /// Puts the match's arena into the GPU's world once both are there (a host keeps a match
-    /// on one map), or in the menu its live view's.
+    /// Puts the match's arena into the GPU's world once both are there (a host may play each round
+    /// on another map), or in the menu its live view's.
     fn draw_map(&mut self) {
         let map = match &self.game {
             Some(game) => game.map(),

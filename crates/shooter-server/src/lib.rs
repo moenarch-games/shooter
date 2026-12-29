@@ -17,14 +17,43 @@ use game_server::{
 };
 use shooter_sim::Mode;
 use shooter_sim::handling::Handling;
-use shooter_sim::session::DEATHMATCH_SLOTS;
+use shooter_sim::session::{DEATHMATCH_SLOTS, Fighter, Phase};
 use shooter_sim::wire::{decode_input, encode_snapshot};
 use shooter_sim::{Input, MapId, Rules, Session, TICK_HZ, UnknownMap};
+
+/// The maps a rotating match ([`MatchSpec::rotates`]) plays, a round each, over and over: small,
+/// medium and large ones in turn.
+pub const ROTATION: [MapId; 8] = [
+    MapId::AssemblyWorks,
+    MapId::ProvingCell,
+    MapId::Terminal,
+    MapId::Drydock,
+    MapId::Helix,
+    MapId::Split,
+    MapId::Foundry,
+    MapId::Cargo,
+];
+
+/// The map after `map` in the [`ROTATION`] that is laid out for `people`; the one after it when
+/// none is.
+#[must_use]
+pub fn next_map(map: MapId, people: usize) -> MapId {
+    let at = ROTATION.iter().position(|&other| other == map);
+    let first = at.map_or(0, |at| at + 1);
+    let mut after = (0..ROTATION.len()).map(|step| ROTATION[(first + step) % ROTATION.len()]);
+    after
+        .clone()
+        .find(|next| people <= usize::from(next.capacity().max))
+        .or_else(|| after.next())
+        .unwrap_or(map)
+}
 
 /// One hosted deathmatch.
 #[derive(Debug)]
 pub struct DeathmatchHost {
     session: Session,
+    /// Every round is on another map ([`ROTATION`]).
+    rotates: bool,
 }
 
 /// FNV-1a: a match's bot seed from its ID, so a match ID always plays the same bots.
@@ -38,6 +67,13 @@ pub fn seed_of(match_id: &str) -> u64 {
 }
 
 impl DeathmatchHost {
+    const fn playing(session: Session) -> Self {
+        Self {
+            session,
+            rotates: false,
+        }
+    }
+
     /// A deathmatch on `map` with `slots` slots, all bots, seeded `seed`.
     ///
     /// # Errors
@@ -55,7 +91,7 @@ impl DeathmatchHost {
             ..Rules::deathmatch(seed)
         };
         Session::on_map(map, rules)
-            .map(|session| Self { session })
+            .map(Self::playing)
             .map_err(failed)
     }
 
@@ -79,9 +115,9 @@ impl DeathmatchHost {
             return Ok(self);
         }
         let rules = session.rules.in_mode(mode);
-        let map = session.map.unwrap_or(MapId::DEFAULT);
+        let map = self.map();
         Session::on_map(map, rules)
-            .map(|session| Self { session })
+            .map(Self::playing)
             .map_err(failed)
     }
 
@@ -100,9 +136,9 @@ impl DeathmatchHost {
             bots,
             ..session.rules
         };
-        let map = session.map.unwrap_or(MapId::DEFAULT);
+        let map = self.map();
         Session::on_map(map, rules)
-            .map(|session| Self { session })
+            .map(Self::playing)
             .map_err(failed)
     }
 
@@ -113,10 +149,31 @@ impl DeathmatchHost {
     ///
     /// If the arena does not build.
     pub fn with_bot_presets(self) -> Result<Self, SimulationError> {
-        let map = self.session.map.unwrap_or(MapId::DEFAULT);
+        let map = self.map();
         Session::on_map(map, self.session.rules.with_bot_presets())
-            .map(|session| Self { session })
+            .map(Self::playing)
             .map_err(failed)
+    }
+
+    /// This match on another map every round ([`ROTATION`]), from the one it is on.
+    ///
+    /// # Errors
+    ///
+    /// If one of them has fewer spawn points than the match has slots.
+    pub fn with_rotation(mut self) -> Result<Self, SimulationError> {
+        let slots = self.session.rules.slots;
+        // This also builds every arena now, not while people play.
+        if let Some(map) = ROTATION.into_iter().find(|map| slots > map.max_slots()) {
+            return Err(SimulationError::new(format!("{slots} slots on {map}")));
+        }
+        self.rotates = true;
+        Ok(self)
+    }
+
+    /// The map it is played on now.
+    #[must_use]
+    pub fn map(&self) -> MapId {
+        self.session.map.unwrap_or(MapId::DEFAULT)
     }
 
     #[must_use]
@@ -185,6 +242,11 @@ impl GameSimulation for DeathmatchHost {
     }
 
     fn advance_tick(&mut self) -> Result<(), SimulationError> {
+        // Chosen up to the end of the intermission, for the people there by then.
+        if self.rotates && matches!(self.session.phase, Phase::Intermission { .. }) {
+            let people = self.session.fighters.iter().filter_map(Fighter::human);
+            self.session.play_next(next_map(self.map(), people.count()));
+        }
         self.session.step().map(|_| ()).map_err(failed)
     }
 
@@ -197,13 +259,17 @@ impl GameSimulation for DeathmatchHost {
 }
 
 /// One match a host serves: its route ID, its map and its slot count. Written `<id>` (on
-/// [`MapId::DEFAULT`]) or `<id>=<map>`, either followed by `:<slots>` (default
+/// [`MapId::DEFAULT`]), `<id>=<map>` or `<id>=rotation` (another map every round, [`ROTATION`]),
+/// each followed by `:<slots>` (default
 /// [`DEATHMATCH_SLOTS`]; [`build_host`] refuses more than the map's [`MapId::max_slots`]) and
 /// then by `+bots` for bots in the slots nobody holds (else only people play in it).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MatchSpec {
     pub id: String,
+    /// The first round's when it [`rotates`](Self::rotates).
     pub map: MapId,
+    /// Every round is on another map.
+    pub rotates: bool,
     pub slots: u8,
     /// Its handling (shooter#223): the simulation preset unless the host says otherwise
     /// (`SHOOTER_HANDLING`).
@@ -251,13 +317,19 @@ impl std::str::FromStr for MatchSpec {
             ),
             None => (spec, DEATHMATCH_SLOTS),
         };
-        let (id, map) = match spec.split_once('=') {
-            Some((id, map)) => (id.trim(), map.trim().parse().map_err(SpecError::Map)?),
-            None => (spec.trim(), MapId::DEFAULT),
+        let (id, map, rotates) = match spec.split_once('=') {
+            Some((id, map)) if map.trim() == "rotation" => (id.trim(), ROTATION[0], true),
+            Some((id, map)) => (
+                id.trim(),
+                map.trim().parse().map_err(SpecError::Map)?,
+                false,
+            ),
+            None => (spec.trim(), MapId::DEFAULT, false),
         };
         Ok(Self {
             id: id.to_owned(),
             map,
+            rotates,
             slots,
             handling: Handling::SIMULATION,
             mode: Mode::Deathmatch,
@@ -317,6 +389,13 @@ pub fn build_host_with_room(
             .with_mode(spec.mode)
             .and_then(|simulation| simulation.with_bots(spec.bots))
             .and_then(DeathmatchHost::with_bot_presets)
+            .and_then(|simulation| {
+                if spec.rotates {
+                    simulation.with_rotation()
+                } else {
+                    Ok(simulation)
+                }
+            })
             .map_err(BuildError::Simulation)?;
         host.insert(route, MatchRuntime::new(simulation, reconnect_grace_ticks))
             .map_err(|failure| BuildError::Host(failure.into_parts().0))?;
@@ -329,7 +408,7 @@ mod tests {
     use super::*;
     use game_server::{RECONNECT_TOKEN_BYTES, ReconnectToken};
     use shooter_sim::wire::{decode_snapshot, encode_input};
-    use shooter_sim::{Controller, Intent};
+    use shooter_sim::{Controller, Event, Intent};
 
     #[test]
     fn two_people_join_a_bot_match_and_move() {
@@ -401,6 +480,72 @@ mod tests {
         assert!(snapshot.of_player(8).is_some() && snapshot.fighters.len() == 1);
     }
 
+    /// Another map every round, with the people in it keeping their slot, name and build and the
+    /// ticks going on.
+    #[test]
+    fn a_rotating_match_plays_every_map_in_turn() {
+        let mut host = DeathmatchHost::new(ROTATION[0], 4, seed_of("dm"))
+            .and_then(DeathmatchHost::with_bot_presets)
+            .and_then(DeathmatchHost::with_rotation)
+            .unwrap();
+        host.session.rules.time_limit_ticks = 40;
+        host.session.rules.intermission_ticks = 5;
+        host.session.phase = Phase::Playing { ends_at: Some(40) };
+        host.add_player(7).unwrap();
+        let build = shooter_sim::robot::SKIRMISHER;
+        let payload = encode_input(Intent::IDLE, 0, Some("Ripley"), Some(&build));
+        host.apply_command(7, 1, &payload).unwrap();
+        let slot = host.session.slot_of_player(7);
+        let mut played = vec![host.map()];
+        while played.len() <= ROTATION.len() {
+            let tick = host.current_tick();
+            assert!(tick < 1_000, "stuck on {}", host.map());
+            host.advance_tick().unwrap();
+            assert_eq!(host.current_tick(), tick + 1);
+            if played.last() == Some(&host.map()) {
+                continue;
+            }
+            played.push(host.map());
+            let snapshot = decode_snapshot(&host.snapshot().unwrap().payload).unwrap();
+            assert_eq!(snapshot.map, Some(host.map()));
+            assert!(matches!(snapshot.phase, Phase::Playing { .. }));
+            assert_eq!(snapshot.fighters.len(), 4);
+            assert!(snapshot.fighters.iter().all(|fighter| fighter.alive));
+            let me = snapshot.of_player(7).unwrap();
+            assert_eq!((Some(me.slot), me.ack), (slot, 1));
+            assert_eq!(me.build, build);
+            assert_eq!(snapshot.name(me.slot), Some("Ripley"));
+            // The clients turn to the way their robot faces on the new map.
+            assert!(
+                snapshot
+                    .events
+                    .iter()
+                    .any(|event| matches!(event, Event::Spawned { slot, .. } if *slot == me.slot))
+            );
+            // The lifts and belts run on the match's ticks, as the clients expect.
+            let machinery = &host.session.arena.machinery;
+            assert!(
+                machinery.is_empty() || u64::from(machinery.clock) == host.current_tick(),
+                "{} at {}",
+                machinery.clock,
+                host.current_tick()
+            );
+        }
+        assert_eq!(played[..ROTATION.len()], ROTATION);
+        assert_eq!(played[ROTATION.len()], ROTATION[0]);
+    }
+
+    #[test]
+    fn the_rotation_passes_over_maps_too_small_for_the_people_there() {
+        assert_eq!(next_map(MapId::AssemblyWorks, 6), MapId::ProvingCell);
+        assert_eq!(next_map(MapId::AssemblyWorks, 7), MapId::Terminal);
+        assert_eq!(next_map(MapId::AssemblyWorks, 9), MapId::Drydock);
+        assert_eq!(next_map(MapId::Drydock, 12), MapId::AssemblyWorks);
+        assert_eq!(next_map(MapId::Cargo, 0), MapId::AssemblyWorks);
+        assert!(build_host(&specs(&["arena=rotation"]), 120).is_ok());
+        assert!(build_host(&specs(&["arena=rotation:20"]), 120).is_err());
+    }
+
     fn specs(specs: &[&str]) -> Vec<MatchSpec> {
         specs.iter().map(|spec| spec.parse().unwrap()).collect()
     }
@@ -437,6 +582,7 @@ mod tests {
             Ok(MatchSpec {
                 id: "dm".to_owned(),
                 map: MapId::DEFAULT,
+                rotates: false,
                 slots: DEATHMATCH_SLOTS,
                 handling: Handling::SIMULATION,
                 mode: Mode::Deathmatch,
@@ -450,6 +596,7 @@ mod tests {
             Ok(MatchSpec {
                 id: "dm".to_owned(),
                 map: MapId::DEFAULT,
+                rotates: false,
                 slots: 4,
                 handling: Handling::SIMULATION,
                 mode: Mode::Deathmatch,
@@ -459,6 +606,9 @@ mod tests {
         assert!(spec("dm+bots").unwrap().bots);
         let bots = spec("arena=greybox:4+bots").unwrap();
         assert_eq!((bots.map, bots.slots, bots.bots), (MapId::Greybox, 4, true));
+        let rotation = spec("arena=rotation:8").unwrap();
+        assert!(rotation.rotates && !bots.rotates);
+        assert_eq!((rotation.map, rotation.slots), (ROTATION[0], 8));
         assert_eq!(
             spec("dm=nowhere"),
             Err(SpecError::Map(UnknownMap("nowhere".to_owned())))

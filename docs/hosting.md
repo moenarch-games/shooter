@@ -18,13 +18,23 @@ the development certificate by that SHA-256, through WebTransport's `serverCerti
 | --- | --- | --- |
 | `SHOOTER_PORT` | 4433 | UDP port of the WebTransport listener |
 | `SHOOTER_CERT_PEM`, `SHOOTER_KEY_PEM` | `cert.pem`, `key.pem` | TLS identity (a publicly trusted certificate in production) |
-| `SHOOTER_MATCH_IDS` | `dm` | comma-separated matches; each is one deathmatch seeded from its ID: `<id>` plays the default map (`greybox-yard`), `<id>=<map>` a catalogued map (`shooter_sim::maps`: `greybox-yard`, `assembly-works`, `proving-cell`, `drydock`, `greybox`); either may end in `:<slots>` (default 12, e.g. `duel=proving-cell:2`) and then in `+bots` for bots in the slots nobody holds (`crowd=assembly-works:12+bots`; without it only people play in the match). Slots: at most one per spawn point of the map (`MapId::max_slots`: the greybox yard 14, the assembly works 14, the proving cell 12, the drydock 14, the greybox 13). An unknown map or a slot count out of range stops the host at startup |
+| `SHOOTER_MATCH_IDS` | `dm` | comma-separated matches; each is one deathmatch seeded from its ID: `<id>` plays the default map (`greybox-yard`), `<id>=<map>` a catalogued map (`shooter_sim::maps`: `greybox-yard`, `assembly-works`, `proving-cell`, `drydock`, `greybox`), `<id>=rotation` another map every round (below); each may end in `:<slots>` (default 12, e.g. `duel=proving-cell:2`) and then in `+bots` for bots in the slots nobody holds (`crowd=assembly-works:12+bots`; without it only people play in the match). Slots: at most one per spawn point of the map (`MapId::max_slots`: the greybox yard 14, the assembly works 14, the proving cell 12, the drydock 14, the greybox 13). An unknown map or a slot count out of range stops the host at startup |
 | `SHOOTER_ROUTE_PREFIX` | `/shooter` | a match is at `https://<host>:<port><prefix>/matches/<id>` |
 | `SHOOTER_ALLOWED_ORIGINS` | unset | browser origins allowed to connect (e.g. `https://moenarch-games.github.io`); unset admits any client. It only gates sessions that send an Origin (browsers always do), so native clients, which send none, are always admitted |
 
 | `SHOOTER_STATUS_PORT` | `SHOOTER_PORT` | TCP port of the match list: HTTPS with the same certificate at `https://<host>:<port><prefix>/status` (`shooter_server::status`, below); `0` serves none |
 | `SHOOTER_PRIVATE_ROOMS` | 4 | private matches at once (below); `0`, or `SHOOTER_STATUS_PORT=0`, makes none |
 | `SHOOTER_HANDLING`, `SHOOTER_MODE` | `simulation`, `deathmatch` | every match's handling preset and mode (`shooter-server`'s doc) |
+
+## Map rotation
+
+A match written `<id>=rotation` (`arena=rotation:12`) plays every round on another map, over and
+over, in the order of `shooter_server::ROTATION`: the assembly works, the proving cell, the
+terminal, the drydock, helix, split, the foundry, cargo. The next map comes with the next round,
+after the scoreboard. Maps laid out for fewer people than are in the match at that moment
+(`MapId::capacity`) are passed over; bots do not count. Everyone stays connected and keeps their slot, name and
+robot; scores start again as in every round. The snapshots name the map, so the clients follow
+without reconnecting, and the match list names the one being played.
 
 ## The match list
 
@@ -93,11 +103,10 @@ Since 2026-12-08 (shooter#156, owner decision on the issue) the public matches r
 Hetzner host behind moenarch.com, deployed by moenarch.com's `deploy/` like its other native
 services (its `README.md` has the details):
 
-- **Matches:** `proving-cell` (the proving cell, 6 slots), `assembly-works` (12) and `drydock`
-  (12), at `https://moenarch.com:4433/shooter/matches/<id>`; only people play in
-  them once the host runs a revision with this rule (earlier ones fill every match with bots).
-  For the menu's **With bots** the host must also list a `+bots` match, e.g.
-  `assembly-works-bots=assembly-works:12+bots`.
+- **Matches:** `arena` (12 slots, people only) and `arena-bots` (8 slots, bots in those nobody
+  holds, for the menu's **With bots**), both on another map every round
+  (`SHOOTER_MATCH_IDS=arena=rotation:12,arena-bots=rotation:8+bots`), at
+  `https://moenarch.com:4433/shooter/matches/<id>`.
   The list is at `https://moenarch.com:4433/shooter/status`.
 - **Private matches** (from the revision with shooter#157): up to 4 at once (the default
   `SHOOTER_PRIVATE_ROOMS`), made at `https://moenarch.com:4433/shooter/private`.
@@ -106,7 +115,7 @@ services (its `README.md` has the details):
   (`SHOOTER_MATCH_IDS` as above, `SHOOTER_ALLOWED_ORIGINS=https://moenarch-games.github.io`). The
   host's 4 GB and two vCPUs are shared with the production websites, Dokploy and PostgreSQL, so
   the unit is capped: `MemoryMax=512M`, `MemorySwapMax=0`, `CPUQuota=80%`, `CPUWeight=50`. The
-  three matches take about 12 MB and 28% of one core there.
+  two matches take about 20 MB (measured on a workstation).
 - **TLS:** the moenarch.com Certbot certificate, read by `LoadCredential=` at start; Certbot's
   `shooter-tls` deploy hook restarts the unit after a renewal.
 - **Firewall:** ufw allows `4433/udp` (WebTransport) and `4433/tcp` (the match list); Scrabble
@@ -122,7 +131,7 @@ list names every match and each admits a WebTransport session). Rolling back is 
 `/opt/moenarch/shooter/current` at an installed revision and restarting `shooter-server`.
 
 Native players need nothing but Play Online; `shooter-client --connect
-https://moenarch.com:4433/shooter/matches/assembly-works` (no `--cert`) still joins a match
+https://moenarch.com:4433/shooter/matches/arena` (no `--cert`) still joins a match
 directly. They are admitted although `SHOOTER_ALLOWED_ORIGINS` is set: the allowlist applies only
 to sessions carrying an Origin header, which native clients don't send, so native and browser
 players share the same match. Browser players open the Pages build and choose Play Online (or

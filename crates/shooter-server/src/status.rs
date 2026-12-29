@@ -11,7 +11,7 @@
 
 use crate::private::{RoomError, Rooms};
 use crate::{DeathmatchHost, MatchSpec};
-use game_server::{LiveMatchHost, MatchStatus};
+use game_server::{LiveMatchHost, MatchId, MatchStatus};
 use shooter_sim::{MapId, Mode};
 use std::io;
 use std::path::Path;
@@ -143,6 +143,24 @@ pub struct Service {
     pub origins: Vec<String>,
 }
 
+impl Service {
+    /// The specs, those of rotating matches on the map they play now.
+    async fn playing(&self) -> Vec<MatchSpec> {
+        let mut specs = self.specs.clone();
+        for spec in specs.iter_mut().filter(|spec| spec.rotates) {
+            if let Ok(id) = MatchId::new(spec.id.clone())
+                && let Ok(map) = self
+                    .host
+                    .inspect(&id, |runtime| runtime.simulation().map())
+                    .await
+            {
+                spec.map = map;
+            }
+        }
+        specs
+    }
+}
+
 /// Serves `service` to every connection on `listener`, over TLS by `tls`, until the task is
 /// dropped.
 ///
@@ -166,7 +184,7 @@ pub async fn serve(listener: TcpListener, tls: TlsAcceptor, service: Service) ->
                 let _ = respond(stream, |request| async move {
                     let listing = async {
                         let statuses = service.host.statuses().await;
-                        Listing::of(&service.specs, &statuses)
+                        Listing::of(&service.playing().await, &statuses)
                     };
                     answer(
                         &service.prefix,
@@ -380,7 +398,6 @@ async fn read_head<S: AsyncRead + Unpin>(stream: &mut S) -> io::Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use game_server::MatchId;
 
     fn status(id: &str, occupied: usize, max: usize) -> MatchStatus {
         MatchStatus {
@@ -419,6 +436,22 @@ mod tests {
             "a match game-server does not report is left out"
         );
         assert!(!listing.0[0].open, "a draining match admits nobody");
+    }
+
+    /// A rotating match is listed on the map it plays now, whatever its spec says.
+    #[tokio::test]
+    async fn a_rotating_match_is_listed_on_its_map() {
+        let mut specs: Vec<MatchSpec> = vec!["arena=rotation:4".parse().unwrap()];
+        let host = LiveMatchHost::new(crate::build_host(&specs, 60).unwrap());
+        specs[0].map = MapId::Cargo;
+        let service = Service {
+            host,
+            specs,
+            prefix: "/shooter".into(),
+            rooms: None,
+            origins: Vec::new(),
+        };
+        assert_eq!(service.playing().await[0].map, crate::ROTATION[0]);
     }
 
     async fn ask(request: &str) -> String {

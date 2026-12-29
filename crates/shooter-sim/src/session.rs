@@ -1357,6 +1357,8 @@ pub struct Session {
     pub(crate) acid: Vec<AcidPatch>,
     /// The catalogued map `arena` is ([`Session::on_map`]); `None` for a scripted arena.
     pub map: Option<MapId>,
+    /// The map the next round is played on, if another ([`Session::play_next`]).
+    next_map: Option<MapId>,
     /// The arena as it stands: a broken placeable's placement in its broken variant, and its
     /// broken pieces among [`Arena::pieces`] ([`crate::scenery`]).
     pub arena: Arena,
@@ -1429,16 +1431,6 @@ impl Session {
         if rules.mode == Mode::ControlPoint {
             rules.slots = rules.slots.min(control::MAX_SLOTS);
         }
-        let scenery = Scenery::of(&arena);
-        let mut statics = scenery.statics(&arena);
-        let mut world = World::new(GRAVITY);
-        for body in &statics {
-            world.add_body(body.clone())?;
-        }
-        world.set_step_up(Some(STEP_UP));
-        // Only the robots meet the map's bounds: shots, hooks and cameras pass.
-        statics.extend(map.into_iter().flat_map(MapId::bounds));
-        let mechanics = Mechanics::for_match(&statics, match_gravity())?;
         let fighters = (0..rules.slots)
             .map(|slot| {
                 let pilot = if rules.local && slot == 0 {
@@ -1451,15 +1443,40 @@ impl Session {
                 rules.fighter(slot, pilot)
             })
             .collect();
+        let pad_rng = Rng::from_state(rules.seed ^ PAD_STREAM);
+        Self::open(arena, rules, map, fighters, 0, pad_rng)
+    }
+
+    /// The first round in `arena` for `fighters` (one per slot, none of them in a world), from
+    /// `tick` on.
+    fn open(
+        arena: Arena,
+        rules: Rules,
+        map: Option<MapId>,
+        fighters: Vec<Fighter>,
+        tick: u32,
+        pad_rng: Rng,
+    ) -> Result<Self, PhysicsError> {
+        let scenery = Scenery::of(&arena);
+        let mut statics = scenery.statics(&arena);
+        let mut world = World::new(GRAVITY);
+        for body in &statics {
+            world.add_body(body.clone())?;
+        }
+        world.set_step_up(Some(STEP_UP));
+        // Only the robots meet the map's bounds: shots, hooks and cameras pass.
+        statics.extend(map.into_iter().flat_map(MapId::bounds));
+        let mechanics = Mechanics::for_match(&statics, match_gravity())?;
         let mut session = Self {
             map,
+            next_map: None,
             arena,
             scenery,
             world,
             mechanics,
             rules,
             phase: Phase::Playing {
-                ends_at: (rules.time_limit_ticks > 0).then_some(rules.time_limit_ticks),
+                ends_at: (rules.time_limit_ticks > 0).then_some(tick + rules.time_limit_ticks),
             },
             control: (rules.mode == Mode::ControlPoint)
                 .then(|| ControlPoint::new(control::zone_of(map))),
@@ -1470,18 +1487,22 @@ impl Session {
             acid: Vec::new(),
             bullets: Vec::new(),
             pickups: Vec::new(),
-            pad_rng: Rng::from_state(rules.seed ^ PAD_STREAM),
+            pad_rng,
             drops: Vec::new(),
             salvage: Vec::new(),
             next_salvage: 0,
             ammo_drops: Vec::new(),
             events: Vec::new(),
-            tick: 0,
+            tick,
             history: VecDeque::new(),
             dealt: vec![0; usize::from(rules.slots)],
             blasts: VecDeque::new(),
         };
         session.reset_pickups();
+        if tick > 0 {
+            // The lifts and belts run on the match's ticks.
+            session.adopt_clock(tick)?;
+        }
         session.spawn_everyone()?;
         session.dummies = Dummy::spawn_all(&mut session.world, &session.arena.posts)?;
         session.settle_robot_statics(false)?;
@@ -2583,7 +2604,10 @@ impl Session {
         if let Phase::Intermission { restarts_at, .. } = self.phase
             && self.tick >= restarts_at
         {
-            self.restart()?;
+            match self.next_map.take().filter(|&map| self.map != Some(map)) {
+                Some(map) => self.move_to(map)?,
+                None => self.restart()?,
+            }
         }
         let playing = matches!(self.phase, Phase::Playing { .. });
 
@@ -3508,14 +3532,46 @@ impl Session {
         control.tick(present);
     }
 
-    /// A fresh round: scores cleared, everyone back at their spawn point, no rockets.
-    fn restart(&mut self) -> Result<(), PhysicsError> {
+    /// The next round is played on `map`, with everyone in the match (a host rotating its maps).
+    pub const fn play_next(&mut self, map: MapId) {
+        self.next_map = Some(map);
+    }
+
+    /// A fresh round on `map`: everyone keeps their slot, name, build and inputs, the ticks go on,
+    /// and nothing of the old arena stays. The bots forget the ways they knew.
+    fn move_to(&mut self, map: MapId) -> Result<(), PhysicsError> {
+        self.clear_scores();
+        let mut fighters = std::mem::take(&mut self.fighters);
+        for fighter in &mut fighters {
+            fighter.hook = None;
+            if matches!(fighter.pilot, Pilot::Bot(_)) {
+                let bot = Bot::new(self.rules.seed, fighter.slot, self.tick);
+                fighter.pilot = Pilot::Bot(Box::new(bot));
+            }
+        }
+        *self = Self::open(
+            map.arena(),
+            self.rules,
+            Some(map),
+            fighters,
+            self.tick,
+            self.pad_rng,
+        )?;
+        Ok(())
+    }
+
+    fn clear_scores(&mut self) {
         for fighter in &mut self.fighters {
             fighter.stance = None;
             fighter.respawn_at = None;
             fighter.frags = 0;
             fighter.deaths = 0;
         }
+    }
+
+    /// A fresh round: scores cleared, everyone back at their spawn point, no rockets.
+    fn restart(&mut self) -> Result<(), PhysicsError> {
+        self.clear_scores();
         self.rockets.clear();
         self.pellets.clear();
         self.acid.clear();
