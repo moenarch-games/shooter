@@ -1,15 +1,14 @@
 //! Bots: simple, beatable and deterministic. A bot walks between its arena's spawn points and
-//! waypoints ([`Arena::bot_points`]), looks for the nearest fighter it can see, turns toward it
-//! at a limited rate, waits a reaction delay, then fires with an aim error it re-rolls every few
-//! hundred milliseconds, strafing as it does. A bot on wheels or tracks alone (shooter#58) cannot
+//! waypoints ([`Arena::bot_points`]), looks for the nearest fighter it can see, eases its view
+//! toward it, waits a reaction delay, then fires with a hand that trails its target and wanders
+//! off it, most right after it spotted it, strafing as it does. A bot on wheels or tracks alone (shooter#58) cannot
 //! strafe or jump: it steers its chassis toward where it goes and at its target with its own
 //! locomotion ([`steer`]) and fires its chassis' guns once they face it; stuck against
 //! something, it backs out where a walking bot hops (shooter#151).
 //! It burns anyone within a few metres with the flamethrower, picks the rifle (even slots) or the
 //! shotgun (odd slots) up close, rockets (even) or the laser (odd) at mid range and the rail gun
-//! far off, and rushes in to swing the energy blade when someone comes within a few metres. It
-//! aims at its target's root chassis (the one part whose loss kills, [`crate::damage`]), and once a
-//! weapon part of its own is lost it fires the first gun it still has instead. It fires every copy
+//! far off, the next best of the guns it has where it lacks that one, and rushes in to swing the energy blade when someone comes within a few metres. It
+//! aims at its target's root chassis (the one part whose loss kills, [`crate::damage`]). It fires every copy
 //! of the gun it picks together, through the per-copy triggers a person's weapon group sends
 //! (shooter#127). With nobody to fight it provides for itself: it holds a resupply station when a
 //! store runs low, however far the station is, walks onto ammunition and modules it can use, and
@@ -36,19 +35,27 @@ pub const SCAN_TICKS: u32 = 6;
 pub const SIGHT_UNITS: i64 = 3_000;
 /// It waits 0.35 s after spotting someone before it fires.
 pub const REACTION_TICKS: u32 = 21;
-/// Match the default walker drive so a sweeping bot aim does not outrun
-/// the chassis. Convert milliradians per second to binary yaw per tick.
-pub const TURN_PER_TICK: i32 = (crate::handling::Handling::SIMULATION.turn as f32 * 65_536.
-    / (1_000. * std::f32::consts::TAU * crate::TICK_HZ as f32))
-    as i32;
-/// Vertical aim still moves at most 6° a tick.
-const PITCH_PER_TICK: i32 = 1_092;
-/// Its aim wanders up to ±3.3° in yaw and ±2° in pitch...
-pub const AIM_ERROR_YAW: u32 = 600;
-pub const AIM_ERROR_PITCH: u32 = 360;
-/// ...re-rolled every 0.3 s.
-pub const AIM_ERROR_TICKS: u32 = 18;
-/// It fires once its aim is within 4° of where it wants it.
+/// It turns its view as a hand on a mouse does: at most 270° a second round and 135° up or down
+/// (binary yaw a tick)...
+pub const TURN_PER_TICK: i32 = 819;
+const PITCH_PER_TICK: i32 = 410;
+/// ...gathering speed over a tenth of a second and easing out over the last of the way, so it
+/// trails what crosses its view by this many ticks.
+const VIEW_EASE: i32 = 6;
+/// Its view's place and speed are kept this much finer than the binary angles it plays.
+const VIEW_FINE: i32 = 16;
+/// Its hand wanders up to ±5.5° in yaw and ±3.3° in pitch...
+pub const AIM_ERROR_YAW: u32 = 1_000;
+pub const AIM_ERROR_PITCH: u32 = 600;
+/// ...toward another spot every 0.4 s, drifting there...
+pub const AIM_ERROR_TICKS: u32 = 24;
+const AIM_DRIFT: i32 = 10;
+/// ...and twice as far when it has just spotted someone, settling over 1.5 s.
+pub const AIM_SETTLE_TICKS: u32 = 90;
+/// It picks up how fast its target crosses its view over a fifth of a second, up to 120° a second.
+const PURSUIT_TICKS: i32 = 12;
+const PURSUIT_PER_TICK: i32 = 364;
+/// It fires once its view is within 4° of where its hand means to point it.
 pub const FIRE_CONE: i32 = 730;
 /// The flamethrower inside 5 m, the rifle or shotgun inside 7 m, rockets or the laser to 18 m,
 /// the rail gun beyond.
@@ -136,6 +143,84 @@ fn entries(zone: Zone) -> [Vec3i; 8] {
     })
 }
 
+/// The guns for a target at `distance` (units), best first; bots in `odd` slots differ in taste.
+const fn guns_for(distance: i64, odd: bool) -> [Weapon; Weapon::ROTATION.len()] {
+    use Weapon::{
+        AcidSprayer, EnergyRifle, Flamethrower, Laser, PumpGun, RailGun, RocketLauncher, Shotgun,
+    };
+    if distance < FLAME_RANGE_UNITS {
+        [
+            Flamethrower,
+            AcidSprayer,
+            PumpGun,
+            Shotgun,
+            EnergyRifle,
+            Laser,
+            RailGun,
+            RocketLauncher,
+        ]
+    } else if distance < RIFLE_RANGE_UNITS {
+        if odd {
+            [
+                Shotgun,
+                PumpGun,
+                EnergyRifle,
+                Laser,
+                AcidSprayer,
+                RailGun,
+                RocketLauncher,
+                Flamethrower,
+            ]
+        } else {
+            [
+                EnergyRifle,
+                PumpGun,
+                Shotgun,
+                Laser,
+                AcidSprayer,
+                RailGun,
+                RocketLauncher,
+                Flamethrower,
+            ]
+        }
+    } else if distance < ROCKET_RANGE_UNITS {
+        if odd {
+            [
+                Laser,
+                RocketLauncher,
+                EnergyRifle,
+                PumpGun,
+                RailGun,
+                Shotgun,
+                AcidSprayer,
+                Flamethrower,
+            ]
+        } else {
+            [
+                RocketLauncher,
+                Laser,
+                EnergyRifle,
+                PumpGun,
+                RailGun,
+                Shotgun,
+                AcidSprayer,
+                Flamethrower,
+            ]
+        }
+    } else {
+        [
+            RailGun,
+            EnergyRifle,
+            Laser,
+            RocketLauncher,
+            PumpGun,
+            Shotgun,
+            AcidSprayer,
+            Flamethrower,
+        ]
+    }
+}
+
 /// What a bot knows of one slot: where its fighter stands (units), if it is alive, where its
 /// root chassis is (what a bot aims at: destroying it is the kill, [`crate::damage`]) and which
 /// of the weapons it can still fire (by [`Weapon::index`]: not a weapon part it has lost).
@@ -174,9 +259,18 @@ pub struct Bot {
     rng: Rng,
     yaw: u16,
     pitch: i16,
+    /// How fast its view turns (yaw, pitch), and what of a binary angle it is past `yaw` and
+    /// `pitch`, both in [`VIEW_FINE`]ths.
+    turning: (i32, i32),
+    past: (i32, i32),
     target: Option<usize>,
     spotted_at: u32,
+    /// How far off its hand is, and where it drifts to.
     error: (i32, i32),
+    error_goal: (i32, i32),
+    /// Which way its target was, and how fast it crosses its view, in [`VIEW_FINE`]ths a tick.
+    sought: u16,
+    pursuit: i32,
     error_until: u32,
     strafe: i8,
     strafe_until: u32,
@@ -217,6 +311,33 @@ const fn mix(mut value: u64) -> u64 {
     value ^ (value >> 31)
 }
 
+/// One tick of a view `off` from where it should point: how far it turns, at a `speed` that
+/// changes by at most [`VIEW_EASE`] ticks' share of `top` (`past`: what is left over).
+fn ease(off: i32, speed: &mut i32, past: &mut i32, top: i32) -> i32 {
+    let top = top * VIEW_FINE;
+    let wanted = ((off * VIEW_FINE - *past) / VIEW_EASE).clamp(-top, top);
+    let step = top / VIEW_EASE;
+    *speed += (wanted - *speed).clamp(-step, step);
+    let along = *past + *speed;
+    *past = along.rem_euclid(VIEW_FINE);
+    along.div_euclid(VIEW_FINE)
+}
+
+/// The movement keys (forward, strafe) nearest to walking along `toward` while looking along
+/// `view` (binary yaws), as a person presses them: one of eight ways.
+const fn walk(view: u16, toward: u16) -> (i8, i8) {
+    match toward.wrapping_sub(view).wrapping_add(4_096) >> 13 {
+        0 => (1, 0),
+        1 => (1, -1),
+        2 => (0, -1),
+        3 => (-1, -1),
+        4 => (-1, 0),
+        5 => (-1, 1),
+        6 => (0, 1),
+        _ => (1, 1),
+    }
+}
+
 /// The signed turn from `from` to `to`, shortest way round.
 const fn turn(from: u16, to: u16) -> i32 {
     to.wrapping_sub(from) as i16 as i32
@@ -234,9 +355,14 @@ impl Bot {
             rng: Rng::from_state(mix(seed ^ mix(slot as u64) ^ mix((tick as u64) << 8))),
             yaw: 0,
             pitch: 0,
+            turning: (0, 0),
+            past: (0, 0),
             target: None,
             spotted_at: 0,
             error: (0, 0),
+            error_goal: (0, 0),
+            sought: 0,
+            pursuit: 0,
             error_until: 0,
             strafe: 1,
             strafe_until: 0,
@@ -265,6 +391,8 @@ impl Bot {
     pub fn spawned(&mut self, yaw: u16) {
         self.yaw = yaw;
         self.pitch = 0;
+        self.turning = (0, 0);
+        self.past = (0, 0);
         self.target = None;
         self.waypoint = None;
         self.stuck = 0;
@@ -316,8 +444,15 @@ impl Bot {
         i32::try_from(span).unwrap_or(0) - i32::try_from(bound).unwrap_or(0)
     }
 
-    /// The nearest living fighter in sight of `eye`, if any (not a teammate).
-    fn spot(me: usize, eye: Vec3i, sights: &[Sight], world: &World) -> Option<usize> {
+    /// The nearest living fighter in sight of `eye`, if any (not a teammate). It stays with
+    /// `current` until another is half again as near.
+    fn spot(
+        me: usize,
+        eye: Vec3i,
+        sights: &[Sight],
+        world: &World,
+        current: Option<usize>,
+    ) -> Option<usize> {
         let mut best: Option<(usize, i64)> = None;
         let team = sights[me].team;
         for (other, sight) in sights.iter().enumerate() {
@@ -327,7 +462,15 @@ impl Bot {
             };
             let d = [center.x - eye.x, center.y - eye.y, center.z - eye.z].map(i64::from);
             let squared = d.iter().map(|axis| axis * axis).sum::<i64>();
-            if squared > SIGHT_UNITS * SIGHT_UNITS || best.is_some_and(|(_, b)| b <= squared) {
+            if squared > SIGHT_UNITS * SIGHT_UNITS {
+                continue;
+            }
+            let squared = if current == Some(other) {
+                squared * 4 / 9
+            } else {
+                squared
+            };
+            if best.is_some_and(|(_, b)| b <= squared) {
                 continue;
             }
             #[allow(clippy::cast_precision_loss)]
@@ -363,7 +506,7 @@ impl Bot {
             return Intent::IDLE;
         };
         if (tick + me as u32).is_multiple_of(SCAN_TICKS) {
-            let spotted = Self::spot(me, eye, sights, world);
+            let spotted = Self::spot(me, eye, sights, world, self.target);
             if spotted != self.target {
                 self.target = spotted;
                 self.spotted_at = tick;
@@ -422,11 +565,14 @@ impl Bot {
             }) {
             Some(target) => self.fight(me, (eye, target), (world, arena), copies, sights[me], tick),
             // The weapon on its rope is a second away.
-            None if sights[me].pulling => Intent {
-                yaw: self.yaw,
-                pitch: self.pitch,
-                ..Intent::IDLE
-            },
+            None if sights[me].pulling => {
+                self.rest();
+                Intent {
+                    yaw: self.yaw,
+                    pitch: self.pitch,
+                    ..Intent::IDLE
+                }
+            }
             None if let Some((station, approach)) = sights[me].supplies => {
                 let feet = Vec3i::new(
                     center.x,
@@ -434,8 +580,10 @@ impl Bot {
                     center.z,
                 );
                 if station.reach(feet).is_some() {
+                    self.face(self.yaw, 0);
                     Intent {
                         yaw: self.yaw,
+                        pitch: self.pitch,
                         resupply: true,
                         ..Intent::IDLE
                     }
@@ -532,14 +680,44 @@ impl Bot {
         intent
     }
 
+    /// Its view eases toward `yaw` and `pitch`.
     fn face(&mut self, yaw: u16, pitch: i16) {
-        self.yaw = turned(
-            self.yaw,
-            turn(self.yaw, yaw).clamp(-TURN_PER_TICK, TURN_PER_TICK),
+        let around = ease(
+            turn(self.yaw, yaw),
+            &mut self.turning.0,
+            &mut self.past.0,
+            TURN_PER_TICK,
         );
-        let step =
-            (i32::from(pitch) - i32::from(self.pitch)).clamp(-PITCH_PER_TICK, PITCH_PER_TICK);
-        self.pitch = i16::try_from(i32::from(self.pitch) + step).unwrap_or(0);
+        self.yaw = turned(self.yaw, around);
+        let up = ease(
+            i32::from(pitch) - i32::from(self.pitch),
+            &mut self.turning.1,
+            &mut self.past.1,
+            PITCH_PER_TICK,
+        );
+        self.pitch = i16::try_from(i32::from(self.pitch) + up)
+            .unwrap_or(0)
+            .clamp(-MAX_PITCH, MAX_PITCH);
+    }
+
+    /// Its view comes to rest where it looks.
+    fn rest(&mut self) {
+        self.face(self.yaw, self.pitch);
+    }
+
+    /// Where its hand is off by this tick, a while after it spotted its target.
+    fn wander_aim(&mut self, tick: u32) {
+        if tick >= self.error_until {
+            let since = (tick - self.spotted_at).min(AIM_SETTLE_TICKS);
+            let far = |bound: u32| bound * (2 * AIM_SETTLE_TICKS - since) / AIM_SETTLE_TICKS;
+            self.error_goal = (
+                self.signed(far(AIM_ERROR_YAW)),
+                self.signed(far(AIM_ERROR_PITCH)),
+            );
+            self.error_until = tick + AIM_ERROR_TICKS;
+        }
+        self.error.0 += (self.error_goal.0 - self.error.0) / AIM_DRIFT;
+        self.error.1 += (self.error_goal.1 - self.error.1) / AIM_DRIFT;
     }
 
     pub(crate) const fn between_fights(&self) -> bool {
@@ -602,10 +780,7 @@ impl Bot {
         let (dx, dy, dz) = (target.x - eye.x, target.y - eye.y, target.z - eye.z);
         let run = i32::try_from(trig::xz_length(dx, dz)).unwrap_or(i32::MAX);
         let distance = i64::from(run).max(i64::from(dy.abs()));
-        if tick >= self.error_until {
-            self.error = (self.signed(AIM_ERROR_YAW), self.signed(AIM_ERROR_PITCH));
-            self.error_until = tick + AIM_ERROR_TICKS;
-        }
+        self.wander_aim(tick);
         // It puts its reticle (the camera's centre ray, [`aim::at`]) on the target.
         #[allow(clippy::cast_precision_loss)]
         let units = |at: Vec3i| [at.x as f32, at.y as f32, at.z as f32];
@@ -614,36 +789,19 @@ impl Bot {
         let pitch = i16::try_from(i32::from(aim_pitch) + self.error.1)
             .unwrap_or(0)
             .clamp(-MAX_PITCH, MAX_PITCH);
-        self.face(yaw, pitch);
-        let odd = me % 2 == 1;
-        let weapon = if distance < FLAME_RANGE_UNITS {
-            Weapon::Flamethrower
-        } else if distance < RIFLE_RANGE_UNITS {
-            if odd {
-                Weapon::Shotgun
-            } else {
-                Weapon::EnergyRifle
-            }
-        } else if distance < ROCKET_RANGE_UNITS {
-            if odd {
-                Weapon::Laser
-            } else {
-                Weapon::RocketLauncher
-            }
-        } else {
-            Weapon::RailGun
-        };
-        // A weapon part it has lost: the first gun it can still fire instead. It asks for the
-        // weapon, and the host picks the copy (shooter#125, [`crate::weapons::resolve`]): the
-        // one it holds while that one is still on, else the first copy it still has.
-        let weapon = if armed(weapon) {
-            weapon
-        } else {
-            Weapon::ROTATION
-                .into_iter()
-                .find(|gun| armed(*gun))
-                .unwrap_or(Weapon::EnergyBlade)
-        };
+        // Its view keeps up with a target that crosses it, once it has seen it move a while.
+        let crossed = turn(self.sought, aim_yaw).clamp(-PURSUIT_PER_TICK, PURSUIT_PER_TICK);
+        self.sought = aim_yaw;
+        self.pursuit += (crossed * VIEW_FINE - self.pursuit) / PURSUIT_TICKS;
+        self.face(turned(yaw, self.pursuit * VIEW_EASE / VIEW_FINE), pitch);
+        // The gun for the range, or the next best it can still fire (a part lost, a magazine
+        // empty). It asks for the weapon, and the host picks the copy (shooter#125,
+        // [`crate::weapons::resolve`]): the one it holds while that one is still on, else the
+        // first copy it still has.
+        let weapon = guns_for(distance, me % 2 == 1)
+            .into_iter()
+            .find(|gun| armed(*gun))
+            .unwrap_or(Weapon::EnergyBlade);
         if tick >= self.strafe_until {
             self.strafe = if self.rng.below(2) == 0 { -1 } else { 1 };
             if own.heading.is_none() {
@@ -695,7 +853,9 @@ impl Bot {
             }
             None => (range, self.strafe, self.rng.below(90) == 0, true),
         };
-        let on_target = turn(self.yaw, yaw).abs() < FIRE_CONE && facing;
+        let on_target = turn(self.yaw, yaw).abs() < FIRE_CONE
+            && (i32::from(self.pitch) - i32::from(pitch)).abs() < FIRE_CONE
+            && facing;
         let ready = on_target && tick >= self.spotted_at + REACTION_TICKS;
         Intent {
             forward,
@@ -752,13 +912,16 @@ impl Bot {
             ..Intent::IDLE
         };
         match loot.way {
-            Way::Here => Intent {
-                rebuild: Some(Rebuild::Mount {
-                    item: loot.id,
-                    at: loot.mount,
-                }),
-                ..still(self)
-            },
+            Way::Here => {
+                self.rest();
+                Intent {
+                    rebuild: Some(Rebuild::Mount {
+                        item: loot.id,
+                        at: loot.mount,
+                    }),
+                    ..still(self)
+                }
+            }
             Way::Hook { ready } => {
                 #[allow(clippy::cast_precision_loss)]
                 let units = |at: Vec3i| [at.x as f32, at.y as f32, at.z as f32];
@@ -929,13 +1092,15 @@ impl Bot {
         let yaw = trig::yaw_from_vector(point.x - feet.x, point.z - feet.z).unwrap_or(self.yaw);
         self.face(yaw, 0);
         // On wheels or tracks alone it steers its chassis there itself (shooter#58).
-        let (forward, strafe) = heading.map_or((1, 0), |heading| steer(heading, yaw, 1));
+        // On legs it walks straight there while its view still comes round.
+        let (forward, strafe) =
+            heading.map_or_else(|| walk(self.yaw, yaw), |heading| steer(heading, yaw, 1));
         Intent {
             forward,
             strafe,
             yaw: self.yaw,
             pitch: self.pitch,
-            sprint: heading.is_none(),
+            sprint: heading.is_none() && forward > 0,
             ..Intent::IDLE
         }
     }
@@ -1036,6 +1201,45 @@ pub const fn steer(heading: u16, toward: u16, forward: i8) -> (i8, i8) {
 mod tests {
     use super::*;
     use crate::Piece;
+
+    /// Turned right round, its view gathers speed, never outruns its limit, eases onto its mark
+    /// without passing it and stays there.
+    #[test]
+    fn a_view_eases_onto_its_mark() {
+        let mut bot = Bot::new(1, 0, 0);
+        let (mark, pitch) = (30_000u16, -6_000i16);
+        let (mut last, mut speed) = ((0u16, 0i16), (0, 0));
+        for tick in 0..120 {
+            bot.face(mark, pitch);
+            let now = (
+                turn(last.0, bot.yaw),
+                i32::from(bot.pitch) - i32::from(last.1),
+            );
+            assert!(
+                (now.0 - speed.0).abs() <= TURN_PER_TICK / VIEW_EASE + 1,
+                "{tick}: {now:?}"
+            );
+            assert!(
+                (now.1 - speed.1).abs() <= PITCH_PER_TICK / VIEW_EASE + 1,
+                "{tick}: {now:?}"
+            );
+            assert!((0..=TURN_PER_TICK).contains(&now.0), "{tick}: {now:?}");
+            assert!((-PITCH_PER_TICK..=0).contains(&now.1), "{tick}: {now:?}");
+            (last, speed) = ((bot.yaw, bot.pitch), now);
+        }
+        assert!(turn(bot.yaw, mark).abs() <= 1 && (bot.pitch - pitch).abs() <= 1);
+    }
+
+    #[test]
+    fn a_walk_goes_where_it_means_to_whichever_way_the_view_points() {
+        for off in 0..=u16::MAX {
+            let (forward, strafe) = walk(0, off);
+            let (x, z) = (f64::from(-strafe), f64::from(forward));
+            let along = x.atan2(z).rem_euclid(std::f64::consts::TAU);
+            let wanted = f64::from(off) / 65_536. * std::f64::consts::TAU;
+            assert!((along - wanted).cos() > 0.92, "{off}: {forward} {strafe}");
+        }
+    }
 
     #[test]
     fn a_flank_needs_a_clear_route_and_can_break_sight_when_hurt() {

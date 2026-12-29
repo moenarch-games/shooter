@@ -554,7 +554,11 @@ fn a_bot_match_with_a_combustion_bot_is_bounded_and_deterministic() {
                 assert_eq!(flow.made, flow.burned * pool.electricity_per_fuel());
             }
             let stoker = &session.fighters[1];
-            assert_eq!(stoker.build, STOKER, "a bot keeps its build across lives");
+            // In a life it may mount what it finds.
+            assert_eq!(
+                stoker.configured, STOKER,
+                "a bot keeps its build across lives"
+            );
             fueled |= stoker.alive() && stoker.flow.fueled > 0;
             trace.push(
                 session

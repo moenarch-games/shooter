@@ -1393,6 +1393,14 @@ whether resupply locks movement or firing (Q2.i123.3).
   a gallery got lost. Two-minute 12-bot matches: about 20 weapons mounted (was none), about 1 %
   of living time stranded without power (was 8 %). Bots still never self-destruct. Provisional: the
   distances and thresholds. `session::forage`; tests in `tests/foraging.rs`.
+- **Bots turn and miss as people do** (owner, 2026-12-29; refines D2.8): a bot's view gathers speed
+  and eases out, at most 270° a second round and 135° up or down (it turned at up to 690° a second
+  from one tick to the next). It keeps up with a target that crosses it, but its hand drifts up to
+  5.5° off (3.3° up or down), twice that when it has just spotted someone. It stays with its target
+  until another is half again as near, fires the next best gun for the range when it lacks the
+  first, and on legs walks where it means to while its view still comes round. In twelve 90 s
+  preset matches the SMG hit 48 % of its rounds (was 59 %), the laser 38 % of its ticks (was
+  52 %), with 209 kills (was 266). Provisional: the numbers. Replay format 47. `bots::ease`.
 - **No weight limit in a match** (owner, 2026-12-28; refines D2.i184.1): the build points and the
   load bound only the robot a fighter starts with. In a match a mount passes every other rule
   (`robot::FIELD`: sockets, footprints, 32 parts), and the locomotion never carries more than the

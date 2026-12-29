@@ -1233,7 +1233,7 @@ explain blocked shots, show supplies gained and identify active arena modules.
 Arena modules activate on collection and use no bag slot.
 
 Build validation and load handling must match on hosts and clients. Use wire version 56
-and replay format 46. The offscreen
+and replay format 47. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 
@@ -1569,9 +1569,9 @@ robot's shared energy pool (owner option B on #62).
 Bots are deliberately beatable and fully deterministic (seeded): they walk between spawn points
 and the map's waypoints (wall gaps, doorways, ramp ends, the decks, the platforms), taking only straight
 walks no wall or ramp side blocks (pressed against a wall, with no such walk, the nearest point),
-spot the nearest fighter in sight, react after 0.35 s, turn their view horizontally at up to 12 rad/s and aim with a few
+spot the nearest fighter in sight, react after 0.35 s, ease their view round at up to 270° a second and aim with a few
 degrees of wandering error, strafing as they fire; the flamethrower inside 5 m, the SMG (even
-slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off,
+slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off (the next best of the guns they have),
 and inside 3 m they rush in and swing the blade. With no loaded guns left, a bot with a
 blade closes on an opponent at its level. Otherwise it keeps navigating the map.
 
