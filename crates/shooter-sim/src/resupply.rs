@@ -28,6 +28,7 @@
 //! shooter's provisional defaults (Atlas Q2.i123.2), not owner-approved balance.
 
 use crate::TICK_HZ;
+use crate::arena::{Arena, Piece};
 use crate::energy::{MILLI, Pool};
 use crate::physics::Vec3i;
 use crate::robot::Ammo;
@@ -117,6 +118,124 @@ impl Station {
         let (dx, dy, dz) = (i64::from(dx), i64::from(dy), i64::from(dz));
         Some(dx * dx + dy * dy + dz * dz)
     }
+}
+
+/// The room a station's machine takes (units): half its width, how far from the pad's middle its
+/// front and its back are, and its height. The clients' models keep within it
+/// (`shooter_client::stations`).
+pub const HALF_WIDTH: i32 = 78;
+pub const FRONT: i32 = 108;
+pub const BACK: i32 = 196;
+pub const HEIGHT: i32 = 256;
+/// How far behind a machine something solid still backs it.
+const BACKING: i32 = 80;
+
+/// The solid parts of a machine: the cabinet and the sign over it, each as half its width, how
+/// far out from the pad's middle it reaches and its heights. A hose or a charge arm sticks out.
+const SOLID: [(i32, [i32; 2], [i32; 2]); 2] = [
+    (64, [130, BACK], [0, 180]),
+    (36, [176, BACK], [180, HEIGHT]),
+];
+
+/// The sides of a pad a machine may stand on, as unit steps from its middle.
+const SIDES: [Vec3i; 4] = [
+    Vec3i::new(0, 0, -1),
+    Vec3i::new(1, 0, 0),
+    Vec3i::new(0, 0, 1),
+    Vec3i::new(-1, 0, 0),
+];
+
+impl Station {
+    /// The box between two distances `out` along `side`, `half` wide to either side, between two
+    /// `heights` over the pad.
+    #[must_use]
+    pub fn beside(&self, side: Vec3i, half: i32, out: [i32; 2], heights: [i32; 2]) -> Piece {
+        let middle = (out[0] + out[1]) / 2;
+        let deep = (out[1] - out[0]) / 2;
+        Piece::Block {
+            center: Vec3i::new(
+                self.center.x + side.x * middle,
+                self.center.y + (heights[0] + heights[1]) / 2,
+                self.center.z + side.z * middle,
+            ),
+            half: Vec3i::new(
+                side.x.abs() * deep + side.z.abs() * half,
+                (heights[1] - heights[0]) / 2,
+                side.z.abs() * deep + side.x.abs() * half,
+            ),
+        }
+    }
+
+    /// The solid parts of its machine standing on `side`.
+    fn machine(&self, side: Vec3i) -> [Piece; 2] {
+        SOLID.map(|(half, out, heights)| self.beside(side, half, out, heights))
+    }
+
+    /// The side of its pad its machine stands on in `arena`, as a unit step. None where there is
+    /// no machine: the arena kit's own housing stands on the station, or it was never housed.
+    #[must_use]
+    pub fn back(&self, arena: &Arena) -> Option<Vec3i> {
+        SIDES.into_iter().find(|&side| {
+            self.machine(side)
+                .iter()
+                .all(|part| arena.pieces.contains(part))
+        })
+    }
+
+    /// The best side of its pad for its machine: one with room for it and ground under it, if
+    /// possible with something solid behind it, else the one farthest from the arena's middle,
+    /// where fewer routes pass. Twins half a turn apart choose alike.
+    fn side(&self, arena: &Arena) -> Vec3i {
+        let c = self.center;
+        let reaches = |side, half, out, heights| {
+            let part = self.beside(side, half, out, heights);
+            arena.pieces.iter().any(|piece| overlap(piece, &part))
+        };
+        SIDES
+            .into_iter()
+            .max_by_key(|&side| {
+                let room = !reaches(side, HALF_WIDTH, [FRONT, BACK], [10, HEIGHT]);
+                // Up on a deck, its outer edge has to be over the deck too.
+                let ground = c.y == 0 || reaches(side, 1, [BACK - 10, BACK], [-20, 0]);
+                let backed = reaches(side, 1, [BACK, BACK + BACKING], [30, 90]);
+                (
+                    room && ground,
+                    room && backed,
+                    side.x * c.x + side.z * c.z,
+                    side.z * c.x - side.x * c.z,
+                )
+            })
+            .expect("four sides")
+    }
+}
+
+/// Whether the boxes round two pieces overlap, by more than a shared face.
+fn overlap(a: &Piece, b: &Piece) -> bool {
+    let (at, to, reach, half) = (a.center(), b.center(), a.half(), b.half());
+    (at.x - to.x).abs() < reach.x + half.x
+        && (at.y - to.y).abs() < reach.y + half.y
+        && (at.z - to.z).abs() < reach.z + half.z
+}
+
+/// `arena` with a solid machine at every station, for the maps without the arena kit's own
+/// housings. They are fixed pieces, so they go before the destructible placements'
+/// ([`crate::scenery`]).
+#[must_use]
+pub(crate) fn housed(mut arena: Arena) -> Arena {
+    let breakable: usize = arena
+        .placements
+        .iter()
+        .filter(|placement| placement.destructible)
+        .map(|placement| placement.pieces().len())
+        .sum();
+    let machines: Vec<Piece> = arena
+        .stations
+        .iter()
+        .flat_map(|station| station.machine(station.side(&arena)))
+        .collect();
+    let fixed = arena.pieces.len() - breakable;
+    arena.pieces.splice(fixed..fixed, machines);
+    arena
 }
 
 /// A robot being served: the station's index on its map and how many ticks in a row it has been

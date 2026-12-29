@@ -1153,8 +1153,8 @@ stations come in opposing pairs, at least 5 m from spawn points. Cyan stations
 recharge batteries, amber stations refill fuel and red stations supply ammunition.
 A charger, a fuel pump or an ammunition rack stands at the edge of each station's pad, with
 its back to a wall or cover where there is one ([captures](docs/captures/stations/)). The pad's lit corners show the reach and the
-icon on the sign and floor shows the resource. These machines have no collision. On Split and
-Cargo the arena kit's solid housings stand there instead.
+icon on the sign and floor shows the resource. The machines are solid and stop robots and shots. On Split and
+Cargo the arena kit's own housings stand there instead.
 
 Each station also offers a full-health weapon. Find lasers at charging stations,
 flamethrowers at fuel stops and shotguns at ammunition stations. On the outer

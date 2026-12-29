@@ -603,11 +603,11 @@ whether resupply locks movement or firing (Q2.i123.3).
   (the works: energy by the floor's generators, fuel by the corridor containers, ammunition in the
   floor's cells under the mezzanines' open ends; the proving cell: energy at the galleries' far
   ends, fuel and ammunition either side of the stage's ramps; the drydock: energy on the corridor
-  floor, fuel in the outer lanes, ammunition on the dock gantries); none on the greybox maps. A
-  station has no collision and no kit module (the kit has no resupply props: a plate as wide as
-  its reach in its resource's colour and a glowing beacon, drawn by the client; since 2026-12-29
-  a charger, a pump or an ammunition rack on a marked pad, `shooter_client::stations`), so no route or
-  sightline changed. A new held binding (`robot.resupply`, X; the touch bar's Resupply), not G,
+  floor, fuel in the outer lanes, ammunition on the dock gantries); none on the greybox maps. It
+  shipped as a plate as wide as its reach with a glowing beacon and no collision. Since
+  2026-12-29 a charger, a pump or an ammunition rack stands at the edge of a marked pad, solid at
+  the owner's request (`resupply::housed`: two fixed pieces each, on the side with room and a wall or
+  cover behind; wire 55, replay format 45). A new held binding (`robot.resupply`, X; the touch bar's Resupply), not G,
   which is salvage's press (D2.i184.1). While it is held within a station's reach (4 m square,
   1 m up or down) the host refills a tick at a time (30 electricity or 120 fuel a second, one
   round of each type with a magazine five times a second), never past the connected storage;

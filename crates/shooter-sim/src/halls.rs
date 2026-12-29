@@ -5,7 +5,7 @@ use crate::{
     machinery::{Belt, Lift, Machinery},
     physics::{RampRise, Vec3i},
     pickups::{ArenaModule, ModulePad},
-    resupply::{Resource, Station},
+    resupply::{Resource, Station, housed},
     trig::yaw_from_vector,
 };
 
@@ -208,7 +208,7 @@ impl Hall {
             }
         }
         let first = spawns.remove(0);
-        Arena {
+        housed(Arena {
             half_size: self.depth * 50,
             pieces,
             placements: rooms.parts,
@@ -257,6 +257,6 @@ impl Hall {
                     module: ArenaModule::Thrusters,
                 },
             ],
-        }
+        })
     }
 }

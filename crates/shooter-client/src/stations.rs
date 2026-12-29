@@ -1,9 +1,7 @@
 //! The resupply stations as they are drawn (shooter#129): a charger, a fuel pump and an ammunition
 //! rack, each at the edge of a pad as wide as the station's reach, with its resource's icon on a
-//! lit sign above and on the floor. Modelled and baked by `scripts/station-models.sh`. They have
-//! no collision, as the simulation has none there, so a machine stands with its back to a wall or
-//! cover where there is one ([`back`]). The arena kit's own housings, which are solid, keep the
-//! stations they are placed on.
+//! lit sign above and on the floor. Modelled and baked by `scripts/station-models.sh`. The
+//! simulation places the machines and makes them solid ([`Station::back`]).
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, StandardMaterial, World};
 use crate::robots::detail::View;
 use crate::scene::{glowing, metres, station_tint};
@@ -22,15 +20,6 @@ const SURFACE: [&[u8]; 3] = [
 /// The lights' glow (cd/m², like the jump pads' plates).
 const NITS: f32 = 3_000.0;
 
-/// The room a machine takes (units), its back toward -Z: half its width, how far behind the pad's
-/// middle its front and its back are, and its height.
-const HALF_WIDTH: i32 = 78;
-const FRONT: i32 = 109;
-const BACK: i32 = 196;
-const HEIGHT: i32 = 256;
-/// How far behind a machine something solid still backs it.
-const BACKING: i32 = 80;
-
 /// The node a resource's pieces are named by.
 const fn node(resource: Resource) -> &'static str {
     match resource {
@@ -40,13 +29,13 @@ const fn node(resource: Resource) -> &'static str {
     }
 }
 
-/// The stations drawn here: those without one of the kit's housings.
-fn open(arena: &Arena) -> impl Iterator<Item = &Station> {
-    arena.stations.iter().filter(|station| {
-        !arena.placements.iter().any(|placement| {
-            placement.at == station.center && placement.module.key().starts_with("arena.station-")
-        })
-    })
+/// The stations with a machine of their own in `arena`, and the side of the pad it stands on. The
+/// kit's housings keep the stations they are placed on.
+fn open(arena: &Arena) -> impl Iterator<Item = (&Station, Vec3i)> {
+    arena
+        .stations
+        .iter()
+        .filter_map(|station| Some((station, station.back(arena)?)))
 }
 
 /// Whether `arena` has stations to draw here.
@@ -128,8 +117,8 @@ impl StationArt {
         instances: &mut Vec<InstanceId>,
     ) -> Vec<Machine> {
         let mut machines = Vec::new();
-        for station in open(arena) {
-            let back = metres(back(arena, station));
+        for (station, back) in open(arena) {
+            let back = metres(back);
             let turn = Quat::from_rotation_y((-back.x).atan2(-back.z));
             let world_from_local = Mat4::from_rotation_translation(turn, metres(station.center));
             let (parts, far) = self.0[usize::from(station.resource.tag())];
@@ -152,95 +141,14 @@ impl StationArt {
     }
 }
 
-/// Whether a piece of `arena` reaches into the box from `low` to `high`.
-fn solid(arena: &Arena, low: Vec3i, high: Vec3i) -> bool {
-    arena.pieces.iter().any(|piece| {
-        let (center, half) = (piece.center(), piece.half());
-        center.x - half.x < high.x
-            && center.x + half.x > low.x
-            && center.y - half.y < high.y
-            && center.y + half.y > low.y
-            && center.z - half.z < high.z
-            && center.z + half.z > low.z
-    })
-}
-
-/// The side of its pad `station`'s machine stands on, as a unit step: one with room for it and
-/// ground under it, best with something solid behind it, else the one farthest from the arena's
-/// middle, where fewer routes pass.
-fn back(arena: &Arena, station: &Station) -> Vec3i {
-    let c = station.center;
-    // The box between two distances out along `side`, `half` wide, between two heights.
-    let reaches = |side: Vec3i, [near, far]: [i32; 2], half: i32, [low, high]: [i32; 2]| {
-        let across = |a: i32, step: i32, wide: i32| {
-            let (p, q) = (a + step * near, a + step * far);
-            (p.min(q) - wide * half, p.max(q) + wide * half)
-        };
-        let (x0, x1) = across(c.x, side.x, side.z.abs());
-        let (z0, z1) = across(c.z, side.z, side.x.abs());
-        solid(
-            arena,
-            Vec3i::new(x0, c.y + low, z0),
-            Vec3i::new(x1, c.y + high, z1),
-        )
-    };
-    [(0, -1), (1, 0), (0, 1), (-1, 0)]
-        .map(|(x, z)| Vec3i::new(x, 0, z))
-        .into_iter()
-        .max_by_key(|&side| {
-            let room = !reaches(side, [FRONT, BACK], HALF_WIDTH, [10, HEIGHT]);
-            // Up on a deck, its outer edge has to be over the deck too.
-            let ground = c.y == 0 || reaches(side, [BACK - 10, BACK], 1, [-20, -1]);
-            let backed = reaches(side, [BACK, BACK + BACKING], 1, [30, 90]);
-            (room && ground, room && backed, side.x * c.x + side.z * c.z)
-        })
-        .expect("four sides")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use render_engine::glam::Vec3;
     use shooter_sim::MapId;
+    use shooter_sim::resupply::{BACK, FRONT, HALF_WIDTH, HEIGHT};
 
-    /// Every drawn machine has room where it stands, and on a deck the deck under it.
-    #[test]
-    fn machines_stand_clear_of_the_arena() {
-        let mut backed = 0;
-        for map in MapId::ALL {
-            let arena = map.arena();
-            for station in open(&arena) {
-                let side = back(&arena, station);
-                let across = Vec3i::new(side.z.abs(), 0, side.x.abs());
-                let corner = |out: i32, wide: i32, up: i32| {
-                    Vec3i::new(
-                        station.center.x + side.x * out + across.x * wide,
-                        station.center.y + up,
-                        station.center.z + side.z * out + across.z * wide,
-                    )
-                };
-                let (a, b) = (
-                    corner(FRONT, -HALF_WIDTH, 10),
-                    corner(BACK, HALF_WIDTH, HEIGHT),
-                );
-                let low = Vec3i::new(a.x.min(b.x), a.y, a.z.min(b.z));
-                let high = Vec3i::new(a.x.max(b.x), b.y, a.z.max(b.z));
-                assert!(
-                    !solid(&arena, low, high),
-                    "{map}: {station:?} faces {side:?}"
-                );
-                let behind = corner(BACK + BACKING, 0, 60);
-                backed += usize::from(solid(
-                    &arena,
-                    Vec3i::new(behind.x.min(low.x), behind.y, behind.z.min(low.z)),
-                    Vec3i::new(behind.x.max(high.x), behind.y + 1, behind.z.max(high.z)),
-                ));
-            }
-        }
-        assert!(backed > 0, "none stands against a wall");
-    }
-
-    /// The machine a robot sees is where [`back`] looked for room, its pad is as wide as the
+    /// The machine a robot sees keeps to the room the simulation gave it, its pad is as wide as the
     /// station's reach, and all three cast one shadow each.
     #[test]
     fn stations_match_their_reach_and_share_batches() {
