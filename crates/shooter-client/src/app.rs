@@ -2337,7 +2337,6 @@ impl App {
                     .take_collect()
                     .then_some(shooter_sim::salvage::Rebuild::Collect),
                 // Held within a station's reach, refills there (shooter#129); the host decides.
-                resupply: self.controls.resupply_held(),
             }
         };
         let Some(game) = self.game.as_mut() else {
@@ -3333,7 +3332,6 @@ impl App {
                 (bit::ALL_GUNS, guns > 1),
                 (bit::COLLECT, claimable.is_some()),
                 (bit::SALVAGE, carried),
-                (bit::RESUPPLY, resupply_here.is_some()),
                 (
                     bit::REPAIR,
                     repair.as_ref().is_some_and(|r| r.repairable > 0),
@@ -3368,7 +3366,6 @@ impl App {
         let touching = false;
         let destruct_label = self.controls.key_label(crate::controls::SELF_DESTRUCT);
         let salvage_label = self.controls.key_label(crate::controls::SALVAGE);
-        let resupply_label = self.controls.key_label(crate::controls::RESUPPLY);
         let destruct_key = if touching {
             "Destruct"
         } else {
@@ -3435,11 +3432,6 @@ impl App {
                 resource,
                 state,
                 scene::station_tint(resource),
-                if touching {
-                    "Resupply"
-                } else {
-                    &resupply_label
-                },
                 width,
                 height,
             ));

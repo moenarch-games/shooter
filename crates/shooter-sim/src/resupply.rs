@@ -1,13 +1,14 @@
 //! Arena resupply stations (Atlas D2.i123.6, shooter#129): energy, fuel and ammunition refill
-//! points placed on a map as tactical objectives. A robot refills at one only while its person
-//! holds the resupply binding within the station's reach: deliberate, exposed and positional,
-//! never instant collection or a passive recharge for standing near it.
+//! points placed on a map as tactical objectives. A robot refills at one by itself while it
+//! stands still on the ground within the station's reach (owner, 2026-12-29; until then a key was
+//! held): exposed and positional, never instant and never in passing. Standing still is asking for no
+//! move; looking around, aiming and firing are free.
 //!
 //! Where the stations are is map data ([`Station`] anchors on [`crate::Arena::stations`]); the
 //! host owns the rest, one fixed tick at a time ([`crate::Session`]), after the module pads and
 //! the salvage:
 //!
-//! - **Claims.** While a round is played, every living robot whose resupply is held claims the
+//! - **Claims.** While a round is played, every living robot that stands still claims the
 //!   nearest station whose reach its feet are in ([`Station::reach`]; a tie goes to the lower
 //!   station index), if its connected storage can take some of that station's resource now
 //!   ([`room`]): a full robot, or one without the storage (no fuel tank connected, no magazine of
@@ -17,12 +18,11 @@
 //!   station is fought over, and nothing is ever granted twice.
 //! - **Refill.** The robot served gets [`ENERGY_PER_TICK`] electricity, [`FUEL_PER_TICK`] fuel or,
 //!   every [`AMMO_INTERVAL_TICKS`]th tick it is served in a row, one round of each ammunition type
-//!   it has room for, never past what its connected batteries, tanks and magazines hold. Letting
-//!   go, leaving the reach, dying, a lost tank or the end of the round stop it at once; nothing
+//!   it has room for, never past what its connected batteries, tanks and magazines hold. Moving
+//!   on, leaving the reach, dying, a lost tank or the end of the round stop it at once; nothing
 //!   carries over but what was put in.
-//! - **No restriction.** Resupplying does not lock movement or firing (the simplest option, Atlas
-//!   Q2.i123.3 stays open for playtests): a robot that moves off or is pushed away just leaves
-//!   the reach.
+//! - **No restriction.** Resupplying does not lock movement or firing: a robot that moves off just
+//!   stops refilling.
 //!
 //! Every station is always available (no stock, no cooldown). The rates and the reach are the
 //! shooter's provisional defaults (Atlas Q2.i123.2), not owner-approved balance.

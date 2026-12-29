@@ -375,6 +375,32 @@ pub fn stride_offset(build: &Assembly, attached: impl Fn(usize) -> bool) -> Opti
     crate::trig::yaw_from_vector(-right, forward)
 }
 
+/// How many of `build`'s connected legs, wheels and tracks (those `attached` says are) reach the
+/// ground it stands on: their lowest point at rest is within 10 cm of the lowest of them. A
+/// wheel on the roof carries nothing. Whether the robot is on the ground at all is its footing.
+#[must_use]
+pub fn grounded_drives(build: &Assembly, attached: impl Fn(usize) -> bool) -> u8 {
+    const SLACK_UNITS: f32 = 10.0;
+    let bottoms: Vec<f32> = placements(build)
+        .iter()
+        .zip(build.parts())
+        .enumerate()
+        .filter(|(index, (_, part))| {
+            matches!(part_type(part).kind, Kind::Locomotion(_)) && attached(*index)
+        })
+        .map(|(_, (placement, _))| {
+            let rotation = rotation_of(placement.orientation);
+            let reach: f32 = (0..3)
+                .map(|axis| rotation.0[axis][1].abs() * placement.half_extents[axis])
+                .sum();
+            placement.centre[1] - reach
+        })
+        .collect();
+    let ground = bottoms.iter().copied().fold(f32::INFINITY, f32::min) + SLACK_UNITS;
+    let standing = bottoms.iter().filter(|bottom| **bottom <= ground).count();
+    u8::try_from(standing).unwrap_or(u8::MAX)
+}
+
 /// Which way `build`'s connected wheels and tracks (those `attached` says are) roll, as the tank
 /// drive carries the robot (shooter#250): the level line each rolls along (square to its axle,
 /// its part's +Z) turned toward the robot's front (or, square to it, toward its right), summed,

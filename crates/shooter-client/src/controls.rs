@@ -37,11 +37,10 @@ pub const REPAIR: &str = "robot.repair";
 /// so it is pressed on purpose) or a pad's Back button arms the robot's self-destruct countdown
 /// and, pressed again during it, cancels it.
 pub const SELF_DESTRUCT: &str = "robot.selfDestruct";
-/// Salvage (shooter#184): G opens live rebuilding with nearby parts.
+/// Picks up the nearest loose part (shooter#184).
 pub const COLLECT: &str = "robot.collect";
+/// Opens live rebuilding with what is carried and nearby.
 pub const SALVAGE: &str = "robot.salvage";
-/// Resupply (shooter#129): X held within a station's reach refills its resource, a tick at a time.
-pub const RESUPPLY: &str = "robot.resupply";
 /// The grapple module (shooter#104, Atlas D2.i104.2): its own key, not a weapon in the cycle.
 /// Held, the robot's mounted grapple hooks and reels; let go, the rope goes.
 pub const GRAPPLE: &str = "robot.grapple";
@@ -129,7 +128,7 @@ fn mouse_button(button: u16) -> InputStroke {
 /// movement keys, which the robot's control layout reads for its actuators (the Workshop's
 /// controls panel edits those), and the primary trigger, which stays on the primary button (a
 /// gun's own fire bindings are the layout's too).
-pub const REBINDABLE: [&str; 19] = [
+pub const REBINDABLE: [&str; 18] = [
     JUMP,
     SPRINT,
     CROUCH,
@@ -140,7 +139,6 @@ pub const REBINDABLE: [&str; 19] = [
     PREVIOUS,
     REPAIR,
     SALVAGE,
-    RESUPPLY,
     SELF_DESTRUCT,
     SELECT[0],
     SELECT[1],
@@ -513,7 +511,7 @@ impl Keymap {
 pub fn action_registry() -> ActionRegistry {
     use AxisDirection::{Negative, Positive};
     use standard::{LEFT_X, LEFT_Y, SOUTH};
-    let actions: [(&str, &str, Vec<InputStroke>); 26] = [
+    let actions: [(&str, &str, Vec<InputStroke>); 25] = [
         (
             MOVE_FORWARD,
             "Move forward",
@@ -585,7 +583,6 @@ pub fn action_registry() -> ActionRegistry {
         ),
         (COLLECT, "Pick up a part", vec![key("KeyG")]),
         (SALVAGE, "Reassemble the robot", vec![key("KeyB")]),
-        (RESUPPLY, "Resupply at a station (hold)", vec![key("KeyX")]),
     ];
     ActionRegistry {
         actions: actions
@@ -1040,12 +1037,6 @@ impl Controls {
     #[must_use]
     pub fn grapple_held(&self) -> bool {
         self.state.is_held(GRAPPLE)
-    }
-
-    /// Resupply is held ([`RESUPPLY`]).
-    #[must_use]
-    pub fn resupply_held(&self) -> bool {
-        self.state.is_held(RESUPPLY)
     }
 
     /// Precision aim is held ([`AIM`]).

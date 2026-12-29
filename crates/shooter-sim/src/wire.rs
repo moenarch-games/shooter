@@ -986,7 +986,7 @@ pub fn encode_input(
         Some(Rebuild::Drop(_)) => 4,
         Some(Rebuild::Mount { .. }) => 8,
     };
-    out.u8(u8::from(intent.salvage) | u8::from(intent.resupply) << 1 | edit);
+    out.u8(u8::from(intent.salvage) | edit);
     match intent.rebuild {
         None => (),
         Some(Rebuild::Collect) => (),
@@ -1035,10 +1035,10 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     let yaw = input.u16()?;
     let pitch = i16::from_le_bytes(input.take()?);
     let flags = input.u8()?;
-    // The salvage press and resupply held.
+    // The salvage press and a rebuild order.
     let presses = input.u8()?;
     use crate::salvage::Rebuild;
-    let rebuild = match presses & !3 {
+    let rebuild = match presses & !1 {
         0 => None,
         12 => Some(Rebuild::Collect),
         16 => Some(Rebuild::Store(PartId(input.u8()?))),
@@ -1050,7 +1050,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         }),
         _ => return Err(WireError::Malformed("unknown input flag")),
     };
-    let (salvage, resupply) = (presses & 1 != 0, presses & 2 != 0);
+    let salvage = presses & 1 != 0;
     let select = input.select()?;
     let repair = match input.u8()? {
         NONE => None,
@@ -1082,7 +1082,6 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         destruct: flags & DESTRUCT != 0,
         salvage,
         rebuild,
-        resupply,
         select,
         repair,
         motors,

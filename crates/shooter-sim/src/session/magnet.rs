@@ -2,7 +2,7 @@
 //! Loose weapons are floor items, so give each a small pickup radius.
 use super::{
     Event, Fighter, Hitboxes, Hook, MagneticTarget, PhysicsError, Session, Weapon, aim, body_of,
-    mechanics, per_tick, salvage, slot_of, weapons, whole,
+    mechanics, per_tick, salvage, slot_of, weapons,
 };
 use crate::grapple::{RANGE_UNITS, holds_on};
 use crate::physics::Vec3i;

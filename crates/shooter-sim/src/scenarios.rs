@@ -975,8 +975,6 @@ pub fn scripted_intent(index: u8, tick: u32) -> Intent {
         // No salvage claims: the scripted match keeps its replays (shooter#184 tests claim).
         salvage: false,
         rebuild: None,
-        // No resupply: the scripted match keeps its replays (shooter#129 tests resupply).
-        resupply: false,
         // A weapon group: the parts 7 to 12 asked to fire together for 0.75 s every 4 s
         // (shooter#127; the twin rail's two rail guns at once, the rocket pod staggered by its
         // salvo limit, refused where a part is no gun).
@@ -1194,7 +1192,7 @@ impl SalvageScene {
 /// The profile run's staged resupply (shooter#129, the `resupply` scene, any kit-built map): the
 /// standard build on the map's first ammunition station, a metre off its centre facing its
 /// beacon; it fires its shotgun at the floor ahead to spend shells (its own generator keeps its
-/// electricity full, so an energy station would have nothing to give), then holds resupply from
+/// electricity full, so an energy station would have nothing to give), shuffling so that nothing refills, then stands still from
 /// [`RESUPPLY_HOLD_TICK`]. The capture just after shows the station lit and the HUD refilling,
 /// a later one the magazine full again.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1203,7 +1201,7 @@ pub struct ResupplyScene {
     pub yaw: u16,
 }
 
-/// When the staged fighter stops firing and holds resupply (ticks).
+/// When the staged fighter stops firing and stands still (ticks).
 pub const RESUPPLY_HOLD_TICK: u32 = 140;
 
 impl ResupplyScene {
@@ -1225,7 +1223,7 @@ impl ResupplyScene {
         Some(Self { feet, yaw: 8_192 })
     }
 
-    /// Its intent at `tick`: the shotgun firing at the floor, then holding resupply.
+    /// Its intent at `tick`: the shotgun firing at the floor on the move, then standing still.
     #[must_use]
     pub fn intent(self, tick: u32) -> Intent {
         Intent {
@@ -1235,7 +1233,12 @@ impl ResupplyScene {
                 crate::weapons::Weapon::Shotgun,
             )),
             fire: tick < RESUPPLY_HOLD_TICK,
-            resupply: tick >= RESUPPLY_HOLD_TICK,
+            // A step each way: on the move the station gives nothing.
+            strafe: match tick {
+                RESUPPLY_HOLD_TICK.. => 0,
+                tick if tick / 10 % 2 == 0 => 1,
+                _ => -1,
+            },
             ..Intent::IDLE
         }
     }

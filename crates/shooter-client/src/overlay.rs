@@ -1396,7 +1396,7 @@ pub fn destruct_hint(key: &str, height: u32) -> Vec<Item> {
 /// What the local robot does at the resupply station in its reach (shooter#129).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Resupply {
-    /// It has room: holding the key refills.
+    /// It has room: standing still refills.
     Ready,
     /// The station is serving it.
     Refilling,
@@ -1406,14 +1406,13 @@ pub enum Resupply {
 
 /// The resupply prompt (shooter#129) for a frame `width` × `height` pixels while the local robot
 /// stands in a station's reach: a line below the salvage prompt in the station's colour (`rgb`)
-/// naming `key` (the bound key or the touch button) and the resource, or that it is refilling,
-/// or that there is no room for it.
+/// saying to stand still for the resource, that it is refilling, or that there is no room for
+/// it.
 #[must_use]
 pub fn resupply_prompt(
     resource: shooter_sim::resupply::Resource,
     state: Resupply,
     rgb: Vec3,
-    key: &str,
     width: u32,
     height: u32,
 ) -> Vec<Item> {
@@ -1427,7 +1426,7 @@ pub fn resupply_prompt(
     let centre = width / scale / 2.0;
     let name = resource.label().to_uppercase();
     let line = match state {
-        Resupply::Ready => format!("HOLD [{key}] TO REFILL {name}"),
+        Resupply::Ready => format!("STAND STILL TO REFILL {name}"),
         Resupply::Refilling => format!("REFILLING {name}"),
         Resupply::Full => format!("NO ROOM FOR {name}"),
     };

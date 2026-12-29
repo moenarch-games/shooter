@@ -648,7 +648,7 @@ fn turned_roots() -> [shooter_sim::Assembly; 2] {
 }
 
 /// A turned root changes where the parts are, not the rules (shooter#73): the hound walks on
-/// the legged assist at a whole robot's walk and stays upright, the low rover rolls ahead on
+/// the legged assist at a four-legged robot's walk and stays upright, the low rover rolls ahead on
 /// its own wheels, and a client predicts either bit for bit from the host's snapshots, which
 /// carry the turn.
 #[test]
@@ -658,7 +658,8 @@ fn robots_on_turned_roots_walk_roll_and_are_predicted_exactly() {
     let walk_speed = WALK_SPEED_UNITS_PER_SECOND as f32 / 100.0;
     let [hound, rover] = turned_roots();
     let (speed, _) = walk(hound, false, 3);
-    assert!((speed - walk_speed).abs() < 0.3, "hound: {speed} m/s");
+    // Four legs on the ground carry it a tenth faster than two.
+    assert!((speed - 1.1 * walk_speed).abs() < 0.3, "hound: {speed} m/s");
     for build in [hound, rover] {
         // W through the robot's preset layout (the rover's wheels roll on their own motors).
         let mut session = Session::with_rules(floor(), Rules::solo()).unwrap();

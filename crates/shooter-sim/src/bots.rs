@@ -584,7 +584,6 @@ impl Bot {
                     Intent {
                         yaw: self.yaw,
                         pitch: self.pitch,
-                        resupply: true,
                         ..Intent::IDLE
                     }
                 } else {
@@ -609,8 +608,6 @@ impl Bot {
                 tick,
             ),
         };
-        // A bot can defend a station while holding the same input as a player.
-        intent.resupply |= sights[me].supplies.is_some();
         // The rope holds only while the key stays down, in a fight too.
         intent.grapple |= sights[me].pulling;
         // Backing out, the way it last strafed as it backs: on wheels or tracks turning (shooter#133:
@@ -891,7 +888,6 @@ impl Bot {
             destruct: false,
             salvage: false,
             rebuild: None,
-            resupply: false,
             // The session resolves its build's preset from its movement ([`crate::bindings`]).
             motors: crate::bindings::Motors::REST,
         }

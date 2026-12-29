@@ -1,6 +1,6 @@
 //! Resupply stations (`shooter_sim::resupply`, Atlas D2.i123.6, shooter#129): a robot refills at a
-//! station only while its resupply is held within the station's reach, a tick at a time, never
-//! past its connected storage; letting go, leaving, dying and the round's end stop it; a contested
+//! station only while it stands still within the station's reach, a tick at a time, never
+//! past its connected storage; moving, leaving, dying and the round's end stop it; a contested
 //! station serves one robot at a time (the nearest, then the lowest slot) and grants nothing twice;
 //! a robot without the storage, or one full, takes nothing and keeps nobody out; rounds come on
 //! the station's beat; the maps place paired resources in each half; and the
@@ -13,13 +13,15 @@ use shooter_sim::resupply::{
     AMMO_INTERVAL_TICKS, ENERGY_PER_TICK, FUEL_PER_TICK, Resource, Resupplying, Station,
 };
 use shooter_sim::robot::{Ammo, Assembly, BETA, PartId, STANDARD};
-use shooter_sim::wire::{decode_input, decode_snapshot, encode_input, encode_snapshot};
+use shooter_sim::wire::{decode_snapshot, encode_snapshot};
 use shooter_sim::{Arena, Input, Intent, MapId, Piece, Rules, Session, Spawn};
 
 const PEOPLE: [u32; 3] = [1, 2, 3];
 const SHELLS: usize = Ammo::Shells.index();
-const HOLD: Intent = Intent {
-    resupply: true,
+/// Standing still, and shuffling on the spot.
+const STAND: Intent = Intent::IDLE;
+const MOVE: Intent = Intent {
+    strafe: 1,
     ..Intent::IDLE
 };
 
@@ -114,19 +116,19 @@ fn step(session: &mut Session, intents: &[Intent]) {
 }
 
 #[test]
-fn holding_refills_in_reach_until_full_and_letting_go_stops() {
+fn standing_still_refills_in_reach_until_full_and_moving_stops() {
     let mut session = cell(
         vec![station(Resource::Energy, 0, -600)],
         &[unpowered(), unpowered()],
         0,
     );
     session.fighters[0].energy = 0;
-    // Standing on the station refills nothing: only holding does.
-    step(&mut session, &[]);
+    // On the move the station gives nothing.
+    step(&mut session, &[MOVE]);
     assert_eq!(session.fighters[0].energy, 0);
     assert_eq!(session.fighters[0].resupply, None);
     for served in 1..=30 {
-        step(&mut session, &[HOLD]);
+        step(&mut session, &[STAND]);
         assert_eq!(
             session.fighters[0].resupply,
             Some(Resupplying { station: 0, served })
@@ -136,35 +138,35 @@ fn holding_refills_in_reach_until_full_and_letting_go_stops() {
             u32::from(served) * ENERGY_PER_TICK
         );
     }
-    // Let go: it stops at once, and holding again starts the count afresh.
-    step(&mut session, &[]);
+    // Moving on stops it at once, and standing again starts the count afresh.
+    step(&mut session, &[MOVE]);
     assert_eq!(session.fighters[0].resupply, None);
-    assert_eq!(session.fighters[0].energy, 30 * ENERGY_PER_TICK);
-    step(&mut session, &[HOLD]);
+    assert!(session.fighters[0].energy <= 30 * ENERGY_PER_TICK);
+    step(&mut session, &[STAND]);
     assert_eq!(session.fighters[0].resupply.map(|r| r.served), Some(1));
-    // B, out of every station's reach, holds for nothing.
+    // B, out of every station's reach, stands for nothing.
     session.fighters[1].energy = 0;
-    step(&mut session, &[HOLD, HOLD]);
+    step(&mut session, &[STAND, STAND]);
     assert_eq!(session.fighters[1].resupply, None);
     assert_eq!(session.fighters[1].energy, 0);
     // A fills up to its capacity and no further; full, it is served no more.
     let capacity = session.fighters[0].pool().capacity;
     for _ in 0..=capacity / ENERGY_PER_TICK {
-        step(&mut session, &[HOLD]);
+        step(&mut session, &[STAND]);
     }
     assert_eq!(session.fighters[0].energy, capacity);
     assert_eq!(session.fighters[0].resupply, None);
     // Walking off the station leaves its reach.
     session.fighters[0].energy = 0;
     session.stand(0, [0.0, 0.0, -300.0]).unwrap();
-    step(&mut session, &[HOLD]);
+    step(&mut session, &[STAND]);
     assert_eq!(session.fighters[0].resupply, None);
     assert_eq!(session.fighters[0].energy, 0);
 }
 
 #[test]
 fn a_contested_station_serves_the_nearest_one_at_a_time() {
-    // A (100 from the centre) and C (60) both hold at one station: C is served alone, each
+    // A (100 from the centre) and C (60) both stand at one station: C is served alone, each
     // tick's refill granted once; once C is full, A's turn comes.
     let mut session = cell(
         vec![station(Resource::Energy, 100, -600)],
@@ -176,7 +178,7 @@ fn a_contested_station_serves_the_nearest_one_at_a_time() {
     session.fighters[2].energy = capacity - 3 * ENERGY_PER_TICK;
     let before = session.fighters[0].energy + session.fighters[2].energy;
     for tick in 1..=3 {
-        step(&mut session, &[HOLD, Intent::IDLE, HOLD]);
+        step(&mut session, &[STAND, Intent::IDLE, STAND]);
         assert_eq!(session.fighters[2].resupply.map(|r| r.station), Some(0));
         assert_eq!(session.fighters[0].resupply, None);
         assert_eq!(
@@ -185,7 +187,7 @@ fn a_contested_station_serves_the_nearest_one_at_a_time() {
             "one refill a tick, to one robot"
         );
     }
-    step(&mut session, &[HOLD, Intent::IDLE, HOLD]);
+    step(&mut session, &[STAND, Intent::IDLE, STAND]);
     assert_eq!(session.fighters[2].energy, capacity);
     assert_eq!(session.fighters[2].resupply, None);
     assert_eq!(session.fighters[0].resupply.map(|r| r.served), Some(1));
@@ -207,7 +209,7 @@ fn fuel_needs_a_tank_and_a_lost_tank_stops_it() {
     assert_eq!(session.fighters[0].pool().fuel, 0);
     session.fighters[1].fuel = 0;
     for _ in 0..20 {
-        step(&mut session, &[HOLD, HOLD]);
+        step(&mut session, &[STAND, STAND]);
     }
     assert_eq!(session.fighters[0].resupply, None);
     assert_eq!(session.fighters[0].fuel, 0);
@@ -222,7 +224,7 @@ fn fuel_needs_a_tank_and_a_lost_tank_stops_it() {
         .position(|part| part.id == PartId(20))
         .unwrap();
     b.parts.hurt(&build, tank, 10_000).unwrap();
-    step(&mut session, &[HOLD, HOLD]);
+    step(&mut session, &[STAND, STAND]);
     // No tank, no room: nothing more goes in (a hit's loss also takes the tank's fuel, which
     // this direct damage skips).
     assert_eq!(session.fighters[1].pool().fuel, 0);
@@ -241,13 +243,13 @@ fn rounds_come_on_the_beat_up_to_the_magazines() {
     assert!(magazines[SHELLS] > 3, "the standard build's shotgun is fed");
     session.fighters[0].ammo = Default::default();
     for _ in 0..AMMO_INTERVAL_TICKS * 3 {
-        step(&mut session, &[HOLD]);
+        step(&mut session, &[STAND]);
     }
     assert_eq!(session.fighters[0].ammo[SHELLS], 3);
     assert_eq!(session.fighters[0].ammo[Ammo::Bullets.index()], 3);
     // Only the types it has a magazine for.
     for _ in 0..AMMO_INTERVAL_TICKS * magazines[Ammo::Bullets.index()] {
-        step(&mut session, &[HOLD]);
+        step(&mut session, &[STAND]);
     }
     assert_eq!(session.fighters[0].ammo, magazines);
     assert_eq!(session.fighters[0].resupply, None);
@@ -264,12 +266,11 @@ fn death_and_the_rounds_end_stop_it() {
     session.fighters[1].energy = 0;
     let destruct = Intent {
         destruct: true,
-        resupply: true,
         ..Intent::IDLE
     };
     step(&mut session, &[Intent::IDLE, destruct]);
     for _ in 0..shooter_sim::destruct::COUNTDOWN_TICKS {
-        step(&mut session, &[Intent::IDLE, HOLD]);
+        step(&mut session, &[Intent::IDLE, STAND]);
     }
     assert!(!session.fighters[1].alive());
     assert_eq!(session.fighters[1].resupply, None);
@@ -281,20 +282,17 @@ fn death_and_the_rounds_end_stop_it() {
     );
     session.fighters[0].energy = 0;
     for _ in 0..40 {
-        step(&mut session, &[HOLD]);
+        step(&mut session, &[STAND]);
     }
     assert!(!matches!(session.phase, shooter_sim::Phase::Playing { .. }));
     let energy = session.fighters[0].energy;
-    step(&mut session, &[HOLD]);
+    step(&mut session, &[STAND]);
     assert_eq!(session.fighters[0].resupply, None);
     assert_eq!(session.fighters[0].energy, energy);
 }
 
 #[test]
 fn the_wire_a_reconnect_and_a_replay_carry_it() {
-    // The held binding travels in the input's second flags byte.
-    let bytes = encode_input(HOLD, 7, None, None);
-    assert!(decode_input(&bytes).unwrap().intent.resupply);
     let play = || {
         let mut session = cell(
             vec![station(Resource::Energy, 0, -600)],
@@ -304,7 +302,7 @@ fn the_wire_a_reconnect_and_a_replay_carry_it() {
         session.fighters[0].energy = 0;
         let mut bytes = Vec::new();
         for tick in 0..120 {
-            let intent = if tick % 50 < 40 { HOLD } else { Intent::IDLE };
+            let intent = if tick % 50 < 40 { STAND } else { MOVE };
             step(&mut session, &[intent]);
             bytes.extend(encode_snapshot(&session.snapshot()));
         }
@@ -312,19 +310,19 @@ fn the_wire_a_reconnect_and_a_replay_carry_it() {
     };
     let (mut session, bytes) = play();
     assert!(play().1 == bytes, "the match replays bit for bit");
-    step(&mut session, &[HOLD]);
+    step(&mut session, &[STAND]);
     let decoded = decode_snapshot(&encode_snapshot(&session.snapshot())).unwrap();
     assert_eq!(decoded.fighters[0].resupply, session.fighters[0].resupply);
     assert!(decoded.fighters[0].resupply.is_some());
     // A person who drops and comes back plays a fresh life: nothing carried over, and its
-    // holding refills again.
+    // standing there refills again.
     assert!(session.leave(PEOPLE[0]).unwrap());
     assert_eq!(session.join(PEOPLE[0]).unwrap(), Some(0));
     assert_eq!(session.fighters[0].resupply, None);
     session.rebuild(0, unpowered()).unwrap();
     session.stand(0, [0.0, 0.0, -600.0]).unwrap();
     session.fighters[0].energy = 0;
-    step(&mut session, &[HOLD]);
+    step(&mut session, &[STAND]);
     assert_eq!(session.fighters[0].resupply.map(|r| r.served), Some(1));
     assert_eq!(session.fighters[0].energy, ENERGY_PER_TICK);
 }
@@ -611,7 +609,7 @@ fn a_machine_stops_a_robot_within_its_reach() {
             let walk = Intent {
                 yaw: shooter_sim::trig::yaw_from_vector(side.x, side.z).unwrap(),
                 forward: i8::MAX,
-                ..HOLD
+                ..STAND
             };
             for _ in 0..120 {
                 game.tick(walk).unwrap();
@@ -628,4 +626,26 @@ fn a_machine_stops_a_robot_within_its_reach() {
             );
         }
     }
+}
+
+/// Passing over a station, or in the air above it, gives nothing.
+#[test]
+fn a_robot_in_the_air_over_a_station_takes_nothing() {
+    let mut session = cell(
+        vec![station(Resource::Energy, 0, -600)],
+        &[unpowered(), unpowered()],
+        0,
+    );
+    session.fighters[0].energy = 0;
+    session.stand(0, [0.0, 90.0, -600.0]).unwrap();
+    // A tick to notice there is no ground under it.
+    step(&mut session, &[STAND]);
+    let energy = session.fighters[0].energy;
+    step(&mut session, &[STAND]);
+    assert_eq!(session.fighters[0].resupply, None);
+    assert_eq!(session.fighters[0].energy, energy);
+    for _ in 0..60 {
+        step(&mut session, &[STAND]);
+    }
+    assert!(session.fighters[0].energy > energy, "landed, it refills");
 }

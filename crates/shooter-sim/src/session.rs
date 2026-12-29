@@ -611,6 +611,13 @@ impl Fighter {
             .map_or([0.0; 3], |stance| stance.velocity)
     }
 
+    /// It stands on the ground and its person asks for no move: what a resupply station serves
+    /// ([`crate::resupply`]).
+    #[must_use]
+    pub const fn stands_still(&self) -> bool {
+        self.intent.forward == 0 && self.intent.strafe == 0 && !self.motion.airborne()
+    }
+
     /// The mass (kg) its locomotion carries: its connected parts', never more than the robot it
     /// started this life with weighed, so what it mounts in the field does not slow it.
     #[must_use]
@@ -627,6 +634,7 @@ impl Fighter {
             connected: 0,
             mounted: 0,
             legs: 0,
+            standing: 0,
             load: 1_000,
             stride: Some(0),
         };
@@ -644,6 +652,8 @@ impl Fighter {
                 }
             }
         }
+        traction.standing =
+            mechanics::grounded_drives(&self.build, |index| self.parts.attached(index));
         if traction.legs > 0 {
             traction.load = Traction::load_permille(traction.legs, self.load());
             traction.stride =
@@ -1761,7 +1771,7 @@ impl Session {
     }
 
     /// One tick of the resupply stations, after the dropped ammunition ([`crate::resupply`]):
-    /// every living robot holding resupply claims the nearest station in reach whose resource it
+    /// every living robot standing still claims the nearest station in reach whose resource it
     /// has room for; each station serves its nearest claimant (then the lowest slot), which
     /// gets that tick's refill. Every other robot is served by none.
     fn run_resupply(&mut self) {
@@ -1769,7 +1779,7 @@ impl Session {
         let claims: Vec<(usize, i64, u8)> = self
             .fighters
             .iter()
-            .filter(|fighter| fighter.alive() && fighter.intent.resupply)
+            .filter(|fighter| fighter.alive() && fighter.stands_still())
             .filter_map(|fighter| {
                 let feet = whole(fighter.feet());
                 let stores = fighter.stores();
@@ -2699,6 +2709,7 @@ impl Session {
                         tracked,
                         traction.connected,
                         traction.mounted,
+                        traction.standing,
                     );
                     if let Some(heading) = crate::tank::heading(
                         stance.origin.orientation,

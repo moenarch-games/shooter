@@ -9,6 +9,7 @@
 //! bit.
 
 use crate::handling::Handling;
+use crate::player::Traction;
 
 /// A robot on wheels' top speed (units a second) at a handling's 1 000 thousandths: about
 /// 6.2 m/s under Simulation, 8 under Assisted and 9.5 under Arcade (their wheel knobs).
@@ -24,9 +25,16 @@ pub const TURN_RATE: f32 = 6.0;
 
 /// The top speed (units a second) of a robot `tracked` (it has a connected track) or on wheels
 /// alone, under `handling`, `connected` of its `mounted` wheels and tracks still on it: lost ones
-/// slow it as the handling's damage slowdown has lost legs slow a robot.
+/// slow it as the handling's damage slowdown has lost legs slow a robot, and the more of them stand on
+/// the ground, the faster it is ([`Traction::standing_permille`]).
 #[must_use]
-pub fn top_speed(handling: Handling, tracked: bool, connected: u8, mounted: u8) -> f32 {
+pub fn top_speed(
+    handling: Handling,
+    tracked: bool,
+    connected: u8,
+    mounted: u8,
+    standing: u8,
+) -> f32 {
     let (base, knob) = if tracked {
         (TRACK_SPEED_UNITS, handling.track_speed)
     } else {
@@ -34,7 +42,8 @@ pub fn top_speed(handling: Handling, tracked: bool, connected: u8, mounted: u8) 
     };
     let lost = 1.0 - f32::from(connected) / f32::from(mounted.max(1));
     let slowed = 1.0 - lost * f32::from(handling.damage) / 1_000.0;
-    Handling::scaled(base, knob) * slowed.max(0.0)
+    let standing = f32::from(Traction::standing_permille(standing)) / 1_000.0;
+    Handling::scaled(base, knob) * slowed.max(0.0) * standing
 }
 
 /// The way the robot drives on the ground (unit, x and z of the world): `rolls`, the way its
@@ -191,8 +200,8 @@ mod tests {
         assert!(turn(-1) > 0.0 && turn(1) < 0.0 && turn(0) == 0.0);
         let level = heading([0.0, 0.0, 0.0, 1.0], [1.0, 0.0]).unwrap();
         assert!((level[0] - 1.0).abs() < 1e-6 && level[1].abs() < 1e-6);
-        let lost = top_speed(Handling::SIMULATION, false, 3, 4);
-        let whole = top_speed(Handling::SIMULATION, false, 4, 4);
+        let lost = top_speed(Handling::SIMULATION, false, 3, 4, 3);
+        let whole = top_speed(Handling::SIMULATION, false, 4, 4, 4);
         assert!(lost < whole && whole > 600.0);
     }
 }

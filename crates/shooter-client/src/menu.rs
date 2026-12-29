@@ -482,8 +482,8 @@ const KEY_COLUMNS: f32 = 1_100.0;
 /// An action's name on the Controls page (shorter than the catalog's title).
 fn key_title(action: &str) -> &'static str {
     use crate::controls::{
-        AIM, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE, SELECT,
-        SELF_DESTRUCT, SPRINT,
+        AIM, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, SALVAGE, SELECT, SELF_DESTRUCT,
+        SPRINT,
     };
     match action {
         JUMP => "Jump",
@@ -495,8 +495,7 @@ fn key_title(action: &str) -> &'static str {
         NEXT => "Next weapon",
         PREVIOUS => "Previous weapon",
         REPAIR => "Repair",
-        SALVAGE => "Salvage a weapon",
-        RESUPPLY => "Resupply (hold)",
+        SALVAGE => "Reassemble",
         SELF_DESTRUCT => "Self-destruct",
         _ => SELECT
             .iter()
