@@ -61,6 +61,12 @@ pub(crate) fn foundry() -> Arena {
             (0, 1000),
             (0, 1700),
             (430, 1750),
+            // Along the outer walls, where whoever drops off a roof or the gallery lands.
+            (1845, 1900),
+            (1845, 800),
+            (1845, -400),
+            (1845, -1600),
+            (1845, -2900),
         ],
         [(0, 1900), (1150, -1950), (1250, 900)],
     );
@@ -96,6 +102,9 @@ pub(crate) fn terminal() -> Arena {
             (1300, 1600),
             (800, 1750),
             (200, 700),
+            // Behind the ramps, where whoever drops off the gallery lands.
+            (1800, 1000),
+            (1800, 1750),
         ],
         [(0, -1300), (950, 2600), (1420, 860)],
     )
@@ -120,6 +129,9 @@ pub(crate) fn helix() -> Arena {
             (0, 1400),
             (620, 1140),
             (550, 1670),
+            // Behind the ramps, where whoever drops off the gallery lands.
+            (1400, 1000),
+            (1400, 1800),
         ],
         [(0, -1300), (1000, 2200), (775, 250)],
     )

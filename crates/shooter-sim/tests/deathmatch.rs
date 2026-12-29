@@ -74,7 +74,7 @@ fn bots_fight_score_and_respawn() {
     assert!(shots > 100, "{shots} shots");
     assert!(kills >= 3, "{kills} kills in 90 s");
     assert!(spawns >= kills - 12, "{spawns} respawns for {kills} kills");
-    // Bots do not seek the module pads, but they cross them.
+    // Bots walk onto the module pads they can use.
     assert!(modules > 0, "no module taken");
     // And a carrier that dies with one drops it where it fell (whether one dies carrying it is
     // the match's luck: since shooter#58 the one carrier of seed 7 lives on).

@@ -855,6 +855,14 @@ pub fn loadout(name: &str) -> Option<Assembly> {
         .map(|blueprint| blueprint.build)
 }
 
+/// The rules for a build during a match: [`BETA`]'s without its build points. The points bound
+/// only the robot a person starts with, so a live robot mounts whatever its sockets and the part
+/// ceiling take ([`crate::salvage`]).
+pub const FIELD: Catalog = Catalog {
+    build_points: u16::MAX,
+    ..BETA
+};
+
 /// The first Workshop preset starts new players. Unconfigured simulation slots and
 /// scripted matches retain the fixed-mount standard build.
 pub const STARTER: Assembly = LOADOUTS[0].1;

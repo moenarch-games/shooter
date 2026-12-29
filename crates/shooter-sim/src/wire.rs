@@ -37,8 +37,8 @@ use crate::pickups::{ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop, Item};
 use crate::player::{Intent, Motion};
 use crate::repair::{self, Order, Repair};
 use crate::robot::{
-    Assembly, AssemblyError, BETA, Candidate, MAX_PARTS, ModId, PartId, PartTypeId, RawMount,
-    RawPart,
+    Assembly, AssemblyError, BETA, Candidate, Catalog, FIELD, MAX_PARTS, ModId, PartId, PartTypeId,
+    RawMount, RawPart,
 };
 use crate::salvage::Salvage;
 use crate::scenery::PlaceableState;
@@ -46,6 +46,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 57: snapshots carry the mass a refitted robot started its life with, and a live build may be
+/// past the build points.
 /// 56: a pickup pad holds a module, a catalog part or ammunition.
 /// 55: the resupply stations' machines are solid, which moves the breakable pieces' body IDs.
 /// 54: arms that do not rest upright with their gun ahead have no yaw stops, and on
@@ -103,7 +105,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 56;
+pub const WIRE_VERSION: u8 = 57;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -178,6 +180,9 @@ pub struct FighterState {
     pub build: Assembly,
     /// The build it comes back as at its next spawn.
     pub configured: Assembly,
+    /// The mass (kg) it started this life with once its build changed in the field
+    /// ([`Fighter::load`]): a predicting client moves it as the host does.
+    pub started_kg: Option<u16>,
     /// The module pickup it carries and the uses it has left.
     pub carried: Option<Carried>,
     /// The electricity it holds, milli-units ([`crate::energy`]); the pool of its build's
@@ -356,6 +361,7 @@ fn state_of(session: &Session, robots: &[RobotState], fighter: &Fighter) -> Opti
         ack: fighter.ack,
         build: fighter.build,
         configured: fighter.configured,
+        started_kg: fighter.started_kg,
         carried: fighter.carried,
         energy: fighter.energy,
         fuel: fighter.fuel,
@@ -793,9 +799,12 @@ impl In<'_> {
         self.0 = rest;
         String::from_utf8(text.to_vec()).map_err(|_| WireError::Malformed("text is not UTF-8"))
     }
-    /// Inverse of `Out::build`, validated against [`BETA`].
-    fn build(&mut self) -> Result<Assembly, WireError> {
-        BETA.validate(&self.candidate()?).map_err(WireError::Build)
+    /// Inverse of `Out::build`, validated against `catalog`: [`BETA`] for a build a person asks
+    /// for, [`FIELD`] for one a match already has.
+    fn build(&mut self, catalog: &Catalog) -> Result<Assembly, WireError> {
+        catalog
+            .validate(&self.candidate()?)
+            .map_err(WireError::Build)
     }
     /// Inverse of `Out::build`, not yet validated.
     fn candidate(&mut self) -> Result<Candidate, WireError> {
@@ -1054,7 +1063,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     let name = Some(input.text()?).filter(|name| !name.is_empty());
     let build = match input.u8()? {
         0 => None,
-        1 => Some(input.build()?),
+        1 => Some(input.build(&BETA)?),
         _ => return Err(WireError::Malformed("unknown build flag")),
     };
     input.finish()?;
@@ -1471,6 +1480,8 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
             out.u8(1);
             out.build(&fighter.configured);
         }
+        // No robot weighs nothing.
+        out.u16(fighter.started_kg.unwrap_or(0));
         match fighter.carried {
             Some(carried) => {
                 out.u8(1);
@@ -1676,8 +1687,9 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 cooldowns: input.cooldowns()?,
                 respawn_in: input.u32()?,
                 ack: input.u32()?,
-                build: input.build()?,
+                build: input.build(&FIELD)?,
                 configured: Assembly::default(),
+                started_kg: None,
                 carried: None,
                 energy: 0,
                 fuel: 0,
@@ -1692,9 +1704,10 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             };
             fighter.configured = match input.u8()? {
                 0 => fighter.build,
-                1 => input.build()?,
+                1 => input.build(&FIELD)?,
                 _ => return Err(WireError::Malformed("unknown build state")),
             };
+            fighter.started_kg = Some(input.u16()?).filter(|kg| *kg > 0);
             fighter.carried = match input.u8()? {
                 0 => None,
                 1 => Some(input.carried()?),
@@ -2329,7 +2342,7 @@ pub fn decode_mechanics(bytes: &[u8]) -> Result<MechState, WireError> {
     let mut robots = Vec::new();
     for _ in 0..input.u8()? {
         let slot = input.u8()?;
-        let build = input.build()?;
+        let build = input.build(&FIELD)?;
         let robot = input.robot(slot, build)?;
         if robots
             .last()

@@ -823,7 +823,7 @@ the cable is drawn from the same muzzle. Let go to drop off; the next hook is re
 the last one set. Each hook costs 10 energy from the shared pool (none spent, no hook, when the
 pool has less). Losing the module, or its connection to the root chassis, lets go of the rope at
 once and refuses the key until a respawn restores the build; dying lets go too. Every named
-loadout mounts one; bots never grapple. The 30 m reach, 0.75 s interval and 10 energy are
+loadout mounts one; bots use it to pull loose weapons in, never to move about. The 30 m reach, 0.75 s interval and 10 energy are
 provisional tuning. Snapshots carry the time left before the module may hook again (wire 29,
 replay format 22), so a predicting client refuses and grants hooks as the host does; the hosted
 latency tests in `tests/grapple.rs` play a person through delayed inputs and snapshots (hook,
@@ -860,7 +860,9 @@ what they carry where they hold it, and losing a support loses everything on it.
 `ADAPTER_MAST` (a turned rail on an adapter) show them
 (`cargo test -p shooter-sim --test mount_rails`); the fifth scripted replay person plays the rail
 rack. A build is valid with one chassis root, no cycles, at most 32 parts and at most
-150 build points, including weapons, mods and arm joints. There is no power, heat or cooling budget. The root
+150 build points, including weapons, mods and arm joints. The points bound only the robot you start
+with: during a match you mount whatever its sockets and the 32 parts take, and none of it slows
+you (load counts at most the weight you started that life with). There is no power, heat or cooling budget. The root
 chassis is the robot's vital part (Atlas D2.i89.1, #89): there is no separate control core, and a
 build naming the retired core (part code 30) is rejected as an unknown part. Nothing requires locomotion: tanks, four-legged dogs,
 humanoids, stationary turrets and grappling-only machines are all valid. In the matches
@@ -1229,7 +1231,7 @@ to your previous aim. The match continues and you can take damage.
   fits. Losing the support or dying interrupts the fit and releases the part at your feet.
   Parts retain damage and modifications.
   Respawning restores the configured build. The host checks range, ownership of the socket,
-  available space, build points and connected parts. Contested pickups go to the nearest
+  available space, the part ceiling and connected parts. Contested pickups go to the nearest
   claimant, then the lowest slot. Losing a support or dying still drops intact weapons.
   The scripted `--scene salvage` uses the automatic claim for replay coverage.
 
@@ -1240,8 +1242,8 @@ parts disappear. Hit notices identify the weapon and part hit. Short messages
 explain blocked shots, show supplies gained and identify active arena modules.
 Arena modules activate on collection and use no bag slot.
 
-Build validation and load handling must match on hosts and clients. Use wire version 52
-and replay format 42. The offscreen
+Build validation and load handling must match on hosts and clients. Use wire version 56
+and replay format 47. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 
@@ -1577,9 +1579,9 @@ robot's shared energy pool (owner option B on #62).
 Bots are deliberately beatable and fully deterministic (seeded): they walk between spawn points
 and the map's waypoints (wall gaps, doorways, ramp ends, the decks, the platforms), taking only straight
 walks no wall or ramp side blocks (pressed against a wall, with no such walk, the nearest point),
-spot the nearest fighter in sight, react after 0.35 s, turn their view horizontally at up to 12 rad/s and aim with a few
+spot the nearest fighter in sight, react after 0.35 s, ease their view round at up to 270° a second and aim with a few
 degrees of wandering error, strafing as they fire; the flamethrower inside 5 m, the SMG (even
-slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off,
+slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off (the next best of the guns they have),
 and inside 3 m they rush in and swing the blade. With no loaded guns left, a bot with a
 blade closes on an opponent at its level. Otherwise it keeps navigating the map.
 
@@ -1605,8 +1607,11 @@ through a replayed match; `tests/physics.rs` also runs the shooting and close ra
 `cargo test -p shooter-sim --test grapple` checks the grapple module: no module, no grapple; the
 hook leaves the module's muzzle (turned with the robot) on its own key while a gun fires; the
 pull and the rope that only shortens; a pendulum swing under a ceiling without stretching; letting
-go with the momentum kept; the module lost mid-pull; its energy and interval; bots never grapple;
+go with the momentum kept; the module lost mid-pull; its energy and interval; bots casting it at loose weapons alone;
 the replays' scripted people grapple.
+`cargo test -p shooter-sim --release --test foraging` checks that bots provide for themselves: a
+loose weapon pulled in with the grapple or walked to, a station found from every spawn of every
+kit map when a store runs low, and that what a robot mounts in a match costs no points or speed.
 `cargo test -p shooter-sim --test pickups` checks contested pads and drops, pad respawn, modules lasting a
 life until spent or death, the drop at death with its uses left and its pickup by another build,
 the drops' lifetime, round ends and map starts, the rail capacitor's lag-compensated hits and

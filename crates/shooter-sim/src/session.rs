@@ -77,6 +77,7 @@ use crate::damage::{BATTERY_BLAST_DAMAGE, BATTERY_BLAST_RADIUS_UNITS, Blow, Hitb
 use crate::destruct;
 use crate::dummies::Dummy;
 use crate::energy::{self, Flow, Pool};
+mod forage;
 mod magnet;
 use crate::grapple::{Hook, Target as MagneticTarget};
 use crate::handling::Handling;
@@ -288,6 +289,9 @@ pub struct Fighter {
     pub build: Assembly,
     /// The build it comes back as at its next spawn (D2.i46.7: rebuilt only between lives).
     pub configured: Assembly,
+    /// The mass (kg) it started this life with, once a part was mounted or taken off in the
+    /// field: what it carries never counts for more ([`Fighter::load`]). `None`: as it started.
+    pub started_kg: Option<u16>,
     /// The grapple's hook while it is set.
     pub hook: Option<Hook>,
     /// The module pickup it carries this life, if any ([`crate::pickups`]).
@@ -348,6 +352,7 @@ impl Fighter {
             arsenal: Arsenal::default(),
             build: Assembly::default(),
             configured: Assembly::default(),
+            started_kg: None,
             hook: None,
             carried: None,
             energy: 0,
@@ -485,6 +490,7 @@ impl Fighter {
     /// robot in the world as that build).
     fn rebuild(&mut self, build: Assembly) {
         self.build = build;
+        self.started_kg = None;
         self.parts = PartDamage::fresh(&build);
         self.repair = None;
         if !self.parts.holdable(&build, self.arsenal.held) {
@@ -605,6 +611,15 @@ impl Fighter {
             .map_or([0.0; 3], |stance| stance.velocity)
     }
 
+    /// The mass (kg) its locomotion carries: its connected parts', never more than the robot it
+    /// started this life with weighed, so what it mounts in the field does not slow it.
+    #[must_use]
+    pub fn load(&self) -> u32 {
+        let load = mechanics::load(&self.build, |index| self.parts.attached(index));
+        self.started_kg
+            .map_or(load, |started| load.min(u32::from(started)))
+    }
+
     /// The share of its locomotion it still has.
     #[must_use]
     pub fn traction(&self) -> Traction {
@@ -630,8 +645,7 @@ impl Fighter {
             }
         }
         if traction.legs > 0 {
-            let load = mechanics::load(&self.build, |index| self.parts.attached(index));
-            traction.load = Traction::load_permille(traction.legs, load);
+            traction.load = Traction::load_permille(traction.legs, self.load());
             traction.stride =
                 mechanics::stride_offset(&self.build, |index| self.parts.attached(index));
         }
@@ -1810,6 +1824,10 @@ impl Session {
                     .is_some_and(|old| old.kind == new.kind)
             })
         });
+        let started = mechanics::load(&fighter.build, |_| true);
+        fighter
+            .started_kg
+            .get_or_insert(u16::try_from(started).unwrap_or(u16::MAX));
         fighter.build = build;
         fighter.parts = parts;
         fighter.repair = None;
@@ -2148,6 +2166,7 @@ impl Session {
         let fighter = &mut self.fighters[slot];
         fighter.motion = Motion::default();
         fighter.build = fighter.configured;
+        fighter.started_kg = None;
         fighter.hook = None;
         fighter.carried = None;
         fighter.destruct = None;
@@ -2602,8 +2621,7 @@ impl Session {
                     hooked,
                     boosted.then_some(thrust),
                 );
-                let carried =
-                    mechanics::load(&fighter.build, |index| fighter.parts.attached(index));
+                let carried = fighter.load();
                 if let Some(robot) = self.mechanics.robot(id) {
                     let commanded = if playing {
                         fighter.intent.motors
@@ -2773,9 +2791,7 @@ impl Session {
                         }
                         None => commanded,
                     };
-                    let parts = &fighter.parts;
-                    let carried =
-                        crate::mechanics::load(&fighter.build, |index| parts.attached(index));
+                    let carried = fighter.load();
                     let pool = fighter.pool();
                     let (powered, controls, stalled) = power(
                         (pool, &mut fighter.energy, &mut fighter.fuel),
@@ -3150,6 +3166,7 @@ impl Session {
     /// Each fighter's intent for this tick: a person's next queued input (or the last one
     /// again), a bot's decision.
     fn decide(&mut self) {
+        self.forage();
         let sights: Vec<Sight> = self
             .fighters
             .iter()
@@ -3180,19 +3197,39 @@ impl Session {
                 } else {
                     None
                 };
+                let bot = alive && matches!(fighter.pilot, Pilot::Bot(_));
+                let armed = Weapon::ALL.map(|weapon| {
+                    fighter.parts.armed(&fighter.build, weapon)
+                        && ammo::loaded(&fighter.ammo, weapon)
+                        && fighter.powers(weapon)
+                });
+                let disarmed = !Weapon::ROTATION
+                    .into_iter()
+                    .any(|weapon| armed[usize::from(weapon.index())]);
+                let stores = fighter.stores();
                 Sight {
                     supplies,
+                    depot: bot
+                        .then(|| {
+                            let feet = whole(fighter.feet());
+                            stores.depot(&self.arena, self.map, feet, disarmed)
+                        })
+                        .flatten(),
+                    drained: stores.drained(),
+                    low: stores.low(resupply::Resource::Energy)
+                        || stores.low(resupply::Resource::Fuel),
+                    item: bot.then(|| self.walk_on(fighter)).flatten(),
+                    pulling: fighter
+                        .hook
+                        .is_some_and(|hook| matches!(hook.target, MagneticTarget::Weapon { .. })),
                     center,
                     critical: fighter.chassis_health() <= 85,
                     movement_radius,
                     eye: alive.then(|| whole(fighter.eye())),
                     chassis,
                     heading: (alive && !fighter.connected_leg()).then(|| fighter.heading()),
-                    // A fed weapon with no rounds left counts as gone (shooter#185).
-                    armed: Weapon::ALL.map(|weapon| {
-                        fighter.parts.armed(&fighter.build, weapon)
-                            && ammo::loaded(&fighter.ammo, weapon)
-                    }),
+                    // A weapon with no rounds (shooter#185) or energy left counts as gone.
+                    armed,
                     turrets: Weapon::ALL.map(|weapon| {
                         let mut copies = BETA
                             .weapons(&fighter.build)

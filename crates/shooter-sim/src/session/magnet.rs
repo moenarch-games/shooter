@@ -56,7 +56,11 @@ impl Session {
                     return None;
                 }
                 #[allow(clippy::cast_precision_loss)]
-                let at = [s.at.x as f32, s.at.y as f32 + 8., s.at.z as f32];
+                let at = [
+                    s.at.x as f32,
+                    (s.at.y + crate::bots::LOOT_HEIGHT_UNITS) as f32,
+                    s.at.z as f32,
+                ];
                 let t = distance(at);
                 let line = [0, 1, 2].map(|i| at[i] - from[i]);
                 let miss = (0..3)
