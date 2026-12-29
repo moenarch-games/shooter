@@ -163,6 +163,8 @@ pub fn stand_in(key: &str) -> Mat4 {
         Fit::Own => Mat4::IDENTITY,
         // The battery is two cells along its y; a one-cell part one.
         Fit::HalfLength => Mat4::from_scale(Vec3::new(1.0, 0.5, 1.0)),
+        // The blade is two cells out of its socket, the sword four.
+        Fit::DoubleLength => Mat4::from_scale(Vec3::new(1.0, 1.0, 2.0)),
         // The small chassis (1 × 2 × 4 cells) turned a quarter about y lies 4 × 2 × 1: its z along
         // x, its x down, lifted a cell back into the cuboid.
         Fit::LyingForward => {

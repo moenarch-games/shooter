@@ -100,9 +100,9 @@ pub struct Intent {
     pub salvage: bool,
     /// An exact loose item and socket, or a leaf to drop, consumed once.
     pub rebuild: Option<crate::salvage::Rebuild>,
-    /// Resupply held ([`crate::resupply`]): while it is held within a station's reach, the robot
-    /// refills there, a tick at a time; letting go stops it.
-    pub resupply: bool,
+    /// It is played in first person: its shots go where the eye looks, not the shoulder camera
+    /// ([`crate::aim::aimed_from`]).
+    pub first_person: bool,
     /// What the person's control layout tells the robot's actuators this tick (Atlas D2.i70.7,
     /// [`crate::bindings`]): its joints, legs, wheels and tracks. The host keeps only commands
     /// its connected actuators take ([`crate::bindings::Motors::controls`]); the rest stand at
@@ -134,7 +134,7 @@ impl Intent {
         destruct: false,
         salvage: false,
         rebuild: None,
-        resupply: false,
+        first_person: false,
         motors: crate::bindings::Motors::REST,
         triggers: Triggers::NONE,
     };
@@ -192,6 +192,9 @@ pub struct Traction {
     pub mounted: u8,
     /// Its connected legs.
     pub legs: u8,
+    /// Its connected legs, wheels and tracks that reach the ground
+    /// ([`crate::mechanics::grounded_drives`]).
+    pub standing: u8,
     /// Its speed for its load, in thousandths ([`Traction::load_permille`]).
     pub load: u16,
     /// Which way its connected legs stride, a yaw offset from its forward
@@ -215,9 +218,17 @@ impl Traction {
         connected: 1,
         mounted: 1,
         legs: 2,
+        standing: 2,
         load: 1_000,
         stride: Some(0),
     };
+
+    /// What the legs, wheels and tracks on the ground make of its speed, in thousandths: two
+    /// carry it at its full speed, each one more is 5 % faster, up to eight.
+    #[must_use]
+    pub const fn standing_permille(standing: u8) -> u16 {
+        900 + 50 * if standing > 8 { 8 } else { standing as u16 }
+    }
 
     /// Mass in kg carried without load slowdown in Simulation handling.
     #[must_use]
@@ -242,7 +253,7 @@ impl Traction {
 
     /// `speed` at the match's `handling` (shooter#223): its speed knob, then the share of its
     /// locomotion it still has and its load, each slowing it by the knob's part of its full
-    /// slowdown. In the simulation preset exactly the shipped rule.
+    /// slowdown, then what it has on the ground ([`Traction::standing_permille`]).
     const fn scale(self, speed: i32, handling: Handling) -> i32 {
         if self.mounted == 0 {
             return 0;
@@ -259,7 +270,8 @@ impl Traction {
         } else {
             1_000 - Handling::soften(1_000 - self.load as u32, handling.load) as i32
         };
-        speed * load / 1_000
+        let speed = speed * load / 1_000;
+        speed * Self::standing_permille(self.standing) as i32 / 1_000
     }
 }
 

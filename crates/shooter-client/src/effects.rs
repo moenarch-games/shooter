@@ -549,7 +549,8 @@ impl Effects {
                     let muzzle = self.muzzle_of(from);
                     if weapon == Weapon::AcidSprayer {
                         let span = end - muzzle;
-                        let rise = 0.019 * span.length_squared();
+                        // As far as the simulation bends the stream over that distance.
+                        let rise = 0.08 * span.length_squared();
                         for i in 0..96u16 {
                             let t = f32::from(i) / 96.;
                             let at = muzzle + span * t + Vec3::Y * (rise * t * (1. - t));

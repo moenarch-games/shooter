@@ -2,8 +2,9 @@
 use crate::{
     Arena, Spawn,
     arena_kit::{self, Module, Placement, Turn},
+    maps::MapId,
     physics::Vec3i,
-    pickups::{ArenaModule, ModulePad},
+    pickups,
     resupply::{Resource, Station},
     trig::yaw_from_vector,
 };
@@ -15,7 +16,6 @@ struct Plan {
     parts: &'static [(&'static str, Point, u16)],
     points: &'static [Point],
     stations: &'static [(&'static str, Point)],
-    pads: &'static [(&'static str, Point)],
 }
 include!(concat!(env!("OUT_DIR"), "/arenas.rs"));
 
@@ -23,17 +23,17 @@ fn point([x, y, z]: Point) -> Vec3i {
     Vec3i::new(x, y, z)
 }
 pub(crate) fn split() -> Arena {
-    SPLIT.arena()
+    SPLIT.arena(MapId::Split)
 }
 pub(crate) fn cargo() -> Arena {
-    CARGO.arena()
+    CARGO.arena(MapId::Cargo)
 }
 pub(crate) const fn width(split: bool) -> i32 {
     if split { SPLIT.width } else { CARGO.width }
 }
 
 impl Plan {
-    fn arena(&self) -> Arena {
+    fn arena(&self, map: MapId) -> Arena {
         let mut placements: Vec<_> = self
             .parts
             .iter()
@@ -142,17 +142,7 @@ impl Plan {
             posts: Vec::new(),
             repair_anchors: rooms.anchors,
             machinery: crate::machinery::Machinery::default(),
-            module_pads: self
-                .pads
-                .iter()
-                .map(|&(key, at)| ModulePad {
-                    center: point(at),
-                    module: ArenaModule::ALL
-                        .into_iter()
-                        .find(|m| m.key() == key)
-                        .expect("unknown pickup"),
-                })
-                .collect(),
+            module_pads: pickups::catalogue(map),
             stations: self
                 .stations
                 .iter()

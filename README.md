@@ -54,8 +54,8 @@ weapons.
 
 The current slice is a deathmatch in an arena (by default the greybox yard, below) with ramps,
 a raised level and jump pads onto it,
-eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; offline bots fill every slot no
-person holds, online only where the players choose them. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 2 s (unless they press B, Edit Robot, below) at the spawn point
+eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade, a longer energy sword and the grapple hook, a mounted module on its own key. Twelve slots by default; offline bots fill every slot no
+person holds, online only where the players choose them. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 10 s (unless they press B, Edit Robot, below) at the spawn point
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
 damage**): destroying its root chassis is the kill. Each fighter is drawn as its robot build (below, **Robot
@@ -150,7 +150,7 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   development host's certificate (natively its PEM file, in the browser its SHA-256), typed in
   place natively and into the page's prompts in the browser, then Connect. **Controls**
   (#74) rebinds every action but moving and firing (jump, sprint, crouch, the blade, the
-  grapple, precision aim, the weapon cycle and select keys, repair, salvage, resupply and the
+  grapple, precision aim, the weapon cycle and select keys, repair, reassemble, pick up and the
   self-destruct): click one and press its new key or mouse button (Escape keeps the old one); a
   key another action already holds is refused with its name, and Reset brings the defaults
   back. The rebinding replaces the action's main key; its pad button and second key stay. It is
@@ -186,9 +186,9 @@ stick wherever it lands and sprints when it pushes forward past the ring. Draggi
 screen (or Fire, All and Hook while held) looks. Around Fire are jump, precision aim (Aim, a
 toggle: the view zooms and turrets track the reticle), the grapple, the energy blade, crouch and
 every gun at once (All, the layout's middle-button group). A card for each gun switches to it.
-Pick up, Reassemble, Resupply, Repair and Edit Robot show only while they do something, as the client
-tells the page (`window.shooterTouchHud`); ⋯ has Reassemble at any time, the scores and
-self-destruct, and ❚❚ pauses. The
+Pick up, Reassemble, Repair and Edit Robot show only while they do something, as the client
+tells the page (`window.shooterTouchHud`); ⋯ has Reassemble at any time and the scores, the
+red burst beside it is the self-destruct, and ❚❚ pauses. The
 drawn health moves to the top left, clear of the thumbs and a notch. The page keeps what they hold
 in `window.shooterTouch` and the client presses the same keys and mouse buttons a keyboard and
 mouse would (`shooter-client`'s `touch`), so layouts, the host's checks and prediction see nothing
@@ -286,7 +286,7 @@ the client decodes locally and skips preparation. The live simulation still runs
 count it is laid out for.
 
 **Finding cover to rebuild.** Look for two teal banners under a strip-lit roof. Take either
-side passage, turn behind the wall and come back towards the banners. Press **G** there to
+side passage, turn behind the wall and come back towards the banners. Press **B** there to
 reassemble. The walls and roof stop fire from the approaches and high ground even after the
 crates break. Keep an eye on the back passage. An opponent can follow you in, and you can
 leave through the other door. The room grants no immunity or automatic repairs.
@@ -578,7 +578,7 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 (no air jump or slide since #133, Atlas D2.i133.2), Shift sprints, C crouches, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
-**Self-destruct**); G opens live rebuilding with what is in your bag or in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
+**Self-destruct**); B opens live rebuilding with what is in your bag or in reach (below, **Live rebuilding**); standing still at an arena's station refills its energy, fuel or ammunition (below,
 **Resupply stations**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
@@ -611,6 +611,15 @@ the carried module and its uses left, the kill and pickup feed, banners and the 
 still text: the page's overlay in the browser and the window title natively.
 
 Screenshots: [docs/captures/92](docs/captures/92).
+
+**Boundaries.** Invisible walls stand above every map's perimeter, and a lid over the roofed halls
+(`MapId::bounds`), so no grapple, jump pad or rocket carries a robot out. Only robots and their
+debris meet them: shots, hooks and cameras pass.
+
+**First person.** Settings → View shows the match from the robot's eye (1.65 m up on its axis)
+instead of over its shoulder; your own robot is not drawn then. The input says so and the host aims
+from the eye as well, so the centre of the screen is where your shots go. Reassembling and being
+dead stay in third person.
 
 **Camera and aim.** In open space the combat camera sits 1.8 m behind the eye, 0.6 m to the
 right and 0.3 m above it, with a 62° vertical field of view. Near walls or pillars it tries a
@@ -745,12 +754,12 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | --- | --- | --- |
 | 1 | SMG | Bullets travel 12 m per tick, 12 damage, 10 shots a second |
 | 2 | Rail gun | A piercing beam every 1.2 s, 85 damage per robot up to 100 m or solid cover |
-| 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 100 splash damage within 3 m, and a push |
+| 3 | Rocket launcher (the bazooka, 80 cm long: it lies along the face it is mounted on, held at its two middle cells, which need the face under them, its ends overhanging; so it faces forward along a roof or side two cells deep, #247) | A 24 m/s rocket, every 0.8 s: up to 65 splash damage within 3 m, and a push |
 | 4 | Double barrel | Both barrels fire together every 0.9 s. Each shell sends 10 pellets in a fixed 4.5° spread at 240 m/s. Pellets deal 8 damage each up close and lose speed and damage over 25 m |
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m. It burns 9 s from cold, then overheats and cools for 3 s. Let go early and it cools three times as fast as it heated |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
 | 7 | Pump gun | Eight shells in the drum. Hold to fire every 0.4 s. Release to refill after the pump stroke, 0.5 s per missing shell. An empty drum refills automatically. |
-| 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The spray leaves corrosive patches on the ground. |
+| 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The stream does 1 damage a tick (60 a second) to the part it hits, and leaves corrosive patches on the ground. |
 
 Each SMG starts with 18 bullets loaded and 54 in reserve. Its five amber indicators
 dim as the magazine empties and turn red for the last few rounds. After shot 18
@@ -779,9 +788,10 @@ indexes its drum in reverse during a refill. On a long arm, the feeder rises fro
 the chassis, the acid tank docks nozzle down and the bazooka extends vertically
 over a hatch one cell behind the rotor. The wrist supports the bazooka at its grip.
 
-Acid follows a falling path until it meets cover. Floor patches last ten seconds
-from the last spray. Every half second a robot standing in acid takes 8 damage
-on its nearest part. Overlapping pools do not multiply damage. The shooter and
+Acid follows a falling path until it meets cover or a robot, whose part there it eats at.
+Floor patches last ten seconds from the last spray and are 1.1 m in radius. Every half second
+every part standing in one takes 8 damage: the feet and wheels in it, a tracked robot's low hull,
+not a hull above it and nothing in a jump. Overlapping pools do not multiply damage. The shooter and
 teammates are immune. A match retains up to 128 patches.
 
 Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns
@@ -802,7 +812,7 @@ standing or crouching, your aim settles within 0.3 s. Damage and refire are unch
 Rocket jump by firing at your feet as you jump, with a launcher a hinge has turned down (#132;
 a fixed launcher keeps pointing ahead): the blast throws you 5 m or more up (the bazooka turned
 down holds its muzzle at the floor, so the blast is right under you). Your own
-rocket hurts you at half damage (a rocket jump costs every part near your feet up to 50, the legs most).
+rocket hurts you at half damage (a rocket jump costs every part near your feet up to 32, the legs most).
 
 **The magnetic grapple** (#104, Atlas D2.i104.1, D2.i104.2) mounts on a free socket
 for 10 kg and 10 build points. Hold F with any weapon selected to fire the magnet
@@ -810,7 +820,7 @@ up to 30 m and reel in. Losing the module or releasing F breaks the connection.
 
 - A loose weapon travels back to the module. It locks into a free forward-facing socket
   through the usual installation delay, keeping its health and mod. If it cannot fit, it
-  lands at your feet for G rebuild mode. Releasing F early cancels the pickup.
+  goes into the bag, or stays at your feet when that is full. Releasing F early cancels the pickup.
 - A robot pulls both of you together. Equal masses split the pull evenly. A robot
   twice as heavy gains half as much velocity. The calculation uses the connected
   parts and mods each robot still carries.
@@ -823,7 +833,7 @@ the cable is drawn from the same muzzle. Let go to drop off; the next hook is re
 the last one set. Each hook costs 10 energy from the shared pool (none spent, no hook, when the
 pool has less). Losing the module, or its connection to the root chassis, lets go of the rope at
 once and refuses the key until a respawn restores the build; dying lets go too. Every named
-loadout mounts one; bots never grapple. The 30 m reach, 0.75 s interval and 10 energy are
+loadout mounts one; bots use it to pull loose weapons in, never to move about. The 30 m reach, 0.75 s interval and 10 energy are
 provisional tuning. Snapshots carry the time left before the module may hook again (wire 29,
 replay format 22), so a predicting client refuses and grants hooks as the host does; the hosted
 latency tests in `tests/grapple.rs` play a person through delayed inputs and snapshots (hook,
@@ -836,9 +846,11 @@ pull up the assembly works' crane tower (the profile run's `--scene swing` / `?s
 
 V (or the mouse's back button) swings the energy blade, a quick melee attack whatever gun you
 hold: 50 damage (four swings kill), every 0.5 s, and the gun is ready again 0.3 s after a swing.
-A swing strikes everyone within 2.5 m across the ground, 50° either side of where you face and
-from 1 m below your feet to 2 m above them, unless the arena is in the way, and shoves them 3.75 m/s
-away. The reach, arc and height band are the values of mmorpg's player swing. Your swing
+A swing leaves the blade where it is mounted: it strikes everyone within 2.5 m across the ground,
+50° either side of where you face and from 2.65 m below the blade to 35 cm above it, each on the
+part nearest the blade, unless the arena is in the way, and shoves them 3.75 m/s away. The **energy
+sword** is an 80 cm blade on the same key: 90 damage within 4 m for 9 energy a swing (the blade
+5), at 18 kg and 15 build points. A robot with both swings the sword. Your swing
 is drawn and heard as soon as you press; the host decides what it strikes.
 
 **Robot builds.** The simulation already knows the beta's free-form robot build
@@ -860,7 +872,9 @@ what they carry where they hold it, and losing a support loses everything on it.
 `ADAPTER_MAST` (a turned rail on an adapter) show them
 (`cargo test -p shooter-sim --test mount_rails`); the fifth scripted replay person plays the rail
 rack. A build is valid with one chassis root, no cycles, at most 32 parts and at most
-150 build points, including weapons, mods and arm joints. There is no power, heat or cooling budget. The root
+150 build points, including weapons, mods and arm joints. The points bound only the robot you start
+with: during a match you mount whatever its sockets and the 32 parts take, and none of it slows
+you (load counts at most the weight you started that life with). There is no power, heat or cooling budget. The root
 chassis is the robot's vital part (Atlas D2.i89.1, #89): there is no separate control core, and a
 build naming the retired core (part code 30) is rejected as an unknown part. Nothing requires locomotion: tanks, four-legged dogs,
 humanoids, stationary turrets and grappling-only machines are all valid. In the matches
@@ -1105,7 +1119,9 @@ robot's bodies: it no longer holds it up (a robot whose legs are shot off drops 
 and lies there), and the robot walks at the share of its locomotion it still has (three quarters
 on three of four legs); on its last leg it hops ahead at about 0.9 m/s (#58, Atlas D2.i58.2). A
 walker in Simulation carries 150 kg per connected leg at full speed. Beyond that rating,
-speed scales with capacity divided by weight, down to half speed. Ranger walks at full speed
+speed scales with capacity divided by weight, down to half speed. The more legs, wheels and tracks stand
+on the ground, the faster: two carry a robot at its full speed, each one more adds 5 %, up to eight
+(`Traction::standing_permille`). Ranger walks at full speed
 and Warden at about 93%. Assisted halves the load penalty and Arcade ignores it. On wheels
 or tracks, 350 kg gives the reference half-second acceleration. Heavier builds take longer to
 accelerate and turn wider at speed, with the same top speed and pivot rate.
@@ -1118,7 +1134,8 @@ up: Backspace (a pad's Back button, the touch bar's Destruct button; rebindable 
 `robot.selfDestruct`) arms a 3 s countdown on the host and, pressed again during it, cancels it.
 It needs nothing (#182): a bare chassis, a robot stranded without electricity, fuel, legs or
 wheels that can turn, one that lost its weapons or modules, or one in the air arms it all the
-same, and comes back after the respawn delay like any dead robot. While a living robot is
+same, and comes back after the respawn delay like any dead robot. The HUD always names the key
+(the touch bar always has the button), and Reassemble lets it through. While a living robot is
 stranded (no connected locomotion, or nothing left or makeable to drive it) its HUD says so and
 names the bound key (the Destruct button on touch). Dying during the
 countdown, or the round ending, cancels it; a dead robot cannot arm. When it ends the robot dies
@@ -1168,25 +1185,24 @@ lane the charging stations offer rail guns and ammunition stations offer rocket
 launchers. These weapons use the same pickup, magnet and rebuild controls as
 salvage. Empty locations restock together every 30 seconds.
 
-Holding X (the touch bar's Resupply button; rebindable as `robot.resupply`) within its reach
-refills a tick at a time: 30 electricity or 120 fuel a second, or one round of every type the
+Standing still on the ground within its reach (no move key; looking, aiming and firing are free)
+refills by itself, a tick at a time: 30 electricity or 120 fuel a second, or one round of every type the
 robot has a magazine for five times a second, never past the connected batteries, tanks and
-magazines. Letting go, leaving the reach, dying and the round's end stop it; nothing restricts
-movement or firing meanwhile. A station serves one robot at a time, the nearest holder (then the
+magazines. Moving, leaving the reach, dying and the round's end stop it. A station serves one robot at a time, the nearest (then the
 lowest slot), so a contested station is fought over; a robot that is full, or has no storage for
 the resource (no tank, no magazine), takes nothing and keeps nobody out. In reach the HUD says
-"HOLD [X] TO REFILL …", "REFILLING …" or "NO ROOM FOR …" in the station's colour; a station in use
+"STAND STILL TO REFILL …", "REFILLING …" or "NO ROOM FOR …" in the station's colour; a station in use
 lights up for everyone and the robot it serves hears a soft tone. Snapshots carry the station
 serving each fighter and for how long, so prediction and replays agree.
 Bots short on supplies can make an open detour of up to 18 m on their level.
-They can defend a station while refilling. Values are provisional (Atlas Q2.i123.2). The staged
+Values are provisional (Atlas Q2.i123.2). The staged
 `--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
-**Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Reassemble on touch,
+**Live rebuilding** (`shooter_sim::salvage`, #184). Press B (Reassemble on touch,
 rebindable as `robot.salvage`) while alive. The camera swings around to face your robot
 in the arena. Keep driving with WASD or the move stick while you build. Drag beside the robot
-to orbit independently of steering, and scroll or pinch to zoom. Press G, Escape or Done to ease back
+to orbit independently of steering, and scroll or pinch to zoom. Press B, Escape or Done to ease back
 to your previous aim. The match continues and you can take damage.
 
 - What the robot had when it set out and has lost is named at the top and outlined where it was. With
@@ -1194,17 +1210,17 @@ to your previous aim. The match continues and you can take damage.
   part after the other.
 - Walk within 1.5 m of a dropped weapon. The nearest available one gets a green
   outline and a hint with its remaining health and the current pickup binding.
-  Press **B** or tap **Pick up** to collect it. With a full bag, use **G** or
+  Press **G** or tap **Pick up** to collect it. With a full bag, use **B** or
   **Reassemble** to fit it directly. Destroyed weapons still leave no pickup.
   The bag holds six parts. Carried parts keep their health and modifications,
   never expire and contribute nothing to the robot until installed. Death or
-  leaving the slot releases them. B still opens Edit Robot while dead.
+  leaving the slot releases them. B opens Edit Robot while dead.
 - A short chime and a 2.5-second notice confirm the part, mod, health and slot.
-  The new slot pulses green. Press **G** then its **number** immediately and
+  The new slot pulses green. Press **B** then its **number** immediately and
   choose a lit socket. Removing a part leaves the other numbers alone. New
   pickups take the first free slot. Dim cards fit nowhere as they face by
   themselves. Try rotating the part or freeing a mount.
-- **G** opens the bar with carried parts first, followed by nearby floor parts
+- **B** opens the bar with carried parts first, followed by nearby floor parts
   you can still fit directly, with their pictures and health. **Q / E** cycle across pages, **1–6**
   select a visible card, and Tab advances a page.
 - Pick a part and move the mouse towards the robot. A [translucent model](docs/captures/workshop/cursor.jpg)
@@ -1228,7 +1244,7 @@ to your previous aim. The match continues and you can take damage.
   fits. Losing the support or dying interrupts the fit and releases the part at your feet.
   Parts retain damage and modifications.
   Respawning restores the configured build. The host checks range, ownership of the socket,
-  available space, build points and connected parts. Contested pickups go to the nearest
+  available space, the part ceiling and connected parts. Contested pickups go to the nearest
   claimant, then the lowest slot. Losing a support or dying still drops intact weapons.
   The scripted `--scene salvage` uses the automatic claim for replay coverage.
 
@@ -1239,8 +1255,8 @@ parts disappear. Hit notices identify the weapon and part hit. Short messages
 explain blocked shots, show supplies gained and identify active arena modules.
 Arena modules activate on collection and use no bag slot.
 
-Build validation and load handling must match on hosts and clients. Use wire version 52
-and replay format 42. The offscreen
+Build validation and load handling must match on hosts and clients. Use wire version 56
+and replay format 47. The offscreen
 `field_views` example exercises the live camera, placement and removal on the assembly works.
 Pass `dock` after the output directory for a zoomed side view of the installation.
 
@@ -1534,14 +1550,25 @@ speed. Its bots roll ahead to turn (steered wheels turn a chassis only while the
 builder's "start from" list loads them too. The HUD shows the held
 weapon's mod and the status line every equipped one.
 
-**Module pickups.** A few powerful modules lie on pads at contested points of a map, placed in
-the map's data (`shooter_sim::pickups`, `Arena::module_pads`). Any robot that walks (or jumps
+**Pickup pads.** Pads at contested points of a map hold a module, a whole weapon or a box of
+ammunition. Each map has a catalogue, [`crates/shooter-sim/content/pickups/<map>.json`](crates/shooter-sim/content/pickups/):
+every pad's name, position and possible items, each with a `weight` (how often it comes) and
+`return_seconds` (how long the pad stays empty after it was taken). An item is a module
+(`pickup.…`), any part key from `catalog.json`, or `ammo` with its `rounds`; the build checks the
+files. The host draws from the catalogue at a round's start and each time a pad is emptied, from
+the match's seed, so everyone sees the same thing. A weapon is picked up like any loose part (**Live
+rebuilding**) and makes way for the next item after 30 s if nobody takes it; ammunition goes to the nearest
+robot in reach with room for it. Bots take modules and ammunition by walking over them, never
+weapons. Weights and times are provisional.
+
+**Modules.** Any robot that walks (or jumps
 low) onto a pad takes its module, whatever its build; the module works on top of the build and
 its mods and never changes the build. Two provisional modules: the *rail capacitor* (rail gun:
 150% damage, 75% refire time and 150% energy a shot, stacking on a rail mod; 5 boosted shots)
 and *thrusters* (every jump leaves at 6.75 m/s instead of 4.2: a 2.3 m jump onto
 the platform; 6 boosted jumps, each costing 15 energy; without the energy a jump is a plain one
-and keeps its use). On the greybox the capacitor lies on the platform's south-east corner, the perch
+and keeps its use). The first item in a pad's catalogue is the module it is known for, and gives its plate its
+colour. On the greybox the capacitor lies on the platform's south-east corner, the perch
 that sees the whole hall, and the thrusters in the open south-west quarter under its sightline;
 on the greybox yard the capacitor lies on the walkway's middle and thrusters on each platform;
 on the assembly works the capacitor lies on the gantry bridge's middle and thrusters on each crane
@@ -1552,22 +1579,22 @@ A module lasts until its uses are spent, its holder dies or the round ends (owne
 falling out of the arena takes it along); any living robot, whatever its build, takes the drop
 by walking onto it, the dead holder's effect is gone, and an untaken drop is gone after 30 s or
 at the round's end. A robot carries one module, and taking another replaces it. A pad is back
-30 s after it was taken, whatever happens to its module; every pad is ready at the start of a
+30 s after its module was taken, whatever happens to it; every pad is ready at the start of a
 round. When several robots reach a ready pad or a drop in the same tick the nearest (feet to its
 centre) takes it, then the lowest slot (pads first, then drops, oldest first). The host owns all
 of it; snapshots carry the pads, the drops and each fighter's module (wire version 18), clients
 predict taking a drop, the HUD's status line shows the carried module and its uses left, the
 feed announces pickups, drops and who took a drop with how many uses, and the pads are drawn as
-tinted plates with the module floating over them while it is there, a drop as the same module
+tinted plates with what they hold over them while it is there, a drop as the same module
 floating where it lies. Values are provisional (Atlas Q2.i46.3); the boosts are paid from the
 robot's shared energy pool (owner option B on #62).
 
 Bots are deliberately beatable and fully deterministic (seeded): they walk between spawn points
 and the map's waypoints (wall gaps, doorways, ramp ends, the decks, the platforms), taking only straight
 walks no wall or ramp side blocks (pressed against a wall, with no such walk, the nearest point),
-spot the nearest fighter in sight, react after 0.35 s, turn their view horizontally at up to 12 rad/s and aim with a few
+spot the nearest fighter in sight, react after 0.35 s, ease their view round at up to 270° a second and aim with a few
 degrees of wandering error, strafing as they fire; the flamethrower inside 5 m, the SMG (even
-slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off,
+slots) or the shotgun (odd slots) up close, rockets or the laser at mid range, the rail gun far off (the next best of the guns they have),
 and inside 3 m they rush in and swing the blade. With no loaded guns left, a bot with a
 blade closes on an opponent at its level. Otherwise it keeps navigating the map.
 
@@ -1593,8 +1620,11 @@ through a replayed match; `tests/physics.rs` also runs the shooting and close ra
 `cargo test -p shooter-sim --test grapple` checks the grapple module: no module, no grapple; the
 hook leaves the module's muzzle (turned with the robot) on its own key while a gun fires; the
 pull and the rope that only shortens; a pendulum swing under a ceiling without stretching; letting
-go with the momentum kept; the module lost mid-pull; its energy and interval; bots never grapple;
+go with the momentum kept; the module lost mid-pull; its energy and interval; bots casting it at loose weapons alone;
 the replays' scripted people grapple.
+`cargo test -p shooter-sim --release --test foraging` checks that bots provide for themselves: a
+loose weapon pulled in with the grapple or walked to, a station found from every spawn of every
+kit map when a store runs low, and that what a robot mounts in a match costs no points or speed.
 `cargo test -p shooter-sim --test pickups` checks contested pads and drops, pad respawn, modules lasting a
 life until spent or death, the drop at death with its uses left and its pickup by another build,
 the drops' lifetime, round ends and map starts, the rail capacitor's lag-compensated hits and

@@ -77,6 +77,7 @@ use crate::damage::{BATTERY_BLAST_DAMAGE, BATTERY_BLAST_RADIUS_UNITS, Blow, Hitb
 use crate::destruct;
 use crate::dummies::Dummy;
 use crate::energy::{self, Flow, Pool};
+mod forage;
 mod magnet;
 use crate::grapple::{Hook, Target as MagneticTarget};
 use crate::handling::Handling;
@@ -85,15 +86,14 @@ use crate::mechanics::{self, Controls, Footing as RobotFooting, Mechanics, Robot
 use crate::melee;
 use crate::physics::articulated::Pose;
 use crate::physics::{BodyId, PhysicsError, RayHit, SUBUNITS_PER_UNIT, Vec3i, World};
-use crate::pickups::{
-    self, ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop, PAD_RESPAWN_TICKS, Pickup,
-};
+use crate::pickups::{self, ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop, Item, Pickup};
 use crate::player::{
     EYE_HEIGHT_UNITS, Footing, GRAVITY, Intent, KILL_HEIGHT_UNITS, Motion, PLAYER_HALF_EXTENTS,
     STEP_UP, Traction,
 };
 use crate::repair::{self, Order, Outcome, Repair};
 use crate::resupply::{self, Resupplying};
+use crate::rng::Rng;
 use crate::robot::{Assembly, BETA, Kind, Locomotion, PartId, Tuning};
 use crate::salvage::{self, Salvage};
 use crate::scenery::{PlaceableState, Scenery};
@@ -102,8 +102,8 @@ use crate::weapons::{
 };
 use std::collections::VecDeque;
 
-/// Ticks a fighter stays dead: 2 s.
-pub const RESPAWN_TICKS: u32 = 120;
+/// Ticks a fighter stays dead: 10 s.
+pub const RESPAWN_TICKS: u32 = 10 * 60;
 /// A rocket's splash hurts its owner at this share of the damage (rocket jumps cost health).
 pub const SELF_SPLASH_PERCENT: i32 = 50;
 /// The furthest back a lag-compensated shot looks: 250 ms.
@@ -128,6 +128,8 @@ pub const FRAG_LIMIT: i32 = 15;
 pub const TIME_LIMIT_TICKS: u32 = 5 * 60 * 60;
 /// The scoreboard shows for 8 s between rounds.
 pub const INTERMISSION_TICKS: u32 = 8 * 60;
+/// Keeps the pads' draws ([`crate::pickups`]) apart from the bots' on the match's one seed.
+const PAD_STREAM: u64 = 0x7061_6473;
 /// The person playing the in-process practice match (and the scripted scenarios).
 pub const LOCAL_PLAYER: u32 = 0;
 
@@ -287,6 +289,9 @@ pub struct Fighter {
     pub build: Assembly,
     /// The build it comes back as at its next spawn (D2.i46.7: rebuilt only between lives).
     pub configured: Assembly,
+    /// The mass (kg) it started this life with, once a part was mounted or taken off in the
+    /// field: what it carries never counts for more ([`Fighter::load`]). `None`: as it started.
+    pub started_kg: Option<u16>,
     /// The grapple's hook while it is set.
     pub hook: Option<Hook>,
     /// The module pickup it carries this life, if any ([`crate::pickups`]).
@@ -347,6 +352,7 @@ impl Fighter {
             arsenal: Arsenal::default(),
             build: Assembly::default(),
             configured: Assembly::default(),
+            started_kg: None,
             hook: None,
             carried: None,
             energy: 0,
@@ -484,6 +490,7 @@ impl Fighter {
     /// robot in the world as that build).
     fn rebuild(&mut self, build: Assembly) {
         self.build = build;
+        self.started_kg = None;
         self.parts = PartDamage::fresh(&build);
         self.repair = None;
         if !self.parts.holdable(&build, self.arsenal.held) {
@@ -604,6 +611,22 @@ impl Fighter {
             .map_or([0.0; 3], |stance| stance.velocity)
     }
 
+    /// It stands on the ground and its person asks for no move: what a resupply station serves
+    /// ([`crate::resupply`]).
+    #[must_use]
+    pub const fn stands_still(&self) -> bool {
+        self.intent.forward == 0 && self.intent.strafe == 0 && !self.motion.airborne()
+    }
+
+    /// The mass (kg) its locomotion carries: its connected parts', never more than the robot it
+    /// started this life with weighed, so what it mounts in the field does not slow it.
+    #[must_use]
+    pub fn load(&self) -> u32 {
+        let load = mechanics::load(&self.build, |index| self.parts.attached(index));
+        self.started_kg
+            .map_or(load, |started| load.min(u32::from(started)))
+    }
+
     /// The share of its locomotion it still has.
     #[must_use]
     pub fn traction(&self) -> Traction {
@@ -611,6 +634,7 @@ impl Fighter {
             connected: 0,
             mounted: 0,
             legs: 0,
+            standing: 0,
             load: 1_000,
             stride: Some(0),
         };
@@ -628,9 +652,10 @@ impl Fighter {
                 }
             }
         }
+        traction.standing =
+            mechanics::grounded_drives(&self.build, |index| self.parts.attached(index));
         if traction.legs > 0 {
-            let load = mechanics::load(&self.build, |index| self.parts.attached(index));
-            traction.load = Traction::load_permille(traction.legs, load);
+            traction.load = Traction::load_permille(traction.legs, self.load());
             traction.stride =
                 mechanics::stride_offset(&self.build, |index| self.parts.attached(index));
         }
@@ -1196,7 +1221,7 @@ pub enum Event {
     SalvageRefused { slot: u8, id: u16 },
     /// `slot` died with `rounds` left, which lie where its feet were ([`crate::ammo`]).
     AmmoDropped { slot: u8, rounds: ammo::Rounds },
-    /// `slot` took `rounds` from what `from` dropped.
+    /// `slot` took `rounds` from what `from` dropped, or from a pad ([`salvage::PAD_STOCK`]).
     AmmoTaken {
         slot: u8,
         from: u8,
@@ -1262,6 +1287,71 @@ pub(crate) struct AcidPatch {
     owner: usize,
     expires: u32,
 }
+/// What the acid stream takes from a part it hits, a tick (provisional).
+const ACID_STREAM_DAMAGE: i32 = 1;
+/// What a pool takes from every part touching it, each half second (provisional).
+const ACID_POOL_DAMAGE: i32 = 8;
+/// How far a pool spreads about its centre and how high its film stands (units), as it is drawn.
+const ACID_POOL_UNITS: (f32, f32) = (110.0, 5.0);
+
+/// A falling stream of acid, up to the first thing it meets.
+struct Stream {
+    end: [f32; 3],
+    /// Out of what it met; zero when it met nothing.
+    normal: [f32; 3],
+    /// It ended on the scenery.
+    landed: bool,
+    /// The robot it met, with the piece of the stream (origin and translation) that did.
+    met: Option<(usize, [f32; 3], [f32; 3])>,
+}
+
+/// The stream leaving `from` along the Q16 `direction`: short straight pieces bent down by
+/// gravity, so cover and the parts of `fighters`, where they are, stop it on its way.
+fn stream<'a>(
+    world: &World,
+    from: [f32; 3],
+    direction: [i32; 3],
+    fighters: impl Iterator<Item = (usize, &'a Hitboxes)> + Clone,
+) -> Stream {
+    let mut step = aim::unit(direction).map(|d| d * 50.);
+    let mut end = from;
+    for _ in 0..20 {
+        step[1] -= 4.;
+        let scenery = world.cast_ray(end, step, |id| slot_of(id).is_none());
+        let robot = fighters
+            .clone()
+            .filter_map(|(slot, parts)| Some((parts.first(end, step)?, slot)))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let along = |fraction: f32| std::array::from_fn(|i| end[i] + step[i] * fraction);
+        if let Some((fraction, slot)) = robot
+            && scenery.is_none_or(|hit| fraction < hit.fraction)
+        {
+            let length = libm::sqrtf(step.iter().map(|axis| axis * axis).sum()).max(1.0);
+            return Stream {
+                end: along(fraction),
+                normal: step.map(|axis| -axis / length),
+                landed: false,
+                met: Some((slot, end, step)),
+            };
+        }
+        if let Some(hit) = scenery {
+            return Stream {
+                end: along(hit.fraction),
+                normal: hit.normal,
+                landed: true,
+                met: None,
+            };
+        }
+        end = along(1.0);
+    }
+    Stream {
+        end,
+        normal: [0.; 3],
+        landed: false,
+        met: None,
+    }
+}
+
 #[derive(Debug)]
 pub struct Session {
     pub(crate) acid: Vec<AcidPatch>,
@@ -1290,6 +1380,8 @@ pub struct Session {
     bullets: Vec<Bullet>,
     /// The module pads, in the map's order ([`Arena::module_pads`]).
     pub pickups: Vec<Pickup>,
+    /// Draws what the pads hold ([`crate::pickups`]).
+    pad_rng: Rng,
     /// The modules dead carriers dropped, oldest first.
     pub drops: Vec<Drop>,
     /// The intact weapons lying on the floor, oldest first ([`crate::salvage`]).
@@ -1338,12 +1430,14 @@ impl Session {
             rules.slots = rules.slots.min(control::MAX_SLOTS);
         }
         let scenery = Scenery::of(&arena);
-        let statics = scenery.statics(&arena);
+        let mut statics = scenery.statics(&arena);
         let mut world = World::new(GRAVITY);
         for body in &statics {
             world.add_body(body.clone())?;
         }
         world.set_step_up(Some(STEP_UP));
+        // Only the robots meet the map's bounds: shots, hooks and cameras pass.
+        statics.extend(map.into_iter().flat_map(MapId::bounds));
         let mechanics = Mechanics::for_match(&statics, match_gravity())?;
         let fighters = (0..rules.slots)
             .map(|slot| {
@@ -1376,6 +1470,7 @@ impl Session {
             acid: Vec::new(),
             bullets: Vec::new(),
             pickups: Vec::new(),
+            pad_rng: Rng::from_state(rules.seed ^ PAD_STREAM),
             drops: Vec::new(),
             salvage: Vec::new(),
             next_salvage: 0,
@@ -1547,8 +1642,20 @@ impl Session {
         Ok(())
     }
 
+    /// Where something let go at `at` (units) comes to lie: on the first of the arena's surfaces
+    /// below it, else where it is.
+    fn landing(&self, at: [f32; 3]) -> Vec3i {
+        const REACH: f32 = 6_000.0;
+        let down = [0.0, -REACH, 0.0];
+        let hit = self
+            .world
+            .cast_ray(at, down, |body| body.0 < FIRST_PLAYER_BODY);
+        let [x, y, z] = at;
+        whole([x, hit.map_or(y, |hit| y - REACH * hit.fraction), z])
+    }
+
     /// The weapons `slot`'s robot loses this tick with health left lie as salvage where their
-    /// parts were, on the floor at its feet ([`crate::salvage`]): what its robot in the world still
+    /// parts were, on the ground below them ([`crate::salvage`]): what its robot in the world still
     /// carries and the fighter no longer does (everything when it died), while a round is played
     /// and unless it fell out of the arena. A destroyed weapon leaves nothing.
     fn salvage_lost(&mut self, slot: usize) -> Result<(), PhysicsError> {
@@ -1574,7 +1681,6 @@ impl Session {
         if newly == 0 || fighter.feet()[1] < KILL_HEIGHT_UNITS as f32 {
             return Ok(());
         }
-        let floor = whole(fighter.feet()).y;
         let frames = self.mechanics.part_frames(id)?;
         let mut fresh = Vec::new();
         for (index, part) in fighter.build.parts().iter().enumerate() {
@@ -1588,8 +1694,7 @@ impl Session {
             let Some((_, frame)) = frames.iter().find(|(id, _)| *id == part.id) else {
                 continue;
             };
-            let mut at = whole(frame.position);
-            at.y = floor;
+            let at = self.landing(frame.position);
             fresh.push((part.kind, health, part.modification, at));
         }
         for (kind, health, modification, at) in fresh {
@@ -1681,9 +1786,10 @@ impl Session {
 
     fn release_inventory(&mut self, slot: usize) {
         let f = &self.fighters[slot];
+        let at = self.landing(f.center());
         for item in &mut self.salvage {
             if item.carrier == Some(f.slot) {
-                item.release(whole(f.feet()));
+                item.release(at);
             }
         }
         self.limit_floor();
@@ -1732,7 +1838,7 @@ impl Session {
     }
 
     /// One tick of the resupply stations, after the dropped ammunition ([`crate::resupply`]):
-    /// every living robot holding resupply claims the nearest station in reach whose resource it
+    /// every living robot standing still claims the nearest station in reach whose resource it
     /// has room for; each station serves its nearest claimant (then the lowest slot), which
     /// gets that tick's refill. Every other robot is served by none.
     fn run_resupply(&mut self) {
@@ -1740,7 +1846,7 @@ impl Session {
         let claims: Vec<(usize, i64, u8)> = self
             .fighters
             .iter()
-            .filter(|fighter| fighter.alive() && fighter.intent.resupply)
+            .filter(|fighter| fighter.alive() && fighter.stands_still())
             .filter_map(|fighter| {
                 let feet = whole(fighter.feet());
                 let stores = fighter.stores();
@@ -1806,6 +1912,10 @@ impl Session {
                     .is_some_and(|old| old.kind == new.kind)
             })
         });
+        let started = mechanics::load(&fighter.build, |_| true);
+        fighter
+            .started_kg
+            .get_or_insert(u16::try_from(started).unwrap_or(u16::MAX));
         fighter.build = build;
         fighter.parts = parts;
         fighter.repair = None;
@@ -1833,12 +1943,13 @@ impl Session {
             .filter_map(|s| s.install.map(|i| i.slot))
             .collect();
         for index in (0..self.salvage.len()).rev() {
-            let item = &mut self.salvage[index];
-            let Some(mut install) = item.install else {
+            let Some(mut install) = self.salvage[index].install else {
                 continue;
             };
             let fighter = &self.fighters[usize::from(install.slot)];
-            item.at = whole(fighter.feet());
+            let at = self.landing(fighter.center());
+            let item = &mut self.salvage[index];
+            item.at = at;
             let (build, parts) = salvage::connected(&fighter.build, &fighter.parts);
             if !fighter.alive() || build.part(PartId(install.at.parent)).is_none() {
                 item.install = None;
@@ -1935,7 +2046,7 @@ impl Session {
                 });
                 continue;
             }
-            let at = whole(fighter.feet());
+            let at = self.landing(fighter.center());
             self.refit(slot, mounted.build, mounted.parts)?;
             let fighter = &mut self.fighters[usize::from(slot)];
             if let Some(weapon) = item.weapon()
@@ -1970,7 +2081,7 @@ impl Session {
                 && let Some(part) = fighter.build.part(id)
             {
                 let slot = fighter.slot;
-                let at = whole(fighter.feet());
+                let at = self.landing(fighter.center());
                 if matches!(fighter.intent.rebuild, Some(Rebuild::Store(_))) {
                     self.add_part(part.kind, health, part.modification, at, slot, Some(slot));
                 } else {
@@ -1979,12 +2090,13 @@ impl Session {
                 self.refit(slot, build, parts)?;
             } else if fighter.alive()
                 && let Some(Rebuild::Discard(id)) = fighter.intent.rebuild
-                && let Some(item) = self
+                && let Some(index) = self
                     .salvage
-                    .iter_mut()
-                    .find(|i| i.id == id && i.carrier == Some(fighter.slot))
+                    .iter()
+                    .position(|i| i.id == id && i.carrier == Some(fighter.slot))
             {
-                item.release(whole(fighter.feet()));
+                let at = self.landing(fighter.center());
+                self.salvage[index].release(at);
                 self.events.push(Event::SalvageDropped {
                     id,
                     from: fighter.slot,
@@ -2041,7 +2153,7 @@ impl Session {
 
     /// The robots' statics: the arena's pieces as they stand ([`Scenery::statics`]) and, after
     /// them in post order, every standing target dummy as a fixed box of its size where its
-    /// body is. The dummies walk in the physics world ([`crate::dummies`]); the robots meet them
+    /// body is, then the map's bounds ([`MapId::bounds`]). The dummies walk in the physics world ([`crate::dummies`]); the robots meet them
     /// here, so a robot driving or rolling into one stops against it as against cover.
     fn robot_statics(&self) -> Vec<crate::physics::RigidBody> {
         let mut statics = self.scenery.statics(&self.arena);
@@ -2053,6 +2165,7 @@ impl Session {
                 PLAYER_HALF_EXTENTS,
             ))
         }));
+        statics.extend(self.map.into_iter().flat_map(MapId::bounds));
         statics
     }
 
@@ -2144,6 +2257,7 @@ impl Session {
         let fighter = &mut self.fighters[slot];
         fighter.motion = Motion::default();
         fighter.build = fighter.configured;
+        fighter.started_kg = None;
         fighter.hook = None;
         fighter.carried = None;
         fighter.destruct = None;
@@ -2521,7 +2635,8 @@ impl Session {
                     {
                         // Against the arena alone, so a predicting client, which has no
                         // others, leans its robot as the host does.
-                        let point = aim::aimed(
+                        let point = aim::aimed_from(
+                            fighter.intent.first_person,
                             &self.world,
                             fighter.eye(),
                             None,
@@ -2598,8 +2713,7 @@ impl Session {
                     hooked,
                     boosted.then_some(thrust),
                 );
-                let carried =
-                    mechanics::load(&fighter.build, |index| fighter.parts.attached(index));
+                let carried = fighter.load();
                 if let Some(robot) = self.mechanics.robot(id) {
                     let commanded = if playing {
                         fighter.intent.motors
@@ -2664,6 +2778,7 @@ impl Session {
                         tracked,
                         traction.connected,
                         traction.mounted,
+                        traction.standing,
                     );
                     if let Some(heading) = crate::tank::heading(
                         stance.origin.orientation,
@@ -2769,9 +2884,7 @@ impl Session {
                         }
                         None => commanded,
                     };
-                    let parts = &fighter.parts;
-                    let carried =
-                        crate::mechanics::load(&fighter.build, |index| parts.attached(index));
+                    let carried = fighter.load();
                     let pool = fighter.pool();
                     let (powered, controls, stalled) = power(
                         (pool, &mut fighter.energy, &mut fighter.fuel),
@@ -2945,9 +3058,7 @@ impl Session {
             let mut doubles = weapons::Triggers::NONE;
             let volley = fighter.arsenal.trigger_tuned(
                 select,
-                parts
-                    .first(&build, Weapon::EnergyBlade)
-                    .filter(|_| intent.melee && playing),
+                parts.blade(&build).filter(|_| intent.melee && playing),
                 &requests,
                 self.tick,
                 |instance| tuning_of(&build, carried, instance).refire_ticks(instance.weapon),
@@ -2961,7 +3072,10 @@ impl Session {
                             Some(instance.weapon.resource()),
                             charge,
                             fuel,
-                            tuning_of(&build, carried, instance).energy(instance.weapon),
+                            match instance.weapon {
+                                Weapon::EnergyBlade => melee::edge(&build, instance.part).energy,
+                                weapon => tuning_of(&build, carried, instance).energy(weapon),
+                            },
                         )
                         && fed.is_none_or(|ammo| ammo::take(rounds, ammo));
                     if granted
@@ -3146,6 +3260,7 @@ impl Session {
     /// Each fighter's intent for this tick: a person's next queued input (or the last one
     /// again), a bot's decision.
     fn decide(&mut self) {
+        self.forage();
         let sights: Vec<Sight> = self
             .fighters
             .iter()
@@ -3176,19 +3291,39 @@ impl Session {
                 } else {
                     None
                 };
+                let bot = alive && matches!(fighter.pilot, Pilot::Bot(_));
+                let armed = Weapon::ALL.map(|weapon| {
+                    fighter.parts.armed(&fighter.build, weapon)
+                        && ammo::loaded(&fighter.ammo, weapon)
+                        && fighter.powers(weapon)
+                });
+                let disarmed = !Weapon::ROTATION
+                    .into_iter()
+                    .any(|weapon| armed[usize::from(weapon.index())]);
+                let stores = fighter.stores();
                 Sight {
                     supplies,
+                    depot: bot
+                        .then(|| {
+                            let feet = whole(fighter.feet());
+                            stores.depot(&self.arena, self.map, feet, disarmed)
+                        })
+                        .flatten(),
+                    drained: stores.drained(),
+                    low: stores.low(resupply::Resource::Energy)
+                        || stores.low(resupply::Resource::Fuel),
+                    item: bot.then(|| self.walk_on(fighter)).flatten(),
+                    pulling: fighter
+                        .hook
+                        .is_some_and(|hook| matches!(hook.target, MagneticTarget::Weapon { .. })),
                     center,
                     critical: fighter.chassis_health() <= 85,
                     movement_radius,
                     eye: alive.then(|| whole(fighter.eye())),
                     chassis,
                     heading: (alive && !fighter.connected_leg()).then(|| fighter.heading()),
-                    // A fed weapon with no rounds left counts as gone (shooter#185).
-                    armed: Weapon::ALL.map(|weapon| {
-                        fighter.parts.armed(&fighter.build, weapon)
-                            && ammo::loaded(&fighter.ammo, weapon)
-                    }),
+                    // A weapon with no rounds (shooter#185) or energy left counts as gone.
+                    armed,
                     turrets: Weapon::ALL.map(|weapon| {
                         let mut copies = BETA
                             .weapons(&fighter.build)
@@ -3411,38 +3546,95 @@ impl Session {
             .arena
             .module_pads
             .iter()
-            .map(|&pad| Pickup { pad, ready_in: 0 })
+            .map(|&pad| Pickup {
+                pad,
+                holds: pad.roll(&mut self.pad_rng),
+                ready_in: 0,
+            })
             .collect();
+        for index in 0..self.pickups.len() {
+            self.lay_part(index);
+        }
     }
 
-    /// One tick of the module pads, after the world stepped: empty pads come back, and each ready
-    /// pad goes to the living fighter nearest its centre within its reach (the lowest slot on a
-    /// tie), in pad order.
+    /// Lays the catalog part pad `index` holds on it, if it holds one: a loose part from
+    /// [`salvage::PAD_STOCK`].
+    fn lay_part(&mut self, index: usize) {
+        let pickup = self.pickups[index];
+        if let Item::Part(kind) = pickup.holds.item
+            && let Some(part) = BETA.part_type(kind)
+        {
+            let at = pickup.pad.center;
+            self.add_part(kind, part.health, None, at, salvage::PAD_STOCK, None);
+        }
+    }
+
+    /// One tick of the pads, after the world stepped, in pad order: empty pads come back, and
+    /// what a ready pad holds goes to the living fighter nearest its centre within its reach
+    /// (the lowest slot on a tie; ammunition only to one with room for some). A part is claimed
+    /// as salvage: once it no longer lies there, its pad is empty.
     #[allow(clippy::cast_possible_truncation)]
     fn run_pickups(&mut self) {
         for index in 0..self.pickups.len() {
             let pickup = &mut self.pickups[index];
+            let empty = !pickup.ready();
             pickup.ready_in = pickup.ready_in.saturating_sub(1);
             if !pickup.ready() {
                 continue;
             }
-            let pad = pickup.pad;
+            let Pickup { pad, holds, .. } = *pickup;
+            if empty {
+                self.lay_part(index);
+            }
+            let room = |fighter: &Fighter| match holds.item {
+                Item::Ammo(rounds) => std::iter::zip(rounds, fighter.magazines())
+                    .zip(fighter.ammo)
+                    .any(|((lies, fits), has)| lies > 0 && has < fits),
+                _ => true,
+            };
             let taker = self
                 .fighters
                 .iter()
-                .filter(|fighter| fighter.alive())
+                .filter(|fighter| fighter.alive() && room(fighter))
                 .filter_map(|fighter| Some((pad.reach(whole(fighter.feet()))?, fighter.slot)))
-                .min();
-            let Some((_, slot)) = taker else {
-                continue;
-            };
-            self.pickups[index].ready_in = PAD_RESPAWN_TICKS;
-            self.fighters[usize::from(slot)].carried = Some(Carried::fresh(pad.module));
-            self.events.push(Event::ModuleTaken {
-                slot,
-                pad: index as u8,
-                module: pad.module,
-            });
+                .min()
+                .map(|(_, slot)| slot);
+            match (holds.item, taker) {
+                (Item::Part(_), _) => {
+                    if self.salvage.iter().any(|item| {
+                        item.from == salvage::PAD_STOCK && item.loose() && item.at == pad.center
+                    }) {
+                        continue;
+                    }
+                }
+                (Item::Module(module), Some(slot)) => {
+                    self.fighters[usize::from(slot)].carried = Some(Carried::fresh(module));
+                    self.events.push(Event::ModuleTaken {
+                        slot,
+                        pad: index as u8,
+                        module,
+                    });
+                }
+                (Item::Ammo(rounds), Some(slot)) => {
+                    let fighter = &mut self.fighters[usize::from(slot)];
+                    let capacity = fighter.magazines();
+                    let mut lies = AmmoDrop {
+                        at: pad.center,
+                        rounds,
+                        from: salvage::PAD_STOCK,
+                        expires_in: ammo::DROP_LIFETIME_TICKS,
+                    };
+                    let rounds = ammo::refill(&mut fighter.ammo, capacity, &mut lies);
+                    self.events.push(Event::AmmoTaken {
+                        slot,
+                        from: salvage::PAD_STOCK,
+                        rounds,
+                    });
+                }
+                (_, None) => continue,
+            }
+            let next = pad.roll(&mut self.pad_rng);
+            self.pickups[index].empty(next);
         }
         // Then the drops, oldest first, by the same rule; one not taken lies a tick less.
         let mut index = 0;
@@ -3812,20 +4004,22 @@ impl Session {
     fn kill(&mut self, victim: usize, killer: Option<usize>, weapon: Option<Weapon>) {
         // Its robot leaves the world once this tick's step is done ([`Session::settle_robots`]).
         self.release_inventory(victim);
+        // What it leaves behind lies on the ground below it, also when it dies in the air.
+        let ground = self.landing(self.fighters[victim].center());
         let fighter = &mut self.fighters[victim];
         fighter.hook = None;
         fighter.repair = None;
         // Death cancels a self-destruct countdown.
         fighter.destruct = None;
         // A carried module's effect ends with its carrier, and the module (its uses left) lies
-        // where its feet were, while a round is played and unless it fell out of the arena.
+        // below it, while a round is played and unless it fell out of the arena.
         #[allow(clippy::cast_precision_loss)]
         if let Some(carried) = fighter.carried.take()
             && matches!(self.phase, Phase::Playing { .. })
             && fighter.feet()[1] >= KILL_HEIGHT_UNITS as f32
         {
             self.drops.push(Drop {
-                center: whole(fighter.feet()),
+                center: ground,
                 carried,
                 from: fighter.slot,
                 expires_in: DROP_LIFETIME_TICKS,
@@ -3835,7 +4029,7 @@ impl Session {
                 carried,
             });
         }
-        // Its rounds left lie where its feet were, while a round is played and unless it fell
+        // Its rounds left lie below it, while a round is played and unless it fell
         // out of the arena (shooter#185); it holds none until it respawns.
         let fighter = &mut self.fighters[victim];
         let rounds = std::mem::take(&mut fighter.ammo);
@@ -3846,7 +4040,7 @@ impl Session {
         {
             let slot = fighter.slot;
             self.ammo_drops.push(AmmoDrop {
-                at: whole(fighter.feet()),
+                at: ground,
                 rounds,
                 from: slot,
                 expires_in: ammo::DROP_LIFETIME_TICKS,
@@ -3920,7 +4114,8 @@ impl Session {
                             .map_or((me.intent.yaw, me.intent.pitch), |&(_, _, yaw, pitch)| {
                                 (yaw, pitch)
                             });
-                        let shot = aim::aimed(
+                        let shot = aim::aimed_from(
+                            me.intent.first_person,
                             &self.world,
                             me.firing_eye.unwrap_or_else(|| me.eye()),
                             Some(muzzle),
@@ -3979,6 +4174,16 @@ impl Session {
                                     struck: flame.hit.is_some(),
                                 })
                             }
+                            Delivery::Acid => {
+                                let stream = stream(&self.world, from, aimed, fighters());
+                                Some(Event::Beam {
+                                    weapon,
+                                    from,
+                                    end: stream.end,
+                                    normal: stream.normal,
+                                    struck: stream.landed || stream.met.is_some(),
+                                })
+                            }
                             _ => None,
                         };
                     }
@@ -4013,7 +4218,8 @@ impl Session {
     fn aim_point(&self, slot: usize) -> aim::Point {
         let fighter = &self.fighters[slot];
         let seen = self.seen_by(slot);
-        let target = aim::aimed(
+        let target = aim::aimed_from(
+            fighter.intent.first_person,
             &self.world,
             fighter.eye(),
             None,
@@ -4052,7 +4258,7 @@ impl Session {
         let eye = shooter.eye();
         let delivery = shooter.tuning(instance).delivery(weapon);
         let muzzle = match delivery {
-            Delivery::Melee => None,
+            Delivery::Melee => aim::hilt(&shooter.build, &shooter.hitboxes(), instance, eye),
             _ => shooter.muzzle(instance),
         };
         // A beam, a rocket or a blast strays as unsteady as the robot is (shooter#133).
@@ -4086,7 +4292,8 @@ impl Session {
             .push((instance.part, tube, yaw, pitch));
         let shooter = &self.fighters[slot];
         let seen = self.seen_by(slot);
-        let shot = aim::aimed(
+        let shot = aim::aimed_from(
+            intent.first_person,
             &self.world,
             eye,
             muzzle,
@@ -4125,7 +4332,7 @@ impl Session {
             Delivery::Grapple => {
                 self.cast_magnet(slot, from, direction, &seen);
             }
-            Delivery::Melee => return self.swing(slot, intent.yaw, eye, direction),
+            Delivery::Melee => return self.swing(slot, instance, intent.yaw, from, direction),
             Delivery::Hitscan {
                 damage,
                 range_units,
@@ -4379,74 +4586,75 @@ impl Session {
         }
     }
 
-    // Cast the spray in short segments so cover interrupts the falling stream.
+    /// One tick of `slot`'s acid stream: it eats at the first part it meets, where the shooter saw
+    /// it, else leaves a pool on the ground it lands on.
     fn spray(&mut self, slot: usize, from: [f32; 3], direction: [i32; 3]) {
-        let mut step = aim::unit(direction).map(|d| d * 50.);
-        let mut end = from;
-        for _ in 0..20 {
-            step[1] -= 4.;
-            if let Some(hit) = self.world.cast_ray(end, step, |id| slot_of(id).is_none()) {
-                end = std::array::from_fn(|i| end[i] + step[i] * hit.fraction);
-                if hit.normal[1] > 0.55 {
-                    self.acid
-                        .retain(|p| p.owner != slot || !near_patch(p.at, end, 45.));
-                    if self.acid.len() >= 128 {
-                        self.acid.remove(0);
-                    }
-                    self.acid.push(AcidPatch {
-                        at: end,
-                        normal: hit.normal,
-                        owner: slot,
-                        expires: self.tick + 600,
-                    });
-                }
-                self.events.push(Event::Beam {
-                    weapon: Weapon::AcidSprayer,
-                    from,
-                    end,
-                    normal: hit.normal,
-                    struck: true,
-                });
-                return;
-            }
-            end = std::array::from_fn(|i| end[i] + step[i]);
-        }
+        let seen = self.seen_by(slot);
+        let fighters = seen.iter().map(|(other, _, parts)| (*other, parts));
+        let stream = stream(&self.world, from, direction, fighters);
         self.events.push(Event::Beam {
             weapon: Weapon::AcidSprayer,
             from,
-            end,
-            normal: [0.; 3],
-            struck: false,
+            end: stream.end,
+            normal: stream.normal,
+            struck: stream.landed || stream.met.is_some(),
         });
+        if let Some((victim, origin, step)) = stream.met {
+            let blows = seen
+                .iter()
+                .find(|(other, _, _)| *other == victim)
+                .map(|(_, _, parts)| parts.pierce(origin, step, ACID_STREAM_DAMAGE, 0))
+                .unwrap_or_default();
+            self.strike(victim, slot, &blows, Weapon::AcidSprayer);
+        } else if stream.landed && stream.normal[1] > 0.55 {
+            self.acid
+                .retain(|p| p.owner != slot || !near_patch(p.at, stream.end, 45.));
+            if self.acid.len() >= 128 {
+                self.acid.remove(0);
+            }
+            self.acid.push(AcidPatch {
+                at: stream.end,
+                normal: stream.normal,
+                owner: slot,
+                expires: self.tick + 600,
+            });
+        }
     }
 
+    /// Every half second the pools eat at every part standing in one, where the part is
+    /// ([`Hitboxes::in_pool`]); a part in several takes the newest one's bite.
     fn corrode(&mut self) {
         self.acid.retain(|p| p.expires > self.tick);
         if self.acid.is_empty() || !self.tick.is_multiple_of(30) {
             return;
         }
+        let (radius, depth) = ACID_POOL_UNITS;
         for victim in 0..self.fighters.len() {
             let fighter = &self.fighters[victim];
             if !fighter.alive() {
                 continue;
             }
-            let feet = fighter.feet();
-            if let Some(patch) = self.acid.iter().rev().find(|p| {
-                p.owner != victim
-                    && !self.spared(victim, Some(p.owner))
-                    && near_patch(p.at, feet, 95.)
-            }) && let Some((index, at)) = fighter.hitboxes().nearest(patch.at)
-            {
-                self.strike(
-                    victim,
-                    patch.owner,
-                    &[Blow {
-                        index,
-                        damage: 8,
-                        at,
-                    }],
-                    Weapon::AcidSprayer,
-                );
+            let parts = fighter.hitboxes();
+            let mut bites: Vec<(usize, Blow)> = Vec::new();
+            for patch in self.acid.iter().rev() {
+                if patch.owner == victim || self.spared(victim, Some(patch.owner)) {
+                    continue;
+                }
+                for (index, at) in parts.in_pool(patch.at, patch.normal, radius, depth) {
+                    if bites.iter().all(|(_, blow)| blow.index != index) {
+                        bites.push((
+                            patch.owner,
+                            Blow {
+                                index,
+                                damage: ACID_POOL_DAMAGE,
+                                at,
+                            },
+                        ));
+                    }
+                }
+            }
+            for (owner, blow) in bites {
+                self.strike(victim, owner, &[blow], Weapon::AcidSprayer);
             }
         }
     }
@@ -4517,38 +4725,43 @@ impl Session {
         Ok(())
     }
 
-    /// `slot`'s energy blade swung toward `yaw` from `eye` (units): every fighter (where the
-    /// swinger saw it, like hitscan) and dummy it covers ([`melee::covers`]) and sees past the
-    /// arena is struck (a fighter on its part nearest the eye), shoved and hurt; a swing that
+    /// `slot`'s blade `instance` swung toward `yaw` from its `hilt` (units, where its mount carries
+    /// it): every fighter (where the swinger saw it, like hitscan) and dummy it covers
+    /// ([`melee::covers`]) with nothing of the arena between is struck (a fighter on its part
+    /// nearest the blade), shoved and hurt; a swing that
     /// strikes nobody may still spark on a wall within reach.
     fn swing(
         &mut self,
         slot: usize,
+        instance: Instance,
         yaw: u16,
-        eye: [f32; 3],
+        hilt: [f32; 3],
         direction: [i32; 3],
     ) -> Result<(), PhysicsError> {
         let swinger = &self.fighters[slot];
+        let edge = melee::edge(&swinger.build, instance.part);
         let body = body_of(swinger.slot);
-        let feet = swinger.feet();
-        let in_sight = |world: &World, center: [f32; 3]| {
-            let along = [0, 1, 2].map(|axis| center[axis] - eye[axis]);
+        let [x, _, z] = swinger.feet();
+        let in_sight = |world: &World, at: [f32; 3]| {
+            let along = [0, 1, 2].map(|axis| at[axis] - hilt[axis]);
             world
-                .cast_ray(eye, along, |hit| hit.0 < FIRST_PLAYER_BODY)
+                .cast_ray(hilt, along, |hit| hit.0 < FIRST_PLAYER_BODY)
                 .is_none()
         };
-        let covered = |center: [f32; 3]| melee::covers(feet, yaw, center);
+        let covered = |center: [f32; 3]| melee::covers([x, hilt[1], z], yaw, edge.reach, center);
         let fighters: Vec<(usize, Blow)> = self
             .seen_by(slot)
             .into_iter()
-            .filter(|(_, center, _)| covered(*center) && in_sight(&self.world, *center))
+            .filter(|(_, center, _)| covered(*center))
             .filter_map(|(other, _, parts)| {
-                let (index, at) = parts.nearest(eye)?;
+                let (index, at) = parts
+                    .nearest(hilt)
+                    .filter(|(_, at)| in_sight(&self.world, *at))?;
                 Some((
                     other,
                     Blow {
                         index,
-                        damage: melee::DAMAGE,
+                        damage: edge.damage,
                         at,
                     },
                 ))
@@ -4556,39 +4769,36 @@ impl Session {
             .collect();
         let dummies: Vec<(usize, [f32; 3])> = (0..self.dummies.len())
             .filter_map(|index| Some((index, self.dummies[index].center(&self.world)?)))
-            .filter(|(_, center)| covered(*center) && in_sight(&self.world, *center))
+            .filter(|(_, center)| {
+                covered(*center) && in_sight(&self.world, melee::contact(hilt, *center))
+            })
             .collect();
         let strike = |at: [f32; 3]| {
-            let normal = [eye[0] - at[0], 0.0, eye[2] - at[2]];
+            let normal = [hilt[0] - at[0], 0.0, hilt[2] - at[2]];
             let length = libm::hypotf(normal[0], normal[2]).max(f32::EPSILON);
             Event::Beam {
                 weapon: Weapon::EnergyBlade,
-                from: eye,
+                from: hilt,
                 end: at,
                 normal: normal.map(|axis| axis / length),
                 struck: true,
             }
         };
         if fighters.is_empty() && dummies.is_empty() {
-            let wall = weapons::trace(
-                &self.world,
-                eye,
-                direction,
-                melee::REACH_UNITS,
-                body,
-                |hit| hit.0 < FIRST_PLAYER_BODY,
-            );
+            let wall = weapons::trace(&self.world, hilt, direction, edge.reach, body, |hit| {
+                hit.0 < FIRST_PLAYER_BODY
+            });
             if let Some(hit) = wall.hit {
                 self.events.push(Event::Beam {
                     weapon: Weapon::EnergyBlade,
-                    from: eye,
+                    from: hilt,
                     end: wall.end,
                     normal: hit.normal,
                     struck: true,
                 });
                 // A placeable within reach takes the blade.
                 if let Some(index) = self.scenery.of_body(hit.body) {
-                    self.scenery.hurt(index, melee::DAMAGE);
+                    self.scenery.hurt(index, edge.damage);
                 }
             }
             return Ok(());
@@ -4599,9 +4809,9 @@ impl Session {
             self.strike(victim, slot, &[blow], Weapon::EnergyBlade);
         }
         for (index, center) in dummies {
-            let at = melee::contact(eye, center);
+            let at = melee::contact(hilt, center);
             self.events.push(strike(at));
-            self.hurt_dummy(index, slot, melee::DAMAGE, at);
+            self.hurt_dummy(index, slot, edge.damage, at);
         }
         Ok(())
     }

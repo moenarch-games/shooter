@@ -33,12 +33,12 @@ use crate::mechanics::{
 };
 use crate::physics::Vec3i;
 use crate::physics::articulated::{Child, Motion as BodyMotion, Pose, Shape};
-use crate::pickups::{ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop};
+use crate::pickups::{ArenaModule, Carried, DROP_LIFETIME_TICKS, Drop, Item};
 use crate::player::{Intent, Motion};
 use crate::repair::{self, Order, Repair};
 use crate::robot::{
-    Assembly, AssemblyError, BETA, Candidate, MAX_PARTS, ModId, PartId, PartTypeId, RawMount,
-    RawPart,
+    Assembly, AssemblyError, BETA, Candidate, Catalog, FIELD, MAX_PARTS, ModId, PartId, PartTypeId,
+    RawMount, RawPart,
 };
 use crate::salvage::Salvage;
 use crate::scenery::PlaceableState;
@@ -46,6 +46,13 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 58: an input says whether it is played in first person and no longer holds resupply. Robots
+/// refill standing still, are faster on more legs and wheels, swing blades where they are mounted,
+/// carry what their magnet brings, drop what they lose to the ground and stay inside the map; acid
+/// eats the parts in it, rockets hurt less, and there is an energy sword.
+/// 57: snapshots carry the mass a refitted robot started its life with, and a live build may be
+/// past the build points.
+/// 56: a pickup pad holds a module, a catalog part or ammunition.
 /// 55: the resupply stations' machines are solid, which moves the breakable pieces' body IDs.
 /// 54: arms that do not rest upright with their gun ahead have no yaw stops, and on
 /// wheels and tracks faster hinges, which changes prediction.
@@ -102,7 +109,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 55;
+pub const WIRE_VERSION: u8 = 58;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -177,6 +184,9 @@ pub struct FighterState {
     pub build: Assembly,
     /// The build it comes back as at its next spawn.
     pub configured: Assembly,
+    /// The mass (kg) it started this life with once its build changed in the field
+    /// ([`Fighter::load`]): a predicting client moves it as the host does.
+    pub started_kg: Option<u16>,
     /// The module pickup it carries and the uses it has left.
     pub carried: Option<Carried>,
     /// The electricity it holds, milli-units ([`crate::energy`]); the pool of its build's
@@ -215,12 +225,12 @@ impl FighterState {
     }
 }
 
-/// A module pad: where it lies (units, the map's anchor), its module and the ticks until the
-/// module is back (0: ready to take).
+/// A pickup pad: where it lies (units, the map's anchor), what it holds and the ticks until that
+/// is there (0: ready to take).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct PickupState {
     pub center: Vec3i,
-    pub module: ArenaModule,
+    pub item: Item,
     pub ready_in: u32,
 }
 
@@ -355,6 +365,7 @@ fn state_of(session: &Session, robots: &[RobotState], fighter: &Fighter) -> Opti
         ack: fighter.ack,
         build: fighter.build,
         configured: fighter.configured,
+        started_kg: fighter.started_kg,
         carried: fighter.carried,
         energy: fighter.energy,
         fuel: fighter.fuel,
@@ -410,7 +421,7 @@ impl Session {
                 .iter()
                 .map(|pickup| PickupState {
                     center: pickup.pad.center,
-                    module: pickup.pad.module,
+                    item: pickup.holds.item,
                     ready_in: pickup.ready_in,
                 })
                 .collect(),
@@ -529,6 +540,24 @@ impl Out {
     }
     fn module(&mut self, module: ArenaModule) {
         self.u8(module.tag());
+    }
+    fn item(&mut self, item: Item) {
+        match item {
+            Item::Module(module) => {
+                self.u8(0);
+                self.module(module);
+            }
+            Item::Part(kind) => {
+                self.u8(1);
+                self.u8(kind.0);
+            }
+            Item::Ammo(rounds) => {
+                self.u8(2);
+                for left in rounds {
+                    self.u16(left);
+                }
+            }
+        }
     }
     fn carried(&mut self, carried: Carried) {
         self.module(carried.module);
@@ -743,6 +772,19 @@ impl In<'_> {
     fn module(&mut self) -> Result<ArenaModule, WireError> {
         ArenaModule::from_tag(self.u8()?).ok_or(WireError::Malformed("unknown module"))
     }
+    fn item(&mut self) -> Result<Item, WireError> {
+        Ok(match self.u8()? {
+            0 => Item::Module(self.module()?),
+            1 => {
+                let kind = PartTypeId(self.u8()?);
+                BETA.part_type(kind)
+                    .ok_or(WireError::Malformed("unknown part on a pad"))?;
+                Item::Part(kind)
+            }
+            2 => Item::Ammo(self.rounds()?),
+            _ => return Err(WireError::Malformed("unknown pickup")),
+        })
+    }
     /// A module and its uses left: at least one, at most a fresh one's.
     fn carried(&mut self) -> Result<Carried, WireError> {
         let module = self.module()?;
@@ -761,9 +803,12 @@ impl In<'_> {
         self.0 = rest;
         String::from_utf8(text.to_vec()).map_err(|_| WireError::Malformed("text is not UTF-8"))
     }
-    /// Inverse of `Out::build`, validated against [`BETA`].
-    fn build(&mut self) -> Result<Assembly, WireError> {
-        BETA.validate(&self.candidate()?).map_err(WireError::Build)
+    /// Inverse of `Out::build`, validated against `catalog`: [`BETA`] for a build a person asks
+    /// for, [`FIELD`] for one a match already has.
+    fn build(&mut self, catalog: &Catalog) -> Result<Assembly, WireError> {
+        catalog
+            .validate(&self.candidate()?)
+            .map_err(WireError::Build)
     }
     /// Inverse of `Out::build`, not yet validated.
     fn candidate(&mut self) -> Result<Candidate, WireError> {
@@ -945,7 +990,7 @@ pub fn encode_input(
         Some(Rebuild::Drop(_)) => 4,
         Some(Rebuild::Mount { .. }) => 8,
     };
-    out.u8(u8::from(intent.salvage) | u8::from(intent.resupply) << 1 | edit);
+    out.u8(u8::from(intent.salvage) | u8::from(intent.first_person) << 1 | edit);
     match intent.rebuild {
         None => (),
         Some(Rebuild::Collect) => (),
@@ -994,7 +1039,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     let yaw = input.u16()?;
     let pitch = i16::from_le_bytes(input.take()?);
     let flags = input.u8()?;
-    // The salvage press and resupply held.
+    // The salvage press, the view and a rebuild order.
     let presses = input.u8()?;
     use crate::salvage::Rebuild;
     let rebuild = match presses & !3 {
@@ -1009,7 +1054,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         }),
         _ => return Err(WireError::Malformed("unknown input flag")),
     };
-    let (salvage, resupply) = (presses & 1 != 0, presses & 2 != 0);
+    let (salvage, first_person) = (presses & 1 != 0, presses & 2 != 0);
     let select = input.select()?;
     let repair = match input.u8()? {
         NONE => None,
@@ -1022,7 +1067,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     let name = Some(input.text()?).filter(|name| !name.is_empty());
     let build = match input.u8()? {
         0 => None,
-        1 => Some(input.build()?),
+        1 => Some(input.build(&BETA)?),
         _ => return Err(WireError::Malformed("unknown build flag")),
     };
     input.finish()?;
@@ -1040,8 +1085,8 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         grapple: flags & GRAPPLE != 0,
         destruct: flags & DESTRUCT != 0,
         salvage,
+        first_person,
         rebuild,
-        resupply,
         select,
         repair,
         motors,
@@ -1439,6 +1484,8 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
             out.u8(1);
             out.build(&fighter.configured);
         }
+        // No robot weighs nothing.
+        out.u16(fighter.started_kg.unwrap_or(0));
         match fighter.carried {
             Some(carried) => {
                 out.u8(1);
@@ -1509,7 +1556,7 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         for axis in [pickup.center.x, pickup.center.y, pickup.center.z] {
             out.i32(axis);
         }
-        out.module(pickup.module);
+        out.item(pickup.item);
         out.u32(pickup.ready_in);
     }
     out.u8(count(snapshot.drops.len()));
@@ -1644,8 +1691,9 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
                 cooldowns: input.cooldowns()?,
                 respawn_in: input.u32()?,
                 ack: input.u32()?,
-                build: input.build()?,
+                build: input.build(&FIELD)?,
                 configured: Assembly::default(),
+                started_kg: None,
                 carried: None,
                 energy: 0,
                 fuel: 0,
@@ -1660,9 +1708,10 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             };
             fighter.configured = match input.u8()? {
                 0 => fighter.build,
-                1 => input.build()?,
+                1 => input.build(&FIELD)?,
                 _ => return Err(WireError::Malformed("unknown build state")),
             };
+            fighter.started_kg = Some(input.u16()?).filter(|kg| *kg > 0);
             fighter.carried = match input.u8()? {
                 0 => None,
                 1 => Some(input.carried()?),
@@ -1779,7 +1828,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         .map(|_| {
             Ok(PickupState {
                 center: Vec3i::new(input.i32()?, input.i32()?, input.i32()?),
-                module: input.module()?,
+                item: input.item()?,
                 ready_in: input.u32()?,
             })
         })
@@ -2297,7 +2346,7 @@ pub fn decode_mechanics(bytes: &[u8]) -> Result<MechState, WireError> {
     let mut robots = Vec::new();
     for _ in 0..input.u8()? {
         let slot = input.u8()?;
-        let build = input.build()?;
+        let build = input.build(&FIELD)?;
         let robot = input.robot(slot, build)?;
         if robots
             .last()

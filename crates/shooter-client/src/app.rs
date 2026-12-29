@@ -25,6 +25,7 @@ use crate::scene::{
 use render_engine::glam::{Mat4, Vec3};
 use shooter_sim::damage::{Hitboxes, PartDamage};
 use shooter_sim::physics::Vec3i;
+use shooter_sim::pickups::Item;
 use shooter_sim::player::{EYE_HEIGHT_UNITS, PLAYER_HALF_EXTENTS};
 use shooter_sim::robot::PartId;
 use shooter_sim::scenarios::{Staged, scripted_intent};
@@ -708,6 +709,21 @@ impl App {
         let notice = format!("Your robot plays, but could not be kept for next time: {error}");
         crate::log(&notice);
         Some(notice)
+    }
+
+    /// Reassembling does not hold back the self-destruct: its key goes past the bench.
+    fn field_destruct(&mut self, code: KeyCode) -> bool {
+        let bound = self
+            .controls
+            .keymap()
+            .stroke(crate::controls::SELF_DESTRUCT)
+            == Some(crate::controls::Stroke::Key(code));
+        if !bound || !self.in_field() {
+            return false;
+        }
+        self.controls.key_down(code, false);
+        self.controls.key_up(code);
+        true
     }
 
     fn in_field(&self) -> bool {
@@ -1477,6 +1493,7 @@ impl App {
                 self.controls.key_up(code);
                 self.open_rebuild();
             }
+        } else if self.field_destruct(code) {
         } else if let Some(builder) = &mut self.builder {
             let action = builder.key(code);
             self.builder_action(action);
@@ -2222,6 +2239,7 @@ impl App {
                 yaw: self.look.sim_yaw(),
                 pitch: self.look.kicked(self.shot_rise).sim_pitch(),
                 rebuild: self.builder.as_mut().and_then(Builder::take_rebuild),
+                destruct,
                 ..Intent::IDLE
             }
         } else if self.builder.is_some() {
@@ -2314,12 +2332,11 @@ impl App {
                 // Armed or cancelled by its own key; the host decides.
                 destruct,
                 salvage: false,
+                first_person: self.menu.prefs.first_person,
                 rebuild: self
                     .controls
                     .take_collect()
                     .then_some(shooter_sim::salvage::Rebuild::Collect),
-                // Held within a station's reach, refills there (shooter#129); the host decides.
-                resupply: self.controls.resupply_held(),
             }
         };
         let Some(game) = self.game.as_mut() else {
@@ -2654,7 +2671,19 @@ impl App {
         let (_, right, _) = camera::basis(forward);
         self.sounds.listen(eye.to_array(), right.to_array());
         self.sounds.pump();
-        let camera = self.follow.shoulder(game.world(), eye, forward, seconds);
+        // First person: from the eye, where the simulation then aims from too. Reassembling and dead
+        // the person sees the robot.
+        let first_person = self.menu.prefs.first_person
+            && !in_field
+            && game
+                .local_fighter()
+                .is_some_and(|(fighter, _)| fighter.alive());
+        let camera = if first_person {
+            self.follow.reset();
+            eye
+        } else {
+            self.follow.shoulder(game.world(), eye, forward, seconds)
+        };
         // Precision aim (shooter#132): only with the pointer captured, like every other action.
         let optic = game
             .local_fighter()
@@ -2691,7 +2720,10 @@ impl App {
                     .pickups
                     .iter()
                     .filter(|pickup| pickup.ready_in == 0)
-                    .map(|pickup| (ground(pickup.center), pickup.module));
+                    .filter_map(|pickup| match pickup.item {
+                        Item::Module(module) => Some((ground(pickup.center), module)),
+                        _ => None,
+                    });
                 let drops = snapshot
                     .drops
                     .iter()
@@ -2699,10 +2731,17 @@ impl App {
                 pads.chain(drops)
             })
             .collect();
-        // The ammunition dead robots dropped (shooter#185).
+        // The ammunition dead robots dropped (shooter#185) and the pads' boxes.
         let ammo_boxes: Vec<Vec3> = snapshot
             .iter()
-            .flat_map(|snapshot| snapshot.ammo_drops.iter().map(|drop| ground(drop.at)))
+            .flat_map(|snapshot| {
+                let pads = snapshot
+                    .pickups
+                    .iter()
+                    .filter(|pickup| pickup.ready_in == 0 && matches!(pickup.item, Item::Ammo(_)));
+                let drops = snapshot.ammo_drops.iter().map(|drop| drop.at);
+                drops.chain(pads.map(|pickup| pickup.center)).map(ground)
+            })
             .collect();
         let me = local.and_then(|slot| snapshot.and_then(|snapshot| snapshot.slot(slot)));
         // Dead: the countdown, and Edit Robot (B) to suspend it.
@@ -2802,7 +2841,9 @@ impl App {
         let mut fighters: Vec<FighterView> = alive
             .map(|me| FighterView {
                 // Not drawn while the camera is pulled into it.
-                center: (in_field || self.follow.reach() >= camera::HIDE_WITHIN)
+                center: (in_field
+                    || (first_person && self.robots.is_some())
+                    || (!first_person && self.follow.reach() >= camera::HIDE_WITHIN))
                     .then(|| center * METRES_PER_UNIT),
                 eye_above_center: eye_above_center * METRES_PER_UNIT,
                 forward,
@@ -2816,6 +2857,7 @@ impl App {
                 slot: me.slot,
                 robot: false,
                 grapple_from: None,
+                blade: None,
             })
             .into_iter()
             .collect();
@@ -2826,7 +2868,8 @@ impl App {
             }
             self.tracker.seen(me.slot, at, forward, me.build, me.held);
             let frame = robots::track::rest_frame(&me.build, at, forward);
-            self.tracker.parts(me.slot, &me.build, &me.parts, frame);
+            self.tracker
+                .parts(me.slot, &me.build, &me.parts, frame, game.world());
             if view.center.is_some() {
                 let moved = Vec3::from(self.center) - Vec3::from(self.previous_center);
                 let (fired, tube) = self.tracker.fired(me.slot);
@@ -2879,6 +2922,7 @@ impl App {
                 slot: fighter.slot,
                 robot: false,
                 grapple_from: None,
+                blade: None,
             };
             if let Some(center) = drawn.filter(|_| fighter.alive) {
                 if let Some(ticks) = fighter.destruct_in {
@@ -2892,8 +2936,13 @@ impl App {
                 self.tracker
                     .seen(fighter.slot, at, view.forward, fighter.build, fighter.held);
                 let frame = robots::track::rest_frame(&fighter.build, at, view.forward);
-                self.tracker
-                    .parts(fighter.slot, &fighter.build, &fighter.parts, frame);
+                self.tracker.parts(
+                    fighter.slot,
+                    &fighter.build,
+                    &fighter.parts,
+                    frame,
+                    game.world(),
+                );
                 let (fired, tube) = self.tracker.fired(fighter.slot);
                 robot_views.push(RobotView {
                     slot: fighter.slot,
@@ -2922,11 +2971,18 @@ impl App {
             fighters.push(view);
         }
         for (slot, remains) in self.tracker.dead() {
+            // One destroyed in the air falls to the ground below it.
+            let fallen = game
+                .world()
+                .and_then(|world| robots::track::above_ground(world, remains.center))
+                .map_or(0.0, |below| {
+                    robots::track::fallen(remains.dead_for, below - robots::pose::HALF_HEIGHT)
+                });
             robot_views.push(RobotView {
                 slot,
                 build: remains.build,
                 state: RobotState {
-                    center: remains.center,
+                    center: remains.center - Vec3::Y * fallen,
                     forward: remains.forward,
                     velocity: Vec3::ZERO,
                     hook: None,
@@ -2960,6 +3016,7 @@ impl App {
                     others: &seen,
                     camera,
                     forward,
+                    first_person,
                 }))
             }
             _ => None,
@@ -3063,10 +3120,18 @@ impl App {
                 forward: orbit.forward,
                 fov: orbit.fov,
             }
+        } else if first_person {
+            let end = camera::View {
+                offset: camera - pivot,
+                forward,
+                fov: self.precision.fov_y(),
+            };
+            sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
         } else {
             let aim = reticle
                 .as_ref()
                 .map_or(forward, |mark| (mark.at - camera).normalize_or(forward));
+            let aim = self.follow.gaze(forward, aim, seconds);
             let end = self.follow.combat_view(camera - pivot, aim, self.precision);
             sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
         };
@@ -3090,6 +3155,9 @@ impl App {
             arena.follow(&mut gpu.world, view);
         }
         let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
+        if let Some(robots) = &mut self.robots {
+            robots.unseen = local.filter(|_| first_person && sweep.is_none());
+        }
         let drawn = match (&mut self.gpu, &mut self.robots) {
             (Some(gpu), Some(robots)) => robots.update_with_ghost(
                 &mut gpu.world,
@@ -3168,6 +3236,15 @@ impl App {
             if let Some(view) = fighters.iter_mut().find(|view| view.slot == robot.slot) {
                 view.robot = true;
                 view.grapple_from = robot.grapple;
+                // The swing leaves the blade the simulation swings, where it is mounted.
+                view.blade = snapshot
+                    .and_then(|snapshot| snapshot.slot(robot.slot))
+                    .and_then(|fighter| {
+                        let blade = shooter_sim::melee::blade(&fighter.build, &fighter.parts)?;
+                        let edge = shooter_sim::melee::edge(&fighter.build, blade.part);
+                        let (_, hilt) = robot.blades.iter().find(|(id, _)| *id == blade.part)?;
+                        Some((*hilt, scene::blade_length(edge)))
+                    });
             }
         }
         let mut text = self
@@ -3291,7 +3368,6 @@ impl App {
                 (bit::ALL_GUNS, guns > 1),
                 (bit::COLLECT, claimable.is_some()),
                 (bit::SALVAGE, carried),
-                (bit::RESUPPLY, resupply_here.is_some()),
                 (
                     bit::REPAIR,
                     repair.as_ref().is_some_and(|r| r.repairable > 0),
@@ -3326,7 +3402,6 @@ impl App {
         let touching = false;
         let destruct_label = self.controls.key_label(crate::controls::SELF_DESTRUCT);
         let salvage_label = self.controls.key_label(crate::controls::SALVAGE);
-        let resupply_label = self.controls.key_label(crate::controls::RESUPPLY);
         let destruct_key = if touching {
             "Destruct"
         } else {
@@ -3342,6 +3417,8 @@ impl App {
             ));
         } else if stranded {
             ui.extend(crate::overlay::stranded_hint(destruct_key, width, height));
+        } else if !touching && me.is_some_and(|me| me.alive) {
+            ui.extend(crate::overlay::destruct_hint(destruct_key, height));
         }
         if let Some(rounds) = ammo_here {
             ui.extend(crate::overlay::ammo_hint(rounds, width, height));
@@ -3391,11 +3468,6 @@ impl App {
                 resource,
                 state,
                 scene::station_tint(resource),
-                if touching {
-                    "Resupply"
-                } else {
-                    &resupply_label
-                },
                 width,
                 height,
             ));
@@ -3764,6 +3836,12 @@ impl ApplicationHandler<GpuReady> for App {
                     } else {
                         self.controls.key_up(code);
                     }
+                    return;
+                }
+                if let (PhysicalKey::Code(code), ElementState::Pressed, false) =
+                    (event.physical_key, event.state, event.repeat)
+                    && self.field_destruct(code)
+                {
                     return;
                 }
                 if let (PhysicalKey::Code(code), ElementState::Pressed, Some(builder)) =

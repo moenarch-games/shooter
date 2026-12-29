@@ -44,10 +44,7 @@ use std::fmt;
 
 /// The beta catalog with no build-point ceiling: every structural rule, so the bench always holds
 /// a build that lays out, while a build over budget is still being worked on.
-pub const BENCH: Catalog = Catalog {
-    build_points: u16::MAX,
-    ..BETA
-};
+pub const BENCH: Catalog = shooter_sim::robot::FIELD;
 
 /// A coarse step: a quarter turn.
 pub const COARSE: u16 = Orientation::QUARTER;
@@ -811,6 +808,9 @@ pub const fn purpose(kind: &PartType) -> &'static str {
             Weapon::RailGun => "One hard shot that goes through parts.",
             Weapon::RocketLauncher => "Rockets that explode and push.",
             Weapon::Grapple => "Pulls the robot to what it hits.",
+            Weapon::EnergyBlade if kind.cells[2] > 2 => {
+                "A long, heavy cut. Swings with the blade key."
+            }
             Weapon::EnergyBlade => "A quick swing up close.",
             Weapon::Shotgun => "Two heavy blasts up close.",
             Weapon::PumpGun => "Eight shells, one blast at a time.",

@@ -93,6 +93,7 @@ shooter#63.
 - **D2.i46.9** (owner, 2026-11-13): Some powerful weapon and movement modules spawn as pickups at
   contested arena points. Any robot can use them, with no compatibility gate; a build may exploit
   one better (for example grapple plus a sniper position). Their lifetime is open (Q2.i46.3).
+  Since 2026-12-28 (owner) each pad draws from a catalogue: see **Pickup catalogue**.
 - **D2.i46.10** (owner, 2026-11-13): The beta has more than one locomotion configuration (for
   example legs and wheels or tracks). Exotic machines (quadruped, hovering, spider) are later.
   Superseded by D2.i70.6 (four-leg robo-dogs are beta builds).
@@ -437,7 +438,7 @@ The D2.i89 entry records the owner's decision of 2026-11-14 on shooter#89.
   camera's target (D2.i102.1) onto arena geometry within 30 m. The existing
   rope (reel and swing at once, tied at the eye, a velocity rule through the
   mechanical robot's drive) is unchanged; letting go, losing the module or
-  its connection, or dying ends it. Bots never grapple (D2.8). The map routes'
+  its connection, or dying ends it. Bots grapple loose weapons only (2026-12-28). The map routes'
   grapple scenarios use the module's key. Native HUD capture only; no hooked
   gameplay capture on either client yet.
   **Moved (shooter#132):** the right mouse button is precision aim's now (D2.i123.8); the
@@ -617,7 +618,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   keeps nobody out. Stations are always available (no stock, no cooldown). The ammunition
   station refills shells and rockets (D2.i185.1). Snapshots carry the station serving each
   fighter and for how many ticks (wire 35, replay format 28); the HUD prompts and the serving
-  station lights for everyone. Bots do not resupply yet. Rates and reach provisional (Q2.i123.2).
+  station lights for everyone. Bots resupply when low (2026-12-28). Rates and reach provisional (Q2.i123.2).
   Tests in `tests/resupply.rs`; captures in `docs/captures/129/`.
 - **D2.i123.7** (owner, 2026-11-17; shooter#123, decision 7, B; supersedes D2.3's fast movement
   and D2.i46.5's fast, acrobatic combat): Moderately slower movement, acceleration and aerial
@@ -1373,6 +1374,62 @@ whether resupply locks movement or firing (Q2.i123.3).
   strafe decision using their own movement radius. At 85 chassis HP or less they prefer
   cover. Between engagements bots may order a mounted module to repair eligible damage,
   prioritising the chassis. Ordinary energy, range and interruption rules apply.
+- **Pickup catalogue** (owner, 2026-12-28; extends D2.i46.9): each pickup pad has a list of what can
+  spawn on it: modules, weapons and ammunition, with weights and return times, one file per map
+  (`content/pickups/<map ID>.json`, compiled by `build.rs`, `shooter_sim::pickups::catalogue`).
+  The host draws at the round's start and whenever a pad is emptied, from its own stream on the
+  match's seed. A pad's first entry is its module, on the maps' former positions. Weapons lie as loose
+  parts (origin `salvage::PAD_STOCK`) and expire after 30 s, so a pad nobody wants moves on;
+  bots fetch the ones they lack. Snapshots carry what each pad holds, or gets next (wire 56, replay
+  format 46). Provisional: the lists, weights and times (modules 30 s, weapons 45 s, ammunition
+  20 s). Tests: `tests/pickups.rs`.
+- **Bots provide for themselves** (owner, 2026-12-28; supersedes D2.8's "no grapple"): between
+  fights a bot fetches loose weapons of kinds it has no copy of left, if one fits a free forward
+  socket: with its grapple module from 4 to 27 m in sight, else on foot within 18 m (9 m while it
+  has a control point to hold), from anywhere once it has no gun left. It walks onto ammunition
+  and modules it can use within 12 m. For electricity or fuel at a quarter it heads for the
+  nearest station from anywhere on the map, by the shortest way over the arena's waypoints
+  (`bots::route`); electricity nothing recharges counts as low at three fifths, since a full
+  battery walks a robot only about 40 m, and then it breaks off a fight too. The halls gained
+  waypoints in the aisles behind the ramps and along the outer walls, where bots that dropped off
+  a gallery got lost. Two-minute 12-bot matches: about 20 weapons mounted (was none), about 1 %
+  of living time stranded without power (was 8 %). Bots still never self-destruct. Provisional: the
+  distances and thresholds. `session::forage`; tests in `tests/foraging.rs`.
+- **Bots turn and miss as people do** (owner, 2026-12-29; refines D2.8): a bot's view gathers speed
+  and eases out, at most 270° a second round and 135° up or down (it turned at up to 690° a second
+  from one tick to the next). It keeps up with a target that crosses it, but its hand drifts up to
+  5.5° off (3.3° up or down), twice that when it has just spotted someone. It stays with its target
+  until another is half again as near, fires the next best gun for the range when it lacks the
+  first, and on legs walks where it means to while its view still comes round. In twelve 90 s
+  preset matches the SMG hit 48 % of its rounds (was 59 %), the laser 38 % of its ticks (was
+  52 %), with 209 kills (was 266). Provisional: the numbers. Replay format 48. `bots::ease`.
+- **Playtest requests of 2026-12-29** (owner; wire 58, replay format 49). Numbers are provisional.
+  - Refuelling, recharging and taking on ammunition need no key: a robot that stands still in a
+    station's reach refills (supersedes the held binding of D2.i123.6; Q2.i123.3 is moot). Standing
+    still is asking for no move, on the ground. Bots no longer refill while they strafe in a fight.
+  - More legs, wheels and tracks on the ground are faster: 5 % for each beyond two, up to eight
+    (refines D2.i58.2, D2.i238.1 and D2.i250.1). `mechanics::grounded_drives`.
+  - The energy blade swings where it is mounted, not at the eye (supersedes that part of
+    D2.i102.1). The energy sword is a second part of its weapon: 4 m and 90 damage.
+  - Acid damages the parts it is on: the stream the part it hits, a pool every part standing in it.
+  - A bazooka blast does 65 at its centre (was 100); its push stays, so rocket jumps do too.
+  - Nobody leaves a map: robots meet invisible walls above the perimeter and a lid over the halls.
+  - What a robot loses in the air falls to the ground below it.
+  - A weapon the magnet brings in is picked up: mounted if a socket is free, else carried
+    (refines D2.i104.2). B opens Reassemble and G picks up; they were the other way round.
+  - First person is a choice in Settings (refines D2.i46.1 and D2.i102.1): the host then aims from
+    the eye.
+- **No weight limit in a match** (owner, 2026-12-28; refines D2.i184.1): the build points and the
+  load bound only the robot a fighter starts with. In a match a mount passes every other rule
+  (`robot::FIELD`: sockets, footprints, 32 parts), and the locomotion never carries more than the
+  robot weighed at the start of that life (`Fighter::load`: walking speed, acceleration and the
+  motors' draw). A grapple's pull still uses the real masses. A build a person asks for is
+  checked against the points as before. Wire 57, replay format 47.
+- **Ten seconds dead** (owner, 2026-12-28): the respawn countdown is 10 s (was 2 s), for people and
+  bots alike (`session::RESPAWN_TICKS`). Edit Robot still suspends it (D2.i70.11).
+- **Self-destruct always at hand** (owner, 2026-12-28; refines D2.i123.10 and D2.i182.1): the host
+  always allowed it in every state of a living robot; now the HUD names its key all the time, not
+  only while stranded, the touch bar has a button, and it works while reassembling.
 - **Names and no bots online** (owner, 2026-12-29; revises D2.2, D2.i46.3, D2.i156.1 and
   D2.i157.1). Playing online needs a player name, and an online match has no bots unless the
   players choose them. Provisional, the simplest reading: bots belong to a match, not to a

@@ -455,15 +455,15 @@ fn greybox(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
 
 /// Module pickup pads, on every map.
 fn module_pads(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
-    // Module pickup pads: dark plates as wide as their reach, tinted by the module they hold;
-    // the module itself floats over the plate while it is there ([`Actors`]).
+    // Module pickup pads: dark plates as wide as their reach, tinted by the module they
+    // are known for; what lies there now is drawn over the plate ([`Actors`]).
     #[allow(clippy::cast_precision_loss)]
     let reach = REACH_UNITS as f32 * METRES_PER_UNIT;
     let plate = floor_plate(world, reach);
     let mut finishes = std::collections::BTreeMap::new();
     for pad in &arena.module_pads {
-        let material = *finishes.entry(pad.module).or_insert_with(|| {
-            let rgb = module_tint(pad.module);
+        let material = *finishes.entry(pad.module()).or_insert_with(|| {
+            let rgb = module_tint(pad.module());
             material(world, (rgb * 0.3).to_array(), 0.4)
         });
         instances.push(world.add_instance(Instance {
@@ -560,18 +560,33 @@ const SWING_ARC: f32 = 1.3;
 /// How long a drawn swing lasts (seconds).
 pub const SWING_SECONDS: f32 = 0.18;
 
-/// The blade `progress` (0..=1) through a swing from `eye` looking along `forward` (metres): a
-/// flat slash from right to left across the view, like the swing's arc in the simulation.
+/// How long the blade of a swing with `edge` is drawn (metres): in proportion to its reach.
 #[must_use]
-pub fn blade_pose(eye: Vec3, forward: Vec3, progress: f32) -> Mat4 {
+#[allow(clippy::cast_precision_loss)]
+pub fn blade_length(edge: shooter_sim::melee::Edge) -> f32 {
+    BLADE_LENGTH * edge.reach as f32 / shooter_sim::melee::BLADE.reach as f32
+}
+
+/// The blade `progress` (0..=1) through a swing looking along `forward` (metres): a flat slash from
+/// right to left, like the swing's arc in the simulation, at the height of `blade` (where it is
+/// mounted, and its length), or about `eye` for a fighter drawn without its robot.
+#[must_use]
+pub fn blade_pose(eye: Vec3, forward: Vec3, progress: f32, blade: Option<(Vec3, f32)>) -> Mat4 {
     let (forward, right, up) = basis(forward);
     let t = progress.clamp(0.0, 1.0);
     let angle = SWING_ARC * (1.0 - 2.0 * t * t * (3.0 - 2.0 * t));
     let (sine, cosine) = angle.sin_cos();
     let direction = (forward * cosine + right * sine - up * 0.2).normalize_or(forward);
-    let hilt = eye + forward * 0.1 + right * (0.12 * sine) - up * 0.22;
+    let (hilt, length) = blade.unwrap_or((
+        eye + forward * 0.1 + right * (0.12 * sine) - up * 0.22,
+        BLADE_LENGTH,
+    ));
     let rotation = Quat::from_rotation_arc(Vec3::Z, direction);
-    Mat4::from_rotation_translation(rotation, hilt + direction * (BLADE_LENGTH / 2.0))
+    Mat4::from_scale_rotation_translation(
+        Vec3::new(1.0, 1.0, length / BLADE_LENGTH),
+        rotation,
+        hilt + direction * (length / 2.0),
+    )
 }
 
 /// How far above its body centre a fighter's eye is drawn (metres).
@@ -603,6 +618,8 @@ pub struct FighterView {
     pub robot: bool,
     /// Where its robot's grapple weapon is: the cable's start (else the held gun's barrel).
     pub grapple_from: Option<Vec3>,
+    /// Where the blade its swings leave is mounted, and how long the drawn blade is (metres).
+    pub blade: Option<(Vec3, f32)>,
 }
 
 /// A grapple cable's thickness (metres).
@@ -931,7 +948,7 @@ impl Actors {
             let swinging = view.and_then(|view| Some((view, view.swing?)));
             let blade_at = swinging.map_or(HIDDEN, |(view, swing)| {
                 let fighter_eye = view.center.unwrap_or_default() + Vec3::Y * view.eye_above_center;
-                blade_pose(fighter_eye, view.forward, swing)
+                blade_pose(fighter_eye, view.forward, swing, view.blade)
             });
             let gun_at = if swinging.is_some() { HIDDEN } else { gun_at };
             Self::place_or_drop(world, instances.gun, self.gun_mesh, gun_material, gun_at);
@@ -1369,7 +1386,7 @@ mod tests {
         let mut pads = Vec::new();
         super::module_pads(&mut world, &arena, &mut pads);
         let modules: std::collections::HashSet<_> =
-            arena.module_pads.iter().map(|pad| pad.module).collect();
+            arena.module_pads.iter().map(|pad| pad.module()).collect();
         assert!(!pads.is_empty());
         assert_eq!(batches(&world, &pads), modules.len());
         assert!(pads.iter().all(|&pad| !world.casts_shadow(pad)));
@@ -1391,6 +1408,7 @@ mod tests {
             slot: 0,
             robot: true,
             grapple_from: None,
+            blade: None,
         };
         actors.update(&mut world, &[robot; 12], &[], &[], &[], None);
         assert_eq!(actors.fighters.len(), 12);
@@ -1464,6 +1482,7 @@ mod tests {
             slot: 0,
             robot: false,
             grapple_from: None,
+            blade: None,
         };
         actors.update(&mut world, &[fighter], &[], &[], &[], None);
         world.world.mirror_changes(&[]);

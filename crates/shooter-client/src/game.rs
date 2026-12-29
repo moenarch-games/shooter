@@ -805,10 +805,11 @@ pub mod online {
             self.parts = me.parts;
             if let Some(predictor) = self.predictor.as_mut() {
                 predictor.fighters[0].build = me.build;
+                predictor.fighters[0].started_kg = me.started_kg;
                 predictor.fighters[0].parts = me.parts;
                 predictor.fighters[0].carried = me.carried;
                 for (pickup, host) in predictor.pickups.iter_mut().zip(&snapshot.pickups) {
-                    pickup.ready_in = host.ready_in;
+                    pickup.adopt(host.item, host.ready_in);
                 }
                 predictor.drops.clone_from(&snapshot.drops);
                 // And the salvage lying about, with the next item's ID (shooter#184).

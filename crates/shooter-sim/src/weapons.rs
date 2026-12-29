@@ -341,8 +341,8 @@ pub const ROCKET_SPEED_SUBUNITS_PER_TICK: i32 = subunits_per_tick(ROCKET_SPEED_U
 pub const ROCKET_LIFETIME_TICKS: u32 = 240;
 /// Splash reaches 3 m from the blast, falling off linearly with the distance to a body's centre.
 pub const SPLASH_RADIUS_UNITS: i32 = 300;
-/// Splash damage at the blast's centre.
-pub const SPLASH_DAMAGE: i32 = 100;
+/// Splash damage at the blast's centre (100 until the owner asked for a weaker bazooka, 2026-12-29).
+pub const SPLASH_DAMAGE: i32 = 65;
 /// Knockback at the blast's centre: 11.1 m/s (15 m/s under the old 18 m/s², scaled with gravity's
 /// square root, shooter#58). A rocket at a standing player's feet (0.9 m from its centre) throws
 /// it up at 7.8 m/s, about 3 m.
@@ -1908,7 +1908,7 @@ mod tests {
     #[test]
     fn splash_falls_off_and_pushes_away() {
         let (damage, push) = splash([0.0; 3], [0.0, 90.0, 0.0]).unwrap();
-        assert_eq!(damage, 70);
+        assert_eq!(damage, SPLASH_DAMAGE * 7 / 10);
         assert_eq!(push, [0, SPLASH_KNOCKBACK_SUBUNITS_PER_TICK * 7 / 10, 0]);
         assert!(splash([0.0; 3], [300.0, 0.0, 0.0]).is_none());
     }

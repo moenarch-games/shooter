@@ -69,6 +69,8 @@ pub struct Drawn {
     pub label: String,
     /// Where its grapple's cable starts (the launcher's muzzle).
     pub grapple: Option<Vec3>,
+    /// Its attached blades and where they are mounted.
+    pub blades: Vec<(PartId, Vec3)>,
     /// Its attached weapons' muzzles, where their shots are drawn from.
     pub muzzles: Vec<Muzzle>,
 }
@@ -218,6 +220,8 @@ impl Finishes {
 
 /// Every fighter's robot.
 pub struct Robots {
+    /// The slot whose robot is posed but not drawn: the person's own in first person.
+    pub(crate) unseen: Option<u8>,
     rear: crate::overlay::rear::Panel,
     cycles: super::cycle::Library,
     indicators: super::rifle::Indicators,
@@ -462,6 +466,7 @@ impl Robots {
         painted.push(true);
         Ok(Self {
             cycles: super::cycle::Library::new(world, baked),
+            unseen: None,
             rear: crate::overlay::rear::Panel::new(world),
             indicators,
             laser_active,
@@ -752,6 +757,7 @@ impl Robots {
         let mut drawn = Vec::with_capacity(views.len());
         let mut shown = vec![false; self.slots.len()];
         for view in views {
+            world.unseen = self.unseen == Some(view.slot);
             let slot = usize::from(view.slot);
             if self.slots.len() <= slot {
                 self.slots.resize_with(slot + 1, || None);
@@ -962,9 +968,24 @@ impl Robots {
                 slot: view.slot,
                 label: posed.animation.label(),
                 grapple: posed.grapple,
+                blades: robot
+                    .model
+                    .parts
+                    .iter()
+                    .zip(&posed.parts)
+                    .filter(|(part, posed)| {
+                        !posed.detached
+                            && part.kind
+                                == shooter_sim::robot::Kind::Weapon(
+                                    shooter_sim::Weapon::EnergyBlade,
+                                )
+                    })
+                    .map(|(part, posed)| (part.id, posed.world_from_local.w_axis.truncate()))
+                    .collect(),
                 muzzles: posed.muzzles,
             });
         }
+        world.unseen = false;
         for (slot, robot) in self.slots.iter().enumerate() {
             let Some(robot) = robot.as_ref().filter(|_| !shown[slot]) else {
                 continue;
@@ -987,11 +1008,13 @@ impl Robots {
                 world.set_instance(instance, hidden);
             }
         }
-        let live = dashboard.and_then(|(slot, vitals, paired)| {
-            let frames = views.iter().find(|view| view.slot == slot)?.parts.frames?;
-            let model = &self.slots.get(usize::from(slot))?.as_ref()?.model;
-            Some((frames.root(), model.chassis_half, vitals, paired))
-        });
+        let live = dashboard
+            .filter(|(slot, _, _)| self.unseen != Some(*slot))
+            .and_then(|(slot, vitals, paired)| {
+                let frames = views.iter().find(|view| view.slot == slot)?.parts.frames?;
+                let model = &self.slots.get(usize::from(slot))?.as_ref()?.model;
+                Some((frames.root(), model.chassis_half, vitals, paired))
+            });
         self.rear.update(world, live);
         Ok(drawn)
     }
@@ -1081,6 +1104,27 @@ mod tests {
             720.,
             Some(0),
         )
+    }
+
+    #[test]
+    fn the_unseen_robot_is_posed_but_not_drawn() {
+        let mut world = World::engine(render_engine::world::World::mirrored());
+        let mut robots = Robots::new(&mut world, crate::robots::load::read().unwrap()).unwrap();
+        let view = standing(LOADOUTS[0].1);
+        let mut draw = |unseen| {
+            robots.unseen = unseen;
+            let drawn = robots.update(&mut world, &[view], 0.1).unwrap();
+            world.world.mirror_changes(&[]);
+            (drawn[0].muzzles.len(), world.world.mirror_batches())
+        };
+        let (guns, seen) = draw(None);
+        let (muzzles, hidden) = draw(Some(1));
+        assert!(
+            guns > 0 && muzzles == guns,
+            "its shots still leave its guns"
+        );
+        assert!(hidden < seen, "{hidden} of {seen}");
+        assert_eq!(draw(None).1, seen, "and it comes back");
     }
 
     #[test]

@@ -40,8 +40,9 @@
 
 use crate::arena::{Arena, JumpPad, Spawn};
 use crate::arena_kit::{self, Module, Placement, Turn};
+use crate::maps::MapId;
 use crate::physics::Vec3i;
-use crate::pickups::{ArenaModule, ModulePad};
+use crate::pickups;
 use crate::resupply::{self, Resource, Station};
 
 /// The service circuit and the rooms beyond it.
@@ -342,20 +343,6 @@ impl Arena {
             .copied()
             .chain(north_waypoints.iter().copied().map(turned))
             .collect();
-        let module_pads = vec![
-            ModulePad {
-                center: Vec3i::new(0, STAGE_TOP, 0),
-                module: ArenaModule::RailCapacitor,
-            },
-            ModulePad {
-                center: Vec3i::new(-1_000, DECK_TOP, -1_400),
-                module: ArenaModule::Thrusters,
-            },
-            ModulePad {
-                center: Vec3i::new(1_000, DECK_TOP, 1_400),
-                module: ArenaModule::Thrusters,
-            },
-        ];
         // In the booth's open corner, between its two doorways.
         let north_repairs = [Vec3i::new(1_100, 0, -1_100)];
         let repair_anchors = north_repairs
@@ -372,7 +359,7 @@ impl Arena {
             spawn: north_spawns[0].feet,
             spawn_yaw: north_spawns[0].yaw,
             spawns,
-            module_pads,
+            module_pads: pickups::catalogue(MapId::ProvingCell),
             waypoints,
             placements,
             repair_anchors,

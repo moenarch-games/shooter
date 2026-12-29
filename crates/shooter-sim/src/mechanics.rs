@@ -375,6 +375,32 @@ pub fn stride_offset(build: &Assembly, attached: impl Fn(usize) -> bool) -> Opti
     crate::trig::yaw_from_vector(-right, forward)
 }
 
+/// How many of `build`'s connected legs, wheels and tracks (those `attached` says are) reach the
+/// ground it stands on: their lowest point at rest is within 10 cm of the lowest of them. A
+/// wheel on the roof carries nothing. Whether the robot is on the ground at all is its footing.
+#[must_use]
+pub fn grounded_drives(build: &Assembly, attached: impl Fn(usize) -> bool) -> u8 {
+    const SLACK_UNITS: f32 = 10.0;
+    let bottoms: Vec<f32> = placements(build)
+        .iter()
+        .zip(build.parts())
+        .enumerate()
+        .filter(|(index, (_, part))| {
+            matches!(part_type(part).kind, Kind::Locomotion(_)) && attached(*index)
+        })
+        .map(|(_, (placement, _))| {
+            let rotation = rotation_of(placement.orientation);
+            let reach: f32 = (0..3)
+                .map(|axis| rotation.0[axis][1].abs() * placement.half_extents[axis])
+                .sum();
+            placement.centre[1] - reach
+        })
+        .collect();
+    let ground = bottoms.iter().copied().fold(f32::INFINITY, f32::min) + SLACK_UNITS;
+    let standing = bottoms.iter().filter(|bottom| **bottom <= ground).count();
+    u8::try_from(standing).unwrap_or(u8::MAX)
+}
+
 /// Which way `build`'s connected wheels and tracks (those `attached` says are) roll, as the tank
 /// drive carries the robot (shooter#250): the level line each rolls along (square to its axle,
 /// its part's +Z) turned toward the robot's front (or, square to it, toward its right), summed,
@@ -1615,7 +1641,7 @@ impl RobotState {
     }
 
     /// Where each connected part is: the pose of the authored (robot) frame of the body that
-    /// carries it (a leg's thigh, a track's first road wheel), in part-ID order. With
+    /// carries it (a leg's thigh, for a track the body its road wheels hang on), in part-ID order. With
     /// [`placements`] that is the part's cuboid in the world: what strikes meet and what a
     /// client draws.
     ///
@@ -1627,7 +1653,7 @@ impl RobotState {
     }
 }
 
-/// Each part of `layout` with the authored-frame pose of its first body in `bodies`.
+/// Each part of `layout` with the authored-frame pose of the body its box is on in `bodies`.
 fn part_frames(layout: &Layout, bodies: &[Motion]) -> Result<Vec<(PartId, Pose)>, PhysicsError> {
     if bodies.len() != layout.bodies.len() {
         return Err(crate::physics::error(
@@ -1643,7 +1669,16 @@ fn part_frames(layout: &Layout, bodies: &[Motion]) -> Result<Vec<(PartId, Pose)>
     let mut frames: Vec<(PartId, Pose)> = Vec::new();
     for segment in &layout.segments {
         if frames.last().is_none_or(|(part, _)| *part != segment.part) {
-            frames.push((segment.part, origins[segment.body]));
+            // A track's road wheels spin; its box is on the body they hang on.
+            let hull = layout
+                .actuators
+                .iter()
+                .find(|plan| {
+                    plan.part == segment.part
+                        && plan.kind == Actuator::Locomotion(Locomotion::Track)
+                })
+                .and_then(|plan| Some(layout.hinges.get(*plan.hinges.first()?)?.a));
+            frames.push((segment.part, origins[hull.unwrap_or(segment.body)]));
         }
     }
     Ok(frames)

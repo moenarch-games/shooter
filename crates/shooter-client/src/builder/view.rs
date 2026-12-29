@@ -1067,13 +1067,6 @@ impl Builder {
             return self.bench.propose_move(moving, parent, socket, turn);
         }
         let mut proposal = self.bench.propose(kind, parent, socket, turn);
-        if self.field.is_some() {
-            // The Workshop allows over-budget drafts. A live click has to
-            // pass the match's full rules, with the same mod as the footprint.
-            proposal.verdict = proposal
-                .verdict
-                .and_then(|build| BETA.validate(&build.candidate()));
-        }
         if let Some(size) = self.arm.filter(|_| kind == ROTOR.id) {
             proposal.footprint = BENCH.arm_footprint(draft, parent, socket, turn);
             let mut parent = proposal.part.id;

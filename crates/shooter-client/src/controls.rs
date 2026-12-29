@@ -37,11 +37,10 @@ pub const REPAIR: &str = "robot.repair";
 /// so it is pressed on purpose) or a pad's Back button arms the robot's self-destruct countdown
 /// and, pressed again during it, cancels it.
 pub const SELF_DESTRUCT: &str = "robot.selfDestruct";
-/// Salvage (shooter#184): G opens live rebuilding with nearby parts.
+/// Picks up the nearest loose part (shooter#184).
 pub const COLLECT: &str = "robot.collect";
+/// Opens live rebuilding with what is carried and nearby.
 pub const SALVAGE: &str = "robot.salvage";
-/// Resupply (shooter#129): X held within a station's reach refills its resource, a tick at a time.
-pub const RESUPPLY: &str = "robot.resupply";
 /// The grapple module (shooter#104, Atlas D2.i104.2): its own key, not a weapon in the cycle.
 /// Held, the robot's mounted grapple hooks and reels; let go, the rope goes.
 pub const GRAPPLE: &str = "robot.grapple";
@@ -129,7 +128,7 @@ fn mouse_button(button: u16) -> InputStroke {
 /// movement keys, which the robot's control layout reads for its actuators (the Workshop's
 /// controls panel edits those), and the primary trigger, which stays on the primary button (a
 /// gun's own fire bindings are the layout's too).
-pub const REBINDABLE: [&str; 19] = [
+pub const REBINDABLE: [&str; 18] = [
     JUMP,
     SPRINT,
     CROUCH,
@@ -140,7 +139,6 @@ pub const REBINDABLE: [&str; 19] = [
     PREVIOUS,
     REPAIR,
     SALVAGE,
-    RESUPPLY,
     SELF_DESTRUCT,
     SELECT[0],
     SELECT[1],
@@ -513,7 +511,7 @@ impl Keymap {
 pub fn action_registry() -> ActionRegistry {
     use AxisDirection::{Negative, Positive};
     use standard::{LEFT_X, LEFT_Y, SOUTH};
-    let actions: [(&str, &str, Vec<InputStroke>); 26] = [
+    let actions: [(&str, &str, Vec<InputStroke>); 25] = [
         (
             MOVE_FORWARD,
             "Move forward",
@@ -583,9 +581,8 @@ pub fn action_registry() -> ActionRegistry {
             "Self-destruct (press again to cancel)",
             vec![key("Backspace"), pad_button(standard::BACK)],
         ),
-        (COLLECT, "Pick up a part", vec![key("KeyB")]),
-        (SALVAGE, "Reassemble the robot", vec![key("KeyG")]),
-        (RESUPPLY, "Resupply at a station (hold)", vec![key("KeyX")]),
+        (COLLECT, "Pick up a part", vec![key("KeyG")]),
+        (SALVAGE, "Reassemble the robot", vec![key("KeyB")]),
     ];
     ActionRegistry {
         actions: actions
@@ -1040,12 +1037,6 @@ impl Controls {
     #[must_use]
     pub fn grapple_held(&self) -> bool {
         self.state.is_held(GRAPPLE)
-    }
-
-    /// Resupply is held ([`RESUPPLY`]).
-    #[must_use]
-    pub fn resupply_held(&self) -> bool {
-        self.state.is_held(RESUPPLY)
     }
 
     /// Precision aim is held ([`AIM`]).
@@ -1860,17 +1851,17 @@ mod tests {
         );
         assert_eq!(keymap.bind(JUMP, Stroke::Mouse(0)), Err(Rebind::NotAllowed));
         assert_eq!(keymap.bind(JUMP, Stroke::Mouse(1)), Err(Rebind::NotAllowed));
-        // The freed keys are free: G (salvage's old key) can go to the jump.
-        keymap.bind(JUMP, Stroke::Key(KeyCode::KeyG)).unwrap();
+        // The freed keys are free: B (salvage's old key) can go to the jump.
+        keymap.bind(JUMP, Stroke::Key(KeyCode::KeyB)).unwrap();
 
         let mut controls = Controls::with_keymap(keymap.clone());
         controls.key_down(KeyCode::KeyH, false);
         controls.key_up(KeyCode::KeyH);
         assert_eq!(controls.take_salvages(), 1);
-        controls.key_down(KeyCode::KeyG, false);
+        controls.key_down(KeyCode::KeyB, false);
         assert!(controls.jump_held());
         assert_eq!(controls.take_salvages(), 0);
-        controls.key_up(KeyCode::KeyG);
+        controls.key_up(KeyCode::KeyB);
         // The jump's pad button stays.
         let mut pads = PadState::default();
         pads.buttons[usize::from(standard::SOUTH)] = 1.0;
@@ -1920,12 +1911,12 @@ mod tests {
         ));
         assert_eq!(read, keymap);
         // Two actions' keys swapped come back whatever order the lines are in.
-        let swapped = Keymap::parse("robot.salvage=KeyR\nrobot.repair=KeyG\n");
+        let swapped = Keymap::parse("robot.salvage=KeyR\nrobot.repair=KeyB\n");
         assert_eq!(swapped.label(SALVAGE), "R");
-        assert_eq!(swapped.label(REPAIR), "G");
+        assert_eq!(swapped.label(REPAIR), "B");
         read.bind(SALVAGE, Stroke::Key(KeyCode::KeyR)).unwrap_err();
         read.bind(JUMP, Stroke::Key(KeyCode::Space)).unwrap();
-        read.bind(SALVAGE, Stroke::Key(KeyCode::KeyG)).unwrap();
+        read.bind(SALVAGE, Stroke::Key(KeyCode::KeyB)).unwrap();
         read.bind(AIM, Stroke::Mouse(2)).unwrap();
         read.bind(SELF_DESTRUCT, Stroke::Key(KeyCode::Backspace))
             .unwrap();

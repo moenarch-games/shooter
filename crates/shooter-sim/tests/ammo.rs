@@ -472,3 +472,52 @@ fn both_new_weapons_keep_independent_loads_through_snapshots() {
         shooter_sim::weapons::Load::Flushing(_)
     ));
 }
+
+/// The stream eats at the part it hits, where that part is, and leaves its pool only on ground.
+#[test]
+fn an_acid_stream_eats_the_part_it_hits() {
+    let mut build = STANDARD.candidate();
+    build.parts.iter_mut().find(|p| p.id == 10).unwrap().kind =
+        shooter_sim::robot::parts::ACID_SPRAYER.id.0;
+    let mut session = duel(BETA.validate(&build).unwrap(), STANDARD, None);
+    // Where the stream goes, two metres on; the target steps into it.
+    let stream = |session: &Session| {
+        let found = session.events.iter().find_map(|event| match *event {
+            Event::Beam {
+                weapon: Weapon::AcidSprayer,
+                from,
+                end,
+                ..
+            } => Some((from, end)),
+            _ => None,
+        });
+        found.expect("a stream")
+    };
+    let intent = at_b(&session, &[10]);
+    step(&mut session, &[intent]);
+    let (from, end) = stream(&session);
+    let share = 200.0 / (end[2] - from[2]);
+    let x = from[0] + (end[0] - from[0]) * share;
+    session.stand(1, [x, 0.0, from[2] + 200.0]).unwrap();
+    step(&mut session, &[]);
+    let pools = session.snapshot().acid.len();
+    let before = session.fighters[1].parts.health().to_vec();
+    for _ in 0..20 {
+        step(&mut session, &[intent]);
+        assert_eq!(
+            shots(&session, Weapon::AcidSprayer),
+            1,
+            "a stream every tick"
+        );
+    }
+    let (_, end) = stream(&session);
+    let (index, on) = session.fighters[1].hitboxes().nearest(end).unwrap();
+    let gap = [0, 1, 2].map(|i| on[i] - end[i]);
+    assert!(gap.iter().map(|g| g * g).sum::<f32>() < 4.0, "{gap:?}");
+    let after = session.fighters[1].parts.health();
+    assert!(after[index] < before[index], "{before:?} {after:?}");
+    let total = |health: &[u16]| health.iter().map(|&part| u32::from(part)).sum::<u32>();
+    let lost = total(&before) - total(after);
+    assert!((1..=20).contains(&lost), "{lost}");
+    assert_eq!(session.snapshot().acid.len(), pools, "none on the ground");
+}

@@ -92,11 +92,29 @@ pub const fn weapon_name(weapon: Weapon) -> &'static str {
 /// that weapon more than once ("Rail gun 2/2", shooter#125).
 #[must_use]
 pub fn copy_name(build: &Assembly, instance: Instance) -> String {
-    let name = weapon_name(instance.weapon);
+    let name = blade_name(build, instance).unwrap_or(weapon_name(instance.weapon));
     match BETA.copy(build, instance) {
         Some((number, of)) if of > 1 => format!("{name} {number}/{of}"),
         _ => name.to_owned(),
     }
+}
+
+/// What one activation of `instance` takes (milli-units).
+fn activation_cost(
+    build: &Assembly,
+    tuning: shooter_sim::robot::Tuning,
+    instance: Instance,
+) -> u32 {
+    match instance.weapon {
+        Weapon::EnergyBlade => shooter_sim::melee::edge(build, instance.part).energy,
+        weapon => tuning.energy(weapon),
+    }
+}
+
+/// A sword's name in `build`: it shares the blade's weapon ([`shooter_sim::melee::edge`]).
+fn blade_name(build: &Assembly, instance: Instance) -> Option<&'static str> {
+    let part = build.part(instance.part)?;
+    (part.kind == shooter_sim::robot::parts::ENERGY_SWORD.id).then_some("Energy sword")
 }
 
 /// A weapon mod's name, from its catalog key.
@@ -295,6 +313,8 @@ pub(crate) fn prose_width(text: &str, cell: f32) -> f32 {
 pub struct Mounted {
     pub load: shooter_sim::weapons::Load,
     pub instance: Instance,
+    /// A blade that is an energy sword.
+    pub sword: bool,
     /// It is still on the robot.
     pub armed: bool,
     /// Which copy of its weapon it is and how many the build mounts (`(1, 1)` for a weapon
@@ -446,6 +466,7 @@ impl Vitals {
                 Mounted {
                     load: loads.get(instance.part),
                     instance,
+                    sword: blade_name(build, instance).is_some(),
                     armed: armed.contains(&instance),
                     copy: BETA.copy(build, instance).unwrap_or((1, 1)),
                     cooldown: match instance.weapon {
@@ -466,7 +487,7 @@ impl Vitals {
                         ),
                         _ => tuning.refire_ticks(instance.weapon),
                     },
-                    cost: tuning.energy(instance.weapon),
+                    cost: activation_cost(build, tuning, instance),
                     rounds: shooter_sim::ammo::feeds(build, instance.part)
                         .map(|ammo| fighter.ammo[ammo.index()]),
                 }
@@ -478,7 +499,7 @@ impl Vitals {
             cooldown: fighter.arsenal.cooldown(tick),
             carried,
             held_mod: BETA.mod_at(build, held.part),
-            cost: tuning.energy(held.weapon),
+            cost: activation_cost(build, tuning, held),
             continuous: tuning.refire_ticks(held.weapon) <= 1,
             energy: fighter.energy,
             capacity: fighter.pool().capacity,
@@ -822,7 +843,11 @@ impl Overlay {
 
 /// A chip's text: the weapon's short name, numbered among its copies.
 fn chip_name(mounted: &Mounted) -> String {
-    let name = short_name(mounted.instance.weapon);
+    let name = if mounted.sword {
+        "Sword"
+    } else {
+        short_name(mounted.instance.weapon)
+    };
     let name = match mounted.number() {
         Some(number) => format!("{name} {number}"),
         None => name.to_owned(),
@@ -1374,10 +1399,29 @@ pub fn stranded_hint(key: &str, width: u32, height: u32) -> Vec<Item> {
     painter.quads
 }
 
+/// The self-destruct's key under the vitals for a frame `height` pixels high: any living robot may
+/// use it at any time, so it is always named.
+#[must_use]
+pub fn destruct_hint(key: &str, height: u32) -> Vec<Item> {
+    #[allow(clippy::cast_precision_loss)]
+    let mut painter = Painter {
+        quads: Vec::with_capacity(32),
+        scale: height as f32 / 720.0,
+    };
+    painter.label(
+        MARGIN,
+        BOTTOM + 8.0,
+        SMALL,
+        &format!("[{key}] self-destruct"),
+        srgb(MUTED, 1.0),
+    );
+    painter.quads
+}
+
 /// What the local robot does at the resupply station in its reach (shooter#129).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Resupply {
-    /// It has room: holding the key refills.
+    /// It has room: standing still refills.
     Ready,
     /// The station is serving it.
     Refilling,
@@ -1387,14 +1431,13 @@ pub enum Resupply {
 
 /// The resupply prompt (shooter#129) for a frame `width` × `height` pixels while the local robot
 /// stands in a station's reach: a line below the salvage prompt in the station's colour (`rgb`)
-/// naming `key` (the bound key or the touch button) and the resource, or that it is refilling,
-/// or that there is no room for it.
+/// saying to stand still for the resource, that it is refilling, or that there is no room for
+/// it.
 #[must_use]
 pub fn resupply_prompt(
     resource: shooter_sim::resupply::Resource,
     state: Resupply,
     rgb: Vec3,
-    key: &str,
     width: u32,
     height: u32,
 ) -> Vec<Item> {
@@ -1408,7 +1451,7 @@ pub fn resupply_prompt(
     let centre = width / scale / 2.0;
     let name = resource.label().to_uppercase();
     let line = match state {
-        Resupply::Ready => format!("HOLD [{key}] TO REFILL {name}"),
+        Resupply::Ready => format!("STAND STILL TO REFILL {name}"),
         Resupply::Refilling => format!("REFILLING {name}"),
         Resupply::Full => format!("NO ROOM FOR {name}"),
     };
@@ -1892,7 +1935,7 @@ pub(crate) mod tests {
     fn pickup_hint_stays_on_screen_with_a_cue_beyond_each_edge() {
         let item =
             shooter_sim::scenarios::SalvageScene::of(shooter_sim::maps::MapId::DEFAULT).items()[0];
-        let prompt = pickup_action(1, Some(("B", "G")));
+        let prompt = pickup_action(1, Some(("G", "B")));
         let visible = salvage_prompt(&item, &prompt, Some(Vec2::new(500., 500.)), 1280, 720);
         for at in [
             Vec2::new(-100., 300.),

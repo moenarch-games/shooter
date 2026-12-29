@@ -77,7 +77,7 @@ fn the_rifle_and_rail_gun_down_a_dummy_and_walls_stop_bolts() {
     assert!(!middle.alive() && middle.health == 0, "{middle:?}");
 
     let rocket = damage_in(&samples, "rocket flies") + damage_in(&samples, "rocket the east");
-    assert!((50..=100).contains(&rocket), "rocket {rocket}");
+    assert!((30..=65).contains(&rocket), "rocket {rocket}");
     assert_eq!(session.dummies[1].health, DUMMY_HEALTH - rocket);
 
     let fired = samples

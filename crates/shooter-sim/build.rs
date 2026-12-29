@@ -10,6 +10,9 @@
 //! `Catalog::validate`: a blueprint naming a socket its parent lacks fails the constant's
 //! evaluation with the blueprint, part and socket in the message, and the tests validate every
 //! blueprint.
+//!
+//! So are the pickup catalogues, one file per map (`content/pickups/<map ID>.json`): each pad,
+//! where it is and everything that can spawn on it.
 
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -209,6 +212,7 @@ fn fit(name: &str) -> Option<&'static str> {
         "own" => "Fit::Own",
         "half-length" => "Fit::HalfLength",
         "lying-forward" => "Fit::LyingForward",
+        "double-length" => "Fit::DoubleLength",
         _ => return None,
     })
 }
@@ -267,6 +271,126 @@ fn main() {
     }
     let path = Path::new(&std::env::var("OUT_DIR").unwrap()).join("catalog.rs");
     std::fs::write(path, out).unwrap();
+    compile_pickups(&root, &catalog);
+}
+
+/// What can lie on one map's pads (`content/pickups/<map ID>.json`).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PickupFile {
+    pads: Vec<PadEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PadEntry {
+    /// For whoever reads the file, and the errors here.
+    name: String,
+    at: [i32; 3],
+    items: Vec<PickupEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PickupEntry {
+    /// A module (`pickup.…`), a catalog part's key, or `ammo` with its `rounds`.
+    item: String,
+    rounds: Option<BTreeMap<String, u16>>,
+    weight: u32,
+    return_seconds: u32,
+}
+
+/// The maps with a pickup catalogue: every catalogued one (`MapId::as_str`).
+const PICKUP_MAPS: [&str; 10] = [
+    "greybox",
+    "greybox-yard",
+    "assembly-works",
+    "proving-cell",
+    "drydock",
+    "split",
+    "cargo",
+    "helix",
+    "terminal",
+    "foundry",
+];
+
+/// Turns the maps' pickup catalogues into constants (`OUT_DIR/pickups.rs`, included by
+/// `pickups.rs`): a pad lists a module first, each item once, with a weight and the time the pad
+/// stays empty after it was taken.
+fn compile_pickups(root: &Path, catalog: &CatalogFile) {
+    let mut out = String::new();
+    for map in PICKUP_MAPS {
+        let file: PickupFile = read(&root.join("pickups").join(format!("{map}.json")));
+        let name = map.replace('-', "_").to_uppercase();
+        writeln!(out, "const {name}: &[ModulePad] = &[").unwrap();
+        for pad in &file.pads {
+            let place = format!("{map}, pad {:?}", pad.name);
+            assert!(
+                pad.items
+                    .first()
+                    .is_some_and(|entry| entry.item.starts_with("pickup.")),
+                "{place}: lists no module first"
+            );
+            let [x, y, z] = pad.at;
+            writeln!(
+                out,
+                "    // {}\n    ModulePad {{ center: Vec3i::new({x}, {y}, {z}), items: &[",
+                pad.name
+            )
+            .unwrap();
+            let mut seen = BTreeSet::new();
+            for entry in &pad.items {
+                assert!(seen.insert(&entry.item), "{place}: {} twice", entry.item);
+                assert!(entry.weight > 0, "{place}: {} weighs nothing", entry.item);
+                assert!(
+                    (1..=600).contains(&entry.return_seconds),
+                    "{place}: {} returns after {} s",
+                    entry.item,
+                    entry.return_seconds
+                );
+                writeln!(
+                    out,
+                    "        Entry {{ item: {}, weight: {}, returns: {} }},",
+                    pickup_item(&place, entry, catalog),
+                    entry.weight,
+                    entry.return_seconds * 60
+                )
+                .unwrap();
+            }
+            out.push_str("    ] },\n");
+        }
+        out.push_str("];\n");
+    }
+    let path = Path::new(&std::env::var("OUT_DIR").unwrap()).join("pickups.rs");
+    std::fs::write(path, out).unwrap();
+}
+
+fn pickup_item(place: &str, entry: &PickupEntry, catalog: &CatalogFile) -> String {
+    let key = entry.item.as_str();
+    if key == "ammo" {
+        let rounds = entry.rounds.as_ref();
+        let rounds = rounds.unwrap_or_else(|| panic!("{place}: ammo without rounds"));
+        let types = ["shells", "rockets", "bullets"];
+        for name in rounds.keys() {
+            assert!(
+                types.contains(&name.as_str()),
+                "{place}: unknown ammo {name}"
+            );
+        }
+        let rounds = types.map(|name| rounds.get(name).copied().unwrap_or(0));
+        assert!(rounds != [0; 3], "{place}: ammo without rounds");
+        return format!("Item::Ammo({rounds:?})");
+    }
+    assert!(entry.rounds.is_none(), "{place}: rounds on {key}");
+    match key {
+        "pickup.rail-capacitor" => "Item::Module(ArenaModule::RailCapacitor)".into(),
+        "pickup.thrusters" => "Item::Module(ArenaModule::Thrusters)".into(),
+        _ => {
+            let part = catalog.parts.iter().find(|part| part.key == key);
+            let part = part.unwrap_or_else(|| panic!("{place}: unknown item {key}"));
+            format!("Item::Part(PartTypeId({}))", part.code)
+        }
+    }
 }
 
 #[allow(clippy::too_many_lines)]
@@ -652,8 +776,6 @@ struct Plan {
     spawns: [[[i32; 3]; 2]; 2],
     routes: Vec<Vec<[i32; 3]>>,
     stations: Vec<Anchor>,
-    #[serde(rename = "modulePads")]
-    pads: Vec<Anchor>,
 }
 #[derive(Deserialize)]
 struct PartPlacement {
@@ -685,7 +807,7 @@ fn compile_arenas() {
             .collect();
         let anchors =
             |items: Vec<Anchor>| items.into_iter().map(|a| (a.key, a.at)).collect::<Vec<_>>();
-        writeln!(out,"const {name}:Plan=Plan{{width:{},depth:{},starts:{:?},parts:&{parts:?},points:&{:?},stations:&{:?},pads:&{:?}}};",p.width+12,p.depth,p.spawns,points.into_iter().collect::<Vec<_>>(),anchors(p.stations),anchors(p.pads)).unwrap();
+        writeln!(out,"const {name}:Plan=Plan{{width:{},depth:{},starts:{:?},parts:&{parts:?},points:&{:?},stations:&{:?}}};",p.width+12,p.depth,p.spawns,points.into_iter().collect::<Vec<_>>(),anchors(p.stations)).unwrap();
     }
     std::fs::write(
         Path::new(&std::env::var("OUT_DIR").unwrap()).join("arenas.rs"),

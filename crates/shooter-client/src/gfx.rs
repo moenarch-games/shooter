@@ -183,6 +183,8 @@ pub struct World {
     pub(crate) has_double_sided_blend: bool,
     emitters: Slab<engine::EmitterId>,
     skins: Slab<engine::SkinId>,
+    /// While set, what is placed is kept but not drawn: the local robot in first person.
+    pub(crate) unseen: bool,
     /// The client's instance beside render-engine's, for [`World::instance`].
     instances: Slab<(Option<engine::InstanceId>, Instance)>,
 }
@@ -261,6 +263,7 @@ impl World {
             has_double_sided_blend: false,
             emitters: Slab::default(),
             skins: Slab::default(),
+            unseen: false,
             instances: Slab::default(),
         }
     }
@@ -460,7 +463,7 @@ impl World {
         visible: bool,
         tint: Vec3,
     ) {
-        let converted = visible.then(|| {
+        let converted = (visible && !self.unseen).then(|| {
             let mut placed = self.engine_instance(instance);
             placed.appearance.tint = tint;
             placed

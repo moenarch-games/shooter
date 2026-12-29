@@ -3,8 +3,9 @@
 use crate::{
     Arena, Piece, Spawn,
     machinery::{Belt, Lift, Machinery},
+    maps::MapId,
     physics::{RampRise, Vec3i},
-    pickups::{ArenaModule, ModulePad},
+    pickups,
     resupply::{Resource, Station, housed},
     trig::yaw_from_vector,
 };
@@ -30,6 +31,7 @@ include!("hall_data.rs");
 
 pub(crate) fn foundry() -> Arena {
     let mut arena = FOUNDRY.match_floor(
+        MapId::Foundry,
         &[
             (700, -1900),
             (1600, -2400),
@@ -59,6 +61,12 @@ pub(crate) fn foundry() -> Arena {
             (0, 1000),
             (0, 1700),
             (430, 1750),
+            // Along the outer walls, where whoever drops off a roof or the gallery lands.
+            (1845, 1900),
+            (1845, 800),
+            (1845, -400),
+            (1845, -1600),
+            (1845, -2900),
         ],
         [(0, 1900), (1150, -1950), (1250, 900)],
     );
@@ -72,17 +80,12 @@ pub(crate) fn foundry() -> Arena {
         ]);
     }
     arena.waypoints.push(Vec3i::new(0, 300, -1600));
-    // The thrusters reward the ride up.
-    for pad in &mut arena.module_pads {
-        if pad.module == ArenaModule::Thrusters {
-            pad.center = Vec3i::new(0, 300, -1600);
-        }
-    }
     arena
 }
 
 pub(crate) fn terminal() -> Arena {
     TERMINAL.match_floor(
+        MapId::Terminal,
         &[
             (850, -2200),
             (1000, 400),
@@ -99,12 +102,16 @@ pub(crate) fn terminal() -> Arena {
             (1300, 1600),
             (800, 1750),
             (200, 700),
+            // Behind the ramps, where whoever drops off the gallery lands.
+            (1800, 1000),
+            (1800, 1750),
         ],
         [(0, -1300), (950, 2600), (1420, 860)],
     )
 }
 pub(crate) fn helix() -> Arena {
     LABORATORY.match_floor(
+        MapId::Helix,
         &[
             (640, -2100),
             (1230, -960),
@@ -122,6 +129,9 @@ pub(crate) fn helix() -> Arena {
             (0, 1400),
             (620, 1140),
             (550, 1670),
+            // Behind the ramps, where whoever drops off the gallery lands.
+            (1400, 1000),
+            (1400, 1800),
         ],
         [(0, -1300), (1000, 2200), (775, 250)],
     )
@@ -134,6 +144,7 @@ fn point([x, y, z]: [i32; 3]) -> Vec3i {
 impl Hall {
     fn match_floor(
         &self,
+        map: MapId,
         starts: &[(i32, i32)],
         lanes: &[(i32, i32)],
         supplies: [(i32, i32); 3],
@@ -247,16 +258,7 @@ impl Hall {
                     .collect(),
                 clock: 0,
             },
-            module_pads: vec![
-                ModulePad {
-                    center: Vec3i::new(0, 300, 400),
-                    module: ArenaModule::RailCapacitor,
-                },
-                ModulePad {
-                    center: Vec3i::new(0, 0, 1100),
-                    module: ArenaModule::Thrusters,
-                },
-            ],
+            module_pads: pickups::catalogue(map),
         })
     }
 }

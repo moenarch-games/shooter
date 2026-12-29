@@ -2,7 +2,7 @@
 //! Loose weapons are floor items, so give each a small pickup radius.
 use super::{
     Event, Fighter, Hitboxes, Hook, MagneticTarget, PhysicsError, Session, Weapon, aim, body_of,
-    mechanics, per_tick, salvage, slot_of, weapons, whole,
+    mechanics, per_tick, salvage, slot_of, weapons,
 };
 use crate::grapple::{RANGE_UNITS, holds_on};
 use crate::physics::Vec3i;
@@ -56,7 +56,11 @@ impl Session {
                     return None;
                 }
                 #[allow(clippy::cast_precision_loss)]
-                let at = [s.at.x as f32, s.at.y as f32 + 8., s.at.z as f32];
+                let at = [
+                    s.at.x as f32,
+                    (s.at.y + crate::bots::LOOT_HEIGHT_UNITS) as f32,
+                    s.at.z as f32,
+                ];
                 let t = distance(at);
                 let line = [0, 1, 2].map(|i| at[i] - from[i]);
                 let miss = (0..3)
@@ -115,24 +119,26 @@ impl Session {
         });
     }
 
-    /// The normal install lock still applies. Never swap out a weapon just
-    /// because its owner used the magnet. Leave an unfittable item in G reach.
+    /// A retrieved weapon is picked up: mounted on a free socket it fits, under the normal install
+    /// lock, else carried. Never swap out a weapon just because its owner used the magnet. With
+    /// the inventory full it stays at the feet.
     fn deliver(&mut self, slot: usize, id: u16) {
         let f = &self.fighters[slot];
         let busy = self
             .salvage
             .iter()
             .any(|s| s.install.is_some_and(|i| i.slot == f.slot));
+        let bag_slot = salvage::vacant(&self.salvage, f.slot);
+        let at = self.landing(f.center());
         let Some(item) = self.salvage.iter_mut().find(|s| s.id == id && s.loose()) else {
             return;
         };
         item.claim_stock(f.slot);
-        item.at = whole(f.feet());
-        if busy || f.intent.rebuild.is_some() {
-            return;
-        }
+        item.at = at;
         let (build, parts) = salvage::connected(&f.build, &f.parts);
-        if let Some(plan) = salvage::plan(&build, &parts, None, item)
+        if !busy
+            && f.intent.rebuild.is_none()
+            && let Some(plan) = salvage::plan(&build, &parts, None, item)
             && let Some(at) = plan
                 .build
                 .candidate()
@@ -146,6 +152,9 @@ impl Session {
                 at,
                 remaining: salvage::INSTALL_TICKS,
             });
+        } else if let Some(bag_slot) = bag_slot {
+            item.carrier = Some(f.slot);
+            item.bag_slot = bag_slot;
         }
     }
 

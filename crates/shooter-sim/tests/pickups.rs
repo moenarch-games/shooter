@@ -2,7 +2,8 @@
 //! reach it, the pad's respawn, a module lasting the life until its uses are spent, its drop at
 //! death with its uses left, who takes a drop when several reach it, a drop's lifetime, the round
 //! and map transitions, the rail capacitor's lag-compensated hits and frags, thrusters, fighters
-//! of different builds, a client predicting a drop's pickup, and the wire.
+//! of different builds, a client predicting a drop's pickup, pads holding weapons and ammunition,
+//! every map's catalogue, and the wire.
 // The platform's floats only check results here; the simulation uses libm (clippy.toml).
 #![allow(clippy::disallowed_methods)]
 
@@ -10,14 +11,15 @@ use shooter_sim::aim;
 use shooter_sim::damage::PartDamage;
 use shooter_sim::physics::Vec3i;
 use shooter_sim::pickups::{
-    DROP_LIFETIME_TICKS, Drop, PAD_RESPAWN_TICKS, RAIL_CAPACITOR_DAMAGE_PERCENT,
+    DROP_LIFETIME_TICKS, Drop, Entry, Item, PAD_RESPAWN_TICKS, RAIL_CAPACITOR_DAMAGE_PERCENT,
     RAIL_CAPACITOR_SHOTS, THRUSTER_JUMP_SUBUNITS_PER_TICK, THRUSTER_JUMPS,
 };
 use shooter_sim::player::{
     JUMP_VELOCITY_SUBUNITS_PER_TICK, KILL_HEIGHT_UNITS, PLAYER_HALF_EXTENTS,
 };
-use shooter_sim::robot::parts::CHASSIS_S;
+use shooter_sim::robot::parts::{CHASSIS_S, RAIL_GUN};
 use shooter_sim::robot::{ARMORY, BETA, HEAVY, MARKSMAN, SKIRMISHER};
+use shooter_sim::salvage::{LIFETIME_TICKS, PAD_STOCK, Rebuild};
 use shooter_sim::scenarios;
 use shooter_sim::tour::{end_of, run_legs};
 use shooter_sim::wire::Snapshot;
@@ -31,10 +33,7 @@ const A: u32 = 1;
 const B: u32 = 2;
 
 fn pad(at: [i32; 3], module: ArenaModule) -> ModulePad {
-    ModulePad {
-        center: Vec3i::new(at[0], at[1], at[2]),
-        module,
-    }
+    ModulePad::of(Vec3i::new(at[0], at[1], at[2]), module)
 }
 
 /// An open floor with `pads`, A's spawn point 6 m south of its centre and B's 6 m north.
@@ -672,7 +671,8 @@ fn every_map_starts_with_its_own_pads_ready() {
         let snapshot = session.snapshot();
         assert_eq!(snapshot.pickups.len(), arena.module_pads.len(), "{map}");
         for (state, pad) in snapshot.pickups.iter().zip(&arena.module_pads) {
-            assert_eq!((state.center, state.module), (pad.center, pad.module));
+            assert_eq!(state.center, pad.center);
+            assert!(pad.items.iter().any(|entry| entry.item == state.item));
             assert_eq!(state.ready_in, 0);
         }
     }
@@ -685,7 +685,11 @@ fn every_map_places_a_weapon_and_a_movement_module_at_contested_points() {
     use shooter_sim::pickups::{Class, REACH_UNITS};
     for map in MapId::ALL {
         let arena = map.arena();
-        let classes: Vec<Class> = arena.module_pads.iter().map(|p| p.module.class()).collect();
+        let classes: Vec<Class> = arena
+            .module_pads
+            .iter()
+            .map(|p| p.module().class())
+            .collect();
         assert!(
             classes.contains(&Class::Weapon) && classes.contains(&Class::Movement),
             "{map}"
@@ -1102,4 +1106,133 @@ fn modules_and_pads_round_trip_on_the_wire() {
         snapshot
     );
     assert_eq!(saw, (true, true));
+}
+
+/// Pads that only ever hold one thing.
+static RAIL_GUNS: [Entry; 1] = [Entry {
+    item: Item::Part(RAIL_GUN.id),
+    weight: 1,
+    returns: 120,
+}];
+static BOXES: [Entry; 1] = [Entry {
+    item: Item::Ammo([4, 0, 0]),
+    weight: 1,
+    returns: 90,
+}];
+
+fn holding(at: [i32; 3], items: &'static [Entry]) -> ModulePad {
+    ModulePad {
+        center: Vec3i::new(at[0], at[1], at[2]),
+        items,
+    }
+}
+
+/// The whole rail gun lying on the pad at `at`, by its salvage ID.
+fn laid(session: &Session, at: [i32; 3]) -> Option<u16> {
+    let at = Vec3i::new(at[0], at[1], at[2]);
+    session
+        .salvage
+        .iter()
+        .find(|item| item.loose() && item.from == PAD_STOCK && item.at == at)
+        .inspect(|item| assert_eq!((item.kind, item.health), (RAIL_GUN.id, RAIL_GUN.health)))
+        .map(|item| item.id)
+}
+
+#[test]
+fn a_weapon_on_a_pad_is_picked_up_and_another_comes_after_its_time() {
+    let at = [0, 0, -600];
+    let mut session = duel(vec![holding(at, &RAIL_GUNS)]);
+    let first = laid(&session, at).expect("ready at the start");
+    // Standing on it takes nothing: it is picked up like any loose part.
+    session.step().unwrap();
+    assert_eq!(laid(&session, at), Some(first));
+    let collect = Intent {
+        rebuild: Some(Rebuild::Collect),
+        ..Intent::IDLE
+    };
+    send(&mut session, A, 1, collect);
+    session.step().unwrap();
+    assert_eq!(laid(&session, at), None);
+    let bag = session.salvage.iter().find(|item| item.id == first);
+    assert_eq!(bag.unwrap().carrier, Some(0));
+    session.step().unwrap();
+    assert_eq!(session.pickups[0].ready_in, 120);
+    for _ in 0..119 {
+        session.step().unwrap();
+        assert_eq!(laid(&session, at), None);
+    }
+    session.step().unwrap();
+    let second = laid(&session, at).expect("the next one");
+    assert_ne!(second, first);
+    // Nobody wants it: it goes, and the pad moves on.
+    for _ in 0..LIFETIME_TICKS + 1 {
+        session.step().unwrap();
+    }
+    assert_eq!(laid(&session, at), None);
+    assert!(!session.pickups[0].ready());
+}
+
+#[test]
+fn an_ammunition_box_goes_to_a_robot_with_room_for_it() {
+    let mut session = duel(vec![holding([0, 0, -600], &BOXES)]);
+    equip(&mut session, 0, ARMORY);
+    let capacity = session.fighters[0].magazines();
+    assert!(capacity[0] >= 4, "the armory feeds a shotgun");
+    // Full: it stays.
+    session.fighters[0].ammo = capacity;
+    session.step().unwrap();
+    assert!(session.pickups[0].ready());
+    session.fighters[0].ammo[0] = capacity[0] - 1;
+    session.step().unwrap();
+    assert_eq!(session.fighters[0].ammo, capacity);
+    assert!(session.events.contains(&Event::AmmoTaken {
+        slot: 0,
+        from: PAD_STOCK,
+        rounds: [1, 0, 0],
+    }));
+    // Gone whole, whatever fitted.
+    assert_eq!(session.pickups[0].ready_in, 90);
+}
+
+/// Every map's catalogue comes up: over many rounds each item lies on its pad at a start, all of
+/// it goes over the wire, and the same seed lays the same things.
+#[test]
+fn every_catalogued_item_comes_up_on_every_map() {
+    for map in MapId::ALL {
+        let pads = map.arena().module_pads;
+        let mut seen: Vec<Vec<Item>> = vec![Vec::new(); pads.len()];
+        for seed in 0..40 {
+            let rules = Rules {
+                slots: 1,
+                bots: false,
+                ..Rules::deathmatch(seed)
+            };
+            let snapshot = Session::on_map(map, rules).unwrap().snapshot();
+            for (seen, state) in seen.iter_mut().zip(&snapshot.pickups) {
+                if !seen.contains(&state.item) {
+                    seen.push(state.item);
+                }
+                if let Item::Part(kind) = state.item {
+                    let lies = snapshot.salvage.iter().any(|item| {
+                        (item.kind, item.at, item.from) == (kind, state.center, PAD_STOCK)
+                    });
+                    assert!(lies, "{map}: {state:?}");
+                }
+            }
+            assert_eq!(
+                decode_snapshot(&encode_snapshot(&snapshot)).unwrap(),
+                snapshot
+            );
+            if seed == 0 {
+                assert_eq!(
+                    Session::on_map(map, rules).unwrap().snapshot(),
+                    snapshot,
+                    "{map}"
+                );
+            }
+        }
+        for (pad, seen) in pads.iter().zip(seen) {
+            assert_eq!(seen.len(), pad.items.len(), "{map}: {pad:?}: {seen:?}");
+        }
+    }
 }

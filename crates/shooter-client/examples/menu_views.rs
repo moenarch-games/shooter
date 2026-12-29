@@ -258,7 +258,7 @@ fn main() -> Result<(), String> {
     run.shoot("controls")?;
     run.click("ResetKeys")?;
     run.check(
-        run.menu()?["keys"]["robot.salvage"] == "G",
+        run.menu()?["keys"]["robot.salvage"] == "B",
         "Reset puts the salvage back on G",
     )?;
     run.click("Back")?;

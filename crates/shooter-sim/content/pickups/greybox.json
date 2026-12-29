@@ -1,0 +1,14 @@
+{
+  "pads": [
+    { "name": "platform corner", "at": [300, 200, 300], "items": [
+      { "item": "pickup.rail-capacitor", "weight": 5, "return_seconds": 30 },
+      { "item": "weapon.rail-gun", "weight": 2, "return_seconds": 45 },
+      { "item": "ammo", "rounds": { "shells": 16, "rockets": 6, "bullets": 72 }, "weight": 3, "return_seconds": 20 }
+    ] },
+    { "name": "south-west floor", "at": [-1000, 0, 1000], "items": [
+      { "item": "pickup.thrusters", "weight": 5, "return_seconds": 30 },
+      { "item": "weapon.shotgun", "weight": 2, "return_seconds": 45 },
+      { "item": "ammo", "rounds": { "shells": 8, "rockets": 2, "bullets": 36 }, "weight": 3, "return_seconds": 20 }
+    ] }
+  ]
+}

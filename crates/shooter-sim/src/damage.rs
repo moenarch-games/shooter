@@ -214,12 +214,18 @@ impl PartDamage {
         self.instances(build).any(|armed| armed == instance)
     }
 
-    /// The first copy of `weapon` `build` still has (the lowest part ID), if any: the blade the
-    /// melee key swings and the grapple its key hooks.
+    /// The first copy of `weapon` `build` still has (the lowest part ID), if any: the grapple its key
+    /// hooks.
     #[must_use]
     pub fn first(&self, build: &Assembly, weapon: Weapon) -> Option<Instance> {
         self.instances(build)
             .find(|instance| instance.weapon == weapon)
+    }
+
+    /// The blade the melee key swings ([`crate::melee::blade`]).
+    #[must_use]
+    pub fn blade(&self, build: &Assembly) -> Option<Instance> {
+        crate::melee::blade(build, self)
     }
 
     /// It may hold `instance` now ([`crate::weapons::holdable`]): the host refuses any other.
@@ -610,6 +616,40 @@ impl Hitboxes {
         best.map(|(_, index, on)| (index, on))
     }
 
+    /// Every connected part touching a pool, and where: a flat disc of `radius` units about `at`
+    /// across `normal`, its film `depth` deep.
+    #[must_use]
+    pub fn in_pool(
+        &self,
+        at: [f32; 3],
+        normal: [f32; 3],
+        radius: f32,
+        depth: f32,
+    ) -> Vec<(usize, [f32; 3])> {
+        self.boxes
+            .iter()
+            .filter_map(|part| {
+                // The nearest points of the box and the disc, found by going back and forth.
+                let mut point = at;
+                for _ in 0..8 {
+                    let on = Self::closest(part, point);
+                    let offset = [0, 1, 2].map(|i| on[i] - at[i]);
+                    let height = dot(offset, normal);
+                    let flat = [0, 1, 2].map(|i| offset[i] - normal[i] * height);
+                    let run = libm::sqrtf(dot(flat, flat));
+                    let within = if run > radius { radius / run } else { 1.0 };
+                    let height = height.clamp(-depth, depth);
+                    point = [0, 1, 2].map(|i| at[i] + flat[i] * within + normal[i] * height);
+                    let gap = [0, 1, 2].map(|i| on[i] - point[i]);
+                    if dot(gap, gap) < 1.0 {
+                        return Some((part.index, on));
+                    }
+                }
+                None
+            })
+            .collect()
+    }
+
     /// A blast at `at` (units) of `damage` reaching `radius_units`: a blow on every part whose
     /// box comes within reach, by the falloff to its nearest point, in part-ID order.
     #[must_use]
@@ -641,6 +681,43 @@ mod tests {
         let axes = axes_of([0.0, half, 0.0, half]);
         assert!((axes[0][2] + 1.0).abs() < 1e-6, "{axes:?}");
         assert!((axes[2][0] - 1.0).abs() < 1e-6, "{axes:?}");
+    }
+
+    /// What stands in a pool is what the pool eats at: every foot and wheel in it, wherever the
+    /// robot's middle is, and not the hull above it: only a tracked hull rides as low as its tracks.
+    #[test]
+    fn a_pool_touches_the_parts_standing_in_it() {
+        use crate::robot::{BETA, BLUEPRINTS, Kind};
+        let build = |name: &str| BLUEPRINTS.iter().find(|b| b.name == name).unwrap().build;
+        #[allow(clippy::cast_precision_loss)]
+        let ground = -(PLAYER_HALF_EXTENTS.y as f32);
+        for (name, standing, hull) in [("standard", 2, 0), ("rover", 4, 0), ("mini-tank", 2, 1)] {
+            let build = build(name);
+            let boxes = Hitboxes::place(&build, &PartDamage::fresh(&build), [0.0; 3], 0);
+            let touched = |at: [f32; 3]| -> Vec<usize> {
+                let up = [0.0, 1.0, 0.0];
+                let parts = boxes.in_pool(at, up, 110.0, 5.0);
+                parts.into_iter().map(|(index, _)| index).collect()
+            };
+            let locomotion = |index: &usize| {
+                let kind = BETA.part_type(build.parts()[*index].kind).unwrap().kind;
+                matches!(kind, Kind::Locomotion(_))
+            };
+            let under = touched([0.0, ground, 0.0]);
+            let on = under.iter().filter(|index| locomotion(index)).count();
+            assert_eq!(
+                (on, under.len() - on),
+                (standing, hull),
+                "{name}: {under:?}"
+            );
+            // Beside the robot, its middle out of the pool: the side in it.
+            let side = touched([130.0, ground, 0.0]);
+            assert!(side.iter().any(locomotion), "{name}");
+            assert!(side.len() < under.len() || hull > 0, "{name}: {side:?}");
+            // Above it, in a jump: nothing. And far off: nothing.
+            assert!(touched([0.0, ground - 20.0, 0.0]).is_empty(), "{name}");
+            assert!(touched([300.0, ground, 0.0]).is_empty(), "{name}");
+        }
     }
 
     #[test]

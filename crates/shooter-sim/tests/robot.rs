@@ -137,7 +137,8 @@ fn the_catalog_is_consistent_and_its_sockets_number_each_cell_once() {
                 .iter()
                 .filter(|part| part.kind == Kind::Weapon(weapon))
                 .count(),
-            1,
+            // The energy sword is a second part of the blade's weapon.
+            1 + usize::from(weapon == Weapon::EnergyBlade),
             "{weapon:?}"
         );
     }

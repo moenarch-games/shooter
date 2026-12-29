@@ -145,6 +145,7 @@ fn shoot(
         others: &[],
         camera,
         forward,
+        first_person: false,
     });
     println!(
         "{}: {:?}",
@@ -217,7 +218,7 @@ fn shoot(
             items.push((item.id, kind.key, at, true));
             ui.extend(shooter_client::overlay::salvage_prompt(
                 item,
-                &shooter_client::overlay::pickup_action(0, Some(("B", "G"))),
+                &shooter_client::overlay::pickup_action(0, Some(("G", "B"))),
                 combat.project(center, at, SIZE.0, SIZE.1),
                 SIZE.0,
                 SIZE.1,

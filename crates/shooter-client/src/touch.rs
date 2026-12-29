@@ -24,8 +24,6 @@ pub mod bit {
     pub const DESTRUCT: u32 = 1 << 11;
     /// Open the field workshop.
     pub const SALVAGE: u32 = 1 << 12;
-    /// Resupply (shooter#129): held within a station's reach, it refills there.
-    pub const RESUPPLY: u32 = 1 << 13;
     /// Precision aim (shooter#132, #74): toggled on, the view zooms and the robot's turrets
     /// track the reticle (the control layout's tracking binding); toggled off, they stop.
     pub const AIM: u32 = 1 << 14;
@@ -39,10 +37,10 @@ pub mod bit {
 
 /// The actions the buttons hold, by bit: each pressed through whatever key or button it is
 /// bound to now ([`crate::controls::Controls::press_action`], shooter#74).
-const ACTIONS: [(u32, &str); 21] = {
+const ACTIONS: [(u32, &str); 20] = {
     use crate::controls::{
-        AIM, COLLECT, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, RESUPPLY, SALVAGE,
-        SELECT, SELF_DESTRUCT, SPRINT,
+        AIM, COLLECT, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, SALVAGE, SELECT,
+        SELF_DESTRUCT, SPRINT,
     };
     [
         (bit::AIM, AIM),
@@ -57,7 +55,6 @@ const ACTIONS: [(u32, &str); 21] = {
         (bit::DESTRUCT, SELF_DESTRUCT),
         (bit::SALVAGE, SALVAGE),
         (bit::COLLECT, COLLECT),
-        (bit::RESUPPLY, RESUPPLY),
         (bit::SELECT, SELECT[0]),
         (bit::SELECT << 1, SELECT[1]),
         (bit::SELECT << 2, SELECT[2]),

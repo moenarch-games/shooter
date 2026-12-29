@@ -76,7 +76,7 @@ fn the_tank_drive_rolls_along_the_chassis_and_turns_it_on_the_spot() {
     settle(&mut session);
     let (start, heading) = (session.local().feet(), session.local().heading());
     // W: most of its top speed in half a second, all of it soon after.
-    let top = shooter_sim::tank::top_speed(session.rules.handling, false, u8::MAX, u8::MAX);
+    let top = shooter_sim::tank::top_speed(session.rules.handling, false, 4, 4, 4);
     let speed_after = |session: &mut Session, ticks: usize| {
         for _ in 0..ticks {
             drive(
@@ -591,4 +591,80 @@ fn without_electricity_a_steered_car_neither_steers_nor_rolls() {
 #[test]
 fn bots_play_the_steer_car_on_the_yard() {
     bots_play_as(MapId::GreyboxYard, shooter_sim::robot::STEER_CAR, 30);
+}
+
+/// The more legs, wheels or tracks stand on the ground, the faster a robot is: two carry it at
+/// its full speed, four a tenth faster; a wheel on the roof adds nothing.
+#[test]
+fn more_wheels_and_legs_on_the_ground_are_faster() {
+    use shooter_sim::mechanics::grounded_drives;
+    use shooter_sim::robot::{BLUEPRINTS, Kind, Locomotion, RawMount, RawPart, parts};
+    let build = |name: &str| BLUEPRINTS.iter().find(|b| b.name == name).unwrap().build;
+    for (name, standing) in [
+        ("ranger", 2),
+        ("standard", 2),
+        ("bulwark", 2),
+        ("mini-tank", 2),
+        ("stalker", 4),
+        ("robo-dog", 4),
+        ("hound", 4),
+        ("interceptor", 4),
+        ("rover", 4),
+        ("steer-car", 4),
+    ] {
+        assert_eq!(grounded_drives(&build(name), |_| true), standing, "{name}");
+    }
+    let speed = |build: Assembly| {
+        let mut session = Session::with_rules(floor(), Rules::solo()).unwrap();
+        session.rebuild(0, build).unwrap();
+        let mut top = 0.0_f32;
+        for _ in 0..90 {
+            let intent = Intent {
+                forward: 1,
+                ..Intent::IDLE
+            };
+            session.tick(session.with_preset(0, intent)).unwrap();
+            let [x, _, z] = session.local().velocity();
+            top = top.max(x.hypot(z));
+        }
+        top
+    };
+    // The rover with two of its wheels taken off, and whole.
+    let rover = build("rover");
+    let wheels: Vec<u8> = rover
+        .parts()
+        .iter()
+        .filter(|part| {
+            shooter_sim::robot::BETA
+                .part_type(part.kind)
+                .is_some_and(|kind| kind.kind == Kind::Locomotion(Locomotion::Wheel))
+        })
+        .map(|part| part.id.0)
+        .collect();
+    assert_eq!(wheels.len(), 4);
+    let mut fewer = rover.candidate();
+    fewer.parts.retain(|part| !wheels[2..].contains(&part.id));
+    let fewer = shooter_sim::robot::FIELD.validate(&fewer).unwrap();
+    let ratio = speed(rover) / speed(fewer);
+    assert!((ratio - 1.1).abs() < 0.02, "{ratio}");
+    // One more wheel up on the hull carries nothing.
+    let on_top = (0..=u8::MAX)
+        .find_map(|socket| {
+            let mut candidate = rover.candidate();
+            candidate.parts.push(RawPart {
+                id: 200,
+                kind: parts::WHEEL.id.0,
+                mount: Some(RawMount {
+                    parent: 0,
+                    socket,
+                    ..RawMount::default()
+                }),
+                modification: None,
+            });
+            let build = shooter_sim::robot::FIELD.validate(&candidate).ok()?;
+            let placed = shooter_sim::mechanics::placements(&build);
+            (placed.last()?.centre[1] > placed[0].centre[1] + 15.0).then_some(build)
+        })
+        .expect("a free socket on top of the rover");
+    assert_eq!(grounded_drives(&on_top, |_| true), 4);
 }

@@ -13,9 +13,13 @@
 //! (12 by default, the host may set another per match).
 
 use crate::arena::Arena;
+use crate::physics::{BodyId, RigidBody, Vec3i};
 use std::fmt;
 use std::str::FromStr;
 use std::sync::OnceLock;
+
+/// The bodies of a map's bounds ([`MapId::bounds`]) take the IDs from here.
+const FIRST_BOUND_BODY: u64 = 3_000;
 
 /// A catalogued map. Its string ([`MapId::as_str`]) and wire tag ([`MapId::tag`]) are stable:
 /// a new map takes new ones, and neither is ever reused.
@@ -189,6 +193,52 @@ impl MapId {
             _ => depth,
         };
         (width, depth)
+    }
+
+    /// What keeps the robots on the map (owner, 2026-12-29): walls above the perimeter's, as high
+    /// as anything can fly, and over the roofed halls a lid that closes the gaps between their roof
+    /// panels. Only the robots and their debris meet these bodies ([`crate::Session`]): they are not
+    /// drawn, and shots, hooks and cameras pass.
+    #[must_use]
+    pub(crate) fn bounds(self) -> Vec<RigidBody> {
+        /// Behind the real wall's face, so that a robot on the ground meets that one.
+        const RECESS: i32 = 2;
+        /// Below the lowest perimeter's top (the greybox's).
+        const BOTTOM: i32 = 400;
+        const HALF_HEIGHT: i32 = 10_000;
+        const THICK: i32 = 100;
+        let (width, depth) = self.dimensions();
+        let (x, z) = (width * 50 + RECESS + THICK, depth * 50 + RECESS + THICK);
+        let y = BOTTOM + HALF_HEIGHT;
+        let mut boxes = Vec::from([-1, 1].map(|side| {
+            (
+                Vec3i::new(side * x, y, 0),
+                Vec3i::new(THICK, HALF_HEIGHT, z + THICK),
+            )
+        }));
+        boxes.extend([-1, 1].map(|side| {
+            (
+                Vec3i::new(0, y, side * z),
+                Vec3i::new(x + THICK, HALF_HEIGHT, THICK),
+            )
+        }));
+        if self.is_hall() {
+            let pieces = &self.arena_template().pieces;
+            let top = pieces
+                .iter()
+                .map(|piece| piece.center().y + piece.half().y)
+                .max()
+                .unwrap_or(BOTTOM);
+            boxes.push((
+                Vec3i::new(0, top + THICK, 0),
+                Vec3i::new(x + THICK, THICK, z + THICK),
+            ));
+        }
+        boxes
+            .into_iter()
+            .zip(FIRST_BOUND_BODY..)
+            .map(|((center, half), id)| RigidBody::fixed(BodyId(id), center, half))
+            .collect()
     }
 
     /// Independent geometry, jump pads and spawn points for one match.

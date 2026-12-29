@@ -20,7 +20,8 @@
 //! - **Mounting** ([`plan`]). The winner mounts the weapon on the first free socket of its
 //!   connected parts (in part-ID and socket order) where the weapon, unturned, faces within
 //!   [`FORWARD_COS`] of the robot's forward and the build with it passes
-//!   [`crate::robot::Catalog::validate`] (sockets, footprints, part ceiling, build points); it
+//!   [`crate::robot::Catalog::validate`] by the match's rules ([`FIELD`]: sockets, footprints and
+//!   part ceiling, no build points: those bound only the robot it started with); it
 //!   becomes a new part with the next free [`PartId`], so every other part keeps its ID and
 //!   health. With no such socket, it replaces the robot's held weapon on that weapon's socket
 //!   when that build is valid: the held weapon drops in its place as an item with its own health
@@ -33,7 +34,9 @@
 
 use crate::damage::PartDamage;
 use crate::physics::Vec3i;
-use crate::robot::{Assembly, BETA, Kind, MAX_PARTS, ModId, PartId, PartTypeId, RawMount, RawPart};
+use crate::robot::{
+    Assembly, BETA, FIELD, Kind, MAX_PARTS, ModId, PartId, PartTypeId, RawMount, RawPart,
+};
 use crate::weapons::Weapon;
 
 /// One deliberate, host-validated change during a life. A successful claim
@@ -74,7 +77,7 @@ pub fn connected(build: &Assembly, parts: &PartDamage) -> (Assembly, PartDamage)
         .enumerate()
         .filter_map(|(i, h)| parts.attached(i).then_some(*h))
         .collect();
-    if let Ok(next) = BETA.validate(&candidate)
+    if let Ok(next) = FIELD.validate(&candidate)
         && let Ok(damage) = PartDamage::from_health(&next, &health)
     {
         (next, damage)
@@ -103,7 +106,7 @@ pub fn detach(
     }
     let mut candidate = build.candidate();
     candidate.parts.retain(|p| p.id != id.0);
-    let next = BETA.validate(&candidate).ok()?;
+    let next = FIELD.validate(&candidate).ok()?;
     let mut health = parts.health().to_vec();
     let removed = health.remove(index);
     Some((next, PartDamage::from_health(&next, &health).ok()?, removed))
@@ -130,7 +133,7 @@ pub fn mount_at(
         mount: Some(at),
         modification: item.modification.map(|m| m.0),
     });
-    let next = BETA.validate(&candidate).ok()?;
+    let next = FIELD.validate(&candidate).ok()?;
     let mut health = parts.health().to_vec();
     health.insert(next.parts().iter().position(|p| p.id.0 == id)?, item.health);
     Some(Mounted {
@@ -147,6 +150,8 @@ pub const LIFETIME_TICKS: u32 = 30 * 60;
 pub const MAX_ITEMS: usize = 16;
 /// Floor stock supplied by a station, outside the fighter slot range.
 pub const STATION_STOCK: u8 = u8::MAX;
+/// What a pickup pad laid out ([`crate::pickups`]), until claimed. It expires like any loose part.
+pub const PAD_STOCK: u8 = u8::MAX - 1;
 /// Slots per fighter, independent of the floor item limit.
 pub const CAPACITY: usize = 6;
 
@@ -197,7 +202,7 @@ pub struct Salvage {
     pub modification: Option<ModId>,
     /// Where it lies (whole units).
     pub at: Vec3i,
-    /// The slot it came off, or [`STATION_STOCK`] until claimed.
+    /// The slot it came off, or [`STATION_STOCK`] or [`PAD_STOCK`] until claimed.
     pub from: u8,
     /// The ticks it still lies.
     pub expires_in: u32,
@@ -209,9 +214,9 @@ impl Salvage {
         self.carrier.is_none() && self.install.is_none()
     }
 
-    /// Once taken, a station weapon follows ordinary drop and expiry rules.
+    /// Once taken, a station's or pad's part follows ordinary drop and expiry rules.
     pub(crate) fn claim_stock(&mut self, slot: u8) {
-        if self.from == STATION_STOCK {
+        if matches!(self.from, STATION_STOCK | PAD_STOCK) {
             self.from = slot;
         }
     }
@@ -317,7 +322,7 @@ pub fn plan(
                     }),
                     modification: item.modification.map(|id| id.0),
                 });
-                let Ok(mounted) = BETA.validate(&candidate) else {
+                let Ok(mounted) = FIELD.validate(&candidate) else {
                     continue;
                 };
                 if !forward(&mounted, PartId(next)) {
@@ -346,7 +351,7 @@ pub fn plan(
     let raw = candidate.parts.iter_mut().find(|part| part.id == held.0)?;
     raw.kind = item.kind.0;
     raw.modification = item.modification.map(|id| id.0);
-    let mounted = BETA.validate(&candidate).ok()?;
+    let mounted = FIELD.validate(&candidate).ok()?;
     let mut new_health = health.clone();
     new_health[index] = item.health;
     let new_parts = PartDamage::from_health(&mounted, &new_health).ok()?;

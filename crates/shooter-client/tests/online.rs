@@ -439,8 +439,8 @@ fn the_builder_s_builds_reach_the_host_before_the_match_and_between_lives() {
     play(&mut game, editing, 20, &|game| {
         me(game).is_some_and(|me| me.configured == HEAVY)
     });
-    // Past the 2 s countdown, still in the builder.
-    play(&mut game, editing, 3, &|_| false);
+    // Past the 10 s countdown, still in the builder.
+    play(&mut game, editing, 12, &|_| false);
     let waiting = me(&game).unwrap();
     assert!(!waiting.alive, "the respawn waits for Ready");
     assert_eq!(waiting.configured, HEAVY);

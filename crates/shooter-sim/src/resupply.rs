@@ -1,13 +1,14 @@
 //! Arena resupply stations (Atlas D2.i123.6, shooter#129): energy, fuel and ammunition refill
-//! points placed on a map as tactical objectives. A robot refills at one only while its person
-//! holds the resupply binding within the station's reach: deliberate, exposed and positional,
-//! never instant collection or a passive recharge for standing near it.
+//! points placed on a map as tactical objectives. A robot refills at one by itself while it
+//! stands still on the ground within the station's reach (owner, 2026-12-29; until then a key was
+//! held): exposed and positional, never instant and never in passing. Standing still is asking for no
+//! move; looking around, aiming and firing are free.
 //!
 //! Where the stations are is map data ([`Station`] anchors on [`crate::Arena::stations`]); the
 //! host owns the rest, one fixed tick at a time ([`crate::Session`]), after the module pads and
 //! the salvage:
 //!
-//! - **Claims.** While a round is played, every living robot whose resupply is held claims the
+//! - **Claims.** While a round is played, every living robot that stands still claims the
 //!   nearest station whose reach its feet are in ([`Station::reach`]; a tie goes to the lower
 //!   station index), if its connected storage can take some of that station's resource now
 //!   ([`room`]): a full robot, or one without the storage (no fuel tank connected, no magazine of
@@ -17,12 +18,11 @@
 //!   station is fought over, and nothing is ever granted twice.
 //! - **Refill.** The robot served gets [`ENERGY_PER_TICK`] electricity, [`FUEL_PER_TICK`] fuel or,
 //!   every [`AMMO_INTERVAL_TICKS`]th tick it is served in a row, one round of each ammunition type
-//!   it has room for, never past what its connected batteries, tanks and magazines hold. Letting
-//!   go, leaving the reach, dying, a lost tank or the end of the round stop it at once; nothing
+//!   it has room for, never past what its connected batteries, tanks and magazines hold. Moving
+//!   on, leaving the reach, dying, a lost tank or the end of the round stop it at once; nothing
 //!   carries over but what was put in.
-//! - **No restriction.** Resupplying does not lock movement or firing (the simplest option, Atlas
-//!   Q2.i123.3 stays open for playtests): a robot that moves off or is pushed away just leaves
-//!   the reach.
+//! - **No restriction.** Resupplying does not lock movement or firing: a robot that moves off just
+//!   stops refilling.
 //!
 //! Every station is always available (no stock, no cooldown). The rates and the reach are the
 //! shooter's provisional defaults (Atlas Q2.i123.2), not owner-approved balance.
@@ -409,8 +409,10 @@ impl Stores {
             .copied()
             .enumerate()
             .filter_map(|(i, station)| {
+                // Electricity nothing else recharges is worth the whole wait.
+                let whole = station.resource == Resource::Energy && !self.recharges();
                 let continuing = service
-                    .is_some_and(|r| usize::from(r.station) == i && r.served < 120)
+                    .is_some_and(|r| usize::from(r.station) == i && (whole || r.served < 120))
                     && room(self, station.resource);
                 if !continuing && !self.low(station.resource) {
                     return None;
@@ -427,12 +429,54 @@ impl Stores {
             .map(|(_, _, s)| s)
     }
 
-    /// Flag connected stores at a quarter or less. A missing tank or
+    /// The nearest station (on the ground, a level counting as a walk) for a store that runs
+    /// low, wherever it is: electricity or fuel, and ammunition only for a robot with nothing
+    /// else to fire (`disarmed`).
+    pub(crate) fn depot(
+        &self,
+        arena: &crate::Arena,
+        map: Option<crate::MapId>,
+        feet: Vec3i,
+        disarmed: bool,
+    ) -> Option<Vec3i> {
+        arena
+            .stations
+            .iter()
+            .filter(|station| {
+                self.low(station.resource) && (disarmed || station.resource != Resource::Ammo)
+            })
+            .map(|station| station.approach(map))
+            .min_by_key(|at| {
+                crate::trig::xz_length(at.x - feet.x, at.z - feet.z)
+                    + u64::from((at.y - feet.y).unsigned_abs())
+            })
+    }
+
+    /// What the robot runs on is nearly gone: electricity nothing recharges is low, or down to a
+    /// twelfth in any case, or the fuel of a combustion drive is.
+    pub(crate) fn drained(&self) -> bool {
+        let fuel = matches!(self.pool.drive(), Some(crate::energy::Resource::Fuel));
+        (!self.recharges() && self.low(Resource::Energy))
+            || self.energy * 12 < self.pool.capacity
+            || (fuel && self.fuel * 12 < self.pool.fuel)
+    }
+
+    /// Whether its generators can still turn fuel into electricity.
+    const fn recharges(&self) -> bool {
+        self.pool.burn > 0 && self.fuel > 0
+    }
+
+    /// Flag connected stores at a quarter or less, and electricity nothing
+    /// recharges at three fifths: a full battery walks a robot about 40 m, and
+    /// it has to get to a station on what is left. A missing tank or
     /// magazine cannot be refilled and must never attract a supply run.
     #[must_use]
     pub fn low(&self, resource: Resource) -> bool {
         let low = |held: u32, capacity: u32| capacity > 0 && held <= capacity / 4;
         match resource {
+            Resource::Energy if !self.recharges() => {
+                self.pool.capacity > 0 && self.energy <= self.pool.capacity / 5 * 3
+            }
             Resource::Energy => low(self.energy, self.pool.capacity),
             Resource::Fuel => low(self.fuel, self.pool.fuel),
             Resource::Ammo => self
