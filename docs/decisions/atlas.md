@@ -27,6 +27,7 @@ shooter#63.
   Superseded by D2.i46.1.
 - **D2.2** (owner, 2026-11-11): First playable: online PvP deathmatch on one arena, hosted through
   game-server, with bots filling empty slots. Bots also make it playable and testable alone.
+  Online, the bots are superseded by "Names and no bots online" (2026-12-29).
 - **D2.3** (owner, 2026-11-11): Fast arena movement: sprint, slide, double jump, jump pads, rocket
   jumping and air control. No aim-down-sights; large health pools.
   Superseded in intent (owner, 2026-11-17; shooter#123): the fast pacing by D2.i123.7, no
@@ -604,10 +605,11 @@ whether resupply locks movement or firing (Q2.i123.3).
   (the works: energy by the floor's generators, fuel by the corridor containers, ammunition in the
   floor's cells under the mezzanines' open ends; the proving cell: energy at the galleries' far
   ends, fuel and ammunition either side of the stage's ramps; the drydock: energy on the corridor
-  floor, fuel in the outer lanes, ammunition on the dock gantries); none on the greybox maps. A
-  station has no collision and no kit module (the kit has no resupply props: a plate as wide as
-  its reach in its resource's colour and a glowing beacon, drawn by the client), so no route or
-  sightline changed. A new held binding (`robot.resupply`, X; the touch bar's Resupply), not G,
+  floor, fuel in the outer lanes, ammunition on the dock gantries); none on the greybox maps. It
+  shipped as a plate as wide as its reach with a glowing beacon and no collision. Since
+  2026-12-29 a charger, a pump or an ammunition rack stands at the edge of a marked pad, solid at
+  the owner's request (`resupply::housed`: two fixed pieces each, on the side with room and a wall or
+  cover behind; wire 55, replay format 45). A new held binding (`robot.resupply`, X; the touch bar's Resupply), not G,
   which is salvage's press (D2.i184.1). While it is held within a station's reach (4 m square,
   1 m up or down) the host refills a tick at a time (30 electricity or 120 fuel a second, one
   round of each type with a magazine five times a second), never past the connected storage;
@@ -1378,8 +1380,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   The host draws at the round's start and whenever a pad is emptied, from its own stream on the
   match's seed. A pad's first entry is its module, on the maps' former positions. Weapons lie as loose
   parts (origin `salvage::PAD_STOCK`) and expire after 30 s, so a pad nobody wants moves on;
-  bots fetch the ones they lack. Snapshots carry what each pad holds, or gets next (wire 55, replay
-  format 45). Provisional: the lists, weights and times (modules 30 s, weapons 45 s, ammunition
+  bots fetch the ones they lack. Snapshots carry what each pad holds, or gets next (wire 56, replay
+  format 46). Provisional: the lists, weights and times (modules 30 s, weapons 45 s, ammunition
   20 s). Tests: `tests/pickups.rs`.
 - **Bots provide for themselves** (owner, 2026-12-28; supersedes D2.8's "no grapple"): between
   fights a bot fetches loose weapons of kinds it has no copy of left, if one fits a free forward
@@ -1398,12 +1400,24 @@ whether resupply locks movement or firing (Q2.i123.3).
   (`robot::FIELD`: sockets, footprints, 32 parts), and the locomotion never carries more than the
   robot weighed at the start of that life (`Fighter::load`: walking speed, acceleration and the
   motors' draw). A grapple's pull still uses the real masses. A build a person asks for is
-  checked against the points as before. Wire 56, replay format 46.
+  checked against the points as before. Wire 57, replay format 47.
 - **Ten seconds dead** (owner, 2026-12-28): the respawn countdown is 10 s (was 2 s), for people and
   bots alike (`session::RESPAWN_TICKS`). Edit Robot still suspends it (D2.i70.11).
 - **Self-destruct always at hand** (owner, 2026-12-28; refines D2.i123.10 and D2.i182.1): the host
   always allowed it in every state of a living robot; now the HUD names its key all the time, not
   only while stranded, the touch bar has a button, and it works while reassembling.
+- **Names and no bots online** (owner, 2026-12-29; revises D2.2, D2.i46.3, D2.i156.1 and
+  D2.i157.1). Playing online needs a player name, and an online match has no bots unless the
+  players choose them. Provisional, the simplest reading: bots belong to a match, not to a
+  person, so nobody's choice puts bots into somebody else's match. A host's match has them only
+  if its spec ends in `+bots`, its list and rooms say so (`bots`), and Play Online joins a match
+  without them unless **With bots** is chosen; a private match has them if its creator chose
+  them. The choice starts at players only every time. The client asks for the name and starts
+  nothing online without it (Play Online, Private Match, an invitation, the developer connection,
+  `--connect` and `?connect=`); the host still admits an unnamed session as "Player N". Slots
+  nobody holds stay open, and someone alone reads "Waiting for other players". Offline matches
+  keep their bots. Tests: `menu::tests::nothing_online_starts_without_a_player_name`,
+  `tests::a_match_without_bots_is_only_its_people`, `public::tests`, `tests/online.rs`.
 
 ## 3. Platforms
 

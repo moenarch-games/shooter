@@ -1,5 +1,6 @@
 //! Private matches (shooter#157, Atlas D2.i157.1): a person asks the host for a deathmatch on one
-//! of the beta arenas with a slot count of their choosing, and friends join it with its room code.
+//! of the beta arenas with a slot count of their choosing, with bots in the slots nobody holds only
+//! if they ask for them, and friends join it with its room code.
 //!
 //! game-server has no room or invite capability for a WebTransport host (game-server#119), so this
 //! is the simplest equivalent for that piece only: [`Rooms`] places each room on the host's
@@ -9,7 +10,7 @@
 //! code closes only once the host confirms it retired or no longer runs the match, and any other
 //! answer is retried next sweep); game-server's sessions, reconnect and the match's authoritative
 //! map and slots ([`MatchSpec`]) do the rest. The host's HTTPS listener ([`crate::status`]) serves
-//! `POST <prefix>/private?map=<map>&slots=<n>` (create) and `GET <prefix>/private/<code>` (look up).
+//! `POST <prefix>/private?map=<map>&slots=<n>[&bots=1]` (create) and `GET <prefix>/private/<code>` (look up).
 //!
 //! A room is unlisted, not access-controlled: its code is the only admission. Codes are
 //! [`CODE_LENGTH`] symbols of [`ALPHABET`] (about 40 bits) from the operating system's random
@@ -116,20 +117,23 @@ pub struct Room {
     pub slots: u8,
     /// People holding a slot (connected, or lost and within the reconnect grace).
     pub people: usize,
+    /// Bots fill the slots nobody holds.
+    pub bots: bool,
     /// It admits people and has a slot left.
     pub open: bool,
 }
 
 impl Room {
-    /// As JSON: `{"code","map","slots","people","open"}` (codes and map IDs need no escaping).
+    /// As JSON: `{"code","map","slots","people","bots","open"}` (codes and map IDs need no escaping).
     #[must_use]
     pub fn json(&self) -> String {
         format!(
-            "{{\"code\":\"{}\",\"map\":\"{}\",\"slots\":{},\"people\":{},\"open\":{}}}",
+            "{{\"code\":\"{}\",\"map\":\"{}\",\"slots\":{},\"people\":{},\"bots\":{},\"open\":{}}}",
             self.code,
             self.map.as_str(),
             self.slots,
             self.people,
+            self.bots,
             self.open
         )
     }
@@ -232,13 +236,20 @@ impl Rooms {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
-    /// Makes a room on `map` with `slots` slots (as a request's query gives them) at `now`.
+    /// Makes a room on `map` with `slots` slots (as a request's query gives them) at `now`, `bots`
+    /// filling those nobody holds if asked for.
     ///
     /// # Errors
     ///
     /// If the map or count is not one a private match is played with, every room is taken or the
     /// host does not place it.
-    pub async fn create(&self, map: &str, slots: &str, now: Instant) -> Result<Room, RoomError> {
+    pub async fn create(
+        &self,
+        map: &str,
+        slots: &str,
+        bots: bool,
+        now: Instant,
+    ) -> Result<Room, RoomError> {
         let map: MapId = map.parse().map_err(|_| {
             RoomError::Invalid(format!(
                 "{map:?} is not an arena for private matches (proving-cell, assembly-works, drydock, split, cargo, helix, terminal, foundry)"
@@ -276,6 +287,7 @@ impl Rooms {
                 slots,
                 handling: self.handling,
                 mode: Mode::Deathmatch,
+                bots,
             };
             state.rooms.insert(
                 code.clone(),
@@ -287,7 +299,7 @@ impl Rooms {
             );
             code
         };
-        let placed = self.place(&code, map, slots).await;
+        let placed = self.place(&code, map, slots, bots).await;
         if let Err(error) = placed {
             self.state().rooms.remove(&code);
             return Err(error);
@@ -300,13 +312,15 @@ impl Rooms {
             map,
             slots,
             people: 0,
+            bots,
             open: true,
         })
     }
 
-    async fn place(&self, code: &str, map: MapId, slots: u8) -> Result<(), RoomError> {
+    async fn place(&self, code: &str, map: MapId, slots: u8, bots: bool) -> Result<(), RoomError> {
         let id = route_id(code);
         let simulation = DeathmatchHost::new(map, slots, seed_of(&id))
+            .and_then(|simulation| simulation.with_bots(bots))
             .and_then(DeathmatchHost::with_bot_presets)
             .map_err(|error| RoomError::Host(error.to_string()))?
             .with_handling(self.handling);
@@ -355,6 +369,7 @@ impl Rooms {
             map: spec.map,
             slots: spec.slots,
             people,
+            bots: spec.bots,
             open: !status.draining && !status.frozen && people < usize::from(spec.slots),
         })
     }
@@ -488,6 +503,7 @@ mod tests {
             slots: 2,
             handling: Handling::SIMULATION,
             mode: Mode::Deathmatch,
+            bots: false,
         };
         let host = LiveMatchHost::new(crate::build_host(std::slice::from_ref(&spec), 300).unwrap());
         let rooms = Rooms::new(host, 1, IDLE, Handling::SIMULATION, 300);
@@ -509,7 +525,10 @@ mod tests {
         assert!(!rooms.state().closed.contains(&code));
         assert_eq!(rooms.find(&code).await.unwrap().people, 0);
         assert_eq!(
-            rooms.create("proving-cell", "2", later).await.unwrap_err(),
+            rooms
+                .create("proving-cell", "2", false, later)
+                .await
+                .unwrap_err(),
             RoomError::AtCapacity,
             "its place stays taken"
         );

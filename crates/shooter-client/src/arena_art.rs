@@ -91,6 +91,8 @@ fn shadow_boxes(module: Module) -> Option<MeshData> {
 /// The arena kit in the GPU's world.
 pub struct ArenaArt {
     halls: crate::halls::Halls,
+    /// Uploaded for the first arena with stations of its own, and shared by the rest.
+    stations: std::cell::OnceCell<crate::stations::StationArt>,
     /// Each module's mesh and material, by module and look.
     yard: crate::yard::Yard,
     meshes: HashMap<(Module, Variant), (MeshId, MaterialId)>,
@@ -126,6 +128,21 @@ impl ArenaArt {
             dressing: Vec::new(),
             authored: self.place(world, arena),
         }
+    }
+
+    /// Retains `arena`'s resupply stations in `world` ([`crate::stations`]).
+    pub(crate) fn stations(
+        &self,
+        world: &mut World,
+        arena: &Arena,
+        instances: &mut Vec<InstanceId>,
+    ) -> Vec<crate::stations::Machine> {
+        if !crate::stations::any(arena) {
+            return Vec::new();
+        }
+        self.stations
+            .get_or_init(|| crate::stations::StationArt::new(world))
+            .draw(world, arena, instances)
     }
 
     /// Brings the arena's lifts and belts to where `machinery` has them, `blend` (0..1) of the
@@ -181,6 +198,7 @@ impl ArenaArt {
         }
         Ok(Self {
             halls: crate::halls::Halls::default(),
+            stations: std::cell::OnceCell::new(),
             meshes,
             yard: crate::yard::Yard::new(world),
         })

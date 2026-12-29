@@ -279,10 +279,26 @@ fn main() -> Result<(), String> {
         "Back from the Workshop is the menu",
     )?;
 
-    // Play Online (shooter#156): it looks for a public match. Against the deployed host
+    // Play Online (shooter#156): its page wants a player name, then looks for a public match. Against the deployed host
     // (`SHOOTER_MENU_PUBLIC=1`) it joins one; otherwise its host is unreachable, and the menu says
     // so and offers Play Offline: a 12-fighter bot match on the assembly works, not online.
     run.click("PlayOnline")?;
+    run.click("FindMatch")?;
+    let menu = run.menu()?;
+    run.check(
+        menu["online"] == "idle" && menu["notice"].as_str().is_some_and(|n| n.contains("name")),
+        "no match is looked for without a player name",
+    )?;
+    run.shoot("play-online-unnamed")?;
+    run.app.type_text("Ada");
+    run.app.press(KeyCode::Enter);
+    run.frames(2)?;
+    run.check(
+        run.menu()?["name"] == "Ada" && run.menu()?["bots"] == false,
+        "named, and players only unless bots are chosen",
+    )?;
+    run.shoot("play-online")?;
+    run.click("FindMatch")?;
     if std::env::var_os("SHOOTER_MENU_PUBLIC").is_some() {
         let mut admitted = false;
         for _ in 0..900 {
@@ -708,8 +724,8 @@ fn private_matches(
     )?;
     run.frames(120)?;
     run.check(
-        run.app.playing() == Some((Some(MapId::ProvingCell), Some(2))),
-        "the room plays the proving cell with two slots",
+        run.app.playing() == Some((Some(MapId::ProvingCell), Some(1))),
+        "the room plays the proving cell, no bot in its other slot",
     )?;
     run.shoot("private-created")?;
 

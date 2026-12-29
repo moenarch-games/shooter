@@ -293,7 +293,7 @@ fn the_assembly_works_is_the_kit_built_medium_map() {
     );
     assert!(MapId::AssemblyWorks.capacity().fits(DEATHMATCH_SLOTS));
     assert!(works.spawn_points().len() >= 14);
-    assert_eq!(works.pieces, arena_kit::pieces(&works.placements));
+    assert_built_from_the_kit(&works);
     assert!(FLOOR_BODY.0 + works.pieces.len() as u64 + 1 < FIRST_PLAYER_BODY);
     // Every module the clients draw stays inside the floor and the walls round it.
     let reach = works.half_size + 60;
@@ -418,7 +418,7 @@ fn the_proving_cell_is_the_kit_built_small_map() {
         usize::from(DEATHMATCH_SLOTS),
         "a spawn point per default slot"
     );
-    assert_eq!(cell.pieces, arena_kit::pieces(&cell.placements));
+    assert_built_from_the_kit(&cell);
     assert!(FLOOR_BODY.0 + cell.pieces.len() as u64 + 1 < FIRST_PLAYER_BODY);
     let reach = cell.half_size + 60;
     for placement in &cell.placements {
@@ -531,7 +531,7 @@ fn cell_high_ground_has_routes_up() {
 #[test]
 fn the_drydock_is_the_kit_built_large_map() {
     use shooter_sim::arena::{FIRST_PLAYER_BODY, FLOOR_BODY};
-    use shooter_sim::arena_kit::{self, Module};
+    use shooter_sim::arena_kit::Module;
     assert_eq!(MapId::Drydock.as_str(), "drydock");
     assert_eq!(MapId::Drydock.tag(), 5);
     assert_eq!(MapId::DEFAULT, MapId::GreyboxYard);
@@ -548,7 +548,7 @@ fn the_drydock_is_the_kit_built_large_map() {
     assert!(MapId::Drydock.capacity().fits(DEATHMATCH_SLOTS));
     assert!(MapId::Drydock.capacity().min >= 8);
     assert!(dock.spawn_points().len() > usize::from(DEATHMATCH_SLOTS));
-    assert_eq!(dock.pieces, arena_kit::pieces(&dock.placements));
+    assert_built_from_the_kit(&dock);
     assert!(FLOOR_BODY.0 + dock.pieces.len() as u64 + 1 < FIRST_PLAYER_BODY);
     let reach = dock.half_size + 60;
     for placement in &dock.placements {
@@ -752,4 +752,16 @@ fn hall_routes_and_supplies() {
             );
         }
     }
+}
+
+/// `arena` collides as its kit placements do, and at each resupply station's machine.
+fn assert_built_from_the_kit(arena: &Arena) {
+    let kit = shooter_sim::arena_kit::pieces(&arena.placements);
+    let (derived, machines): (Vec<_>, Vec<_>) = arena
+        .pieces
+        .iter()
+        .copied()
+        .partition(|piece| kit.contains(piece));
+    assert_eq!(derived, kit);
+    assert_eq!(machines.len(), 2 * arena.stations.len());
 }

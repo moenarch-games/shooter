@@ -1,7 +1,7 @@
 //! Private matches (shooter#157, Atlas D2.i157.1) on the public host ([`crate::public::host`]):
-//! the menu's Private Match creates one (`POST <host>/private?map=<map>&slots=<n>`,
+//! the menu's Private Match creates one (`POST <host>/private?map=<map>&slots=<n>&bots=<0|1>`,
 //! `shooter_server::private`) on one of the beta arenas with the fighters chosen, bots filling the
-//! slots nobody holds, and joins it; friends join with its room code, typed under Private Match,
+//! slots nobody holds only if they ask for that, and joins it; friends join with its room code, typed under Private Match,
 //! from the invitation link ([`invite_link`]: the Pages client's `?room=<code>`) or natively with
 //! `--room <code>`. Every join looks the room up first (`GET <host>/private/<code>`), so the menu
 //! says why it cannot: not a code, no such room, closed, full, or the host unreachable.
@@ -61,13 +61,16 @@ pub struct Room {
     pub code: String,
     pub map: MapId,
     pub slots: u8,
-    /// People holding a slot; bots fill the rest.
+    /// People holding a slot.
     pub people: usize,
+    /// Bots fill the slots nobody holds; else those are open.
+    pub bots: bool,
     /// It admits people and has a slot left.
     pub open: bool,
 }
 
-/// A room's JSON (`{"code","map","slots","people","open"}`).
+/// A room's JSON (`{"code","map","slots","people","bots","open"}`). A host from before the `bots`
+/// field fills every room with them.
 ///
 /// # Errors
 ///
@@ -81,6 +84,10 @@ pub fn parse(json: &str) -> Result<Room, String> {
             map: value.get("map")?.as_str()?.parse().ok()?,
             slots: u8::try_from(value.get("slots")?.as_u64()?).ok()?,
             people: usize::try_from(value.get("people")?.as_u64()?).ok()?,
+            bots: value
+                .get("bots")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(true),
             open: value.get("open")?.as_bool()?,
         })
     })();
@@ -103,10 +110,11 @@ impl Joining {
     pub fn label(&self) -> String {
         let room = &self.room;
         format!(
-            "Private match {} · {} · {} fighters · invite: {}",
+            "Private match {} · {} · {} fighters · {} · invite: {}",
             display(&room.code),
             crate::menu::map_name(room.map),
             room.slots,
+            crate::menu::opponents(room.bots),
             invite_link(&room.code)
         )
     }
@@ -115,8 +123,12 @@ impl Joining {
 /// What the person asked of the host.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ask {
-    /// A new room on `map` with `fighters` slots.
-    Create { map: MapId, fighters: u8 },
+    /// A new room on `map` with `fighters` slots, `bots` filling those nobody holds.
+    Create {
+        map: MapId,
+        fighters: u8,
+        bots: bool,
+    },
     /// The room `code` (as typed).
     Join { code: String },
 }
@@ -129,9 +141,17 @@ impl Ask {
     /// If a typed code is no code.
     pub fn request(&self) -> Result<(&'static str, String), String> {
         match self {
-            Self::Create { map, fighters } => Ok((
+            Self::Create {
+                map,
+                fighters,
+                bots,
+            } => Ok((
                 "POST",
-                format!("/private?map={}&slots={fighters}", map.as_str()),
+                format!(
+                    "/private?map={}&slots={fighters}&bots={}",
+                    map.as_str(),
+                    u8::from(*bots)
+                ),
             )),
             Self::Join { code } => {
                 let code = normalise(code).ok_or_else(|| {
@@ -243,12 +263,16 @@ mod tests {
         let create = Ask::Create {
             map: MapId::ProvingCell,
             fighters: 4,
+            bots: false,
         };
         assert_eq!(
             create.request().unwrap(),
-            ("POST", "/private?map=proving-cell&slots=4".to_owned())
+            (
+                "POST",
+                "/private?map=proving-cell&slots=4&bots=0".to_owned()
+            )
         );
-        let room = r#"{"code":"ab2cd3ef","map":"proving-cell","slots":4,"people":0,"open":true}"#;
+        let room = r#"{"code":"ab2cd3ef","map":"proving-cell","slots":4,"people":0,"bots":false,"open":true}"#;
         let joining = create.outcome(host, 201, room).unwrap();
         assert_eq!(
             joining.url,
@@ -258,7 +282,7 @@ mod tests {
         assert!(
             joining
                 .label()
-                .starts_with("Private match AB2C-D3EF · Proving Cell · 4 fighters")
+                .starts_with("Private match AB2C-D3EF · Proving Cell · 4 fighters · players only")
         );
         assert!(
             create
