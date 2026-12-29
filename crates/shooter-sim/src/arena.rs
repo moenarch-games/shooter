@@ -2,7 +2,8 @@
 //! greybox maps list their pieces directly and the clients draw them as boxes; a kit-built map
 //! (the assembly works, [`crate::assembly_works`]; the proving cell, [`crate::proving_cell`]; the
 //! drydock, [`crate::drydock`]) lists arena-kit module placements
-//! ([`crate::arena_kit`]) its pieces are derived from, and the clients draw the modules. Either
+//! ([`crate::arena_kit`]) its pieces are derived from, and the clients draw the modules; the
+//! resupply stations' machines ([`crate::resupply`]) are pieces too. Either
 //! way what a player sees is what they collide with.
 //!
 //! Lengths are centimetre units, as in physics-engine (`length_unit` 100). Y is up; the floor's top is at 0.

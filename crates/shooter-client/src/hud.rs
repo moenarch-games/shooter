@@ -126,8 +126,9 @@ fn name(snapshot: &Snapshot, slot: u8, local: Option<u8>) -> String {
         return "You".to_owned();
     }
     match snapshot.slot(slot).map(|fighter| fighter.controller) {
-        Some(Controller::Bot) | None => format!("Bot {}", slot + 1),
-        Some(Controller::Human(_)) => snapshot
+        Some(Controller::Bot) => format!("Bot {}", slot + 1),
+        // Somebody (or, in the feed, somebody who has left a slot open).
+        Some(Controller::Human(_)) | None => snapshot
             .name(slot)
             .map_or_else(|| format!("Player {}", slot + 1), str::to_owned),
     }
@@ -437,9 +438,9 @@ mod tests {
         assert_eq!(
             text.feed,
             [
-                "Bot 3 dropped the thrusters (4 jumps)",
-                "You took Bot 3's thrusters (4 jumps)",
-                "Bot 4 took your thrusters (4 jumps)",
+                "Player 3 dropped the thrusters (4 jumps)",
+                "You took Player 3's thrusters (4 jumps)",
+                "Player 4 took your thrusters (4 jumps)",
             ]
         );
     }

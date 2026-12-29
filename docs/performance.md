@@ -853,6 +853,12 @@ one. asset-tooling's kits have their own budgets in its release files.
 cargo test --locked -p shooter-client --lib baked_models -- --nocapture  # triangles as authored and as baked
 ```
 
+The resupply stations are modelled in code, `scripts/station-models.py`, with an
+atlas of their own. `Part.solid` shapes are outline and drawn; `detail=True` lays
+bolts, stripes and lettering over them for the bake only. A map has up to twelve
+stations, so a triangle there counts twelve times. After a change run
+`scripts/station-models.sh` and the Drydock journeys below.
+
 ## Robot detail
 
 Run the release Pages build with the emulated phone viewport to check the

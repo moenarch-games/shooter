@@ -167,7 +167,8 @@ export async function play(page, origin, options, drain, host, sampling) {
   for (let cycle = 0; cycle < journey.cycles; cycle++) {
     await phase("join");
     if (scenario === "hosted") {
-      const answers = [host, process.env.SHOOTER_MENU_CERTHASH];
+      // Connect asks for the player name last.
+      const answers = [host, process.env.SHOOTER_MENU_CERTHASH, "Tester"];
       page.on("dialog", (dialog) => dialog.accept(answers.shift()));
       await press("Settings");
       await screen("Settings");

@@ -6,7 +6,7 @@ use crate::{
     maps::MapId,
     physics::{RampRise, Vec3i},
     pickups,
-    resupply::{Resource, Station},
+    resupply::{Resource, Station, housed},
     trig::yaw_from_vector,
 };
 
@@ -207,7 +207,7 @@ impl Hall {
             }
         }
         let first = spawns.remove(0);
-        Arena {
+        housed(Arena {
             half_size: self.depth * 50,
             pieces,
             placements: rooms.parts,
@@ -247,6 +247,6 @@ impl Hall {
                 clock: 0,
             },
             module_pads: pickups::catalogue(map),
-        }
+        })
     }
 }
