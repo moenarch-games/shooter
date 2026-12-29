@@ -54,8 +54,8 @@ weapons.
 
 The current slice is a deathmatch in an arena (by default the greybox yard, below) with ramps,
 a raised level and jump pads onto it,
-eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; bots fill every slot no
-person holds. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 2 s (unless they press B, Edit Robot, below) at the spawn point
+eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade and the grapple hook, a mounted module on its own key. Twelve slots by default; offline bots fill every slot no
+person holds, online only where the players choose them. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 2 s (unless they press B, Edit Robot, below) at the spawn point
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
 damage**): destroying its root chassis is the kill. Each fighter is drawn as its robot build (below, **Robot
@@ -69,8 +69,11 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
 
 - **Play Online** (#156, Atlas D2.i156.1) joins a public match on the deployed host
   (`https://moenarch.com:4433/shooter`, `docs/hosting.md`): the proving cell (6 slots), the
-  assembly works (12) or the drydock (12), bots in every slot nobody holds. It reads the host's
-  match list and joins the open match with the most people, else the assembly works. If it
+  assembly works (12) or the drydock (12). Its page asks for your **player name** (nothing online
+  starts without one) and who to play against: **Players only**, the default at every start (no
+  bots; alone, the match says "Waiting for other players"), or **With bots**, a match whose empty
+  slots bots fill. **Find a match** reads the host's
+  match list and joins the open match of that kind with the most people, else the assembly works. If it
   cannot join it says why and offers **Play Offline**: an in-process deathmatch on the assembly
   works with 12 fighters (you and eleven bots), labelled "Offline bot match, not online".
 - **Practice** shows the eight arenas, previewed by renders of the real arenas
@@ -117,8 +120,8 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   was; an invalid build cannot be Done, so it never replaces it (save it under a name to keep
   working on it).
 - **Private Match** (#157) makes a match of your own on the public host: one of Practice's
-  eight arenas and how many slots (the same ranges), bots filling every slot nobody holds, and
-  joins it at once; its label names the room code (`ABCD-2345`) and the invitation link
+  eight arenas and how many slots (the same ranges), with bots in the slots nobody holds only if
+  you choose **Bots**, and joins it at once under your player name; its label names the room code (`ABCD-2345`) and the invitation link
   (`https://moenarch-games.github.io/shooter/?room=ABCD-2345`). Friends open the link, start the
   native client with `--room ABCD-2345`, or type the code under Private Match and Join: no server
   address or certificate. The room is unlisted, not protected: anyone with the code joins until
@@ -537,8 +540,9 @@ python3 -m http.server -d web/dist
 ```
 
 **Play online locally.** One command makes a development certificate, starts the deathmatch host
-(`shooter-server`, game-server over WebTransport on UDP 4433) and opens clients joining it. Each
-client takes a slot from a bot and gets it back to a bot when it leaves.
+(`shooter-server`, game-server over WebTransport on UDP 4433) and opens clients joining it. Only
+people play in it; `SHOOTER_MATCH_IDS=dm+bots scripts/dev.sh` has bots in the slots nobody holds,
+each client taking one from a bot and giving it back when it leaves.
 
 ```sh
 scripts/dev.sh        # host + one native client
@@ -553,12 +557,14 @@ hosted deathmatch over the browser's WebTransport (game-server's `BrowserSession
 the menu's Settings, under Advanced, join one the same way. A host with a publicly trusted
 certificate needs no hash.
 
-**Player names.** No accounts: the menu's Settings, `&name=<name>` in the browser (remembered in
+**Player names.** Playing online needs one. No accounts: the menu's Play Online, Private Match or
+Settings, `&name=<name>` in the browser (remembered in
 the browser's `localStorage`) or `--name <name>` natively (remembered in
 `~/.config/shooter/name`, `$XDG_CONFIG_HOME`/`%APPDATA%` respected) names you on the
 scoreboard and kill feed. Names are up to 16 ASCII letters, digits, spaces, `-`, `_` and `.`;
-the host sanitizes whatever arrives (`shooter_sim::names`). Without one a person shows as
-"Player N"; bots stay "Bot N".
+the host sanitizes whatever arrives (`shooter_sim::names`). A `--connect` or
+`?connect=` without one opens the menu's developer connection, which asks for it. A person whose
+name has not arrived yet shows as "Player N"; bots stay "Bot N".
 
 The host is authoritative: clients (native and browser alike) send one input per tick, predict
 their own movement and correct it from the snapshots, and see and hear their own shots at once.

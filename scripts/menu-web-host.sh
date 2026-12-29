@@ -24,7 +24,7 @@ scripts/build-web.sh
 cargo build --release --locked -p shooter-server --bin shooter-server
 
 SHOOTER_PORT="$port" SHOOTER_CERT_PEM="$dir/cert.pem" SHOOTER_KEY_PEM="$dir/key.pem" \
-  SHOOTER_MATCH_IDS=works=assembly-works target/release/shooter-server > "$out/host.log" 2>&1 &
+  SHOOTER_MATCH_IDS=works=assembly-works+bots target/release/shooter-server > "$out/host.log" 2>&1 &
 host=$!
 trap 'kill "$host" 2>/dev/null || true' EXIT
 sleep 2

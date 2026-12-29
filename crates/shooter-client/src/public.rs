@@ -1,7 +1,8 @@
 //! Play Online's public host (shooter#156, Atlas D2.i156.1): the matches the deployed
 //! `shooter-server` runs at [`PUBLIC_HOST`], read from its match list (`GET <host>/status`,
-//! `shooter_server::status`: each match's map, slots and the people game-server counts in it),
-//! and the one Play Online joins ([`choose`]). Nothing here is invented: a list that cannot be
+//! `shooter_server::status`: each match's map, slots, the people game-server counts in it and whether bots fill the rest),
+//! and the one Play Online joins ([`choose`]): one with people only, or with bots, as the person
+//! chose. Nothing here is invented: a list that cannot be
 //! read is a failure the menu reports, offering an offline bot match instead.
 //!
 //! The list is fetched over HTTPS from the host's TCP port (natively with tokio-rustls on a thread
@@ -37,8 +38,10 @@ pub struct Listed {
     pub id: String,
     pub map: MapId,
     pub slots: u8,
-    /// People holding a slot; bots fill the rest.
+    /// People holding a slot.
     pub people: usize,
+    /// Bots fill the slots nobody holds; else those are open.
+    pub bots: bool,
     /// It admits people and has a slot left.
     pub open: bool,
 }
@@ -56,15 +59,17 @@ impl Found {
     pub fn label(&self) -> String {
         let listed = &self.listed;
         format!(
-            "Play Online · public match · {} · {} of {} slots held by people when joined",
+            "Play Online · public match · {} · {} · {} of {} slots held by people when joined",
             crate::menu::map_name(listed.map),
+            crate::menu::opponents(listed.bots),
             listed.people,
             listed.slots
         )
     }
 }
 
-/// The match list's JSON (`{"version":1,"matches":[{"id","map","slots","people","open"}]}`).
+/// The match list's JSON (`{"version":1,"matches":[{"id","map","slots","people","bots","open"}]}`).
+/// A host from before the `bots` field fills every match with them.
 /// Matches on maps this client does not know, or in another mode than deathmatch, are left out.
 ///
 /// # Errors
@@ -92,6 +97,10 @@ pub fn parse(json: &str) -> Result<Vec<Listed>, String> {
                 map: entry.get("map")?.as_str()?.parse().ok()?,
                 slots: u8::try_from(entry.get("slots")?.as_u64()?).ok()?,
                 people: usize::try_from(entry.get("people")?.as_u64()?).ok()?,
+                bots: entry
+                    .get("bots")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(true),
                 open: entry.get("open")?.as_bool()?,
             })
         })
@@ -105,14 +114,16 @@ pub fn parse(json: &str) -> Result<Vec<Listed>, String> {
         .collect())
 }
 
-/// The match Play Online joins among `listed`: an open one, the one with the most people first
+/// The match Play Online joins among `listed`: an open one with `bots` or without them, the one with the most people first
 /// (people play people), then the assembly works (the flagship arena), then by ID; none when no
 /// match is open.
 #[must_use]
-pub fn choose(listed: &[Listed]) -> Option<&Listed> {
+pub fn choose(listed: &[Listed], bots: bool) -> Option<&Listed> {
     listed
         .iter()
-        .filter(|listed| listed.open && listed.people < usize::from(listed.slots))
+        .filter(|listed| {
+            listed.bots == bots && listed.open && listed.people < usize::from(listed.slots)
+        })
         .min_by(|a, b| {
             b.people
                 .cmp(&a.people)
@@ -121,16 +132,21 @@ pub fn choose(listed: &[Listed]) -> Option<&Listed> {
         })
 }
 
-/// What the list at `host` leads Play Online to: the chosen match, else why there is none.
+/// What the list at `host` leads Play Online to: the chosen match, with `bots` or without, else why there is none.
 ///
 /// # Errors
 ///
 /// If the list does not read or no match is open.
-pub fn found(host: &str, json: &str) -> Result<Found, String> {
+pub fn found(host: &str, json: &str, bots: bool) -> Result<Found, String> {
     let listed = parse(json)?;
-    let chosen = choose(&listed).ok_or_else(|| {
+    let chosen = choose(&listed, bots).ok_or_else(|| {
         if listed.is_empty() {
             "the public host lists no matches".to_owned()
+        } else if listed.iter().all(|listed| listed.bots != bots) {
+            format!(
+                "the public host has no match {} bots",
+                if bots { "with" } else { "without" }
+            )
         } else {
             "every public match is full".to_owned()
         }
@@ -199,9 +215,9 @@ impl<T: 'static> Pending<T> {
 pub type Lookup = Pending<Found>;
 
 impl Pending<Found> {
-    /// Starts reading the list at `host` ([`host`]).
+    /// Starts reading the list at `host` ([`host`]) for a match with `bots` or without them.
     #[must_use]
-    pub fn start(host: String) -> Self {
+    pub fn start(host: String, bots: bool) -> Self {
         #[cfg(not(target_arch = "wasm32"))]
         {
             let trust = trust();
@@ -211,14 +227,14 @@ impl Pending<Found> {
                     &format!("{host}/status"),
                     trust.as_deref(),
                 )?)?;
-                found(&host, &json)
+                found(&host, &json, bots)
             })
         }
         #[cfg(target_arch = "wasm32")]
         {
             Self::spawn(async move {
                 let json = ok(browser::request("GET", &format!("{host}/status")).await?)?;
-                found(&host, &json)
+                found(&host, &json, bots)
             })
         }
     }
@@ -476,6 +492,7 @@ mod tests {
             map,
             slots,
             people,
+            bots: false,
             open: people < usize::from(slots),
         }
     }
@@ -487,43 +504,77 @@ mod tests {
             listed("works", MapId::AssemblyWorks, 12, 0),
             listed("dock", MapId::Drydock, 12, 0),
         ];
-        assert_eq!(choose(&empty).unwrap().id, "works", "nobody anywhere");
+        assert_eq!(
+            choose(&empty, false).unwrap().id,
+            "works",
+            "nobody anywhere"
+        );
         let mut populated = empty.clone();
         populated[2].people = 1;
-        assert_eq!(choose(&populated).unwrap().id, "dock", "people play people");
+        assert_eq!(
+            choose(&populated, false).unwrap().id,
+            "dock",
+            "people play people"
+        );
         populated[0].people = 3;
-        assert_eq!(choose(&populated).unwrap().id, "cell", "the most people");
+        assert_eq!(
+            choose(&populated, false).unwrap().id,
+            "cell",
+            "the most people"
+        );
         populated[0] = listed("cell", MapId::ProvingCell, 6, 6);
         assert_eq!(
-            choose(&populated).unwrap().id,
+            choose(&populated, false).unwrap().id,
             "dock",
             "a full match is passed over"
         );
         let mut closed = empty.clone();
         closed[1].open = false;
-        assert_eq!(choose(&closed).unwrap().id, "cell", "then by ID");
+        assert_eq!(choose(&closed, false).unwrap().id, "cell", "then by ID");
+        // Bots only for who asked for them, however many people play among them.
+        let mut mixed = empty.clone();
+        mixed[2].bots = true;
+        mixed[2].people = 5;
+        assert_eq!(choose(&mixed, false).unwrap().id, "works");
+        assert_eq!(choose(&mixed, true).unwrap().id, "dock");
+        assert_eq!(choose(&empty, true), None);
         let all_full = [listed("cell", MapId::ProvingCell, 6, 6)];
-        assert_eq!(choose(&all_full), None);
+        assert_eq!(choose(&all_full, false), None);
     }
 
     #[test]
     fn reads_the_hosts_list_and_joins_the_chosen_match() {
         // As `shooter_server::status::Listing::json` writes it.
         let json = r#"{"version":1,"matches":[
-            {"id":"cell","map":"proving-cell","mode":"deathmatch","slots":6,"people":0,"open":true},
-            {"id":"works","map":"assembly-works","mode":"deathmatch","slots":12,"people":0,"open":true},
+            {"id":"cell","map":"proving-cell","mode":"deathmatch","slots":6,"people":0,"bots":true,"open":true},
+            {"id":"works","map":"assembly-works","mode":"deathmatch","slots":12,"people":0,"bots":false,"open":true},
             {"id":"zone","map":"drydock","mode":"control-point","slots":12,"people":4,"open":true},
             {"id":"next","map":"some-future-map","mode":"deathmatch","slots":12,"people":9,"open":true}]}"#;
-        let chosen = found("https://example.test:4433/shooter", json).unwrap();
+        let chosen = found("https://example.test:4433/shooter", json, false).unwrap();
         assert_eq!(
             chosen.url,
             "https://example.test:4433/shooter/matches/works"
         );
         assert_eq!(chosen.listed.map, MapId::AssemblyWorks);
         assert_eq!(
-            found("h", r#"{"version":1,"matches":[]}"#).unwrap_err(),
+            found("https://example.test:4433/shooter", json, true)
+                .unwrap()
+                .listed
+                .id,
+            "cell"
+        );
+        assert_eq!(
+            found("h", r#"{"version":1,"matches":[]}"#, false).unwrap_err(),
             "the public host lists no matches"
         );
-        assert!(found("h", "<html>").is_err());
+        // A host from before matches without bots: all of its have them.
+        let old = r#"{"version":1,"matches":[
+            {"id":"cell","map":"proving-cell","mode":"deathmatch","slots":6,"people":0,"open":true}]}"#;
+        assert_eq!(
+            found("h", old, false).unwrap_err(),
+            "the public host has no match without bots"
+        );
+        assert_eq!(found("h", old, true).unwrap().listed.id, "cell");
+        assert!(found("h", "<html>", false).is_err());
     }
 }

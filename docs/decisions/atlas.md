@@ -27,6 +27,7 @@ shooter#63.
   Superseded by D2.i46.1.
 - **D2.2** (owner, 2026-11-11): First playable: online PvP deathmatch on one arena, hosted through
   game-server, with bots filling empty slots. Bots also make it playable and testable alone.
+  Online, the bots are superseded by "Names and no bots online" (2026-12-29).
 - **D2.3** (owner, 2026-11-11): Fast arena movement: sprint, slide, double jump, jump pads, rocket
   jumping and air control. No aim-down-sights; large health pools.
   Superseded in intent (owner, 2026-11-17; shooter#123): the fast pacing by D2.i123.7, no
@@ -1372,6 +1373,18 @@ whether resupply locks movement or firing (Q2.i123.3).
   strafe decision using their own movement radius. At 85 chassis HP or less they prefer
   cover. Between engagements bots may order a mounted module to repair eligible damage,
   prioritising the chassis. Ordinary energy, range and interruption rules apply.
+- **Names and no bots online** (owner, 2026-12-29; revises D2.2, D2.i46.3, D2.i156.1 and
+  D2.i157.1). Playing online needs a player name, and an online match has no bots unless the
+  players choose them. Provisional, the simplest reading: bots belong to a match, not to a
+  person, so nobody's choice puts bots into somebody else's match. A host's match has them only
+  if its spec ends in `+bots`, its list and rooms say so (`bots`), and Play Online joins a match
+  without them unless **With bots** is chosen; a private match has them if its creator chose
+  them. The choice starts at players only every time. The client asks for the name and starts
+  nothing online without it (Play Online, Private Match, an invitation, the developer connection,
+  `--connect` and `?connect=`); the host still admits an unnamed session as "Player N". Slots
+  nobody holds stay open, and someone alone reads "Waiting for other players". Offline matches
+  keep their bots. Tests: `menu::tests::nothing_online_starts_without_a_player_name`,
+  `tests::a_match_without_bots_is_only_its_people`, `public::tests`, `tests/online.rs`.
 
 ## 3. Platforms
 

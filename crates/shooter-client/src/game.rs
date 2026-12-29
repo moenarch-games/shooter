@@ -124,7 +124,8 @@ impl Game {
         )
     }
 
-    /// How many slots the match has, once known (online: the host's snapshots).
+    /// How many fighters hold a slot in the match, once known (online: the host's snapshots). In
+    /// a match without bots, only its people.
     #[must_use]
     pub fn slots(&self) -> Option<usize> {
         Some(self.snapshot()?.fighters.len())
