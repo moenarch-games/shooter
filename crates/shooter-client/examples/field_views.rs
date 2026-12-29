@@ -74,17 +74,17 @@ fn main() -> Result<(), String> {
         app.as_phone(2.0);
     }
     frame(&mut app)?;
-    app.press(KeyCode::KeyB);
+    app.press(KeyCode::KeyG);
     frame(&mut app)?;
     save(&app, "pickup")?;
-    app.press(KeyCode::KeyB);
+    app.press(KeyCode::KeyG);
     frame(&mut app)?;
     save(&app, "second-pickup")?;
     if phone {
         return on_a_phone(&mut app, &save);
     }
     // A rebuild press and number before the next simulation tick.
-    app.press(KeyCode::KeyG);
+    app.press(KeyCode::KeyB);
     app.press(KeyCode::Digit2);
     assert_eq!(read(&app)["hand"], "weapon.rail-gun");
     app.press(KeyCode::Digit1);
@@ -165,17 +165,17 @@ fn main() -> Result<(), String> {
         }
         save(&app, &format!("orbit{index:03}"))?;
     }
-    app.press(KeyCode::KeyG);
+    app.press(KeyCode::KeyB);
     frame(&mut app)?;
     assert!(app.workbench_readout().is_none());
-    app.press(KeyCode::KeyG);
+    app.press(KeyCode::KeyB);
     frame(&mut app)?;
     assert_eq!(read(&app)["build"], initial["build"]);
     app.press(KeyCode::Escape);
     frame(&mut app)?;
     assert!(app.workbench_readout().is_none());
     // The self-destruct works at the bench too, and its blast ends the rebuild.
-    app.press(KeyCode::KeyG);
+    app.press(KeyCode::KeyB);
     frame(&mut app)?;
     app.press(KeyCode::Backspace);
     for _ in 0..60 {
@@ -217,7 +217,7 @@ fn on_a_phone(
         }
         frame(app)
     };
-    app.press(KeyCode::KeyG);
+    app.press(KeyCode::KeyB);
     for _ in 0..8 {
         frame(app)?;
     }

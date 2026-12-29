@@ -286,7 +286,7 @@ the client decodes locally and skips preparation. The live simulation still runs
 count it is laid out for.
 
 **Finding cover to rebuild.** Look for two teal banners under a strip-lit roof. Take either
-side passage, turn behind the wall and come back towards the banners. Press **G** there to
+side passage, turn behind the wall and come back towards the banners. Press **B** there to
 reassemble. The walls and roof stop fire from the approaches and high ground even after the
 crates break. Keep an eye on the back passage. An opponent can follow you in, and you can
 leave through the other door. The room grants no immunity or automatic repairs.
@@ -578,7 +578,7 @@ Click to capture the mouse. WASD moves, the mouse aims, Space jumps if the robot
 (no air jump or slide since #133, Atlas D2.i133.2), Shift sprints, C crouches, Tab shows the scores, Esc releases the
 mouse. Steer in the air with WASD. R opens the quick repair menu (below, **Field repair**);
 Backspace (or a pad's Back button) arms the self-destruct and, pressed again, cancels it (below,
-**Self-destruct**); G opens live rebuilding with what is in your bag or in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
+**Self-destruct**); B opens live rebuilding with what is in your bag or in reach (below, **Live rebuilding**); X held at an arena's station refills its energy, fuel or ammunition (below,
 **Resupply stations**). The
 same keys and the mouse drive the robot's actuators through its control layout (below,
 **Control layouts**), edited in the builder's controls panel (K).
@@ -810,7 +810,7 @@ up to 30 m and reel in. Losing the module or releasing F breaks the connection.
 
 - A loose weapon travels back to the module. It locks into a free forward-facing socket
   through the usual installation delay, keeping its health and mod. If it cannot fit, it
-  lands at your feet for G rebuild mode. Releasing F early cancels the pickup.
+  goes into the bag, or stays at your feet when that is full. Releasing F early cancels the pickup.
 - A robot pulls both of you together. Equal masses split the pull evenly. A robot
   twice as heavy gains half as much velocity. The calculation uses the connected
   parts and mods each robot still carries.
@@ -1186,10 +1186,10 @@ They can defend a station while refilling. Values are provisional (Atlas Q2.i123
 `--scene resupply` (`?scene=resupply`) empties some shells and refills them at the map's
 ammunition station ([captures](docs/captures/129/), native and WebGPU).
 
-**Live rebuilding** (`shooter_sim::salvage`, #184). Press G (Reassemble on touch,
+**Live rebuilding** (`shooter_sim::salvage`, #184). Press B (Reassemble on touch,
 rebindable as `robot.salvage`) while alive. The camera swings around to face your robot
 in the arena. Keep driving with WASD or the move stick while you build. Drag beside the robot
-to orbit independently of steering, and scroll or pinch to zoom. Press G, Escape or Done to ease back
+to orbit independently of steering, and scroll or pinch to zoom. Press B, Escape or Done to ease back
 to your previous aim. The match continues and you can take damage.
 
 - What the robot had when it set out and has lost is named at the top and outlined where it was. With
@@ -1197,17 +1197,17 @@ to your previous aim. The match continues and you can take damage.
   part after the other.
 - Walk within 1.5 m of a dropped weapon. The nearest available one gets a green
   outline and a hint with its remaining health and the current pickup binding.
-  Press **B** or tap **Pick up** to collect it. With a full bag, use **G** or
+  Press **G** or tap **Pick up** to collect it. With a full bag, use **B** or
   **Reassemble** to fit it directly. Destroyed weapons still leave no pickup.
   The bag holds six parts. Carried parts keep their health and modifications,
   never expire and contribute nothing to the robot until installed. Death or
-  leaving the slot releases them. B still opens Edit Robot while dead.
+  leaving the slot releases them. B opens Edit Robot while dead.
 - A short chime and a 2.5-second notice confirm the part, mod, health and slot.
-  The new slot pulses green. Press **G** then its **number** immediately and
+  The new slot pulses green. Press **B** then its **number** immediately and
   choose a lit socket. Removing a part leaves the other numbers alone. New
   pickups take the first free slot. Dim cards fit nowhere as they face by
   themselves. Try rotating the part or freeing a mount.
-- **G** opens the bar with carried parts first, followed by nearby floor parts
+- **B** opens the bar with carried parts first, followed by nearby floor parts
   you can still fit directly, with their pictures and health. **Q / E** cycle across pages, **1–6**
   select a visible card, and Tab advances a page.
 - Pick a part and move the mouse towards the robot. A [translucent model](docs/captures/workshop/cursor.jpg)

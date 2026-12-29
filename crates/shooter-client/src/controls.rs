@@ -583,8 +583,8 @@ pub fn action_registry() -> ActionRegistry {
             "Self-destruct (press again to cancel)",
             vec![key("Backspace"), pad_button(standard::BACK)],
         ),
-        (COLLECT, "Pick up a part", vec![key("KeyB")]),
-        (SALVAGE, "Reassemble the robot", vec![key("KeyG")]),
+        (COLLECT, "Pick up a part", vec![key("KeyG")]),
+        (SALVAGE, "Reassemble the robot", vec![key("KeyB")]),
         (RESUPPLY, "Resupply at a station (hold)", vec![key("KeyX")]),
     ];
     ActionRegistry {
@@ -1860,17 +1860,17 @@ mod tests {
         );
         assert_eq!(keymap.bind(JUMP, Stroke::Mouse(0)), Err(Rebind::NotAllowed));
         assert_eq!(keymap.bind(JUMP, Stroke::Mouse(1)), Err(Rebind::NotAllowed));
-        // The freed keys are free: G (salvage's old key) can go to the jump.
-        keymap.bind(JUMP, Stroke::Key(KeyCode::KeyG)).unwrap();
+        // The freed keys are free: B (salvage's old key) can go to the jump.
+        keymap.bind(JUMP, Stroke::Key(KeyCode::KeyB)).unwrap();
 
         let mut controls = Controls::with_keymap(keymap.clone());
         controls.key_down(KeyCode::KeyH, false);
         controls.key_up(KeyCode::KeyH);
         assert_eq!(controls.take_salvages(), 1);
-        controls.key_down(KeyCode::KeyG, false);
+        controls.key_down(KeyCode::KeyB, false);
         assert!(controls.jump_held());
         assert_eq!(controls.take_salvages(), 0);
-        controls.key_up(KeyCode::KeyG);
+        controls.key_up(KeyCode::KeyB);
         // The jump's pad button stays.
         let mut pads = PadState::default();
         pads.buttons[usize::from(standard::SOUTH)] = 1.0;
@@ -1920,12 +1920,12 @@ mod tests {
         ));
         assert_eq!(read, keymap);
         // Two actions' keys swapped come back whatever order the lines are in.
-        let swapped = Keymap::parse("robot.salvage=KeyR\nrobot.repair=KeyG\n");
+        let swapped = Keymap::parse("robot.salvage=KeyR\nrobot.repair=KeyB\n");
         assert_eq!(swapped.label(SALVAGE), "R");
-        assert_eq!(swapped.label(REPAIR), "G");
+        assert_eq!(swapped.label(REPAIR), "B");
         read.bind(SALVAGE, Stroke::Key(KeyCode::KeyR)).unwrap_err();
         read.bind(JUMP, Stroke::Key(KeyCode::Space)).unwrap();
-        read.bind(SALVAGE, Stroke::Key(KeyCode::KeyG)).unwrap();
+        read.bind(SALVAGE, Stroke::Key(KeyCode::KeyB)).unwrap();
         read.bind(AIM, Stroke::Mouse(2)).unwrap();
         read.bind(SELF_DESTRUCT, Stroke::Key(KeyCode::Backspace))
             .unwrap();

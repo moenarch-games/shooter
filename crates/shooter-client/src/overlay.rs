@@ -1911,7 +1911,7 @@ pub(crate) mod tests {
     fn pickup_hint_stays_on_screen_with_a_cue_beyond_each_edge() {
         let item =
             shooter_sim::scenarios::SalvageScene::of(shooter_sim::maps::MapId::DEFAULT).items()[0];
-        let prompt = pickup_action(1, Some(("B", "G")));
+        let prompt = pickup_action(1, Some(("G", "B")));
         let visible = salvage_prompt(&item, &prompt, Some(Vec2::new(500., 500.)), 1280, 720);
         for at in [
             Vec2::new(-100., 300.),

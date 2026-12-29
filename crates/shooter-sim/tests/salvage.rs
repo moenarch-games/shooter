@@ -775,8 +775,11 @@ fn full_robot_retrieves_the_weapon_without_swapping() {
     }
     assert!(session.local().hook.is_none());
     assert_eq!(session.local().build, FULL_FRONT);
-    assert!(session.salvage[0].install.is_none());
-    assert!((session.salvage[0].at.z + 800).abs() < 50);
+    // No socket is free: it is carried, never swapped in.
+    let item = session.salvage[0];
+    assert!(item.install.is_none());
+    assert_eq!(item.carrier, Some(0));
+    assert_eq!(shooter_sim::salvage::carried(&session.salvage, 0), 1);
 }
 
 #[test]
