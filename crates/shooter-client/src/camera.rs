@@ -37,6 +37,8 @@ const LOOK_ROUND: f32 = 0.7;
 /// speed in the distances left a second).
 const GATHER: f32 = 200.0;
 const EASE: f32 = 14.0;
+/// How quickly it turns to what the reticle lies on, near or far (shares of the way a second).
+const GAZE: f32 = 12.0;
 /// Where else it may stand when the usual place has cover in the way (right, up and back of the
 /// eye, metres), best first.
 const VIEWS: [Vec3; 11] = [
@@ -197,6 +199,8 @@ pub struct Follow {
     obstruction: f32,
     previous_eye: Option<Vec3>,
     previous_forward: Option<Vec3>,
+    // Which way it looks, in the aim basis, and the way that itself eases after.
+    gaze: Option<(Vec3, Vec3)>,
     // How fast the offset moves (metres per second).
     pace: Vec3,
 }
@@ -209,6 +213,7 @@ impl Default for Follow {
             obstruction: 0.,
             previous_eye: None,
             previous_forward: None,
+            gaze: None,
             pace: Vec3::ZERO,
         }
     }
@@ -345,6 +350,20 @@ impl Follow {
         self.offset = Some(best);
         self.reach = best.length();
         eye + offset(best)
+    }
+
+    /// Which way it looks to centre `aim`, the way to the reticle's target. Seen from beside the
+    /// robot, a near target lies well off a far one: it turns between them, and a target the
+    /// reticle only brushes does not move it.
+    pub fn gaze(&mut self, forward: Vec3, aim: Vec3, seconds: f32) -> Vec3 {
+        let (forward, right, up) = basis(forward);
+        let to = Vec3::new(aim.dot(right), aim.dot(up), aim.dot(forward));
+        let (first, second) = self.gaze.unwrap_or((to, to));
+        let share = 1. - (-GAZE * seconds).exp();
+        let first = first.lerp(to, share);
+        let second = second.lerp(first, share);
+        self.gaze = Some((first, second));
+        (right * second.x + up * second.y + forward * second.z).normalize_or(aim)
     }
 
     /// How far the camera is from the eye (metres).
@@ -824,6 +843,28 @@ mod tests {
                 assert!(clear_reach(&world, eye, camera) + 0.001 >= camera.distance(eye));
             }
         }
+    }
+
+    #[test]
+    fn a_target_the_reticle_brushes_does_not_twitch_the_view() {
+        let (far, near) = (Vec3::Z, Vec3::new(0.25, 0., 1.).normalize());
+        let mut follow = Follow::default();
+        assert!(follow.gaze(Vec3::Z, far, 1. / 60.).abs_diff_eq(far, 1e-6));
+        let mut last = far;
+        for frame in 0..60 {
+            let aim = if frame == 5 || frame >= 20 { near } else { far };
+            let looks = follow.gaze(Vec3::Z, aim, 1. / 60.);
+            let turned = looks.angle_between(last);
+            assert!(
+                turned < if frame < 20 { 0.01 } else { 0.03 },
+                "{frame}: {turned}"
+            );
+            last = looks;
+        }
+        assert!(last.angle_between(near) < 0.01);
+        // Turning the view itself is never held back.
+        let looks = follow.gaze(Vec3::X, Vec3::X, 1. / 60.);
+        assert!(looks.angle_between(Vec3::X) < 0.25);
     }
 
     /// Turning on the spot with a wall behind, the camera goes round or over the robot: never

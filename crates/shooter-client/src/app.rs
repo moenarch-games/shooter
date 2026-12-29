@@ -3086,6 +3086,7 @@ impl App {
             let aim = reticle
                 .as_ref()
                 .map_or(forward, |mark| (mark.at - camera).normalize_or(forward));
+            let aim = self.follow.gaze(forward, aim, seconds);
             let end = self.follow.combat_view(camera - pivot, aim, self.precision);
             sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
         };
