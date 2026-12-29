@@ -5,8 +5,10 @@
 //! Native and browser players have the same choices:
 //!
 //! - **Play Online**: a public match on the deployed host (shooter#156, [`crate::public`]): the
-//!   app reads the host's match list and joins the match it chooses; while it looks the entry says
-//!   so, and if it cannot join, the menu says why and offers **Play Offline**, an in-process
+//!   page takes the player name (nothing online starts without one) and whether to play people
+//!   only (the default) or in a match bots fill; the app reads the host's match list and joins the
+//!   match it chooses; while it looks the page says
+//!   so, and if it cannot join, it says why and offers **Play Offline**, an in-process
 //!   deathmatch against bots on the assembly works with [`PLAY_ONLINE_FIGHTERS`] fighters,
 //!   labelled as the offline match it is.
 //! - **Practice**: one of [`PRACTICE_MAPS`] (the small, medium and large kit-built arenas; the
@@ -15,8 +17,8 @@
 //!   `shooter_sim::maps`, by default its most ([`MapInfo::default_fighters`]).
 //! - **Robot Workshop**: the robot builder without a match ([`crate::builder::view::Stage`]).
 //! - **Private Match**: a private match on the public host (shooter#157, [`crate::private`]):
-//!   created on one of Practice's arenas with the fighters chosen, or joined with a room code; if
-//!   it cannot, the page says why.
+//!   created on one of Practice's arenas with the fighters chosen and bots only if asked for, or
+//!   joined with a room code, under the player name; if it cannot, the page says why.
 //! - **Settings**: graphics, name and look sensitivity ([`crate::prefs`]), and
 //!   under the advanced developer connection a hosted match's URL and certificate to join; its
 //!   Credits page names who made the sounds, the kits and the font.
@@ -92,6 +94,19 @@ pub const fn mode_name(mode: Mode) -> &'static str {
         Mode::ControlPoint => "Control Point",
     }
 }
+
+/// Who plays in a hosted match, for people: only people unless `bots` were asked for.
+#[must_use]
+pub const fn opponents(bots: bool) -> &'static str {
+    if bots {
+        "bots fill empty slots"
+    } else {
+        "players only"
+    }
+}
+
+/// What a hosted match is refused with until the person has a name.
+const NAME_NEEDED: &str = "Choose a player name to play online";
 
 /// What Practice shows of a map, from the catalog.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -223,6 +238,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<TextureData, String> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Screen {
     Main,
+    /// Play Online (shooter#156): the player name, people only or with bots, and the match found.
+    Online,
     Practice,
     Settings,
     /// Who made the sounds and the rest, a page of Settings (shooter#357).
@@ -237,7 +254,12 @@ pub enum Screen {
 /// A clickable item.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Target {
+    /// The Play Online page.
     PlayOnline,
+    /// Play Online: finds a public match and joins it.
+    FindMatch,
+    /// Play Online and Private Match: only people (`false`), or bots in the slots nobody holds.
+    Bots(bool),
     /// Play Online's fallback, offered once it could not join: a bot match in this process.
     PlayOffline,
     Practice,
@@ -289,6 +311,7 @@ impl Target {
     fn name(self) -> String {
         match self {
             Self::Graphics(graphics) => graphics.name().to_owned(),
+            Self::Bots(bots) => format!("Bots:{}", if bots { "yes" } else { "no" }),
             Self::Map(index) => format!("Map:{}", PRACTICE_MAPS[index]),
             Self::Rebind(index) => format!("Rebind:{}", REBINDABLE[index]),
             Self::Handling(index) => format!("Handling:{}", Preset::ALL[index].as_str()),
@@ -312,8 +335,9 @@ pub enum Field {
 /// What the person chose.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Choice {
-    /// Play Online: join the public match the public host's list leads to ([`crate::public`]).
-    PlayOnline,
+    /// Play Online: join the public match the public host's list leads to ([`crate::public`]),
+    /// one with `bots` or one without them.
+    PlayOnline { bots: bool },
     /// An in-process deathmatch against bots on `map` with `fighters` fighters, the person one of
     /// them: Play Online's offline fallback (`fallback`) or a practice match.
     Play {
@@ -558,6 +582,9 @@ pub struct Menu {
     /// join one; and the room code typed.
     private: Online,
     code: String,
+    /// Hosted matches with bots in the slots nobody holds, asked for on Play Online's and Private
+    /// Match's pages. Not kept: every start is players only.
+    bots: bool,
     /// The robot the next match is played with, for the main page.
     robot: String,
     /// The pointer (the window's pixels), the window's size (the pointer's space, once known)
@@ -597,6 +624,7 @@ impl Menu {
             online: Online::Idle,
             private: Online::Idle,
             code: String::new(),
+            bots: false,
             robot: String::new(),
             cursor: Vec2::ZERO,
             window: None,
@@ -611,7 +639,11 @@ impl Menu {
     pub fn backdrop(&self) -> MapId {
         match self.screen {
             Screen::Practice | Screen::Private => PRACTICE_MAPS[self.selected],
-            Screen::Main | Screen::Settings | Screen::Controls | Screen::Credits => PLAY_ONLINE_MAP,
+            Screen::Main
+            | Screen::Online
+            | Screen::Settings
+            | Screen::Controls
+            | Screen::Credits => PLAY_ONLINE_MAP,
         }
     }
 
@@ -645,15 +677,16 @@ impl Menu {
         &self.online
     }
 
-    /// Play Online found its match (or the person left it): the entry is as before.
+    /// Play Online found its match (or the person left it): the page is as before.
     pub fn online_settled(&mut self) {
         self.online = Online::Idle;
     }
 
-    /// Play Online could not join a public match, `reason` saying why: the menu says so and
+    /// Play Online could not join a public match, `reason` saying why: the page says so and
     /// offers Play Offline.
     pub fn online_failed(&mut self, reason: &str) {
         self.reopen();
+        self.screen = Screen::Online;
         self.online = Online::Failed(reason.to_owned());
         self.notice = Some(format!("Could not join a public match: {reason}"));
     }
@@ -683,6 +716,32 @@ impl Menu {
         self.screen = Screen::Private;
         code.trim().clone_into(&mut self.code);
         self.act(Target::JoinPrivate)
+    }
+
+    /// Joins the hosted match at `url` (`--connect`, `?connect=` without a player name) from
+    /// Settings' developer connection.
+    pub fn join_url(&mut self, url: &str, certificate: &str) -> Option<Choice> {
+        self.reopen();
+        self.screen = Screen::Settings;
+        self.advanced = true;
+        url.trim().clone_into(&mut self.url);
+        certificate.trim().clone_into(&mut self.certificate);
+        self.act(Target::Connect)
+    }
+
+    /// Whether the person has a name to play online under. Without one it is asked for (natively
+    /// its field is typed into, in the browser the page's prompt answers at once), and the page
+    /// says it is needed.
+    fn named(&mut self) -> bool {
+        self.commit();
+        if self.prefs.name.is_none() {
+            self.edit(Field::Name);
+        }
+        let named = self.prefs.name.is_some();
+        if !named {
+            self.notice = Some(NAME_NEEDED.into());
+        }
+        named
     }
 
     /// Practice or Private Match shows: the arenas and the fighters.
@@ -759,13 +818,8 @@ impl Menu {
         match self.screen {
             Screen::Main => {
                 let column = (width - 2.0 * left).min(420.0);
-                // Play Offline under Play Online once that could not join.
-                let failed = matches!(self.online, Online::Failed(_));
                 ENTRIES
                     .iter()
-                    .take(1)
-                    .chain(failed.then_some(&Target::PlayOffline))
-                    .chain(ENTRIES.iter().skip(1))
                     .enumerate()
                     .map(|(index, target)| {
                         #[allow(clippy::cast_precision_loss)]
@@ -773,6 +827,28 @@ impl Menu {
                         (Rect::new(left, y, column, ENTRY_HEIGHT), *target)
                     })
                     .collect()
+            }
+            Screen::Online => {
+                let column = (width - 2.0 * left).min(420.0);
+                let half = (column - 10.0) / 2.0;
+                let mut targets = vec![
+                    (self.back(), Target::Back),
+                    (Rect::new(left, 140.0, column, FIELD_HEIGHT), Target::Name),
+                    (Rect::new(left, 230.0, half, 48.0), Target::Bots(false)),
+                    (
+                        Rect::new(left + half + 10.0, 230.0, half, 48.0),
+                        Target::Bots(true),
+                    ),
+                    (Rect::new(left, 336.0, column, 56.0), Target::FindMatch),
+                ];
+                // Play Offline once no public match could be joined.
+                if matches!(self.online, Online::Failed(_)) {
+                    targets.push((
+                        Rect::new(left, 416.0, column, ENTRY_HEIGHT),
+                        Target::PlayOffline,
+                    ));
+                }
+                targets
             }
             Screen::Practice | Screen::Private => {
                 let mut targets = vec![(self.back(), Target::Back)];
@@ -805,6 +881,18 @@ impl Menu {
                     targets.push((
                         Rect::new(left + field + 12.0, row, 140.0, FIELD_HEIGHT),
                         Target::JoinPrivate,
+                    ));
+                    // Under it, for creating and joining alike, the player name, and beside it
+                    // the bots a created match has.
+                    let row = row + 66.0;
+                    let half = (room - 10.0) / 2.0;
+                    let each = (half - 6.0) / 2.0;
+                    targets.push((Rect::new(left, row, half, 40.0), Target::Name));
+                    let x = left + half + 10.0;
+                    targets.push((Rect::new(x, row, each, 40.0), Target::Bots(false)));
+                    targets.push((
+                        Rect::new(x + each + 6.0, row, each, 40.0),
+                        Target::Bots(true),
                     ));
                     return targets;
                 }
@@ -1092,6 +1180,7 @@ impl Menu {
             }
             KeyCode::Enter | KeyCode::NumpadEnter => match self.screen {
                 Screen::Main => self.act(Target::PlayOnline),
+                Screen::Online => self.act(Target::FindMatch),
                 Screen::Practice => self.act(Target::Start),
                 Screen::Private if self.code.is_empty() => self.act(Target::CreatePrivate),
                 Screen::Private => self.act(Target::JoinPrivate),
@@ -1113,13 +1202,25 @@ impl Menu {
     pub fn act(&mut self, target: Target) -> Option<Choice> {
         let infos = practice_maps();
         match target {
-            // Once at a time.
-            Target::PlayOnline if self.online == Online::Finding => {}
             Target::PlayOnline => {
+                self.open(Screen::Online);
+                // Natively the name is typed at once; the page's prompt waits for a click.
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.prefs.name.is_none() {
+                    self.edit(Field::Name);
+                }
+            }
+            // Once at a time.
+            Target::FindMatch if self.online == Online::Finding => {}
+            Target::FindMatch => {
+                if !self.named() {
+                    return None;
+                }
                 self.online = Online::Finding;
                 self.notice = None;
-                return Some(Choice::PlayOnline);
+                return Some(Choice::PlayOnline { bots: self.bots });
             }
+            Target::Bots(bots) => self.bots = bots,
             Target::PlayOffline => {
                 self.online = Online::Idle;
                 self.notice = None;
@@ -1137,11 +1238,15 @@ impl Menu {
             // Once at a time.
             Target::CreatePrivate | Target::JoinPrivate if self.private == Online::Finding => {}
             Target::CreatePrivate => {
+                if !self.named() {
+                    return None;
+                }
                 self.private = Online::Finding;
                 self.notice = None;
                 return Some(Choice::Private(crate::private::Ask::Create {
                     map: PRACTICE_MAPS[self.selected],
                     fighters: self.fighters(),
+                    bots: self.bots,
                 }));
             }
             Target::Code => self.edit(Field::Code),
@@ -1157,6 +1262,9 @@ impl Menu {
                         "Private match: {:?} is not a room code (8 letters and digits, like ABCD-2345)",
                         self.code
                     ));
+                    return None;
+                }
+                if !self.named() {
                     return None;
                 }
                 self.private = Online::Finding;
@@ -1300,6 +1408,9 @@ impl Menu {
             Field::Name => {
                 self.prefs.set_name(typed);
                 self.save();
+                if self.prefs.name.is_some() && self.notice.as_deref() == Some(NAME_NEEDED) {
+                    self.notice = None;
+                }
             }
             Field::Url => typed.trim().clone_into(&mut self.url),
             Field::Certificate => typed.trim().clone_into(&mut self.certificate),
@@ -1320,6 +1431,9 @@ impl Menu {
             && crate::parse_hash(&self.certificate).is_none()
         {
             self.notice = Some("The certificate is not a SHA-256 in hex".into());
+            return None;
+        }
+        if !self.named() {
             return None;
         }
         Some(Choice::Connect {
@@ -1377,6 +1491,7 @@ impl Menu {
                 Online::Failed(_) => "failed",
             },
             "code": self.code,
+            "bots": self.bots,
             "robot": self.robot,
             "targets": targets,
         })
@@ -1400,6 +1515,7 @@ impl Menu {
         let hovered = self.target();
         match self.screen {
             Screen::Main => self.draw_main(&mut painter, hovered),
+            Screen::Online => self.draw_online(&mut painter, hovered),
             Screen::Practice | Screen::Private => {
                 self.draw_practice(&mut painter, hovered, previews);
             }
@@ -1410,11 +1526,13 @@ impl Menu {
         let left = self.left();
         let bottom = 720.0 - 40.0;
         if let Some(notice) = &self.notice {
-            // On the main page under the robot line.
-            let y = if self.screen == Screen::Main {
-                bottom + 4.0
-            } else {
-                bottom - 26.0
+            let y = match self.screen {
+                // On the main page under the robot line.
+                Screen::Main => bottom + 4.0,
+                Screen::Online => 500.0,
+                // A phone's rows reach the bottom: under the title instead.
+                Screen::Private if self.width() < NARROW => 72.0,
+                _ => bottom - 26.0,
             };
             painter.label(left, y, 2.0, notice, srgb(RED, 1.0));
         }
@@ -1450,18 +1568,12 @@ impl Menu {
         painter.rect(left, 118.0, 56.0, 4.0, srgb(ORANGE, 1.0));
         painter.text(left, 132.0, 2.0, "Robot arena deathmatch", srgb(MUTED, 1.0));
         let online = match &self.online {
-            Online::Idle => "Public match on moenarch.com · bots fill empty slots",
             Online::Finding => "Finding a public match...",
-            Online::Failed(_) => "Could not join · try again, or play offline below",
+            _ => "Public matches on moenarch.com against other players",
         };
-        let offline = format!(
-            "Not online · bots only · {} · {PLAY_ONLINE_FIGHTERS} fighters",
-            map_name(PLAY_ONLINE_MAP)
-        );
         for (rect, target) in targets {
             let (title, detail, look) = match target {
                 Target::PlayOnline => ("Play Online", online, Look::Strong),
-                Target::PlayOffline => ("Play Offline", offline.as_str(), Look::Normal),
                 Target::Practice => ("Practice", "Choose an arena and face bots", Look::Normal),
                 Target::Workshop => ("Robot Workshop", "Build and tune your robot", Look::Normal),
                 Target::PrivateMatch => (
@@ -1479,6 +1591,54 @@ impl Menu {
         }
         if !self.robot.is_empty() {
             painter.label(left, 720.0 - 66.0, 2.0, &self.robot, srgb(PALE, 0.9));
+        }
+    }
+
+    /// Play Online's page: the player name, who to play against, and the match to find; Play
+    /// Offline once none could be joined.
+    fn draw_online(&self, painter: &mut Painter, hovered: Option<Target>) {
+        let left = self.left();
+        self.shade(painter, 420.0);
+        self.header(painter, hovered, "Play Online");
+        for (rect, target) in self.targets() {
+            let lit = hovered == Some(target);
+            match target {
+                Target::Name => {
+                    let label = "Player name (needed online)";
+                    painter.text(left, rect.y - 24.0, 2.0, label, srgb(MUTED, 1.0));
+                    let name = self.prefs.name.as_deref();
+                    self.field(painter, rect, Field::Name, name, "Enter your name", lit);
+                }
+                Target::Bots(bots) => {
+                    if !bots {
+                        painter.text(left, rect.y - 24.0, 2.0, "Opponents", srgb(MUTED, 1.0));
+                        let line = if self.bots {
+                            "Bots fill the slots nobody holds"
+                        } else {
+                            "No bots: you may wait for others to join"
+                        };
+                        painter.text(left, rect.y + 58.0, 1.8, line, srgb(MUTED, 1.0));
+                    }
+                    let label = if bots { "With bots" } else { "Players only" };
+                    button(painter, rect, label, lit, self.bots == bots);
+                }
+                Target::FindMatch => {
+                    let label = if self.online == Online::Finding {
+                        "Finding a match..."
+                    } else {
+                        "Find a match"
+                    };
+                    button(painter, rect, label, lit, true);
+                }
+                Target::PlayOffline => {
+                    let detail = format!(
+                        "Not online · bots only · {} · {PLAY_ONLINE_FIGHTERS} fighters",
+                        map_name(PLAY_ONLINE_MAP)
+                    );
+                    entry(painter, rect, "Play Offline", &detail, lit, Look::Normal);
+                }
+                _ => {}
+            }
         }
     }
 
@@ -1509,12 +1669,13 @@ impl Menu {
             hovered,
             if private { "Private Match" } else { "Practice" },
         );
-        if private {
+        // A narrow page's notice takes this line.
+        if private && (self.notice.is_none() || self.width() >= NARROW) {
             painter.text(
                 self.back().x + self.back().width + 24.0,
                 70.0,
                 1.6,
-                "On the public host · bots fill every slot nobody holds · anyone with the code can join",
+                "On the public host · anyone with the code can join",
                 srgb(MUTED, 1.0),
             );
         }
@@ -1627,8 +1788,14 @@ impl Menu {
                     let bots = fighters.saturating_sub(1);
                     let line = if private {
                         format!(
-                            "Slots for you, friends and bots · {} to {}",
-                            info.fewest, info.most
+                            "Slots for you {} · {} to {}",
+                            if self.bots {
+                                "and friends, bots in the rest"
+                            } else {
+                                "and friends"
+                            },
+                            info.fewest,
+                            info.most
                         )
                     } else {
                         format!(
@@ -1723,6 +1890,31 @@ impl Menu {
                     hovered == Some(*target),
                     !self.code.is_empty(),
                 ),
+                Target::Name => {
+                    let label = "Player name";
+                    painter.text(left, rect.y - 22.0, 2.0, label, srgb(MUTED, 1.0));
+                    self.field(
+                        painter,
+                        *rect,
+                        Field::Name,
+                        self.prefs.name.as_deref(),
+                        "Enter it",
+                        hovered == Some(*target),
+                    );
+                }
+                Target::Bots(bots) => {
+                    if !bots {
+                        let label = "New match with";
+                        painter.text(rect.x, rect.y - 22.0, 2.0, label, srgb(MUTED, 1.0));
+                    }
+                    button(
+                        painter,
+                        *rect,
+                        if *bots { "Bots" } else { "No bots" },
+                        hovered == Some(*target),
+                        self.bots == *bots,
+                    );
+                }
                 _ => {}
             }
         }
@@ -1750,7 +1942,7 @@ impl Menu {
                         rect,
                         Field::Name,
                         name.as_deref(),
-                        "Not set: hosts show Player N",
+                        "Not set: needed to play online",
                         lit,
                     );
                 }
@@ -2135,8 +2327,10 @@ mod tests {
     use super::*;
     use crate::prefs::MemoryPrefs;
 
+    /// A menu of someone who has a name.
     fn menu() -> Menu {
         let mut menu = Menu::new(Rc::new(MemoryPrefs::default()));
+        menu.prefs.set_name("Ada");
         menu.frame(1280, 720, None, None);
         menu
     }
@@ -2166,13 +2360,16 @@ mod tests {
                 .map(|(_, target)| target)
                 .collect()
         };
+        assert_eq!(click(&mut menu, Target::PlayOnline), None);
+        assert_eq!(menu.screen, Screen::Online);
         assert!(
             !entries(&menu).contains(&Target::PlayOffline),
             "nothing failed yet"
         );
         assert_eq!(
-            click(&mut menu, Target::PlayOnline),
-            Some(Choice::PlayOnline)
+            click(&mut menu, Target::FindMatch),
+            Some(Choice::PlayOnline { bots: false }),
+            "no bots unless asked for"
         );
         assert_eq!(*menu.online(), Online::Finding);
         assert!(menu.readout().contains("\"online\":\"finding\""));
@@ -2188,9 +2385,9 @@ mod tests {
                 .contains("cannot reach moenarch.com:4433")
         );
         assert_eq!(
-            entries(&menu)[..2],
-            [Target::PlayOnline, Target::PlayOffline],
-            "Play Offline right under Play Online"
+            entries(&menu)[4..],
+            [Target::FindMatch, Target::PlayOffline],
+            "Play Offline right under Find a match"
         );
         assert_eq!(
             click(&mut menu, Target::PlayOffline),
@@ -2204,8 +2401,76 @@ mod tests {
         );
         assert_eq!(*menu.online(), Online::Idle);
         assert_eq!(menu.notice, None);
-        // Play Online can be tried again.
-        assert_eq!(menu.key(KeyCode::Enter, None), Some(Choice::PlayOnline));
+        // Play Online can be tried again, with bots once they are chosen.
+        click(&mut menu, Target::Bots(true));
+        assert_eq!(
+            menu.key(KeyCode::Enter, None),
+            Some(Choice::PlayOnline { bots: true })
+        );
+    }
+
+    #[test]
+    fn nothing_online_starts_without_a_player_name() {
+        let unnamed = || {
+            let mut menu = Menu::new(Rc::new(MemoryPrefs::default()));
+            menu.frame(1280, 720, None, None);
+            menu
+        };
+        // Play Online: its field is typed into at once; left empty, no match is looked for.
+        let mut menu = unnamed();
+        click(&mut menu, Target::PlayOnline);
+        assert_eq!(menu.editing(), Some(Field::Name));
+        assert_eq!(click(&mut menu, Target::FindMatch), None);
+        assert_eq!(*menu.online(), Online::Idle);
+        assert_eq!(menu.notice.as_deref(), Some(NAME_NEEDED));
+        assert_eq!(menu.editing(), Some(Field::Name));
+        // Nothing usable typed is no name either.
+        menu.key(KeyCode::Digit1, Some("!"));
+        assert_eq!(click(&mut menu, Target::FindMatch), None);
+        for text in ["A", "d", "a"] {
+            menu.key(KeyCode::KeyA, Some(text));
+        }
+        assert_eq!(
+            click(&mut menu, Target::FindMatch),
+            Some(Choice::PlayOnline { bots: false })
+        );
+        assert_eq!(menu.notice, None);
+        assert_eq!(
+            Prefs::load(menu.store.as_ref()).name.as_deref(),
+            Some("Ada"),
+            "kept"
+        );
+
+        // A private match, created or joined from its invitation.
+        let mut menu = unnamed();
+        click(&mut menu, Target::PrivateMatch);
+        assert_eq!(click(&mut menu, Target::CreatePrivate), None);
+        assert_eq!(menu.notice.as_deref(), Some(NAME_NEEDED));
+        let mut menu = unnamed();
+        assert_eq!(menu.join_room("ab2c-d3ef"), None);
+        assert_eq!(menu.screen, Screen::Private);
+        assert_eq!(*menu.private(), Online::Idle);
+        menu.frame(1280, 720, None, None);
+        menu.key(KeyCode::KeyA, Some("Ada"));
+        assert!(matches!(
+            click(&mut menu, Target::JoinPrivate),
+            Some(Choice::Private(crate::private::Ask::Join { .. }))
+        ));
+
+        // The developer connection, and `--connect` through it.
+        let mut menu = unnamed();
+        let url = "https://localhost:4433/shooter/matches/dm";
+        assert_eq!(menu.join_url(url, "cert.pem"), None);
+        assert_eq!(menu.notice.as_deref(), Some(NAME_NEEDED));
+        menu.frame(1280, 720, None, None);
+        menu.key(KeyCode::KeyA, Some("Ada"));
+        assert_eq!(
+            click(&mut menu, Target::Connect),
+            Some(Choice::Connect {
+                url: url.into(),
+                certificate: "cert.pem".into(),
+            })
+        );
     }
 
     #[test]
@@ -2213,7 +2478,7 @@ mod tests {
         for width in [405, 760, 960, 1220, 1280, 1920] {
             let mut menu = menu();
             menu.frame(width, 720, None, None);
-            for screen in [Screen::Practice, Screen::Private] {
+            for screen in [Screen::Online, Screen::Practice, Screen::Private] {
                 menu.screen = screen;
                 for (rect, target) in menu.targets() {
                     assert!(
@@ -2367,7 +2632,8 @@ mod tests {
             click(&mut menu, Target::CreatePrivate),
             Some(Choice::Private(Ask::Create {
                 map: MapId::ProvingCell,
-                fighters: 2
+                fighters: 2,
+                bots: false
             }))
         );
         assert_eq!(menu.private(), &Online::Finding);
@@ -2376,6 +2642,12 @@ mod tests {
             None,
             "once at a time"
         );
+        menu.private_settled();
+        click(&mut menu, Target::Bots(true));
+        assert!(matches!(
+            click(&mut menu, Target::CreatePrivate),
+            Some(Choice::Private(Ask::Create { bots: true, .. }))
+        ));
         menu.private_failed("every private match the host allows is in use");
         assert_eq!(menu.screen, Screen::Private);
         assert_eq!(
@@ -2601,6 +2873,7 @@ mod tests {
         for (width, height) in [(390, 844), (844, 390), (1024, 768), (1920, 1080)] {
             let mut menu = Menu::new(Rc::new(MemoryPrefs::default()));
             for screen in [
+                Target::PlayOnline,
                 Target::Practice,
                 Target::PrivateMatch,
                 Target::Settings,

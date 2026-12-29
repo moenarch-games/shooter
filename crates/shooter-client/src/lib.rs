@@ -29,6 +29,7 @@ pub mod repair_menu;
 pub mod robots;
 pub mod scene;
 pub mod sound_kit;
+mod stations;
 pub mod touch;
 mod trace;
 pub mod tuning;
@@ -46,20 +47,27 @@ use shooter_sim::MapId;
 /// test maps' way in). With neither, none: the main menu opens (shooter#154). Either way
 /// `--loadout <name>` (`?loadout=<name>`) is the build to play ([`loadout`]: the builder before
 /// a direct match starts from it, the menu's matches play it), returned beside the game.
+/// Online needs a player name: a hosted match asked for without one is returned as its URL and
+/// certificate instead, for the menu to ask for the name ([`app::App::with_connection`]).
 /// (`--room <code>` / `?room=<code>`, an invitation to a private match, is joined from the menu
 /// instead: [`private`].)
 fn game(
     #[cfg(not(target_arch = "wasm32"))] args: Args,
     map: Option<MapId>,
-) -> (Option<game::Game>, Option<shooter_sim::Assembly>) {
+) -> (
+    Option<game::Game>,
+    Option<shooter_sim::Assembly>,
+    Option<(String, String)>,
+) {
     #[cfg(not(target_arch = "wasm32"))]
     let (url, trust, name) = (args.connect, args.cert, remembered_name(args.name));
     #[cfg(target_arch = "wasm32")]
     let (url, trust, name) = {
         let query = web::query("connect");
         let hash = web::query("certHash");
-        let name =
-            web::query("name").or_else(|| prefs::Prefs::load(prefs::platform().as_ref()).name);
+        let name = web::query("name")
+            .and_then(|name| shooter_sim::names::sanitize(&name))
+            .or_else(|| prefs::Prefs::load(prefs::platform().as_ref()).name);
         match hash.as_deref().map(parse_hash) {
             Some(None) => {
                 fail("certHash is not a SHA-256 in hex");
@@ -79,7 +87,17 @@ fn game(
     let requested = args.loadout;
     #[cfg(target_arch = "wasm32")]
     let requested = web::query("loadout");
+    let unnamed = url.clone().filter(|_| name.is_none()).map(|url| {
+        #[cfg(not(target_arch = "wasm32"))]
+        let certificate = trust
+            .as_ref()
+            .map_or_else(String::new, |path| path.display().to_string());
+        #[cfg(target_arch = "wasm32")]
+        let certificate = web::query("certHash").unwrap_or_default();
+        (url, certificate)
+    });
     let game = match url {
+        Some(_) if unnamed.is_some() => None,
         Some(url) => Some(game::Game::Online(Box::new(game::online::Online::connect(
             url,
             trust,
@@ -88,10 +106,10 @@ fn game(
         None => map.map(|map| game::Game::practice_in(map, mode)),
     };
     match loadout(requested.as_deref()) {
-        Ok(build) => (game, build),
+        Ok(build) => (game, build, unnamed),
         Err(error) => {
             fail(&error);
-            (game, None)
+            (game, None, unnamed)
         }
     }
 }
@@ -445,7 +463,7 @@ pub fn run() {
         None => None,
     };
     #[cfg(target_arch = "wasm32")]
-    let (game, build) = match profile {
+    let (game, build, unnamed) = match profile {
         Some(_) => {
             let game = if stage.is_some() {
                 game::Game::staged(map)
@@ -461,7 +479,7 @@ pub fn run() {
                     return;
                 }
             };
-            (Some(game), None)
+            (Some(game), None, None)
         }
         None => game(requested.is_some().then_some(map)),
     };
@@ -472,7 +490,7 @@ pub fn run() {
     #[cfg(target_arch = "wasm32")]
     let room = private::requested();
     #[cfg(not(target_arch = "wasm32"))]
-    let (game, build) = game(args, requested.is_some().then_some(map));
+    let (game, build, unnamed) = game(args, requested.is_some().then_some(map));
     // A direct start (a hosted match, or practice on a requested map) opens the builder before
     // the match (shooter#57) on the requested loadout; otherwise the main menu (shooter#154),
     // whose matches play the requested loadout for this run, else the active build kept from
@@ -484,8 +502,9 @@ pub fn run() {
         None => app,
     };
     let build = build.unwrap_or(shooter_sim::robot::STARTER);
-    let app = match room {
-        Some(code) if !direct => app.with_room(&code),
+    let app = match (unnamed, room) {
+        (Some((url, certificate)), _) => app.with_connection(&url, &certificate),
+        (None, Some(code)) if !direct => app.with_room(&code),
         _ => app,
     };
     #[cfg(target_arch = "wasm32")]

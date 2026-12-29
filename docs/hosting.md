@@ -2,7 +2,7 @@
 
 `shooter-server` is the whole host: game-server's WebTransport listener with one deathmatch per
 match ID, each on the map the host chose for it (clients follow the map its snapshots name). It needs no database and keeps no state across restarts (a restart starts fresh
-rounds full of bots).
+rounds).
 
 ## Locally
 
@@ -18,7 +18,7 @@ the development certificate by that SHA-256, through WebTransport's `serverCerti
 | --- | --- | --- |
 | `SHOOTER_PORT` | 4433 | UDP port of the WebTransport listener |
 | `SHOOTER_CERT_PEM`, `SHOOTER_KEY_PEM` | `cert.pem`, `key.pem` | TLS identity (a publicly trusted certificate in production) |
-| `SHOOTER_MATCH_IDS` | `dm` | comma-separated matches; each is one deathmatch seeded from its ID: `<id>` plays the default map (`greybox-yard`), `<id>=<map>` a catalogued map (`shooter_sim::maps`: `greybox-yard`, `assembly-works`, `proving-cell`, `drydock`, `greybox`); either may end in `:<slots>` (default 12, e.g. `duel=proving-cell:2`), at most one per spawn point of the map (`MapId::max_slots`: the greybox yard 14, the assembly works 14, the proving cell 12, the drydock 14, the greybox 13). An unknown map or a slot count out of range stops the host at startup |
+| `SHOOTER_MATCH_IDS` | `dm` | comma-separated matches; each is one deathmatch seeded from its ID: `<id>` plays the default map (`greybox-yard`), `<id>=<map>` a catalogued map (`shooter_sim::maps`: `greybox-yard`, `assembly-works`, `proving-cell`, `drydock`, `greybox`); either may end in `:<slots>` (default 12, e.g. `duel=proving-cell:2`) and then in `+bots` for bots in the slots nobody holds (`crowd=assembly-works:12+bots`; without it only people play in the match). Slots: at most one per spawn point of the map (`MapId::max_slots`: the greybox yard 14, the assembly works 14, the proving cell 12, the drydock 14, the greybox 13). An unknown map or a slot count out of range stops the host at startup |
 | `SHOOTER_ROUTE_PREFIX` | `/shooter` | a match is at `https://<host>:<port><prefix>/matches/<id>` |
 | `SHOOTER_ALLOWED_ORIGINS` | unset | browser origins allowed to connect (e.g. `https://moenarch-games.github.io`); unset admits any client. It only gates sessions that send an Origin (browsers always do), so native clients, which send none, are always admitted |
 
@@ -33,11 +33,11 @@ the TCP port of the same number (shooter#156), readable from any page
 (`Access-Control-Allow-Origin: *`; it is public and read-only):
 
 ```json
-{"version":1,"matches":[{"id":"assembly-works","map":"assembly-works","mode":"deathmatch","slots":12,"people":1,"open":true}]}
+{"version":1,"matches":[{"id":"assembly-works","map":"assembly-works","mode":"deathmatch","slots":12,"people":1,"bots":false,"open":true}]}
 ```
 
 `people` is game-server's count of slots people hold in the match (connected, or lost and
-within the reconnect grace; bots hold the rest), and `open` says it admits people and has a slot
+within the reconnect grace), `bots` whether bots fill the rest, and `open` says it admits people and has a slot
 left. Nothing else is counted or invented.
 
 ## Private matches
@@ -45,16 +45,16 @@ left. Nothing else is counted or invented.
 The menu's Private Match (shooter#157, Atlas D2.i157.1) asks the same public host for a match of
 its own, on the same HTTPS listener as the match list (`shooter_server::private`):
 
-- `POST <prefix>/private?map=<map>&slots=<n>` makes one on `proving-cell` (2 to 6 slots),
+- `POST <prefix>/private?map=<map>&slots=<n>[&bots=1]` makes one on `proving-cell` (2 to 6 slots),
   `assembly-works` (4 to 12) or `drydock` (8 to 12): `201` with
-  `{"code":"ab2cd3ef","map":"proving-cell","slots":4,"people":0,"open":true}`; `400` for another
+  `{"code":"ab2cd3ef","map":"proving-cell","slots":4,"people":0,"bots":false,"open":true}`; `400` for another
   map or count, `403` for a page whose origin `SHOOTER_ALLOWED_ORIGINS` does not list, `503` when
   `SHOOTER_PRIVATE_ROOMS` rooms already run.
 - `GET <prefix>/private/<code>` says how that room is (`open` is false once people hold every
   slot): `400` for text that is not a code, `404` for a code no room has (or had before a restart),
   `410` for one that has closed.
 - The room's match is `<prefix>/matches/room-<code>`, a deathmatch with the host's handling, bots
-  filling every slot nobody holds, on game-server's sessions and reconnect like every match. It is
+  filling the slots nobody holds only when it was made with `bots=1`, on game-server's sessions and reconnect like every match. It is
   never in the match list.
 
 A code is 8 symbols of `23456789abcdefghjkmnpqrstuvwxyz` (about 40 bits from the operating
@@ -77,6 +77,7 @@ certificate by `--ignore-certificate-errors-spki-list`, as `scripts/menu-web.mjs
 
 The menu's Play Online (`shooter_client::public`, Atlas D2.i156.1) reads the match list of the
 public host `https://moenarch.com:4433/shooter` and joins `…/matches/<id>` of the open match
+without bots (or, if the person chose them, with bots: a list from before `bots` counts as with)
 with the most people, else the assembly works, else by ID (natively over tokio-rustls trusting
 the system's roots, in the browser with `fetch`; the WebTransport session needs no certificate
 hash, the certificate is publicly trusted). If the list cannot be read, no match is open, or the
@@ -93,7 +94,10 @@ Hetzner host behind moenarch.com, deployed by moenarch.com's `deploy/` like its 
 services (its `README.md` has the details):
 
 - **Matches:** `proving-cell` (the proving cell, 6 slots), `assembly-works` (12) and `drydock`
-  (12), at `https://moenarch.com:4433/shooter/matches/<id>`; bots fill every slot nobody holds.
+  (12), at `https://moenarch.com:4433/shooter/matches/<id>`; only people play in
+  them once the host runs a revision with this rule (earlier ones fill every match with bots).
+  For the menu's **With bots** the host must also list a `+bots` match, e.g.
+  `assembly-works-bots=assembly-works:12+bots`.
   The list is at `https://moenarch.com:4433/shooter/status`.
 - **Private matches** (from the revision with shooter#157): up to 4 at once (the default
   `SHOOTER_PRIVATE_ROOMS`), made at `https://moenarch.com:4433/shooter/private`.

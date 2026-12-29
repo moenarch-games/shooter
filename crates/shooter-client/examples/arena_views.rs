@@ -12,6 +12,7 @@
 //! directory (default `target/arena-views`); the map defaults to `assembly-works` (or
 //! `proving-cell`, `drydock`). With `thumbnail` it writes only the main menu's preview of the
 //! map, `<map>.png` (shooter#154), as checked in under `crates/shooter-client/assets/maps`.
+//! With `stations` it shows every resupply station of the map from two sides.
 //! With `workshop` it shows the approach and the view inside a northern rebuilding room.
 //!
 //! ```text
@@ -363,6 +364,28 @@ fn main() -> Result<(), String> {
                 (at - Vec3::new(2.4, 0., 5.2), at + Vec3::X),
             ),
         ];
+    }
+    if mode.as_deref() == Some("stations") {
+        shots = arena
+            .stations
+            .iter()
+            .enumerate()
+            .flat_map(|(index, station)| {
+                let c = station.center;
+                #[allow(clippy::cast_precision_loss)]
+                let at = Vec3::new(c.x as f32, c.y as f32, c.z as f32) * 0.01;
+                let inward = Vec3::new(-at.x.signum(), 0.0, -at.z.signum());
+                let look = at + Vec3::Y * 0.9;
+                let name = format!("{index:02}-{}", station.resource.key());
+                [
+                    (name.clone(), (at + inward * 3.4 + Vec3::Y * 2.2, look)),
+                    (
+                        name + "-side",
+                        (at + Vec3::new(inward.x * 5.5, 1.7, inward.z * 1.5), look),
+                    ),
+                ]
+            })
+            .collect();
     }
     for (name, (eye, target)) in shots {
         let lighting = shooter_client::scene::Lighting::of(map);

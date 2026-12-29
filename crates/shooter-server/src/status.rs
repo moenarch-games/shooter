@@ -6,7 +6,7 @@
 //! with the same certificate, at `GET <prefix>/status` (`https://moenarch.com:4433/shooter/status`
 //! on the public host), readable from any page (`Access-Control-Allow-Origin: *`: it is public
 //! and read-only). The same listener makes and looks up private rooms (shooter#157,
-//! [`crate::private`]): `POST <prefix>/private?map=<map>&slots=<n>` and
+//! [`crate::private`]): `POST <prefix>/private?map=<map>&slots=<n>[&bots=1]` and
 //! `GET <prefix>/private/<code>`. One request per connection; anything else is a 404 or 405.
 
 use crate::private::{RoomError, Rooms};
@@ -40,9 +40,10 @@ pub struct Listed {
     pub map: MapId,
     pub mode: Mode,
     pub slots: u8,
-    /// People holding a slot (connected, or lost and within the reconnect grace); bots fill
-    /// the rest.
+    /// People holding a slot (connected, or lost and within the reconnect grace).
     pub people: usize,
+    /// Bots fill the slots nobody holds; else those are open.
+    pub bots: bool,
     /// It admits people (not draining or frozen) and has a slot left.
     pub open: bool,
 }
@@ -70,6 +71,7 @@ impl Listing {
                         mode: spec.mode,
                         slots: spec.slots,
                         people,
+                        bots: spec.bots,
                         open: !status.draining
                             && !status.frozen
                             && people < usize::from(spec.slots),
@@ -79,7 +81,7 @@ impl Listing {
         )
     }
 
-    /// As JSON: `{"version":1,"matches":[{"id","map","mode","slots","people","open"}]}` (match
+    /// As JSON: `{"version":1,"matches":[{"id","map","mode","slots","people","bots","open"}]}` (match
     /// IDs are letters, digits, `-` and `_` only, so nothing needs escaping).
     #[must_use]
     pub fn json(&self) -> String {
@@ -88,12 +90,13 @@ impl Listing {
             .iter()
             .map(|listed| {
                 format!(
-                    "{{\"id\":\"{}\",\"map\":\"{}\",\"mode\":\"{}\",\"slots\":{},\"people\":{},\"open\":{}}}",
+                    "{{\"id\":\"{}\",\"map\":\"{}\",\"mode\":\"{}\",\"slots\":{},\"people\":{},\"bots\":{},\"open\":{}}}",
                     listed.id,
                     listed.map.as_str(),
                     listed.mode.as_str(),
                     listed.slots,
                     listed.people,
+                    listed.bots,
                     listed.open
                 )
             })
@@ -264,7 +267,7 @@ fn json_string(text: &str) -> String {
 }
 
 /// The answer to `request`: the listing (made only when asked for) at `<prefix>/status`; with
-/// `rooms`, a new private room at `POST <prefix>/private?map=<map>&slots=<n>` (refused to a page
+/// `rooms`, a new private room at `POST <prefix>/private?map=<map>&slots=<n>[&bots=1]` (refused to a page
 /// whose origin is not in `origins`, unless that is empty) and a room's state at
 /// `GET <prefix>/private/<code>`; else an error.
 pub async fn answer(
@@ -313,7 +316,12 @@ pub async fn answer(
             }
             room(
                 rooms
-                    .create(request.query("map"), request.query("slots"), Instant::now())
+                    .create(
+                        request.query("map"),
+                        request.query("slots"),
+                        request.query("bots") == "1",
+                        Instant::now(),
+                    )
                     .await,
                 true,
             )
@@ -387,7 +395,7 @@ mod tests {
     }
 
     fn specs() -> Vec<MatchSpec> {
-        ["cell=proving-cell:6", "works=assembly-works:12"]
+        ["cell=proving-cell:6", "works=assembly-works:12+bots"]
             .iter()
             .map(|spec| spec.parse().unwrap())
             .collect()
@@ -399,8 +407,8 @@ mod tests {
         assert_eq!(
             listing.json(),
             "{\"version\":1,\"matches\":[\
-             {\"id\":\"cell\",\"map\":\"proving-cell\",\"mode\":\"deathmatch\",\"slots\":6,\"people\":6,\"open\":false},\
-             {\"id\":\"works\",\"map\":\"assembly-works\",\"mode\":\"deathmatch\",\"slots\":12,\"people\":2,\"open\":true}]}"
+             {\"id\":\"cell\",\"map\":\"proving-cell\",\"mode\":\"deathmatch\",\"slots\":6,\"people\":6,\"bots\":false,\"open\":false},\
+             {\"id\":\"works\",\"map\":\"assembly-works\",\"mode\":\"deathmatch\",\"slots\":12,\"people\":2,\"bots\":true,\"open\":true}]}"
         );
         let mut draining = status("works", 0, 12);
         draining.draining = true;
@@ -443,7 +451,7 @@ mod tests {
         assert!(response.starts_with("HTTP/1.1 200 OK\r\n"), "{response}");
         assert!(response.contains("Access-Control-Allow-Origin: *\r\n"));
         assert!(
-            response.ends_with("\"people\":0,\"open\":true}]}"),
+            response.ends_with("\"people\":0,\"bots\":true,\"open\":true}]}"),
             "{response}"
         );
         let response = ask("GET /shooter/matches/dm HTTP/1.1\r\n\r\n").await;

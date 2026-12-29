@@ -1,5 +1,5 @@
 //! The shooter's deathmatch on game-server: [`DeathmatchHost`] is the `GameSimulation` game-server
-//! runs for a match, on the map the host chose for it ([`MatchSpec`]). People join a slot (taking it from a bot), every command is one tick of
+//! runs for a match, on the map the host chose for it ([`MatchSpec`]). People join a slot (an open one, or a bot's in a match with bots), every command is one tick of
 //! their controls ([`shooter_sim::wire::decode_input`], rejected whole when it carries an invalid
 //! robot build), and every tick goes out to all clients as one shared snapshot
 //! ([`shooter_sim::wire::encode_snapshot`]). [`replay`] records scripted
@@ -79,6 +79,27 @@ impl DeathmatchHost {
             return Ok(self);
         }
         let rules = session.rules.in_mode(mode);
+        let map = session.map.unwrap_or(MapId::DEFAULT);
+        Session::on_map(map, rules)
+            .map(|session| Self { session })
+            .map_err(failed)
+    }
+
+    /// This match with `bots` in the slots no person holds, or with those slots open. Made before
+    /// the first tick.
+    ///
+    /// # Errors
+    ///
+    /// If the arena does not build.
+    pub fn with_bots(self, bots: bool) -> Result<Self, SimulationError> {
+        let session = &self.session;
+        if session.rules.bots == bots {
+            return Ok(self);
+        }
+        let rules = Rules {
+            bots,
+            ..session.rules
+        };
         let map = session.map.unwrap_or(MapId::DEFAULT);
         Session::on_map(map, rules)
             .map(|session| Self { session })
@@ -177,7 +198,8 @@ impl GameSimulation for DeathmatchHost {
 
 /// One match a host serves: its route ID, its map and its slot count. Written `<id>` (on
 /// [`MapId::DEFAULT`]) or `<id>=<map>`, either followed by `:<slots>` (default
-/// [`DEATHMATCH_SLOTS`]; [`build_host`] refuses more than the map's [`MapId::max_slots`]).
+/// [`DEATHMATCH_SLOTS`]; [`build_host`] refuses more than the map's [`MapId::max_slots`]) and
+/// then by `+bots` for bots in the slots nobody holds (else only people play in it).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MatchSpec {
     pub id: String,
@@ -188,6 +210,8 @@ pub struct MatchSpec {
     pub handling: Handling,
     /// Its mode (shooter#59): deathmatch unless the host says otherwise (`SHOOTER_MODE`).
     pub mode: Mode,
+    /// Bots fill the slots nobody holds; without them those slots stay open.
+    pub bots: bool,
 }
 
 /// A match spec that does not parse.
@@ -213,6 +237,10 @@ impl std::str::FromStr for MatchSpec {
     type Err = SpecError;
 
     fn from_str(spec: &str) -> Result<Self, SpecError> {
+        let (spec, bots) = match spec.trim().strip_suffix("+bots") {
+            Some(spec) => (spec, true),
+            None => (spec, false),
+        };
         let (spec, slots) = match spec.rsplit_once(':') {
             Some((spec, slots)) => (
                 spec,
@@ -233,6 +261,7 @@ impl std::str::FromStr for MatchSpec {
             slots,
             handling: Handling::SIMULATION,
             mode: Mode::Deathmatch,
+            bots,
         })
     }
 }
@@ -286,6 +315,7 @@ pub fn build_host_with_room(
             .map_err(BuildError::Simulation)?
             .with_handling(spec.handling)
             .with_mode(spec.mode)
+            .and_then(|simulation| simulation.with_bots(spec.bots))
             .and_then(DeathmatchHost::with_bot_presets)
             .map_err(BuildError::Simulation)?;
         host.insert(route, MatchRuntime::new(simulation, reconnect_grace_ticks))
@@ -342,6 +372,35 @@ mod tests {
         assert!(runtime.disconnect(first.player_id, first.connection_epoch));
     }
 
+    /// A match without bots is only its people: nobody in it until someone joins, a slot open
+    /// again once they leave, and as many people as it has slots.
+    #[test]
+    fn a_match_without_bots_is_only_its_people() {
+        let mut host = DeathmatchHost::new(MapId::Greybox, 2, seed_of("dm"))
+            .and_then(|host| host.with_bots(false))
+            .and_then(DeathmatchHost::with_bot_presets)
+            .unwrap();
+        let fighters = |host: &DeathmatchHost| host.session().snapshot().fighters.len();
+        let run = |host: &mut DeathmatchHost| {
+            for _ in 0..30 {
+                host.advance_tick().unwrap();
+            }
+        };
+        run(&mut host);
+        assert_eq!(fighters(&host), 0);
+        host.add_player(7).unwrap();
+        run(&mut host);
+        assert_eq!(fighters(&host), 1);
+        host.add_player(8).unwrap();
+        assert!(host.add_player(9).is_err(), "both slots are people's");
+        run(&mut host);
+        assert_eq!(fighters(&host), 2);
+        assert!(host.remove_player(7));
+        run(&mut host);
+        let snapshot = host.session().snapshot();
+        assert!(snapshot.of_player(8).is_some() && snapshot.fighters.len() == 1);
+    }
+
     fn specs(specs: &[&str]) -> Vec<MatchSpec> {
         specs.iter().map(|spec| spec.parse().unwrap()).collect()
     }
@@ -381,6 +440,7 @@ mod tests {
                 slots: DEATHMATCH_SLOTS,
                 handling: Handling::SIMULATION,
                 mode: Mode::Deathmatch,
+                bots: false,
             })
         );
         assert_eq!(spec(" arena = greybox ").unwrap().map, MapId::Greybox);
@@ -393,8 +453,12 @@ mod tests {
                 slots: 4,
                 handling: Handling::SIMULATION,
                 mode: Mode::Deathmatch,
+                bots: false,
             })
         );
+        assert!(spec("dm+bots").unwrap().bots);
+        let bots = spec("arena=greybox:4+bots").unwrap();
+        assert_eq!((bots.map, bots.slots, bots.bots), (MapId::Greybox, 4, true));
         assert_eq!(
             spec("dm=nowhere"),
             Err(SpecError::Map(UnknownMap("nowhere".to_owned())))
