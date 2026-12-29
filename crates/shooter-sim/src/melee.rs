@@ -1,18 +1,66 @@
 //! The energy blade (Atlas D2.6; the Q3 defaults): a quick melee swing on its own key, whatever
-//! gun is held. A swing covers every fighter and dummy whose body is within the melee reach, arc
-//! and height band (2.5 m centre distance across the ground, 50° either side of the facing,
-//! bodies overlapping 1 m below to 2 m above the swinger's feet; the values of mmorpg's player
-//! swing) and in the swinger's line of sight past the arena's geometry. Online the fighters are
+//! gun is held. A swing leaves the blade where it is mounted: it covers every fighter and dummy
+//! whose body is within the blade's reach, arc and height band (2.5 m centre distance across the
+//! ground, 4 m for the energy sword, 50° either side of the facing, bodies overlapping 2.65 m below
+//! to 35 cm above the blade), strikes each on its part nearest the blade, and needs a clear line
+//! from the blade to it past the arena's geometry. A robot with several swings its longest ([`blade`]). Online the fighters are
 //! where the swinger saw them, like hitscan ([`crate::session`]).
 
+use crate::damage::PartDamage;
 use crate::fixed::{SUBUNITS_PER_UNIT, subunits_per_tick};
 use crate::physics::Vec3i;
 use crate::player::PLAYER_HALF_EXTENTS;
+use crate::robot::parts::ENERGY_SWORD;
+use crate::robot::{Assembly, PartId};
 use crate::trig;
-use crate::weapons::subunits;
+use crate::weapons::{Instance, Weapon, subunits};
 
-/// Damage of one swing: four take a full health pool.
-pub const DAMAGE: i32 = 50;
+/// What a blade does.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct Edge {
+    /// Damage of one swing.
+    pub damage: i32,
+    /// How far a swing reaches across the ground (centre to centre), in units.
+    pub reach: i32,
+    /// What a swing takes (thousandths of an energy point).
+    pub energy: u32,
+}
+
+/// The energy blade: four swings take a full health pool.
+pub const BLADE: Edge = Edge {
+    damage: 50,
+    reach: 250,
+    energy: 5_000,
+};
+/// The energy sword (owner, 2026-12-29; provisional numbers): longer and stronger, for twice the
+/// weight and nearly twice the energy.
+pub const SWORD: Edge = Edge {
+    damage: 90,
+    reach: 400,
+    energy: 9_000,
+};
+
+/// What the blade part `part` of `build` does.
+#[must_use]
+pub fn edge(build: &Assembly, part: PartId) -> Edge {
+    if build
+        .part(part)
+        .is_some_and(|part| part.kind == ENERGY_SWORD.id)
+    {
+        SWORD
+    } else {
+        BLADE
+    }
+}
+
+/// The blade a swing uses: the longest one still on, then the lowest part ID.
+#[must_use]
+pub fn blade(build: &Assembly, parts: &PartDamage) -> Option<Instance> {
+    parts
+        .instances(build)
+        .filter(|instance| instance.weapon == Weapon::EnergyBlade)
+        .min_by_key(|instance| (-edge(build, instance.part).reach, instance.part))
+}
 /// Ticks between two swings: 0.5 s.
 pub const SWING_TICKS: u32 = 30;
 /// Ticks after a swing before the gun fires again: 0.3 s.
@@ -23,20 +71,19 @@ pub const KNOCKBACK_SUBUNITS_PER_TICK: i32 = subunits_per_tick(375);
 /// ...and lifted 1.8 m/s (2.4 under the old 18 m/s², scaled with gravity's square root as the
 /// jumps were, shooter#58: about 16 cm up).
 pub const LIFT_SUBUNITS_PER_TICK: i32 = subunits_per_tick(180);
-/// How far a swing reaches across the ground (centre to centre), in units.
-pub const REACH_UNITS: i32 = 250;
 /// Half the horizontal arc a swing covers: 50° either side of the facing (yaw units: a quarter
 /// turn is 16 384).
 pub const ARC_HALF_WIDTH: u16 = 9_102;
-/// The inclusive height band above the swinger's feet, in units, that a swing covers: a body is
-/// covered when its vertical extent overlaps it.
-pub const BAND_UNITS: [i32; 2] = [-100, 200];
+/// The inclusive height band about the blade, in units, that a swing covers: a body is covered when
+/// its vertical extent overlaps it.
+pub const BAND_UNITS: [i32; 2] = [-265, 35];
 
-/// Whether a swing from a fighter whose feet are at `feet` (units), facing `yaw`, covers a
+/// Whether a swing of a blade at the height of `hilt` by a fighter whose axis runs through it
+/// (units), facing `yaw` and reaching `reach`, covers a
 /// player-sized body centred at `center` (units), in subunits so positions keep their
 /// sub-centimetre precision.
 #[must_use]
-pub fn covers(feet: [f32; 3], yaw: u16, center: [f32; 3]) -> bool {
+pub fn covers(hilt: [f32; 3], yaw: u16, reach: i32, center: [f32; 3]) -> bool {
     let point = |units| {
         let [x, y, z] = subunits(units);
         Vec3i::new(x, y, z)
@@ -47,11 +94,11 @@ pub fn covers(feet: [f32; 3], yaw: u16, center: [f32; 3]) -> bool {
         PLAYER_HALF_EXTENTS.z * SUBUNITS_PER_UNIT,
     );
     swing_covers(
-        point(feet),
+        point(hilt),
         yaw,
         point(center),
         half,
-        REACH_UNITS * SUBUNITS_PER_UNIT,
+        reach * SUBUNITS_PER_UNIT,
         ARC_HALF_WIDTH,
         BAND_UNITS.map(|band| band * SUBUNITS_PER_UNIT),
     )
@@ -102,7 +149,7 @@ pub fn knockback(yaw: u16) -> [i32; 3] {
     [scale(x), LIFT_SUBUNITS_PER_TICK, scale(z)]
 }
 
-/// The point of a player-sized box centred at `center` nearest to `eye` (units): where the
+/// The point of a player-sized box centred at `center` nearest to `eye` (units, the blade): where the
 /// blade meets it.
 #[must_use]
 pub fn contact(eye: [f32; 3], center: [f32; 3]) -> [f32; 3] {
@@ -121,20 +168,35 @@ mod tests {
 
     #[test]
     fn a_swing_covers_reach_arc_and_band() {
-        let feet = [0.0, 0.0, 0.0];
+        // A blade at eye height.
+        let feet = [0.0, 165.0, 0.0];
         // Yaw 0 faces +Z; a body 2 m ahead standing on the same floor.
-        assert!(covers(feet, 0, [0.0, 90.0, 200.0]));
+        assert!(covers(feet, 0, BLADE.reach, [0.0, 90.0, 200.0]));
         // Beyond 2.5 m, behind, or 70° off to the side: not covered.
-        assert!(!covers(feet, 0, [0.0, 90.0, 260.0]));
-        assert!(!covers(feet, 0, [0.0, 90.0, -100.0]));
-        assert!(!covers(feet, 0, [190.0, 90.0, 70.0]));
+        assert!(!covers(feet, 0, BLADE.reach, [0.0, 90.0, 260.0]));
+        assert!(covers(feet, 0, SWORD.reach, [0.0, 90.0, 260.0]));
+        assert!(!covers(feet, 0, BLADE.reach, [0.0, 90.0, -100.0]));
+        assert!(!covers(feet, 0, BLADE.reach, [190.0, 90.0, 70.0]));
         // 40° off to the side is inside the 50° half arc.
-        assert!(covers(feet, 0, [130.0, 90.0, 155.0]));
+        assert!(covers(feet, 0, BLADE.reach, [130.0, 90.0, 155.0]));
         // Far above the 2 m band (its feet 2.5 m up) or below it.
-        assert!(!covers(feet, 0, [0.0, 340.0, 100.0]));
-        assert!(!covers(feet, 0, [0.0, -200.0, 100.0]));
+        assert!(!covers(feet, 0, BLADE.reach, [0.0, 340.0, 100.0]));
+        assert!(!covers(feet, 0, BLADE.reach, [0.0, -200.0, 100.0]));
+        // A blade carried 2 m higher reaches a body up there, and one at the knee does not.
+        assert!(covers(
+            [0.0, 365.0, 0.0],
+            0,
+            BLADE.reach,
+            [0.0, 340.0, 100.0]
+        ));
+        assert!(!covers(
+            [0.0, 50.0, 0.0],
+            0,
+            BLADE.reach,
+            [0.0, 190.0, 100.0]
+        ));
         // Standing on the swinger: covered.
-        assert!(covers(feet, 0, [0.0, 90.0, 0.0]));
+        assert!(covers(feet, 0, BLADE.reach, [0.0, 90.0, 0.0]));
     }
 
     #[test]

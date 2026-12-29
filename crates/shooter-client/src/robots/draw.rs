@@ -69,6 +69,8 @@ pub struct Drawn {
     pub label: String,
     /// Where its grapple's cable starts (the launcher's muzzle).
     pub grapple: Option<Vec3>,
+    /// Its attached blades and where they are mounted.
+    pub blades: Vec<(PartId, Vec3)>,
     /// Its attached weapons' muzzles, where their shots are drawn from.
     pub muzzles: Vec<Muzzle>,
 }
@@ -962,6 +964,20 @@ impl Robots {
                 slot: view.slot,
                 label: posed.animation.label(),
                 grapple: posed.grapple,
+                blades: robot
+                    .model
+                    .parts
+                    .iter()
+                    .zip(&posed.parts)
+                    .filter(|(part, posed)| {
+                        !posed.detached
+                            && part.kind
+                                == shooter_sim::robot::Kind::Weapon(
+                                    shooter_sim::Weapon::EnergyBlade,
+                                )
+                    })
+                    .map(|(part, posed)| (part.id, posed.world_from_local.w_axis.truncate()))
+                    .collect(),
                 muzzles: posed.muzzles,
             });
         }

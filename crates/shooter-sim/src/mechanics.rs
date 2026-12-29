@@ -1641,7 +1641,7 @@ impl RobotState {
     }
 
     /// Where each connected part is: the pose of the authored (robot) frame of the body that
-    /// carries it (a leg's thigh, a track's first road wheel), in part-ID order. With
+    /// carries it (a leg's thigh, for a track the body its road wheels hang on), in part-ID order. With
     /// [`placements`] that is the part's cuboid in the world: what strikes meet and what a
     /// client draws.
     ///
@@ -1653,7 +1653,7 @@ impl RobotState {
     }
 }
 
-/// Each part of `layout` with the authored-frame pose of its first body in `bodies`.
+/// Each part of `layout` with the authored-frame pose of the body its box is on in `bodies`.
 fn part_frames(layout: &Layout, bodies: &[Motion]) -> Result<Vec<(PartId, Pose)>, PhysicsError> {
     if bodies.len() != layout.bodies.len() {
         return Err(crate::physics::error(
@@ -1669,7 +1669,16 @@ fn part_frames(layout: &Layout, bodies: &[Motion]) -> Result<Vec<(PartId, Pose)>
     let mut frames: Vec<(PartId, Pose)> = Vec::new();
     for segment in &layout.segments {
         if frames.last().is_none_or(|(part, _)| *part != segment.part) {
-            frames.push((segment.part, origins[segment.body]));
+            // A track's road wheels spin; its box is on the body they hang on.
+            let hull = layout
+                .actuators
+                .iter()
+                .find(|plan| {
+                    plan.part == segment.part
+                        && plan.kind == Actuator::Locomotion(Locomotion::Track)
+                })
+                .and_then(|plan| Some(layout.hinges.get(*plan.hinges.first()?)?.a));
+            frames.push((segment.part, origins[hull.unwrap_or(segment.body)]));
         }
     }
     Ok(frames)

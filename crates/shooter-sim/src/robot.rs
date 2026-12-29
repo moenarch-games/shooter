@@ -596,6 +596,8 @@ pub enum Fit {
     HalfLength,
     /// Turned to lie along the part's x (its z laid forward): the small chassis as the flat one.
     LyingForward,
+    /// Twice as far out of its socket (z): the energy blade as the sword.
+    DoubleLength,
 }
 
 /// A part's orientation on its socket: binary angles (65 536 a turn), yaw about the socket's

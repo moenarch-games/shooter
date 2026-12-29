@@ -792,7 +792,7 @@ fn the_blade_strikes_the_nearest_part_whatever_gun_is_held() {
     assert!(
         strikes
             .iter()
-            .all(|(_, _, damage)| *damage <= melee::DAMAGE)
+            .all(|(_, _, damage)| *damage <= melee::BLADE.damage)
     );
     // A light part takes one swing: it is destroyed and comes off.
     assert!(lost.iter().any(|(_, _, destroyed)| *destroyed), "{lost:?}");

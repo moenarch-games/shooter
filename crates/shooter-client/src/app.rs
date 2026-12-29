@@ -2843,6 +2843,7 @@ impl App {
                 slot: me.slot,
                 robot: false,
                 grapple_from: None,
+                blade: None,
             })
             .into_iter()
             .collect();
@@ -2907,6 +2908,7 @@ impl App {
                 slot: fighter.slot,
                 robot: false,
                 grapple_from: None,
+                blade: None,
             };
             if let Some(center) = drawn.filter(|_| fighter.alive) {
                 if let Some(ticks) = fighter.destruct_in {
@@ -3209,6 +3211,15 @@ impl App {
             if let Some(view) = fighters.iter_mut().find(|view| view.slot == robot.slot) {
                 view.robot = true;
                 view.grapple_from = robot.grapple;
+                // The swing leaves the blade the simulation swings, where it is mounted.
+                view.blade = snapshot
+                    .and_then(|snapshot| snapshot.slot(robot.slot))
+                    .and_then(|fighter| {
+                        let blade = shooter_sim::melee::blade(&fighter.build, &fighter.parts)?;
+                        let edge = shooter_sim::melee::edge(&fighter.build, blade.part);
+                        let (_, hilt) = robot.blades.iter().find(|(id, _)| *id == blade.part)?;
+                        Some((*hilt, scene::blade_length(edge)))
+                    });
             }
         }
         let mut text = self

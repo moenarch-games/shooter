@@ -212,6 +212,7 @@ fn fit(name: &str) -> Option<&'static str> {
         "own" => "Fit::Own",
         "half-length" => "Fit::HalfLength",
         "lying-forward" => "Fit::LyingForward",
+        "double-length" => "Fit::DoubleLength",
         _ => return None,
     })
 }

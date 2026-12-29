@@ -68,7 +68,7 @@ pub const BACK_OFF_UNITS: i64 = 500;
 /// Inside 3 m it rushes in and swings the blade once its target is within 2.2 m across the
 /// ground (a little inside the blade's reach).
 pub const RUSH_UNITS: i64 = 300;
-pub const MELEE_UNITS: i32 = crate::melee::REACH_UNITS - 30;
+pub const MELEE_UNITS: i32 = crate::melee::BLADE.reach - 30;
 /// It counts as at a waypoint within 1.5 m.
 pub const WAYPOINT_REACH_UNITS: i64 = 150;
 /// After 0.5 s barely moving while it wants to walk, it jumps and picks another waypoint.

@@ -92,11 +92,29 @@ pub const fn weapon_name(weapon: Weapon) -> &'static str {
 /// that weapon more than once ("Rail gun 2/2", shooter#125).
 #[must_use]
 pub fn copy_name(build: &Assembly, instance: Instance) -> String {
-    let name = weapon_name(instance.weapon);
+    let name = blade_name(build, instance).unwrap_or(weapon_name(instance.weapon));
     match BETA.copy(build, instance) {
         Some((number, of)) if of > 1 => format!("{name} {number}/{of}"),
         _ => name.to_owned(),
     }
+}
+
+/// What one activation of `instance` takes (milli-units).
+fn activation_cost(
+    build: &Assembly,
+    tuning: shooter_sim::robot::Tuning,
+    instance: Instance,
+) -> u32 {
+    match instance.weapon {
+        Weapon::EnergyBlade => shooter_sim::melee::edge(build, instance.part).energy,
+        weapon => tuning.energy(weapon),
+    }
+}
+
+/// A sword's name in `build`: it shares the blade's weapon ([`shooter_sim::melee::edge`]).
+fn blade_name(build: &Assembly, instance: Instance) -> Option<&'static str> {
+    let part = build.part(instance.part)?;
+    (part.kind == shooter_sim::robot::parts::ENERGY_SWORD.id).then_some("Energy sword")
 }
 
 /// A weapon mod's name, from its catalog key.
@@ -295,6 +313,8 @@ pub(crate) fn prose_width(text: &str, cell: f32) -> f32 {
 pub struct Mounted {
     pub load: shooter_sim::weapons::Load,
     pub instance: Instance,
+    /// A blade that is an energy sword.
+    pub sword: bool,
     /// It is still on the robot.
     pub armed: bool,
     /// Which copy of its weapon it is and how many the build mounts (`(1, 1)` for a weapon
@@ -446,6 +466,7 @@ impl Vitals {
                 Mounted {
                     load: loads.get(instance.part),
                     instance,
+                    sword: blade_name(build, instance).is_some(),
                     armed: armed.contains(&instance),
                     copy: BETA.copy(build, instance).unwrap_or((1, 1)),
                     cooldown: match instance.weapon {
@@ -466,7 +487,7 @@ impl Vitals {
                         ),
                         _ => tuning.refire_ticks(instance.weapon),
                     },
-                    cost: tuning.energy(instance.weapon),
+                    cost: activation_cost(build, tuning, instance),
                     rounds: shooter_sim::ammo::feeds(build, instance.part)
                         .map(|ammo| fighter.ammo[ammo.index()]),
                 }
@@ -478,7 +499,7 @@ impl Vitals {
             cooldown: fighter.arsenal.cooldown(tick),
             carried,
             held_mod: BETA.mod_at(build, held.part),
-            cost: tuning.energy(held.weapon),
+            cost: activation_cost(build, tuning, held),
             continuous: tuning.refire_ticks(held.weapon) <= 1,
             energy: fighter.energy,
             capacity: fighter.pool().capacity,
@@ -822,7 +843,11 @@ impl Overlay {
 
 /// A chip's text: the weapon's short name, numbered among its copies.
 fn chip_name(mounted: &Mounted) -> String {
-    let name = short_name(mounted.instance.weapon);
+    let name = if mounted.sword {
+        "Sword"
+    } else {
+        short_name(mounted.instance.weapon)
+    };
     let name = match mounted.number() {
         Some(number) => format!("{name} {number}"),
         None => name.to_owned(),

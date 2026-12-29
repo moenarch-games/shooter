@@ -1287,6 +1287,71 @@ pub(crate) struct AcidPatch {
     owner: usize,
     expires: u32,
 }
+/// What the acid stream takes from a part it hits, a tick (provisional).
+const ACID_STREAM_DAMAGE: i32 = 1;
+/// What a pool takes from every part touching it, each half second (provisional).
+const ACID_POOL_DAMAGE: i32 = 8;
+/// How far a pool spreads about its centre and how high its film stands (units), as it is drawn.
+const ACID_POOL_UNITS: (f32, f32) = (110.0, 5.0);
+
+/// A falling stream of acid, up to the first thing it meets.
+struct Stream {
+    end: [f32; 3],
+    /// Out of what it met; zero when it met nothing.
+    normal: [f32; 3],
+    /// It ended on the scenery.
+    landed: bool,
+    /// The robot it met, with the piece of the stream (origin and translation) that did.
+    met: Option<(usize, [f32; 3], [f32; 3])>,
+}
+
+/// The stream leaving `from` along the Q16 `direction`: short straight pieces bent down by
+/// gravity, so cover and the parts of `fighters`, where they are, stop it on its way.
+fn stream<'a>(
+    world: &World,
+    from: [f32; 3],
+    direction: [i32; 3],
+    fighters: impl Iterator<Item = (usize, &'a Hitboxes)> + Clone,
+) -> Stream {
+    let mut step = aim::unit(direction).map(|d| d * 50.);
+    let mut end = from;
+    for _ in 0..20 {
+        step[1] -= 4.;
+        let scenery = world.cast_ray(end, step, |id| slot_of(id).is_none());
+        let robot = fighters
+            .clone()
+            .filter_map(|(slot, parts)| Some((parts.first(end, step)?, slot)))
+            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+        let along = |fraction: f32| std::array::from_fn(|i| end[i] + step[i] * fraction);
+        if let Some((fraction, slot)) = robot
+            && scenery.is_none_or(|hit| fraction < hit.fraction)
+        {
+            let length = libm::sqrtf(step.iter().map(|axis| axis * axis).sum()).max(1.0);
+            return Stream {
+                end: along(fraction),
+                normal: step.map(|axis| -axis / length),
+                landed: false,
+                met: Some((slot, end, step)),
+            };
+        }
+        if let Some(hit) = scenery {
+            return Stream {
+                end: along(hit.fraction),
+                normal: hit.normal,
+                landed: true,
+                met: None,
+            };
+        }
+        end = along(1.0);
+    }
+    Stream {
+        end,
+        normal: [0.; 3],
+        landed: false,
+        met: None,
+    }
+}
+
 #[derive(Debug)]
 pub struct Session {
     pub(crate) acid: Vec<AcidPatch>,
@@ -2989,9 +3054,7 @@ impl Session {
             let mut doubles = weapons::Triggers::NONE;
             let volley = fighter.arsenal.trigger_tuned(
                 select,
-                parts
-                    .first(&build, Weapon::EnergyBlade)
-                    .filter(|_| intent.melee && playing),
+                parts.blade(&build).filter(|_| intent.melee && playing),
                 &requests,
                 self.tick,
                 |instance| tuning_of(&build, carried, instance).refire_ticks(instance.weapon),
@@ -3005,7 +3068,10 @@ impl Session {
                             Some(instance.weapon.resource()),
                             charge,
                             fuel,
-                            tuning_of(&build, carried, instance).energy(instance.weapon),
+                            match instance.weapon {
+                                Weapon::EnergyBlade => melee::edge(&build, instance.part).energy,
+                                weapon => tuning_of(&build, carried, instance).energy(weapon),
+                            },
                         )
                         && fed.is_none_or(|ammo| ammo::take(rounds, ammo));
                     if granted
@@ -4103,6 +4169,16 @@ impl Session {
                                     struck: flame.hit.is_some(),
                                 })
                             }
+                            Delivery::Acid => {
+                                let stream = stream(&self.world, from, aimed, fighters());
+                                Some(Event::Beam {
+                                    weapon,
+                                    from,
+                                    end: stream.end,
+                                    normal: stream.normal,
+                                    struck: stream.landed || stream.met.is_some(),
+                                })
+                            }
                             _ => None,
                         };
                     }
@@ -4176,7 +4252,7 @@ impl Session {
         let eye = shooter.eye();
         let delivery = shooter.tuning(instance).delivery(weapon);
         let muzzle = match delivery {
-            Delivery::Melee => None,
+            Delivery::Melee => aim::hilt(&shooter.build, &shooter.hitboxes(), instance, eye),
             _ => shooter.muzzle(instance),
         };
         // A beam, a rocket or a blast strays as unsteady as the robot is (shooter#133).
@@ -4249,7 +4325,7 @@ impl Session {
             Delivery::Grapple => {
                 self.cast_magnet(slot, from, direction, &seen);
             }
-            Delivery::Melee => return self.swing(slot, intent.yaw, eye, direction),
+            Delivery::Melee => return self.swing(slot, instance, intent.yaw, from, direction),
             Delivery::Hitscan {
                 damage,
                 range_units,
@@ -4503,74 +4579,75 @@ impl Session {
         }
     }
 
-    // Cast the spray in short segments so cover interrupts the falling stream.
+    /// One tick of `slot`'s acid stream: it eats at the first part it meets, where the shooter saw
+    /// it, else leaves a pool on the ground it lands on.
     fn spray(&mut self, slot: usize, from: [f32; 3], direction: [i32; 3]) {
-        let mut step = aim::unit(direction).map(|d| d * 50.);
-        let mut end = from;
-        for _ in 0..20 {
-            step[1] -= 4.;
-            if let Some(hit) = self.world.cast_ray(end, step, |id| slot_of(id).is_none()) {
-                end = std::array::from_fn(|i| end[i] + step[i] * hit.fraction);
-                if hit.normal[1] > 0.55 {
-                    self.acid
-                        .retain(|p| p.owner != slot || !near_patch(p.at, end, 45.));
-                    if self.acid.len() >= 128 {
-                        self.acid.remove(0);
-                    }
-                    self.acid.push(AcidPatch {
-                        at: end,
-                        normal: hit.normal,
-                        owner: slot,
-                        expires: self.tick + 600,
-                    });
-                }
-                self.events.push(Event::Beam {
-                    weapon: Weapon::AcidSprayer,
-                    from,
-                    end,
-                    normal: hit.normal,
-                    struck: true,
-                });
-                return;
-            }
-            end = std::array::from_fn(|i| end[i] + step[i]);
-        }
+        let seen = self.seen_by(slot);
+        let fighters = seen.iter().map(|(other, _, parts)| (*other, parts));
+        let stream = stream(&self.world, from, direction, fighters);
         self.events.push(Event::Beam {
             weapon: Weapon::AcidSprayer,
             from,
-            end,
-            normal: [0.; 3],
-            struck: false,
+            end: stream.end,
+            normal: stream.normal,
+            struck: stream.landed || stream.met.is_some(),
         });
+        if let Some((victim, origin, step)) = stream.met {
+            let blows = seen
+                .iter()
+                .find(|(other, _, _)| *other == victim)
+                .map(|(_, _, parts)| parts.pierce(origin, step, ACID_STREAM_DAMAGE, 0))
+                .unwrap_or_default();
+            self.strike(victim, slot, &blows, Weapon::AcidSprayer);
+        } else if stream.landed && stream.normal[1] > 0.55 {
+            self.acid
+                .retain(|p| p.owner != slot || !near_patch(p.at, stream.end, 45.));
+            if self.acid.len() >= 128 {
+                self.acid.remove(0);
+            }
+            self.acid.push(AcidPatch {
+                at: stream.end,
+                normal: stream.normal,
+                owner: slot,
+                expires: self.tick + 600,
+            });
+        }
     }
 
+    /// Every half second the pools eat at every part standing in one, where the part is
+    /// ([`Hitboxes::in_pool`]); a part in several takes the newest one's bite.
     fn corrode(&mut self) {
         self.acid.retain(|p| p.expires > self.tick);
         if self.acid.is_empty() || !self.tick.is_multiple_of(30) {
             return;
         }
+        let (radius, depth) = ACID_POOL_UNITS;
         for victim in 0..self.fighters.len() {
             let fighter = &self.fighters[victim];
             if !fighter.alive() {
                 continue;
             }
-            let feet = fighter.feet();
-            if let Some(patch) = self.acid.iter().rev().find(|p| {
-                p.owner != victim
-                    && !self.spared(victim, Some(p.owner))
-                    && near_patch(p.at, feet, 95.)
-            }) && let Some((index, at)) = fighter.hitboxes().nearest(patch.at)
-            {
-                self.strike(
-                    victim,
-                    patch.owner,
-                    &[Blow {
-                        index,
-                        damage: 8,
-                        at,
-                    }],
-                    Weapon::AcidSprayer,
-                );
+            let parts = fighter.hitboxes();
+            let mut bites: Vec<(usize, Blow)> = Vec::new();
+            for patch in self.acid.iter().rev() {
+                if patch.owner == victim || self.spared(victim, Some(patch.owner)) {
+                    continue;
+                }
+                for (index, at) in parts.in_pool(patch.at, patch.normal, radius, depth) {
+                    if bites.iter().all(|(_, blow)| blow.index != index) {
+                        bites.push((
+                            patch.owner,
+                            Blow {
+                                index,
+                                damage: ACID_POOL_DAMAGE,
+                                at,
+                            },
+                        ));
+                    }
+                }
+            }
+            for (owner, blow) in bites {
+                self.strike(victim, owner, &[blow], Weapon::AcidSprayer);
             }
         }
     }
@@ -4641,38 +4718,43 @@ impl Session {
         Ok(())
     }
 
-    /// `slot`'s energy blade swung toward `yaw` from `eye` (units): every fighter (where the
-    /// swinger saw it, like hitscan) and dummy it covers ([`melee::covers`]) and sees past the
-    /// arena is struck (a fighter on its part nearest the eye), shoved and hurt; a swing that
+    /// `slot`'s blade `instance` swung toward `yaw` from its `hilt` (units, where its mount carries
+    /// it): every fighter (where the swinger saw it, like hitscan) and dummy it covers
+    /// ([`melee::covers`]) with nothing of the arena between is struck (a fighter on its part
+    /// nearest the blade), shoved and hurt; a swing that
     /// strikes nobody may still spark on a wall within reach.
     fn swing(
         &mut self,
         slot: usize,
+        instance: Instance,
         yaw: u16,
-        eye: [f32; 3],
+        hilt: [f32; 3],
         direction: [i32; 3],
     ) -> Result<(), PhysicsError> {
         let swinger = &self.fighters[slot];
+        let edge = melee::edge(&swinger.build, instance.part);
         let body = body_of(swinger.slot);
-        let feet = swinger.feet();
-        let in_sight = |world: &World, center: [f32; 3]| {
-            let along = [0, 1, 2].map(|axis| center[axis] - eye[axis]);
+        let [x, _, z] = swinger.feet();
+        let in_sight = |world: &World, at: [f32; 3]| {
+            let along = [0, 1, 2].map(|axis| at[axis] - hilt[axis]);
             world
-                .cast_ray(eye, along, |hit| hit.0 < FIRST_PLAYER_BODY)
+                .cast_ray(hilt, along, |hit| hit.0 < FIRST_PLAYER_BODY)
                 .is_none()
         };
-        let covered = |center: [f32; 3]| melee::covers(feet, yaw, center);
+        let covered = |center: [f32; 3]| melee::covers([x, hilt[1], z], yaw, edge.reach, center);
         let fighters: Vec<(usize, Blow)> = self
             .seen_by(slot)
             .into_iter()
-            .filter(|(_, center, _)| covered(*center) && in_sight(&self.world, *center))
+            .filter(|(_, center, _)| covered(*center))
             .filter_map(|(other, _, parts)| {
-                let (index, at) = parts.nearest(eye)?;
+                let (index, at) = parts
+                    .nearest(hilt)
+                    .filter(|(_, at)| in_sight(&self.world, *at))?;
                 Some((
                     other,
                     Blow {
                         index,
-                        damage: melee::DAMAGE,
+                        damage: edge.damage,
                         at,
                     },
                 ))
@@ -4680,39 +4762,36 @@ impl Session {
             .collect();
         let dummies: Vec<(usize, [f32; 3])> = (0..self.dummies.len())
             .filter_map(|index| Some((index, self.dummies[index].center(&self.world)?)))
-            .filter(|(_, center)| covered(*center) && in_sight(&self.world, *center))
+            .filter(|(_, center)| {
+                covered(*center) && in_sight(&self.world, melee::contact(hilt, *center))
+            })
             .collect();
         let strike = |at: [f32; 3]| {
-            let normal = [eye[0] - at[0], 0.0, eye[2] - at[2]];
+            let normal = [hilt[0] - at[0], 0.0, hilt[2] - at[2]];
             let length = libm::hypotf(normal[0], normal[2]).max(f32::EPSILON);
             Event::Beam {
                 weapon: Weapon::EnergyBlade,
-                from: eye,
+                from: hilt,
                 end: at,
                 normal: normal.map(|axis| axis / length),
                 struck: true,
             }
         };
         if fighters.is_empty() && dummies.is_empty() {
-            let wall = weapons::trace(
-                &self.world,
-                eye,
-                direction,
-                melee::REACH_UNITS,
-                body,
-                |hit| hit.0 < FIRST_PLAYER_BODY,
-            );
+            let wall = weapons::trace(&self.world, hilt, direction, edge.reach, body, |hit| {
+                hit.0 < FIRST_PLAYER_BODY
+            });
             if let Some(hit) = wall.hit {
                 self.events.push(Event::Beam {
                     weapon: Weapon::EnergyBlade,
-                    from: eye,
+                    from: hilt,
                     end: wall.end,
                     normal: hit.normal,
                     struck: true,
                 });
                 // A placeable within reach takes the blade.
                 if let Some(index) = self.scenery.of_body(hit.body) {
-                    self.scenery.hurt(index, melee::DAMAGE);
+                    self.scenery.hurt(index, edge.damage);
                 }
             }
             return Ok(());
@@ -4723,9 +4802,9 @@ impl Session {
             self.strike(victim, slot, &[blow], Weapon::EnergyBlade);
         }
         for (index, center) in dummies {
-            let at = melee::contact(eye, center);
+            let at = melee::contact(hilt, center);
             self.events.push(strike(at));
-            self.hurt_dummy(index, slot, melee::DAMAGE, at);
+            self.hurt_dummy(index, slot, edge.damage, at);
         }
         Ok(())
     }

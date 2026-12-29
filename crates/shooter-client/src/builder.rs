@@ -808,6 +808,9 @@ pub const fn purpose(kind: &PartType) -> &'static str {
             Weapon::RailGun => "One hard shot that goes through parts.",
             Weapon::RocketLauncher => "Rockets that explode and push.",
             Weapon::Grapple => "Pulls the robot to what it hits.",
+            Weapon::EnergyBlade if kind.cells[2] > 2 => {
+                "A long, heavy cut. Swings with the blade key."
+            }
             Weapon::EnergyBlade => "A quick swing up close.",
             Weapon::Shotgun => "Two heavy blasts up close.",
             Weapon::PumpGun => "Eight shells, one blast at a time.",

@@ -421,6 +421,20 @@ pub fn muzzle(build: &Assembly, parts: &Hitboxes, instance: Instance) -> Option<
     })
 }
 
+/// Where the blade copy `blade` of `build` is in `parts` (its connected parts where they are), for
+/// a robot whose eye is at `eye`: a swing leaves its mount, not the eye. A blade held through a
+/// wall swings from the wall's near face, seen from the eye.
+#[must_use]
+pub fn hilt(build: &Assembly, parts: &Hitboxes, blade: Instance, eye: [f32; 3]) -> Option<Muzzle> {
+    parts.boxes.iter().find_map(|part| {
+        (build.parts().get(part.index)?.id == blade.part).then_some(Muzzle {
+            mount: eye,
+            at: part.center,
+            axis: None,
+        })
+    })
+}
+
 /// The yaw and pitch (up positive) nearest a direction, or `None` for the zero vector.
 #[must_use]
 pub fn angles(direction: [f32; 3]) -> Option<(u16, i16)> {
