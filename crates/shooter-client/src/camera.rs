@@ -1,7 +1,8 @@
 //! The third-person follow camera and its reticle, the same on native and in the browser.
 //!
 //! Combat prefers the right shoulder. When blocked it slides across or above the robot,
-//! testing every offset with the simulation's [`shooter_sim::aim::clear_reach`]. Only
+//! testing every offset with the simulation's [`shooter_sim::aim::clear_reach`], a little ahead of
+//! the robot's way and the view's turn, and goes round or over the robot without a jump. Only
 //! presentation moves. The reticle still projects the shared aim solution from the new view.
 //!
 //! The camera picks the target, the weapon's muzzle fires ([`shooter_sim::aim`], Atlas
@@ -12,7 +13,7 @@
 //!
 //! The rig's client-side tuning lives here, in one place.
 
-use render_engine::glam::{Vec2, Vec3};
+use render_engine::glam::{Quat, Vec2, Vec3};
 use shooter_sim::aim;
 use shooter_sim::physics::World;
 
@@ -26,6 +27,31 @@ pub const COMBAT_FOV_Y: f32 = 1.09;
 pub const CLEARANCE: f32 = aim::CAMERA_CLEARANCE_UNITS * METRES_PER_UNIT;
 /// How fast the camera eases back out once the way clears (metres per second).
 pub const RECOVER: f32 = 6.0;
+/// How fast it draws in before a wall it is about to meet (metres per second).
+const DRAW_IN: f32 = 12.0;
+/// How far ahead it looks for one while the robot moves and the view turns (seconds), and how far
+/// round at most (radians).
+const LOOK_AHEAD: f32 = 0.3;
+const LOOK_ROUND: f32 = 0.7;
+/// How quickly it picks up speed (metres per second a second), and slows as it gets near (its
+/// speed in the distances left a second).
+const GATHER: f32 = 200.0;
+const EASE: f32 = 14.0;
+/// Where else it may stand when the usual place has cover in the way (right, up and back of the
+/// eye, metres), best first.
+const VIEWS: [Vec3; 11] = [
+    Vec3::new(0., 0.3, 1.8),
+    Vec3::new(-0.6, 0.3, 1.8),
+    Vec3::new(0.6, 1.2, 1.6),
+    Vec3::new(0., 1.4, 1.4),
+    Vec3::new(1.3, 0.4, 1.3),
+    Vec3::new(-1.3, 0.4, 1.3),
+    Vec3::new(0.9, 1.1, 0.08),
+    Vec3::new(-0.9, 1.1, 0.08),
+    Vec3::new(0., 1.4, 0.08),
+    Vec3::new(1.2, 0., 0.08),
+    Vec3::new(-1.2, 0., 0.08),
+];
 /// Closer than this (metres) to the eye, the local fighter is not drawn: the camera would be
 /// inside it.
 pub const HIDE_WITHIN: f32 = 0.6;
@@ -150,6 +176,18 @@ impl Handoff {
     }
 }
 
+/// `from` moved up to `step` toward `to` round the origin, never nearer it than the nearer of them.
+fn swing(from: Vec3, to: Vec3, step: f32) -> Vec3 {
+    let (near, far) = (from.length().max(HIDE_WITHIN), to.length());
+    let angle = from.angle_between(to);
+    if from.length() < 0.001 || far < 0.001 || angle < 0.001 {
+        return from.move_towards(to, step);
+    }
+    let turn = (step / near).min(angle);
+    let length = near + (far - near).clamp(-step, step) * (turn / angle);
+    from.normalize().rotate_towards(to.normalize(), turn) * length
+}
+
 /// The follow camera: how far along its boom it is, easing out after being pulled in.
 #[derive(Clone, Copy, Debug)]
 pub struct Follow {
@@ -158,6 +196,9 @@ pub struct Follow {
     offset: Option<Vec3>,
     obstruction: f32,
     previous_eye: Option<Vec3>,
+    previous_forward: Option<Vec3>,
+    // How fast the offset moves (metres per second).
+    pace: Vec3,
 }
 
 impl Default for Follow {
@@ -167,6 +208,8 @@ impl Default for Follow {
             offset: None,
             obstruction: 0.,
             previous_eye: None,
+            previous_forward: None,
+            pace: Vec3::ZERO,
         }
     }
 }
@@ -200,22 +243,38 @@ impl Follow {
         let offset = |v: Vec3| right * v.x + up * v.y - forward * v.z;
         let advance = aim::CAMERA_DISTANCE_UNITS * METRES_PER_UNIT - 1.8;
         let preferred = local(desired(eye, forward) - eye + forward * advance);
-        // Look a tenth of a second ahead when strafing toward a post or
-        // backing into cover. Never extrapolate a spawn or correction.
+        // Look a little ahead when strafing toward a post, backing into cover
+        // or turning a wall in behind. Never extrapolate a spawn or correction.
         let travel = eye - self.previous_eye.replace(eye).unwrap_or(eye);
         let ahead = if seconds > 0. && travel.length() < 0.4 {
-            (travel * (0.1 / seconds)).clamp_length_max(0.55)
+            (travel * (LOOK_AHEAD / seconds)).clamp_length_max(0.8)
         } else {
             Vec3::ZERO
         };
-        let clear_at = |origin: Vec3, v: Vec3| {
-            let Some(world) = world else { return v };
-            v.clamp_length_max(clear_reach(world, origin, origin + offset(v)))
+        let was = self.previous_forward.replace(forward).unwrap_or(forward);
+        let (axis, angle) = Quat::from_rotation_arc(was, forward).to_axis_angle();
+        let round = if seconds > 0. {
+            Quat::from_axis_angle(axis, (angle * LOOK_AHEAD / seconds).min(LOOK_ROUND))
+        } else {
+            Quat::IDENTITY
         };
-        let clear = |v| clear_at(eye, v);
+        let clear_at = |origin: Vec3, v: Vec3, round: Quat| {
+            let Some(world) = world else { return v };
+            // The test widens along the boom: a short one beside a wall reads tighter than the
+            // same way out at full length.
+            let reach = |v: Vec3| clear_reach(world, origin, origin + round * offset(v));
+            let short = reach(v);
+            if short >= v.length() - 0.001 || v.length() >= 1.7 {
+                return v.clamp_length_max(short);
+            }
+            v.clamp_length_max(short.max(reach(v.normalize_or_zero() * 1.8)))
+        };
+        let clear = |v| clear_at(eye, v, Quat::IDENTITY);
+        let moving = ahead.length_squared() > 0.0001 || round.w < 0.99999;
         let predicted = |v| {
-            if ahead.length_squared() > 0.0001 {
-                clear_at(eye + ahead, v)
+            if moving {
+                let halfway = clear_at(eye + ahead * 0.5, v, Quat::IDENTITY.slerp(round, 0.5));
+                clear_at(eye + ahead, halfway, round)
             } else {
                 v
             }
@@ -225,25 +284,13 @@ impl Follow {
             // A small preference for the current side prevents switching back
             // and forth at the edge of a pillar. Earlier candidates win ties.
             let score = |v: Vec3| {
-                let v = v.lerp(predicted(v), 0.55);
+                let v = v.lerp(predicted(v), 0.8);
                 v.z + 0.65 * v.length() + 0.55 * v.x.abs().min(0.6)
                     - 0.15 * v.distance(preferred)
                     - 0.2 * self.offset.map_or(0., |last| v.distance(last))
             };
             let mut best_score = score(best);
-            for candidate in [
-                Vec3::new(0., 0.3, 1.8),
-                Vec3::new(-0.6, 0.3, 1.8),
-                Vec3::new(0.6, 1.2, 1.6),
-                Vec3::new(0., 1.4, 1.4),
-                Vec3::new(1.3, 0.4, 1.3),
-                Vec3::new(-1.3, 0.4, 1.3),
-                Vec3::new(0.9, 1.1, 0.08),
-                Vec3::new(-0.9, 1.1, 0.08),
-                Vec3::new(0., 1.4, 0.08),
-                Vec3::new(1.2, 0., 0.08),
-                Vec3::new(-1.2, 0., 0.08),
-            ] {
+            for candidate in VIEWS {
                 let candidate = clear(candidate);
                 let value = score(candidate);
                 if value > best_score {
@@ -252,13 +299,47 @@ impl Follow {
                 }
             }
         }
-        // Recheck the interpolated boom. Two safe endpoints can straddle
-        // solid cover. Escape immediately if easing would enter the robot.
-        if let Some(last) = self.offset {
-            let eased = clear(last.move_towards(best, RECOVER * seconds));
-            if eased.length() >= HIDE_WITHIN || eased.length() >= best.length() {
-                best = eased;
-            }
+        // Draw in before the wall arrives rather than when it does.
+        best = best.clamp_length_max(predicted(best).length().max(HIDE_WITHIN * 1.2));
+        if let Some(last) = self.offset.filter(|_| seconds > 0.) {
+            // Straight there, else round the robot or over it where the straight way would enter
+            // it or meet cover (two safe endpoints can straddle solid cover).
+            let off = best.distance(last);
+            let fast = best.length() < last.length();
+            let step = if off < 0.01 {
+                off
+            } else {
+                (if fast { DRAW_IN } else { RECOVER }).min(off * EASE) * seconds
+            };
+            let straight = last.move_towards(best, step);
+            let way = [
+                straight,
+                swing(last, best, step),
+                swing(last, Vec3::Y * 1.4, step),
+            ]
+            .into_iter()
+            .find(|way| way.length() >= HIDE_WITHIN && clear(*way).distance(*way) < 0.001)
+            .unwrap_or(straight);
+            let wanted = (way - last) / seconds;
+            self.pace = if off < 0.01 {
+                wanted
+            } else {
+                self.pace.move_towards(wanted, GATHER * seconds)
+            };
+            let moved = clear(last + self.pace * seconds);
+            best = if moved.length() < HIDE_WITHIN {
+                // A wall left it no room: the nearest place that has some.
+                self.pace = Vec3::ZERO;
+                std::iter::once(preferred)
+                    .chain(VIEWS)
+                    .map(|view| clear(view.clamp_length_max(HIDE_WITHIN * 1.3)))
+                    .filter(|view| view.length() >= HIDE_WITHIN)
+                    .min_by(|a, b| a.distance(last).total_cmp(&b.distance(last)))
+                    .unwrap_or(moved)
+            } else {
+                self.pace = ((moved - last) / seconds).clamp_length_max(DRAW_IN);
+                moved
+            };
         }
         self.obstruction = (best.distance(preferred) / 0.6).min(1.);
         self.offset = Some(best);
@@ -742,6 +823,29 @@ mod tests {
                 );
                 assert!(clear_reach(&world, eye, camera) + 0.001 >= camera.distance(eye));
             }
+        }
+    }
+
+    /// Turning on the spot with a wall behind, the camera goes round or over the robot: never
+    /// through it, never across in a frame.
+    #[test]
+    fn turning_beside_a_wall_never_throws_the_camera_across() {
+        let world = world(&[([0, 200, -110], [500, 200, 10])]);
+        let eye = Vec3::new(0., 1.65, 0.);
+        let mut follow = Follow::default();
+        let mut last: Option<Vec3> = None;
+        for frame in 0..360 {
+            // There and back at up to 270° a second.
+            let yaw = 1.5 * (frame as f32 / 60. * std::f32::consts::PI).sin();
+            let forward = Vec3::new(yaw.sin(), 0., yaw.cos());
+            let at = follow.shoulder(Some(&world), eye, forward, 1. / 60.) - eye;
+            let (forward, right, up) = basis(forward);
+            let at = Vec3::new(at.dot(right), at.dot(up), -at.dot(forward));
+            assert!(at.length() >= HIDE_WITHIN, "{frame}: {at}");
+            if let Some(last) = last {
+                assert!(at.distance(last) < 0.3, "{frame}: {last} to {at}");
+            }
+            last = Some(at);
         }
     }
 
