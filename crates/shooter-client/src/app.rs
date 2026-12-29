@@ -3077,6 +3077,9 @@ impl App {
                 detail
             }
         });
+        if let (Some(gpu), Some(arena), Some(view)) = (&mut self.gpu, &mut self.arena, detail) {
+            arena.follow(&mut gpu.world, view);
+        }
         let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
         let drawn = match (&mut self.gpu, &mut self.robots) {
             (Some(gpu), Some(robots)) => robots.update_with_ghost(
@@ -3184,7 +3187,7 @@ impl App {
             .as_mut()
             .map(|effects| effects.lights(seconds, &rockets, &warnings))
             .unwrap_or_default();
-        // A station serving a robot lights up in its colour over its beacon (shooter#129).
+        // A station serving a robot lights up in its colour (shooter#129).
         #[allow(clippy::cast_precision_loss)]
         point_lights.extend(
             self.stations

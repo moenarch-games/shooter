@@ -56,7 +56,7 @@ impl View {
         Some(slot) != self.local && self.small(center, was_distant)
     }
 
-    pub(super) fn small(self, center: Vec3, was_distant: bool) -> bool {
+    pub(crate) fn small(self, center: Vec3, was_distant: bool) -> bool {
         self.below(center, 2., if was_distant { 80. } else { 60. })
     }
 
