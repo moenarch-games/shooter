@@ -712,7 +712,7 @@ mod tests {
             );
             // Beside the robot, its middle out of the pool: the side in it.
             let side = touched([130.0, ground, 0.0]);
-            assert!(side.iter().any(|index| locomotion(index)), "{name}");
+            assert!(side.iter().any(locomotion), "{name}");
             assert!(side.len() < under.len() || hull > 0, "{name}: {side:?}");
             // Above it, in a jump: nothing. And far off: nothing.
             assert!(touched([0.0, ground - 20.0, 0.0]).is_empty(), "{name}");
