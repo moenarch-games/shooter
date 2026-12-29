@@ -2332,11 +2332,11 @@ impl App {
                 // Armed or cancelled by its own key; the host decides.
                 destruct,
                 salvage: false,
+                first_person: self.menu.prefs.first_person,
                 rebuild: self
                     .controls
                     .take_collect()
                     .then_some(shooter_sim::salvage::Rebuild::Collect),
-                // Held within a station's reach, refills there (shooter#129); the host decides.
             }
         };
         let Some(game) = self.game.as_mut() else {
@@ -2671,7 +2671,19 @@ impl App {
         let (_, right, _) = camera::basis(forward);
         self.sounds.listen(eye.to_array(), right.to_array());
         self.sounds.pump();
-        let camera = self.follow.shoulder(game.world(), eye, forward, seconds);
+        // First person: from the eye, where the simulation then aims from too. Reassembling and dead
+        // the person sees the robot.
+        let first_person = self.menu.prefs.first_person
+            && !in_field
+            && game
+                .local_fighter()
+                .is_some_and(|(fighter, _)| fighter.alive());
+        let camera = if first_person {
+            self.follow.reset();
+            eye
+        } else {
+            self.follow.shoulder(game.world(), eye, forward, seconds)
+        };
         // Precision aim (shooter#132): only with the pointer captured, like every other action.
         let optic = game
             .local_fighter()
@@ -2829,7 +2841,9 @@ impl App {
         let mut fighters: Vec<FighterView> = alive
             .map(|me| FighterView {
                 // Not drawn while the camera is pulled into it.
-                center: (in_field || self.follow.reach() >= camera::HIDE_WITHIN)
+                center: (in_field
+                    || (first_person && self.robots.is_some())
+                    || (!first_person && self.follow.reach() >= camera::HIDE_WITHIN))
                     .then(|| center * METRES_PER_UNIT),
                 eye_above_center: eye_above_center * METRES_PER_UNIT,
                 forward,
@@ -3002,6 +3016,7 @@ impl App {
                     others: &seen,
                     camera,
                     forward,
+                    first_person,
                 }))
             }
             _ => None,
@@ -3105,6 +3120,13 @@ impl App {
                 forward: orbit.forward,
                 fov: orbit.fov,
             }
+        } else if first_person {
+            let end = camera::View {
+                offset: camera - pivot,
+                forward,
+                fov: self.precision.fov_y(),
+            };
+            sweep.map_or(end, |s| s.toward(end, pivot, game.world()))
         } else {
             let aim = reticle
                 .as_ref()
@@ -3133,6 +3155,9 @@ impl App {
             arena.follow(&mut gpu.world, view);
         }
         let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
+        if let Some(robots) = &mut self.robots {
+            robots.unseen = local.filter(|_| first_person && sweep.is_none());
+        }
         let drawn = match (&mut self.gpu, &mut self.robots) {
             (Some(gpu), Some(robots)) => robots.update_with_ghost(
                 &mut gpu.world,

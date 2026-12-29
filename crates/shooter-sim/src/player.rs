@@ -100,6 +100,9 @@ pub struct Intent {
     pub salvage: bool,
     /// An exact loose item and socket, or a leaf to drop, consumed once.
     pub rebuild: Option<crate::salvage::Rebuild>,
+    /// It is played in first person: its shots go where the eye looks, not the shoulder camera
+    /// ([`crate::aim::aimed_from`]).
+    pub first_person: bool,
     /// What the person's control layout tells the robot's actuators this tick (Atlas D2.i70.7,
     /// [`crate::bindings`]): its joints, legs, wheels and tracks. The host keeps only commands
     /// its connected actuators take ([`crate::bindings::Motors::controls`]); the rest stand at
@@ -131,6 +134,7 @@ impl Intent {
         destruct: false,
         salvage: false,
         rebuild: None,
+        first_person: false,
         motors: crate::bindings::Motors::REST,
         triggers: Triggers::NONE,
     };

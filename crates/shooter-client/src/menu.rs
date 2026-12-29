@@ -290,6 +290,8 @@ pub enum Target {
     Slower,
     Faster,
     Graphics(Graphics),
+    /// Sees the match from the robot's eye, or over its shoulder.
+    FirstPerson(bool),
     /// Shows or hides the advanced developer connection.
     Advanced,
     Url,
@@ -311,6 +313,7 @@ impl Target {
     fn name(self) -> String {
         match self {
             Self::Graphics(graphics) => graphics.name().to_owned(),
+            Self::FirstPerson(first) => format!("View:{}", if first { "first" } else { "third" }),
             Self::Bots(bots) => format!("Bots:{}", if bots { "yes" } else { "no" }),
             Self::Map(index) => format!("Map:{}", PRACTICE_MAPS[index]),
             Self::Rebind(index) => format!("Rebind:{}", REBINDABLE[index]),
@@ -948,12 +951,23 @@ impl Menu {
                     ));
                     x += width + 8.0;
                 }
-                targets.push((rows.control(4, 340.0), Target::Advanced));
+                let row = rows.control(4, 380.0);
+                let width = (row.width - 8.0) / 2.0;
+                for (index, first) in [false, true].into_iter().enumerate() {
+                    let x = if index == 0 {
+                        row.x
+                    } else {
+                        row.x + width + 8.0
+                    };
+                    let rect = Rect::new(x, row.y, width, row.height);
+                    targets.push((rect, Target::FirstPerson(first)));
+                }
+                targets.push((rows.control(5, 340.0), Target::Advanced));
                 if self.advanced {
                     let wide = rows.room.min(520.0);
-                    targets.push((rows.control(5, wide), Target::Url));
-                    targets.push((rows.control(6, wide), Target::Certificate));
-                    targets.push((rows.control(7, 220.0), Target::Connect));
+                    targets.push((rows.control(6, wide), Target::Url));
+                    targets.push((rows.control(7, wide), Target::Certificate));
+                    targets.push((rows.control(8, 220.0), Target::Connect));
                 }
                 targets
             }
@@ -1065,7 +1079,7 @@ impl Menu {
                 label_x: left,
                 control_x: left,
                 top: 100.0,
-                step: 72.0,
+                step: 69.0,
                 label_above: true,
                 room: self.width() - 2.0 * left,
             }
@@ -1074,7 +1088,7 @@ impl Menu {
                 label_x: left,
                 control_x: left + 260.0,
                 top: 112.0,
-                step: 70.0,
+                step: 62.0,
                 label_above: false,
                 room: self.width() - left - 260.0 - left,
             }
@@ -1324,6 +1338,10 @@ impl Menu {
                 self.prefs.graphics_chosen = true;
                 self.save();
             }
+            Target::FirstPerson(first) => {
+                self.prefs.first_person = first;
+                self.save();
+            }
             Target::Advanced => self.advanced = !self.advanced,
             Target::Connect => return self.connect(),
             Target::Controls => self.open(Screen::Controls),
@@ -1466,6 +1484,7 @@ impl Menu {
             "sensitivity": self.prefs.sensitivity,
             "graphics": self.prefs.graphics.name(),
             "graphicsPending": self.graphics_pending,
+            "firstPerson": self.prefs.first_person,
             "handling": if self.prefs.custom_chosen && self.prefs.custom.is_some() {
                 "custom"
             } else {
@@ -1980,8 +1999,19 @@ impl Menu {
                         self.prefs.graphics == graphics,
                     );
                 }
+                Target::FirstPerson(first) => {
+                    if !first {
+                        rows.label(painter, 4, "View");
+                    }
+                    let name = if first {
+                        "First person"
+                    } else {
+                        "Third person"
+                    };
+                    button(painter, rect, name, lit, self.prefs.first_person == first);
+                }
                 Target::Advanced => {
-                    rows.label(painter, 4, "Advanced");
+                    rows.label(painter, 5, "Advanced");
                     let label = if self.advanced {
                         "Hide developer connection"
                     } else {
@@ -1990,7 +2020,7 @@ impl Menu {
                     button(painter, rect, label, lit, false);
                 }
                 Target::Url => {
-                    rows.label(painter, 5, "Match URL");
+                    rows.label(painter, 6, "Match URL");
                     let url = (!self.url.is_empty()).then_some(self.url.as_str());
                     self.field(
                         painter,
@@ -2002,7 +2032,7 @@ impl Menu {
                     );
                 }
                 Target::Certificate => {
-                    rows.label(painter, 6, "Certificate");
+                    rows.label(painter, 7, "Certificate");
                     let placeholder = if cfg!(target_arch = "wasm32") {
                         "SHA-256 of a development host's (optional)"
                     } else {
@@ -2725,6 +2755,11 @@ mod tests {
                 Prefs::load(store.as_ref()).graphics_chosen,
                 "Standard was picked"
             );
+            assert!(!menu.prefs.first_person, "third person unless chosen");
+            click(&mut menu, Target::FirstPerson(true));
+            assert!(Prefs::load(store.as_ref()).first_person);
+            click(&mut menu, Target::FirstPerson(false));
+            assert!(!Prefs::load(store.as_ref()).first_person);
             click(&mut menu, Target::Advanced);
             for (rect, target) in menu.targets() {
                 if let Target::Graphics(graphics) = target {

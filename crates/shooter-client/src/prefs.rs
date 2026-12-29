@@ -1,5 +1,5 @@
 //! The person's preferences, set in the main menu's Settings ([`crate::menu`], shooter#154): the
-//! name, graphics and look sensitivity. Each is one small value under
+//! name, graphics, view and look sensitivity. Each is one small value under
 //! its own key, kept where this client keeps such things: natively a file per key in the config
 //! directory's `shooter/` (`$XDG_CONFIG_HOME`, else `~/.config`, or `%APPDATA%`; the name in
 //! `shooter/name`, as `--name` has always remembered it), in the browser the page's
@@ -183,6 +183,8 @@ impl Graphics {
 }
 
 const GRAPHICS: &str = "graphics";
+const VIEW: &str = "view";
+const FIRST_PERSON: &str = "first-person";
 const NAME: &str = "name";
 const SENSITIVITY: &str = "sensitivity";
 const KEYS: &str = "keys";
@@ -199,6 +201,8 @@ pub struct Prefs {
     /// The person picked [`Self::graphics`] in Settings. Until then it is the default, which a
     /// slow WebGL match lowers for the session ([`crate::app`]) without saving it.
     pub graphics_chosen: bool,
+    /// Matches are seen from the robot's eye rather than over its shoulder.
+    pub first_person: bool,
     /// The name they play under online ([`shooter_sim::names::sanitize`]d); none: the host
     /// shows "Player N".
     pub name: Option<String>,
@@ -222,6 +226,7 @@ impl Default for Prefs {
         Self {
             graphics: Graphics::default(),
             graphics_chosen: false,
+            first_person: false,
             name: None,
             sensitivity: SENSITIVITY_DEFAULT,
             keys: Keymap::default(),
@@ -249,6 +254,9 @@ impl Prefs {
         Self {
             graphics: graphics.unwrap_or_default(),
             graphics_chosen: graphics.is_some(),
+            first_person: store
+                .read(VIEW)
+                .is_some_and(|view| view.trim() == FIRST_PERSON),
             name: store
                 .read(NAME)
                 .and_then(|name| shooter_sim::names::sanitize(&name)),
@@ -291,6 +299,7 @@ impl Prefs {
                 Graphics::Potato => "potato",
             }),
         )?;
+        store.write(VIEW, self.first_person.then_some(FIRST_PERSON))?;
         store.write(NAME, self.name.as_deref())?;
         store.write(KEYS, self.keys.text().as_deref())?;
         let chosen = if self.custom_chosen && self.custom.is_some() {

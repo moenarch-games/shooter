@@ -547,14 +547,45 @@ pub fn aimed<'a>(
     scenery: impl Fn(BodyId) -> bool + Copy,
     fighters: impl IntoIterator<Item = (usize, &'a Hitboxes)>,
 ) -> Shot {
-    let aim = aim_for_muzzles(world, eye, yaw, pitch, owner, scenery, fighters);
+    aimed_from(
+        false, world, eye, muzzle, yaw, pitch, owner, scenery, fighters,
+    )
+}
+
+/// As [`aimed`], from the view the person plays in: in first person (owner, 2026-12-29) the camera
+/// is the eye itself.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn aimed_from<'a>(
+    first_person: bool,
+    world: &World,
+    eye: [f32; 3],
+    muzzle: Option<Muzzle>,
+    yaw: u16,
+    pitch: i16,
+    owner: BodyId,
+    scenery: impl Fn(BodyId) -> bool + Copy,
+    fighters: impl IntoIterator<Item = (usize, &'a Hitboxes)>,
+) -> Shot {
+    let aim = aim_for_muzzles(
+        first_person,
+        world,
+        eye,
+        yaw,
+        pitch,
+        owner,
+        scenery,
+        fighters,
+    );
     aim(muzzle)
 }
 
 /// Pick the camera target once for all guns sharing the same eye, aim and
 /// view of the fighters. Each barrel still checks its own cover and cone.
 /// Resolve a fresh aim for a shot with different spread or a different view.
+#[allow(clippy::too_many_arguments)]
 pub fn aim_for_muzzles<'a>(
+    first_person: bool,
     world: &World,
     eye: [f32; 3],
     yaw: u16,
@@ -565,7 +596,11 @@ pub fn aim_for_muzzles<'a>(
 ) -> impl Fn(Option<Muzzle>) -> Shot {
     let direction = weapons::aim(yaw, pitch);
     let forward = unit(direction);
-    let camera = camera(world, eye, direction);
+    let camera = if first_person {
+        eye
+    } else {
+        camera(world, eye, direction)
+    };
     let target = target(
         world,
         camera,
@@ -898,6 +933,39 @@ mod tests {
         length(sub(a, b)) < 1e-3
     }
 
+    /// In first person the target is what the eye looks at, near and far; over the shoulder it is
+    /// off to the side of that up close.
+    #[test]
+    fn first_person_shots_go_where_the_eye_looks() {
+        let session = crate::Session::new(crate::Arena::greybox_yard()).unwrap();
+        let me = session.local();
+        let eye = me.eye();
+        for (yaw, pitch) in [(0, 0), (9_000, -3_000), (40_000, 1_500), (52_000, -6_000)] {
+            let target = |first_person| {
+                aimed_from(
+                    first_person,
+                    &session.world,
+                    eye,
+                    None,
+                    yaw,
+                    pitch,
+                    crate::session::body_of(0),
+                    |_| true,
+                    std::iter::empty(),
+                )
+                .target
+                .end
+            };
+            let forward = unit(weapons::aim(yaw, pitch));
+            let off = |end: [f32; 3]| {
+                let along = sub(end, eye);
+                length(sub(along, scale(forward, dot(along, forward))))
+            };
+            assert!(off(target(true)) < 0.5, "{yaw} {pitch}");
+            assert!(off(target(false)) > 5.0, "{yaw} {pitch}");
+        }
+    }
+
     #[test]
     fn one_camera_hit_serves_every_barrel_but_cover_stops_only_the_near_one() {
         use crate::physics::{RigidBody, Vec3i};
@@ -917,6 +985,7 @@ mod tests {
             true
         };
         let aim = aim_for_muzzles(
+            false,
             &world,
             [0., 165., 0.],
             0,

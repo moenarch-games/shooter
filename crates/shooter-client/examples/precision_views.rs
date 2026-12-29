@@ -145,6 +145,7 @@ fn shoot(
         others: &[],
         camera,
         forward,
+        first_person: false,
     });
     println!(
         "{}: {:?}",

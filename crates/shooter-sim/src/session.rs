@@ -2635,7 +2635,8 @@ impl Session {
                     {
                         // Against the arena alone, so a predicting client, which has no
                         // others, leans its robot as the host does.
-                        let point = aim::aimed(
+                        let point = aim::aimed_from(
+                            fighter.intent.first_person,
                             &self.world,
                             fighter.eye(),
                             None,
@@ -4113,7 +4114,8 @@ impl Session {
                             .map_or((me.intent.yaw, me.intent.pitch), |&(_, _, yaw, pitch)| {
                                 (yaw, pitch)
                             });
-                        let shot = aim::aimed(
+                        let shot = aim::aimed_from(
+                            me.intent.first_person,
                             &self.world,
                             me.firing_eye.unwrap_or_else(|| me.eye()),
                             Some(muzzle),
@@ -4216,7 +4218,8 @@ impl Session {
     fn aim_point(&self, slot: usize) -> aim::Point {
         let fighter = &self.fighters[slot];
         let seen = self.seen_by(slot);
-        let target = aim::aimed(
+        let target = aim::aimed_from(
+            fighter.intent.first_person,
             &self.world,
             fighter.eye(),
             None,
@@ -4289,7 +4292,8 @@ impl Session {
             .push((instance.part, tube, yaw, pitch));
         let shooter = &self.fighters[slot];
         let seen = self.seen_by(slot);
-        let shot = aim::aimed(
+        let shot = aim::aimed_from(
+            intent.first_person,
             &self.world,
             eye,
             muzzle,

@@ -46,6 +46,10 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 58: an input says whether it is played in first person and no longer holds resupply. Robots
+/// refill standing still, are faster on more legs and wheels, swing blades where they are mounted,
+/// carry what their magnet brings, drop what they lose to the ground and stay inside the map; acid
+/// eats the parts in it, rockets hurt less, and there is an energy sword.
 /// 57: snapshots carry the mass a refitted robot started its life with, and a live build may be
 /// past the build points.
 /// 56: a pickup pad holds a module, a catalog part or ammunition.
@@ -105,7 +109,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 57;
+pub const WIRE_VERSION: u8 = 58;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -986,7 +990,7 @@ pub fn encode_input(
         Some(Rebuild::Drop(_)) => 4,
         Some(Rebuild::Mount { .. }) => 8,
     };
-    out.u8(u8::from(intent.salvage) | edit);
+    out.u8(u8::from(intent.salvage) | u8::from(intent.first_person) << 1 | edit);
     match intent.rebuild {
         None => (),
         Some(Rebuild::Collect) => (),
@@ -1035,10 +1039,10 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
     let yaw = input.u16()?;
     let pitch = i16::from_le_bytes(input.take()?);
     let flags = input.u8()?;
-    // The salvage press and a rebuild order.
+    // The salvage press, the view and a rebuild order.
     let presses = input.u8()?;
     use crate::salvage::Rebuild;
-    let rebuild = match presses & !1 {
+    let rebuild = match presses & !3 {
         0 => None,
         12 => Some(Rebuild::Collect),
         16 => Some(Rebuild::Store(PartId(input.u8()?))),
@@ -1050,7 +1054,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         }),
         _ => return Err(WireError::Malformed("unknown input flag")),
     };
-    let salvage = presses & 1 != 0;
+    let (salvage, first_person) = (presses & 1 != 0, presses & 2 != 0);
     let select = input.select()?;
     let repair = match input.u8()? {
         NONE => None,
@@ -1081,6 +1085,7 @@ pub fn decode_input(bytes: &[u8]) -> Result<Command, WireError> {
         grapple: flags & GRAPPLE != 0,
         destruct: flags & DESTRUCT != 0,
         salvage,
+        first_person,
         rebuild,
         select,
         repair,

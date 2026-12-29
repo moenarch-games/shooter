@@ -975,6 +975,7 @@ pub fn scripted_intent(index: u8, tick: u32) -> Intent {
         // No salvage claims: the scripted match keeps its replays (shooter#184 tests claim).
         salvage: false,
         rebuild: None,
+        first_person: false,
         // A weapon group: the parts 7 to 12 asked to fire together for 0.75 s every 4 s
         // (shooter#127; the twin rail's two rail guns at once, the rocket pod staggered by its
         // salvo limit, refused where a part is no gun).

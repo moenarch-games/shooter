@@ -888,6 +888,7 @@ impl Bot {
             destruct: false,
             salvage: false,
             rebuild: None,
+            first_person: false,
             // The session resolves its build's preset from its movement ([`crate::bindings`]).
             motors: crate::bindings::Motors::REST,
         }

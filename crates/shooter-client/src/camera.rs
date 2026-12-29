@@ -483,6 +483,8 @@ pub struct Aiming<'a> {
     pub others: &'a [(usize, shooter_sim::damage::Hitboxes)],
     pub camera: Vec3,
     pub forward: Vec3,
+    /// Seen from the eye itself: the target is straight ahead of it.
+    pub first_person: bool,
 }
 
 impl Reticle {
@@ -512,6 +514,7 @@ impl Reticle {
         };
         let others = || aiming.others.iter().map(|(slot, parts)| (*slot, parts));
         let aim_gun = aim::aim_for_muzzles(
+            aiming.first_person,
             aiming.world,
             aiming.eye,
             aiming.yaw,
@@ -1098,6 +1101,7 @@ mod tests {
                 others: &[],
                 camera,
                 forward,
+                first_person: false,
             };
             let single = |gun| {
                 let mut muzzle = me.muzzle(gun).unwrap();
