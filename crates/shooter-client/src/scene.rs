@@ -205,8 +205,16 @@ fn build_inner(
         }
     };
     module_pads(world, arena, &mut instances);
-    stations(world, arena, &mut instances);
-    DrawnArena { placed, instances }
+    let machines = match art {
+        Some(art) => art.stations(world, arena, &mut instances),
+        None if !crate::stations::any(arena) => Vec::new(),
+        None => crate::stations::StationArt::new(world).draw(world, arena, &mut instances),
+    };
+    DrawnArena {
+        placed,
+        instances,
+        machines,
+    }
 }
 
 /// A resupply station's colour (shooter#129): energy cyan, fuel amber, ammunition red.
@@ -216,62 +224,6 @@ pub const fn station_tint(resource: shooter_sim::resupply::Resource) -> Vec3 {
         shooter_sim::resupply::Resource::Energy => Vec3::new(0.25, 0.8, 1.0),
         shooter_sim::resupply::Resource::Fuel => Vec3::new(1.0, 0.62, 0.12),
         shooter_sim::resupply::Resource::Ammo => Vec3::new(1.0, 0.28, 0.22),
-    }
-}
-
-/// A station beacon's height and post width (metres): it stands at the plate's back corner.
-const BEACON_HEIGHT: f32 = 2.4;
-const BEACON_WIDTH: f32 = 0.22;
-/// Its glow (cd/m², like the jump pads' plates).
-const BEACON_NITS: f32 = 3_000.0;
-
-/// The resupply stations (shooter#129): a plate as wide as the station's reach in its resource's
-/// colour, and a glowing beacon post at its corner, seen from across the map. Maps with a kit station already have the housing and indicator.
-fn stations(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
-    #[allow(clippy::cast_precision_loss)]
-    let reach = shooter_sim::resupply::REACH_UNITS as f32 * METRES_PER_UNIT;
-    let plate = floor_plate(world, reach);
-    // One pair of materials per resource, so that a map's stations draw in batches.
-    let mut finishes = std::collections::BTreeMap::new();
-    let post = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
-        BEACON_WIDTH,
-        BEACON_HEIGHT,
-        BEACON_WIDTH,
-    ))));
-    for station in &arena.stations {
-        let c = station.center;
-        if arena
-            .placements
-            .iter()
-            .any(|p| p.at == c && p.module.key().starts_with("arena.station-"))
-        {
-            continue;
-        }
-        let rgb = station_tint(station.resource);
-        let (floor, glow) = *finishes.entry(station.resource).or_insert_with(|| {
-            (
-                material(world, (rgb * 0.35).to_array(), 0.5),
-                world.add_material(&glowing(rgb, BEACON_NITS)),
-            )
-        });
-        let center = metres(station.center);
-        instances.push(world.add_instance(Instance {
-            mesh: plate,
-            material: floor,
-            world_from_local: Mat4::from_translation(center + Vec3::Y * (PAD_THICKNESS / 2.0)),
-            skin: None,
-        }));
-        let corner = Vec3::new(
-            reach - BEACON_WIDTH,
-            BEACON_HEIGHT / 2.0,
-            reach - BEACON_WIDTH,
-        );
-        instances.push(world.add_instance(Instance {
-            mesh: post,
-            material: glow,
-            world_from_local: Mat4::from_translation(center + corner),
-            skin: None,
-        }));
     }
 }
 
@@ -289,7 +241,7 @@ pub struct ZoneMarker {
 const ZONE_SEGMENTS: usize = 36;
 const ZONE_POSTS_EVERY: usize = 6;
 const ZONE_POST_HEIGHT: f32 = 1.0;
-/// The ring's glow (cd/m²), dimmer than a station's beacon.
+/// The ring's glow (cd/m²), dimmer than a station's lights.
 const ZONE_NITS: f32 = 1_500.0;
 
 /// The ring's colour while `holder` has the zone.
@@ -399,9 +351,18 @@ impl ZoneMarker {
 pub struct DrawnArena {
     pub placed: Option<Placed>,
     instances: Vec<InstanceId>,
+    /// The resupply stations' machines, among the instances.
+    machines: Vec<crate::stations::Machine>,
 }
 
 impl DrawnArena {
+    /// Draws the stations' machines as coarsely as `view` leaves them small.
+    pub(crate) fn follow(&mut self, world: &mut World, view: crate::robots::detail::View) {
+        for machine in &mut self.machines {
+            machine.follow(world, view);
+        }
+    }
+
     /// Takes the arena's instances out of `world` (its meshes and materials stay uploaded).
     pub fn remove(self, world: &mut World) {
         let placed = self.placed.iter().flat_map(Placed::instances);
@@ -718,7 +679,7 @@ pub struct Actors {
     gun_mark_materials: [MaterialId; 3],
 }
 
-fn glowing(rgb: Vec3, nits: f32) -> StandardMaterial {
+pub(crate) fn glowing(rgb: Vec3, nits: f32) -> StandardMaterial {
     StandardMaterial {
         base_color: rgb.extend(1.0),
         emissive: rgb * nits,
@@ -1403,24 +1364,7 @@ mod tests {
     #[test]
     fn floor_plates_share_finishes_and_cast_no_shadow() {
         let mut arena = MapId::Drydock.arena();
-        // The kit's own station housings replace the plates of the stations they stand on.
-        arena.placements.clear();
-        assert!(arena.stations.len() > 3);
         let mut world = World::engine(render_engine::world::World::mirrored());
-        let mut placed = Vec::new();
-        super::stations(&mut world, &arena, &mut placed);
-        assert_eq!(placed.len(), arena.stations.len() * 2);
-        for pair in placed.chunks(2) {
-            assert!(!world.casts_shadow(pair[0]), "the plate");
-            assert!(world.casts_shadow(pair[1]), "the beacon's post");
-        }
-        let resources: std::collections::HashSet<_> = arena
-            .stations
-            .iter()
-            .map(|station| station.resource)
-            .collect();
-        assert_eq!(batches(&world, &placed), resources.len() * 2);
-
         arena.module_pads.extend_from_within(..);
         let mut pads = Vec::new();
         super::module_pads(&mut world, &arena, &mut pads);

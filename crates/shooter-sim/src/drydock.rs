@@ -741,7 +741,7 @@ impl Arena {
             .chain(west_repairs.iter().copied().map(turned))
             .chain(rooms.anchors)
             .collect();
-        Self {
+        resupply::housed(Self {
             half_size: HALF_SIZE,
             pieces,
             pads,
@@ -775,6 +775,6 @@ impl Arena {
                     },
                 ],
             ),
-        }
+        })
     }
 }

@@ -46,6 +46,7 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 55: the resupply stations' machines are solid, which moves the breakable pieces' body IDs.
 /// 54: arms that do not rest upright with their gun ahead have no yaw stops, and on
 /// wheels and tracks faster hinges, which changes prediction.
 /// 53: arms aim past nearby scenery, turn all the way round on wheels and tracks and brake without
@@ -101,7 +102,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 54;
+pub const WIRE_VERSION: u8 = 55;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;

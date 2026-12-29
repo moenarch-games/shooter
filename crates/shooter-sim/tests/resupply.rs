@@ -14,7 +14,7 @@ use shooter_sim::resupply::{
 };
 use shooter_sim::robot::{Ammo, Assembly, BETA, PartId, STANDARD};
 use shooter_sim::wire::{decode_input, decode_snapshot, encode_input, encode_snapshot};
-use shooter_sim::{Arena, Input, Intent, MapId, Rules, Session, Spawn};
+use shooter_sim::{Arena, Input, Intent, MapId, Piece, Rules, Session, Spawn};
 
 const PEOPLE: [u32; 3] = [1, 2, 3];
 const SHELLS: usize = Ammo::Shells.index();
@@ -497,5 +497,131 @@ fn provision_matches_the_map_and_restarts_with_fresh_stock() {
         }
         assert_eq!(game.local().fuel, fuel);
         assert_eq!(game.salvage.len(), count);
+    }
+}
+
+/// Each open station's machine is solid, has room where it stands, has its deck under it, leaves
+/// the pads, pickups, spawns, bot points and lifts free, and stands alike on either half.
+#[test]
+fn machines_are_solid_and_stand_clear() {
+    use shooter_sim::resupply::{BACK, FRONT, HALF_WIDTH, HEIGHT};
+    let mut backed = 0;
+    for map in MapId::ALL {
+        let arena = map.arena();
+        let kit = matches!(map, MapId::Split | MapId::Cargo);
+        let world = arena.build_world(shooter_sim::player::GRAVITY).unwrap();
+        for station in &arena.stations {
+            let Some(side) = station.back(&arena) else {
+                assert!(kit, "{map}: no machine at {station:?}");
+                continue;
+            };
+            assert!(!kit, "{map}: two housings at {station:?}");
+            let c = station.center;
+            let within = |at: Vec3i, half: Vec3i, room: &Piece| {
+                (at.x - room.center().x).abs() < half.x + room.half().x
+                    && (at.y - room.center().y).abs() < half.y + room.half().y
+                    && (at.z - room.center().z).abs() < half.z + room.half().z
+            };
+            let room = station.beside(side, HALF_WIDTH, [FRONT, BACK], [10, HEIGHT]);
+            let inside = arena
+                .pieces
+                .iter()
+                .filter(|piece| within(piece.center(), piece.half(), &room))
+                .count();
+            assert_eq!(inside, 2, "{map}: {station:?} on {side:?} is not alone");
+            let robot = Vec3i::new(60, 90, 60);
+            for at in arena
+                .bot_points()
+                .into_iter()
+                .chain(arena.module_pads.iter().map(|pad| pad.center))
+                .chain(arena.pads.iter().map(|pad| pad.center))
+            {
+                assert!(!within(at, robot, &room), "{map}: {station:?} on {at:?}");
+            }
+            for piece in arena.machinery.pieces() {
+                let shaft = Vec3i::new(piece.half().x, 1_000, piece.half().z);
+                assert!(
+                    !within(piece.center(), shaft, &room),
+                    "{map}: {station:?} in {piece:?}"
+                );
+            }
+            if c.y > 0 {
+                let edge = station.beside(side, 1, [BACK - 10, BACK], [-20, 0]);
+                assert!(
+                    arena
+                        .pieces
+                        .iter()
+                        .any(|piece| within(piece.center(), piece.half(), &edge)),
+                    "{map}: {station:?} off its deck"
+                );
+            }
+            backed += usize::from(
+                arena
+                    .pieces
+                    .iter()
+                    .filter(|piece| {
+                        let behind = station.beside(side, 1, [BACK, BACK + 80], [30, 90]);
+                        within(piece.center(), piece.half(), &behind)
+                    })
+                    .count()
+                    > 0,
+            );
+            // A shot from the pad's middle stops at the cabinet and, over it, at the sign.
+            for (up, far) in [(100, 130.), (220, 176.)] {
+                #[allow(clippy::cast_precision_loss)]
+                let (eye, ray) = (
+                    [c.x, c.y + up, c.z].map(|v| v as f32),
+                    [side.x * 300, 0, side.z * 300].map(|v| v as f32),
+                );
+                let hit = world.cast_ray(eye, ray, |_| true).expect("a hit");
+                assert!((hit.fraction * 300. - far).abs() < 1., "{map}: {hit:?}");
+            }
+            if !map.is_hall() {
+                let twin = Station {
+                    center: Vec3i::new(-c.x, c.y, -c.z),
+                    ..*station
+                };
+                assert_eq!(
+                    twin.back(&arena),
+                    Some(Vec3i::new(-side.x, 0, -side.z)),
+                    "{map}: {station:?}"
+                );
+            }
+        }
+    }
+    assert!(backed > 0, "none stands against a wall");
+}
+
+/// A robot walking from the pad's middle into the machine stops at it and still refills there.
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn a_machine_stops_a_robot_within_its_reach() {
+    for map in [MapId::ProvingCell, MapId::AssemblyWorks, MapId::Terminal] {
+        let mut game = Session::on_map(map, Rules::solo()).unwrap();
+        for index in 0..game.arena.stations.len() {
+            let station = game.arena.stations[index];
+            let side = station.back(&game.arena).unwrap();
+            let c = station.center;
+            game.stand(0, [c.x, c.y + 1, c.z].map(|v| v as f32))
+                .unwrap();
+            let walk = Intent {
+                yaw: shooter_sim::trig::yaw_from_vector(side.x, side.z).unwrap(),
+                forward: i8::MAX,
+                ..HOLD
+            };
+            for _ in 0..120 {
+                game.tick(walk).unwrap();
+            }
+            let feet = game.local().feet();
+            let out =
+                (feet[0] - c.x as f32) * side.x as f32 + (feet[2] - c.z as f32) * side.z as f32;
+            assert!((60. ..=101.).contains(&out), "{map}: {station:?} at {out}");
+            let feet = feet.map(|v| v as i32);
+            assert!(
+                station
+                    .reach(Vec3i::new(feet[0], feet[1], feet[2]))
+                    .is_some()
+            );
+        }
     }
 }
