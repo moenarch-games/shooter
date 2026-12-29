@@ -583,8 +583,8 @@ pub mod online {
             self.predictor.as_ref()?.map
         }
 
-        /// The predictor for the map `snapshot` names, made (or remade, if the map is another)
-        /// on the first snapshot.
+        /// The predictor for the map `snapshot` names, made on the first snapshot and remade when
+        /// the host moves on to another map.
         fn follow_map(&mut self, snapshot: &Snapshot) -> Result<(), String> {
             let map = snapshot
                 .map
@@ -594,6 +594,8 @@ pub mod online {
                     Some(Session::on_map(map, Rules::solo()).map_err(|error| error.to_string())?);
                 self.predicting = false;
                 self.pending.clear();
+                // Nobody is drawn on the way from one arena to the next.
+                self.others.clear();
             }
             // It predicts with the host's handling (shooter#223).
             if let Some(predictor) = &mut self.predictor {

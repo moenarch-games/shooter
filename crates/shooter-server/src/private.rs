@@ -284,6 +284,7 @@ impl Rooms {
             let spec = MatchSpec {
                 id: route_id(&code),
                 map,
+                rotates: false,
                 slots,
                 handling: self.handling,
                 mode: Mode::Deathmatch,
@@ -500,6 +501,7 @@ mod tests {
         let spec = MatchSpec {
             id: route_id(&code),
             map: MapId::ProvingCell,
+            rotates: false,
             slots: 2,
             handling: Handling::SIMULATION,
             mode: Mode::Deathmatch,

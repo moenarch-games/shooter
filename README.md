@@ -492,7 +492,8 @@ offscreen.
 
 The recommended capacity never changes the slot count (12 unless the host sets another per
 match, at most one per spawn point). The host picks each match's map
-(`SHOOTER_MATCH_IDS=dm=greybox-yard`, [docs/hosting.md](docs/hosting.md)) and its snapshots name it,
+(`SHOOTER_MATCH_IDS=dm=greybox-yard`, or `dm=rotation` for another map every round, as the public
+matches play; [docs/hosting.md](docs/hosting.md)) and its snapshots name it,
 so a joining client builds and predicts on that map; practice takes `--map <id>` natively or
 `?map=<id>` in the browser. A hosted match's handling is `SHOOTER_HANDLING=arcade|assisted|simulation`
 (default simulation, #223); its snapshots carry it, so a joining client predicts with it, and
