@@ -530,6 +530,15 @@ impl Shelf {
         }
     }
 
+    /// The name is `name` now, as saves are named ([`sanitise`]).
+    pub fn rename(&mut self, name: &str) {
+        let name = sanitise(name).unwrap_or_default();
+        if name != self.name {
+            self.confirm = None;
+            self.name = name;
+        }
+    }
+
     /// Erases the name's last letter.
     pub fn erase(&mut self) {
         self.confirm = None;

@@ -69,6 +69,7 @@ use crate::overlay::{Painter, mod_name, prose_width, srgb, text_width};
 use crate::robots::track::rest_frame;
 use crate::robots::{RobotState, RobotView, Robots};
 use crate::scene::{self, METRES_PER_UNIT};
+use crate::typing::{End, Typed};
 use crate::ui::Item;
 use panels::{Look, pill};
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
@@ -1522,25 +1523,48 @@ impl Builder {
         }
     }
 
-    /// The name to save under: typed in place, or asked for by a phone's page.
+    /// The name to save under, typed in place; on a phone's page through its unseen input
+    /// ([`crate::typing`]), which opens the keyboard.
     fn ask_name(&mut self) {
-        #[cfg(target_arch = "wasm32")]
-        if self.fingers {
-            if let Some(name) = crate::web::prompt("Name this robot", &self.shelf.name) {
-                self.shelf.name.clear();
-                for c in name.trim().chars() {
-                    self.shelf.type_char(match c {
-                        ' ' => '_',
-                        c => c.to_ascii_uppercase(),
-                    });
-                }
-            }
-            return;
-        }
         self.naming = true;
         if self.shelf.name.is_empty() {
             self.notice = Some("Type a name, then Enter".to_owned());
         }
+        #[cfg(target_arch = "wasm32")]
+        if self.fingers {
+            #[allow(clippy::cast_precision_loss)]
+            let picture = Vec2::new(self.size.0 as f32, self.size.1 as f32) / self.scale();
+            let over = self
+                .targets()
+                .into_iter()
+                .find(|(_, item)| *item == Target::Name)
+                .map(|(rect, _)| {
+                    [
+                        Vec2::new(rect.x, rect.y) / picture,
+                        Vec2::new(rect.width, rect.height) / picture,
+                    ]
+                })
+                .unwrap_or_default();
+            crate::web::type_into("Robot name", &self.shelf.name, over);
+        }
+    }
+
+    /// Takes what the page's input holds as the name; Enter saves, as on a keyboard. Whether the
+    /// name is typed into at all.
+    pub fn typed(&mut self, typed: &Typed) -> bool {
+        if !self.naming {
+            return false;
+        }
+        if typed.end != Some(End::Escape) {
+            self.shelf.rename(&typed.text);
+        }
+        if typed.end.is_some() {
+            self.naming = false;
+        }
+        if typed.end == Some(End::Enter) && !self.shelf.name.is_empty() {
+            self.edit_shelf(ShelfEdit::Save);
+        }
+        true
     }
 
     /// A builds panel button: saves the bench's build with its layout (none while it is the

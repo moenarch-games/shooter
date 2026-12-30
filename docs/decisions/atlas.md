@@ -961,8 +961,8 @@ whether resupply locks movement or firing (Q2.i123.3).
   restarts, `--loadout` only for its run, D2.i155.1); Settings hold the name played under online and the look sensitivity (files in
   the config directory natively, `localStorage` in the browser, the name under the keys `--name`
   and the page always used), and under Advanced a match URL and a development host's certificate
-  (natively its PEM file, in the browser its SHA-256; typed in place natively, into the page's
-  prompts in the browser, which a phone's keyboard can type into), whose Connect joins with the
+  (natively its PEM file, in the browser its SHA-256; typed in place, since 2026-12-30 in the
+  browser too), whose Connect joins with the
   existing online client; while the pointer is free a match shows Leave match, back to the menu
   (an online match's connection ends). `--connect` / `?connect=` and `--map` / `?map=` start
   directly on the builder before the match as before, and the profile runs (`--frames`,
@@ -1442,6 +1442,11 @@ whether resupply locks movement or firing (Q2.i123.3).
   nobody holds stay open, and someone alone reads "Waiting for other players". Offline matches
   keep their bots. Tests: `menu::tests::nothing_online_starts_without_a_player_name`,
   `tests::a_match_without_bots_is_only_its_people`, `public::tests`, `tests/online.rs`.
+- **No browser dialogs** (owner, 2026-12-30; revises D2.i154.1): text is typed into fields the
+  game draws, never into the browser's own prompt, which takes a player out of the game. The page
+  has one unseen input over the drawn field, so that a phone opens its keyboard and pasting works
+  (`typing`). Checks: `menu::tests::a_field_takes_what_the_page_types`; `scripts/menu-web.mjs`
+  fails on any dialog.
 - **Rotating maps** (owner, 2026-12-30; revises D2.i156.1): by default the public host's matches
   change maps, so that the different maps come up. Provisional, the simplest reading: a match
   whose spec says `rotation` plays each round on the next of the eight kit-built and hall maps,
