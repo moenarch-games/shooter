@@ -26,6 +26,7 @@
 //! The menu decides nothing about matches: it hands back a [`Choice`] the app starts with the
 //! existing practice session, builder and connection.
 
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
@@ -34,6 +35,7 @@ use crate::gfx::{TextureId, World};
 use crate::overlay::palette::{GRAPHITE, MUTED, ORANGE, PALE, RED, SHADOW, STEEL};
 use crate::overlay::{Painter, srgb, text_width};
 use crate::prefs::{Graphics, PrefStore, Prefs};
+use crate::typing::{self, End, Typed};
 use crate::ui::Item;
 use render_engine::glam::{Vec2, Vec4};
 use render_engine::material::{Sampler, TextureData};
@@ -324,8 +326,7 @@ impl Target {
     }
 }
 
-/// A text the person types into (natively in place; in the browser through the page's prompt,
-/// which a phone's keyboard can type into too).
+/// A text the person types into, drawn by the menu while they do ([`crate::typing`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Field {
     Name,
@@ -573,9 +574,11 @@ pub struct Menu {
     advanced: bool,
     url: String,
     certificate: String,
-    /// The field typed into (natively) and what it holds so far.
+    /// The field typed into, what it holds so far and what is selected in that (in bytes: empty
+    /// at the caret).
     editing: Option<Field>,
     draft: String,
+    selection: Range<usize>,
     /// The last thing refused or gone wrong (a connection that ended, a field left empty).
     pub notice: Option<String>,
     /// Where Play Online is: looking for a public match, or why it could not join one.
@@ -622,6 +625,7 @@ impl Menu {
             certificate: String::new(),
             editing: None,
             draft: String::new(),
+            selection: 0..0,
             notice: None,
             online: Online::Idle,
             private: Online::Idle,
@@ -731,9 +735,8 @@ impl Menu {
         self.act(Target::Connect)
     }
 
-    /// Whether the person has a name to play online under. Without one it is asked for (natively
-    /// its field is typed into, in the browser the page's prompt answers at once), and the page
-    /// says it is needed.
+    /// Whether the person has a name to play online under. Without one its field is typed into,
+    /// and the page says it is needed.
     fn named(&mut self) -> bool {
         self.commit();
         if self.prefs.name.is_none() {
@@ -1179,12 +1182,13 @@ impl Menu {
                 }
                 _ => {
                     let typed = text.unwrap_or_default();
-                    if self.draft.chars().count() < 512 {
+                    if self.draft.chars().count() < typing::MOST as usize {
                         self.draft
                             .extend(typed.chars().filter(|character| !character.is_control()));
                     }
                 }
             }
+            self.selection = self.draft.len()..self.draft.len();
             return None;
         }
         match code {
@@ -1217,8 +1221,6 @@ impl Menu {
         match target {
             Target::PlayOnline => {
                 self.open(Screen::Online);
-                // Natively the name is typed at once; the page's prompt waits for a click.
-                #[cfg(not(target_arch = "wasm32"))]
                 if self.prefs.name.is_none() {
                     self.edit(Field::Name);
                 }
@@ -1390,26 +1392,50 @@ impl Menu {
         }
     }
 
-    /// Starts typing into `field`: natively in place, in the browser in the page's prompt.
+    /// Starts typing into `field`, in place (in the browser through the page's unseen input,
+    /// [`crate::typing`]).
     fn edit(&mut self, field: Field) {
+        self.commit();
+        self.draft = self.value(field);
+        self.selection = self.draft.len()..self.draft.len();
+        self.editing = Some(field);
         #[cfg(target_arch = "wasm32")]
         {
-            let question = match field {
-                Field::Name => "Your name (online)",
-                Field::Url => "Hosted match URL (https://host:4433/shooter/matches/dm)",
-                Field::Certificate => "Certificate SHA-256 of a development host (empty: none)",
-                Field::Code => "Room code of the private match (like ABCD-2345)",
+            let (target, label) = match field {
+                Field::Name => (Target::Name, "Player name"),
+                Field::Url => (Target::Url, "Hosted match URL"),
+                Field::Certificate => (Target::Certificate, "Certificate SHA-256"),
+                Field::Code => (Target::Code, "Room code"),
             };
-            if let Some(typed) = crate::web::prompt(question, &self.value(field)) {
-                self.set(field, &typed);
-            }
+            let picture = Vec2::new(self.width(), 720.0);
+            let over = self
+                .targets()
+                .into_iter()
+                .find(|(_, item)| *item == target)
+                .map(|(rect, _)| {
+                    [
+                        Vec2::new(rect.x, rect.y) / picture,
+                        Vec2::new(rect.width, rect.height) / picture,
+                    ]
+                })
+                .unwrap_or_default();
+            crate::web::type_into(label, &self.draft, over);
         }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.commit();
-            self.draft = self.value(field);
-            self.editing = Some(field);
+    }
+
+    /// Takes what the page's input holds; whether a field is typed into at all.
+    pub fn typed(&mut self, typed: Typed) -> bool {
+        if self.editing.is_none() {
+            return false;
         }
+        self.draft = typed.text;
+        self.selection = typed.selection;
+        match typed.end {
+            None => {}
+            Some(End::Escape) => self.editing = None,
+            Some(End::Enter | End::Away) => self.commit(),
+        }
+        true
     }
 
     /// Keeps what was typed into the field being edited.
@@ -1497,6 +1523,7 @@ impl Menu {
                 .map(|action| ((*action).to_owned(), self.prefs.keys.label(action).into()))
                 .collect::<serde_json::Map<String, serde_json::Value>>(),
             "capturing": self.capturing.map(|index| REBINDABLE[index]),
+            "editing": self.editing.map(|field| format!("{field:?}")),
             "notice": self.notice,
             "online": match &self.online {
                 Online::Idle => "idle",
@@ -2179,22 +2206,31 @@ impl Menu {
         let cell = 2.0;
         let room = rect.width - 24.0;
         let (text, colour) = if editing {
-            (format!("{}_", self.draft), srgb(PALE, 1.0))
+            (self.draft.as_str(), srgb(PALE, 1.0))
         } else {
             match value {
-                Some(value) => (value.to_owned(), srgb(PALE, 1.0)),
-                None => (placeholder.to_owned(), srgb(MUTED, 1.0)),
+                Some(value) => (value, srgb(PALE, 1.0)),
+                None => (placeholder, srgb(MUTED, 1.0)),
             }
         };
-        // The end of a long text, as much as fits.
+        let selection = if editing {
+            self.selection.clone()
+        } else {
+            text.len()..text.len()
+        };
         let snapped = painter.snap_cell(cell);
-        let mut shown: &str = &text;
-        while text_width(shown, snapped) > room && !shown.is_empty() {
-            let mut characters = shown.chars();
-            characters.next();
-            shown = characters.as_str();
+        let shown = typing::shown(text, selection.end, room, |text| text_width(text, snapped));
+        let x = rect.x + 12.0;
+        if editing {
+            let at = |byte: usize| text_width(&text[shown.start..byte.max(shown.start)], snapped);
+            let (from, to) = (at(selection.start), at(selection.end));
+            let (top, height) = (rect.y + 11.0, rect.height - 22.0);
+            if from < to {
+                painter.rect(x + from, top, to - from, height, srgb(ORANGE, 0.4));
+            }
+            painter.rect(x + to + 1.0, top, 2.0, height, srgb(ORANGE, 1.0));
         }
-        painter.text(rect.x + 12.0, rect.y + 15.0, cell, shown, colour);
+        painter.text(x, rect.y + 15.0, cell, &text[shown], colour);
     }
 }
 
@@ -2436,6 +2472,30 @@ mod tests {
             menu.key(KeyCode::Enter, None),
             Some(Choice::PlayOnline { bots: true })
         );
+    }
+
+    #[test]
+    fn a_field_takes_what_the_page_types() {
+        let mut menu = Menu::new(Rc::new(MemoryPrefs::default()));
+        menu.frame(1280, 720, None, None);
+        let holds = |text: &str, end| Typed {
+            text: text.into(),
+            selection: 1..text.len(),
+            end,
+        };
+        assert!(!menu.typed(holds("Eve", None)), "no field is typed into");
+        click(&mut menu, Target::PlayOnline);
+        assert!(menu.typed(holds("Ada", None)));
+        assert_eq!(menu.prefs.name, None, "still typing");
+        menu.frame(1280, 720, None, None);
+        assert!(menu.typed(holds("Ada", Some(End::Escape))));
+        assert_eq!((menu.editing(), menu.prefs.name.as_deref()), (None, None));
+        for (end, name) in [(End::Enter, "Ada"), (End::Away, "Eve")] {
+            click(&mut menu, Target::Name);
+            assert!(menu.typed(holds(name, Some(end))));
+            assert_eq!(menu.editing(), None);
+            assert_eq!(menu.prefs.name.as_deref(), Some(name), "{end:?} keeps it");
+        }
     }
 
     #[test]

@@ -148,7 +148,7 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   live in the config directory's `shooter/` natively and in the browser's `localStorage`.
   Under Advanced, the developer connection takes a hosted match's URL and a
   development host's certificate (natively its PEM file, in the browser its SHA-256), typed in
-  place natively and into the page's prompts in the browser, then Connect. **Controls**
+  place, then Connect. **Controls**
   (#74) rebinds every action but moving and firing (jump, sprint, crouch, the blade, the
   grapple, precision aim, the weapon cycle and select keys, repair, reassemble, pick up and the
   self-destruct): click one and press its new key or mouse button (Escape keeps the old one); a

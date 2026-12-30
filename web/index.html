@@ -47,6 +47,22 @@
         /* Fingers on the canvas (the builder) are the game's, not the page's scroll or zoom. */
         touch-action: none;
       }
+      /* What a text field the game draws is typed into (crates/shooter-client/src/typing.rs):
+         unseen, over the drawn field, so that phones open their keyboard and keep it in view.
+         Clicks go to the game. 16px: iOS zooms into anything smaller. */
+      #typing {
+        position: fixed;
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        font-size: 16px;
+        opacity: 0;
+        pointer-events: none;
+      }
+      #typing:not([data-typing]) {
+        visibility: hidden;
+      }
       /* Touch controls (phones and tablets, or ?touch=1): a move stick wherever the left thumb
          lands, a look pad on the rest of the screen and buttons over it. They write
          window.shooterTouch, which the wasm reads every frame (crates/shooter-client/src/touch.rs). */
@@ -543,6 +559,7 @@
       </div>
     </div>
     <div id="touch-turn"><svg viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="10" rx="2" /><path d="M8 4a7 7 0 018 0M16 1v3h-3" /></svg>Turn your phone sideways</div>
+    <input id="typing" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="done" />
     <div id="error"></div>
     <script type="module">
       const overlay = document.getElementById("overlay");
@@ -758,6 +775,19 @@
       }
       document.addEventListener("pointerlockchange", () => {
         overlay.hidden = document.pointerLockElement !== null;
+      });
+      // Typing into a drawn field ends on Enter, Tab or Escape, or when a click gives the canvas
+      // the focus (another window taking it does not end it). The game reads how from data-typing.
+      const typing = document.getElementById("typing");
+      const typingEnds = { Enter: "enter", Tab: "enter", Escape: "escape" };
+      typing.addEventListener("keydown", (event) => {
+        if (event.isComposing || !typingEnds[event.key]) return;
+        event.preventDefault();
+        typing.dataset.typing = typingEnds[event.key];
+        document.querySelector("canvas").focus();
+      });
+      typing.addEventListener("blur", () => {
+        if (typing.dataset.typing === "on" && document.activeElement !== typing) typing.dataset.typing = "away";
       });
       // The builder turns the view on a right drag and the right button aims in the match: no
       // context menu over either.

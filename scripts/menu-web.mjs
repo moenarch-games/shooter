@@ -100,7 +100,7 @@ const browser = await chromium.launch({
 const server = await serve();
 const { port } = server.address();
 const logs = [];
-let softwareError;
+let pageError;
 // SHOOTER_MENU_PUBLIC=1: Play Online against the deployed public host (shooter#156). The menu
 // page is then this build served as if from the Pages origin (each request under `pages` answered
 // from the local server), the one browser origin the public host admits.
@@ -129,9 +129,14 @@ async function open(options) {
     await opened.addInitScript(installCaptureHold);
   }
   opened.on("console", (message) => logs.push(message.text()));
+  // The game draws its own text fields: no dialog of the browser's opens.
+  opened.on("dialog", (dialog) => {
+    pageError ??= new Error(`the browser opened a dialog: ${dialog.message()}`);
+    return dialog.dismiss();
+  });
   opened.on("pageerror", (error) => {
     logs.push(`page error: ${error.message}`);
-    if (softwareWebGpu) softwareError ??= error;
+    if (softwareWebGpu) pageError ??= error;
   });
   opened.on("request", (request) => {
     const url = request.url();
@@ -151,7 +156,7 @@ let page = await open({ viewport: { width: 1280, height: 720 } });
 
 let shots = 0;
 function check(condition, what, state) {
-  if (softwareError) throw softwareError;
+  if (pageError) throw pageError;
   if (!condition) {
     throw new Error(`${what}\n${state ? JSON.stringify({ ...state, targets: undefined }) : ""}`);
   }
@@ -166,7 +171,7 @@ async function until(ready, what, source = read) {
   const deadline = Date.now() + (softwareWebGpu ? 120_000 : 20_000);
   let state = await source();
   while (!(state && ready(state))) {
-    if (softwareError || Date.now() > deadline) check(false, `timed out: ${what}`, state);
+    if (pageError || Date.now() > deadline) check(false, `timed out: ${what}`, state);
     await page.waitForTimeout(50);
     state = await source();
   }
@@ -192,6 +197,17 @@ async function click(state, name, touch = false) {
   await page.mouse.move(x, y, { steps: 3 });
   await page.mouse.down();
   await page.mouse.up();
+}
+
+/** `text` typed into the menu's field `name` in place of what it held, then Enter. */
+async function type(state, name, text) {
+  await click(state, name);
+  await until((s) => s.editing === name, `${name} is typed into`);
+  await page.keyboard.press("ControlOrMeta+A");
+  if (text) await page.keyboard.type(text);
+  else await page.keyboard.press("Delete");
+  await page.keyboard.press("Enter");
+  return until((s) => s.editing === null, `Enter ends typing into ${name}`);
 }
 
 // Explicit counts exercise the graphics checks. For ordinary screenshots a
@@ -946,13 +962,12 @@ try {
   // assembly works in the page, labelled as not online.
   await click(state, "PlayOnline");
   state = await until((s) => s.screen === "Online" && s.bots === false, "Play Online opens, players only");
-  page.once("dialog", (dialog) => dialog.dismiss());
+  await until((s) => s.editing === "Name", "its name field is typed into at once");
   await click(state, "FindMatch");
   state = await until((s) => /player name/.test(s.notice ?? ""), "no match is looked for without a player name");
   check(state.online === "idle", "nothing is asked of the host yet", state);
-  page.once("dialog", (dialog) => dialog.accept("Tester"));
-  await click(state, "Name");
-  state = await until((s) => s.name === "Tester" && !s.notice, "the name is typed into the page's prompt");
+  await type(state, "Name", "Tester");
+  state = await until((s) => s.name === "Tester" && !s.notice, "the name is typed into the menu's own field");
   await settle();
   await shoot("play-online-page");
   await click(state, "FindMatch");
@@ -1009,13 +1024,11 @@ try {
     state = await until((s) => s.private === "failed", "creating a room without a host that makes them fails");
     check(/^Private match: /.test(state.notice ?? ""), "it says why", state);
   }
-  page.once("dialog", (dialog) => dialog.accept("hello"));
-  await click(state, "Code");
-  state = await until((s) => s.code === "hello", "a code is typed into the page's prompt");
+  await type(state, "Code", "hello");
+  state = await until((s) => s.code === "hello", "a code is typed into the menu's own field");
   await click(state, "JoinPrivate");
   state = await until((s) => /"hello" is not a room code/.test(s.notice ?? ""), "a typo is refused before any request");
-  page.once("dialog", (dialog) => dialog.accept("2222-2222"));
-  await click(state, "Code");
+  await type(state, "Code", "2222-2222");
   state = await until((s) => s.code === "2222-2222", "a well-formed code is typed");
   await click(state, "JoinPrivate");
   state = await until(
@@ -1130,13 +1143,11 @@ try {
   check(foreign.length === 0, `no request left the page's server (${foreign.join(", ")})`);
 
   // 8. With SHOOTER_MENU_CONNECT=<match url> and SHOOTER_MENU_CERTHASH=<sha-256> (a host running
-  // as scripts/dev.sh starts it): the developer connection joins it, typed into the page's prompts.
+  // as scripts/dev.sh starts it): the developer connection joins it, typed into the menu's fields.
   const url = process.env.SHOOTER_MENU_CONNECT;
   if (url) {
-    const answers = [url, process.env.SHOOTER_MENU_CERTHASH ?? ""];
-    page.on("dialog", (dialog) => dialog.accept(answers.shift() ?? ""));
-    await click(state, "Url");
-    await click(state, "Certificate");
+    await type(state, "Url", url);
+    await type(state, "Certificate", process.env.SHOOTER_MENU_CERTHASH ?? "");
     await click(state, "Connect");
     state = await until(
       (s) => s.screen === "Match" && !s.inProcess && s.map !== null && s.fighters > 0,
@@ -1206,7 +1217,7 @@ try {
   }
   await controlsInMatch();
   }
-  if (softwareError) throw softwareError;
+  if (pageError) throw pageError;
 } catch (error) {
   console.error(String(error.message ?? error));
   console.error(logs.slice(-30).join("\n"));

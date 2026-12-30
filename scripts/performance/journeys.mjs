@@ -167,15 +167,18 @@ export async function play(page, origin, options, drain, host, sampling) {
   for (let cycle = 0; cycle < journey.cycles; cycle++) {
     await phase("join");
     if (scenario === "hosted") {
-      // Connect asks for the player name last.
-      const answers = [host, process.env.SHOOTER_MENU_CERTHASH, "Tester"];
-      page.on("dialog", (dialog) => dialog.accept(answers.shift()));
       await press("Settings");
       await screen("Settings");
       await press("Advanced");
       await until(() => window.shooterMenu.targets.some((t) => t.name === "Url"));
-      await press("Url");
-      await press("Certificate");
+      for (const [field, text] of [["Name", "Tester"], ["Url", host], ["Certificate", process.env.SHOOTER_MENU_CERTHASH ?? ""]]) {
+        await press(field);
+        await until((field) => window.shooterMenu.editing === field, field);
+        await page.keyboard.press("ControlOrMeta+A");
+        await page.keyboard.type(text);
+        await page.keyboard.press("Enter");
+        await until(() => window.shooterMenu.editing === null);
+      }
       await press("Connect");
       await until(() => window.shooterMenu?.screen === "Match" && !window.shooterMenu.inProcess &&
         window.shooterMenu.people > 0);
