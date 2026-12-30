@@ -1411,7 +1411,7 @@ impl Session {
         // Only the robots meet the map's bounds: shots, hooks and cameras pass.
         statics.extend(map.into_iter().flat_map(MapId::bounds));
         let mechanics = Mechanics::for_match(&statics, match_gravity())?;
-        let acid = Acid::new(&world, tick);
+        let acid = Acid::new(&world);
         let mut session = Self {
             map,
             next_map: None,
@@ -4587,9 +4587,9 @@ impl Session {
         self
     }
 
-    /// Where acid lies, coarsely ([`Acid::pools`]).
+    /// Where acid lies ([`Acid::pools`]).
     #[must_use]
-    pub fn acid_pools(&self) -> Vec<([f32; 3], [f32; 3])> {
+    pub fn acid_pools(&self) -> Vec<crate::acid::Pool> {
         self.acid.as_ref().map(Acid::pools).unwrap_or_default()
     }
 
@@ -4610,7 +4610,7 @@ impl Session {
 
     /// The acid flows on for a tick. Each droplet hurts the first part it hits; every half
     /// second what lies on the arena eats at every part standing in it, where the part is
-    /// ([`Hitboxes::in_pool`]); a part in several droplets takes the newest one's bite.
+    /// ([`Hitboxes::in_pool`]); a part in several puddles takes the newest one's bite.
     fn corrode(&mut self) -> Result<(), PhysicsError> {
         let Some(mut acid) = self.acid.take_if(|acid| !acid.is_empty()) else {
             return Ok(());
@@ -4635,7 +4635,6 @@ impl Session {
 
     /// What lies on the arena eats at the parts in it.
     fn bite(&mut self, acid: &Acid) {
-        let (reach, depth) = crate::acid::REACH_UNITS;
         for victim in 0..self.fighters.len() {
             let fighter = &self.fighters[victim];
             if !fighter.alive() {
@@ -4646,15 +4645,17 @@ impl Session {
                 continue;
             };
             let mut bites: Vec<(usize, Blow)> = Vec::new();
-            for (at, normal, owner) in acid.wet() {
-                let gap: f32 = (0..3).map(|i| (centre[i] - at[i]).powi(2)).sum();
+            for (pool, owner) in acid.wet() {
+                let gap: f32 = (0..3).map(|i| (centre[i] - pool.at[i]).powi(2)).sum();
                 if owner == victim
-                    || gap > (radius + reach).powi(2)
+                    || gap > (radius + pool.radius).powi(2)
                     || self.spared(victim, Some(owner))
                 {
                     continue;
                 }
-                for (index, at) in parts.in_pool(at, normal, reach, depth) {
+                for (index, at) in
+                    parts.in_pool(pool.at, pool.normal, pool.radius, crate::acid::DEPTH_UNITS)
+                {
                     if bites.iter().all(|(_, blow)| blow.index != index) {
                         bites.push((
                             owner,

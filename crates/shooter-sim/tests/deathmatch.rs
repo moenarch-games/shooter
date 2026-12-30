@@ -1324,8 +1324,9 @@ fn bots_keep_moving_and_scoring_on_the_drydock() {
 /// firing, within 1 m of one spot) for 5 s. One seeded match each: the idle and roam bounds are
 /// sensitive to the seed (on seeds 1 to 8 main's bots already crossed them in 7 of 16 runs on the
 /// assembly works and the proving cell), so this checks seed 4, which passes on every map since
-/// the acid became a liquid. (Seeds 1 to 24 on these four maps crossed a bound in 13 of 96 runs
-/// before that and in 17 after; on the assembly works in 6 of 24 both times.)
+/// physics-engine's 26 changes up to its liquids, many of them to character movement. (Seeds 1 to
+/// 24 on these four maps crossed a bound in 13 of 96 runs before and in 17 after; on the assembly
+/// works in 6 of 24 both times.)
 fn bots_keep_moving_and_scoring_on(map: MapId, roams: f32) {
     let rules = Rules {
         frag_limit: 0,

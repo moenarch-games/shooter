@@ -3226,7 +3226,7 @@ impl App {
                 self.pending.iter().flat_map(|tick| &tick.events),
             );
             let ticks = self.pending.len();
-            // The robots as the newest snapshot has them: what acid splashes on.
+            // The robots as the newest snapshot has them: what acid meets.
             let robots: Vec<_> = snapshot
                 .filter(|_| ticks > 0)
                 .into_iter()
@@ -3250,9 +3250,11 @@ impl App {
                 effects.rockets(&mut gpu.world, &tick.rockets);
                 effects.pellets(&mut gpu.world, &tick.pellets);
             }
-            if ticks > 0 {
+            if ticks > 0
+                && let Some(arena) = game.world()
+            {
                 let pools = snapshot.map_or(&[][..], |s| s.acid.as_slice());
-                effects.acid.draw(&mut gpu.world, pools);
+                effects.acid.draw(&mut gpu.world, arena, pools);
             }
         }
         for robot in &drawn {

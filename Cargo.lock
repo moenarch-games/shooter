@@ -2236,7 +2236,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 [[package]]
 name = "physics-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/physics-engine?rev=d2ebb3e99e836e97cf017eb73620e285489b4a72#d2ebb3e99e836e97cf017eb73620e285489b4a72"
+source = "git+https://github.com/moritzbrantner/physics-engine?rev=2177bf61a08050275e65400c90ffba4464213cfd#2177bf61a08050275e65400c90ffba4464213cfd"
 dependencies = [
  "bvh-kernels",
  "geometry-kernels",

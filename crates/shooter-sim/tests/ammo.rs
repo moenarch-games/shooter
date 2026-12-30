@@ -407,9 +407,9 @@ fn acid_spreads_on_the_floor_eats_who_stands_in_it_and_dries_up() {
     let snap = session.snapshot();
     assert!(snap.acid.len() > 1, "{:?}", snap.acid);
     assert_eq!(decode_snapshot(&encode_snapshot(&snap)).unwrap(), snap);
-    let (at, normal) = snap.acid[0];
-    assert!(normal[1] > 0.99);
-    session.stand(1, at).unwrap();
+    let pool = snap.acid[0];
+    assert!(pool.normal[1] > 0.99);
+    session.stand(1, pool.at).unwrap();
     let before = session.fighters[1].parts;
     for _ in 0..31 {
         step(&mut session, &[]);
@@ -528,7 +528,7 @@ fn an_acid_stream_eats_the_part_it_hits() {
     let feet = session.fighters[1].center();
     let near = |at: [f32; 3]| (at[0] - feet[0]).hypot(at[2] - feet[2]) < 150.0;
     assert!(
-        session.snapshot().acid.iter().any(|&(at, _)| near(at)),
+        session.snapshot().acid.iter().any(|pool| near(pool.at)),
         "it drips"
     );
 }
