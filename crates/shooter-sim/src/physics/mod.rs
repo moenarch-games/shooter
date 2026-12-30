@@ -73,6 +73,16 @@ impl fmt::Display for PhysicsError {
 
 impl std::error::Error for PhysicsError {}
 
+pub(crate) fn failed(what: &str, failure: &impl fmt::Debug) -> PhysicsError {
+    error(format!("{what} failed: {failure:?}"))
+}
+
+/// What fluids run over: everything but the characters, whose capsules stand for robots
+/// with a shape of their own.
+pub(crate) fn scenery_filter() -> physics_engine::approximate::QueryFilter {
+    engine::scenery_filter()
+}
+
 pub(crate) fn error(message: impl Into<String>) -> PhysicsError {
     PhysicsError(message.into())
 }
@@ -363,6 +373,11 @@ impl World {
     #[must_use]
     pub fn new(gravity: Vec3i) -> Self {
         Self(engine::World::new(gravity))
+    }
+
+    /// The engine's world, for what steps beside it ([`crate::acid`]).
+    pub(crate) const fn engine(&self) -> &physics_engine::approximate::World {
+        self.0.engine()
     }
 
     /// Adds `body`.

@@ -6,6 +6,7 @@
 //! [`physics`].
 
 pub mod accuracy;
+pub mod acid;
 pub mod aim;
 pub mod ammo;
 pub mod arena;

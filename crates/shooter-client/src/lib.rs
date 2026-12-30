@@ -4,6 +4,7 @@
 //! game-audio footsteps and gunfire, render-engine weapon lights and particles over the shared
 //! `shooter-sim` simulation.
 
+mod acid;
 pub mod app;
 pub mod arena_art;
 pub mod audio;
@@ -283,6 +284,7 @@ pub fn offscreen(
     } else {
         game::Game::practice_in(map, mode)
     };
+    let build = build.or_else(|| stage.and_then(shooter_sim::scenarios::Staged::build));
     let game = match build {
         Some(build) => game.with_loadout(build),
         None => game,
@@ -473,7 +475,10 @@ pub fn run() {
             // `&loadout=<name>`: the run plays it, as `--loadout` does natively (shooter#58).
             let game = match loadout(web::query("loadout").as_deref()) {
                 Ok(Some(build)) => game.with_loadout(build),
-                Ok(None) => game,
+                Ok(None) => match stage.and_then(shooter_sim::scenarios::Staged::build) {
+                    Some(build) => game.with_loadout(build),
+                    None => game,
+                },
                 Err(error) => {
                     fail(&error);
                     return;

@@ -1362,10 +1362,75 @@ impl TurnScene {
     }
 }
 
+/// The profile run's staged acid (the `acid` scene, any map with a ramp): a build with the acid
+/// sprayer in its right hand stands below the map's first ramp and sweeps the jet over it and the
+/// floor beside it for three seconds; then the acid runs down and pools at its feet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AcidScene {
+    pub feet: [f32; 3],
+    pub yaw: u16,
+}
+
+/// When the staged fighter stops spraying (ticks).
+pub const ACID_STOP_TICK: u32 = 200;
+
+impl AcidScene {
+    /// The staged acid on `map`, if it has a ramp.
+    #[must_use]
+    pub fn of(map: crate::maps::MapId) -> Option<Self> {
+        let arena = map.arena();
+        let (center, half, rises) = arena.pieces.iter().find_map(|piece| match *piece {
+            Piece::Ramp {
+                center,
+                half,
+                rises,
+            } => Some((center, half, rises)),
+            _ => None,
+        })?;
+        // Three metres before its foot.
+        let (x, z, yaw) = match rises {
+            RampRise::PosX => (-half.x - 300, 0, EAST),
+            RampRise::NegX => (half.x + 300, 0, WEST),
+            RampRise::PosZ => (0, -half.z - 300, SOUTH),
+            RampRise::NegZ => (0, half.z + 300, NORTH),
+        };
+        #[allow(clippy::cast_precision_loss)]
+        let feet = [
+            (center.x + x) as f32,
+            (center.y - half.y) as f32 + 1.0,
+            (center.z + z) as f32,
+        ];
+        Some(Self { feet, yaw })
+    }
+
+    /// The standard build with the acid sprayer in place of its right gun.
+    #[must_use]
+    pub fn build() -> Option<Assembly> {
+        let mut build = crate::robot::STANDARD.candidate();
+        let gun = build.parts.iter_mut().find(|part| part.id == 10)?;
+        gun.kind = crate::robot::parts::ACID_SPRAYER.id.0;
+        crate::robot::BETA.validate(&build).ok()
+    }
+
+    /// Its intent at `tick`: the jet from side to side and up and down the ramp.
+    #[must_use]
+    pub fn intent(self, tick: u32) -> Intent {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+        let wave = |period: u32| (crate::trig::sin((tick * 65_536 / period) as u16) >> 4) as i16;
+        Intent {
+            yaw: self.yaw.wrapping_add_signed(wave(150)),
+            pitch: wave(110) / 3,
+            select: Some(Select::Weapon(Weapon::AcidSprayer)),
+            fire: (30..ACID_STOP_TICK).contains(&tick),
+            ..Intent::IDLE
+        }
+    }
+}
+
 /// A staged scene of the profile run (`--scene <name>`, `?scene=<name>`), played by the local
 /// fighter instead of the scripted person: `cover` ([`CoverShot`]), `swing` ([`HookedSwing`]),
 /// `salvage` ([`SalvageScene`]), `resupply` ([`ResupplyScene`]), `walk` and `hop`
-/// ([`WalkScene`]), or `turn` and `stand` ([`TurnScene`]).
+/// ([`WalkScene`]), `acid` ([`AcidScene`]), or `turn` and `stand` ([`TurnScene`]).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Staged {
     Cover(CoverShot),
@@ -1374,6 +1439,7 @@ pub enum Staged {
     Resupply(ResupplyScene),
     Walk(WalkScene),
     Turn(TurnScene),
+    Acid(AcidScene),
 }
 
 impl Staged {
@@ -1398,6 +1464,9 @@ impl Staged {
             "hop" => Ok(Self::Walk(WalkScene::of(map, true))),
             "turn" => Ok(Self::Turn(TurnScene::of(map, true))),
             "stand" => Ok(Self::Turn(TurnScene::of(map, false))),
+            "acid" => AcidScene::of(map)
+                .map(Self::Acid)
+                .ok_or_else(|| format!("no ramp on {map}")),
             other => Err(format!("unknown scene {other}")),
         }
     }
@@ -1412,6 +1481,7 @@ impl Staged {
             Self::Resupply(scene) => scene.feet,
             Self::Walk(scene) => scene.feet,
             Self::Turn(scene) => scene.feet,
+            Self::Acid(scene) => scene.feet,
         }
     }
 
@@ -1425,6 +1495,7 @@ impl Staged {
             Self::Resupply(scene) => scene.yaw,
             Self::Walk(scene) => scene.yaw,
             Self::Turn(scene) => scene.yaw,
+            Self::Acid(scene) => scene.yaw,
         }
     }
 
@@ -1434,14 +1505,20 @@ impl Staged {
         matches!(self, Self::Walk(WalkScene { lame: true, .. }))
     }
 
+    /// The build it needs, if it is about one of its parts.
+    #[must_use]
+    pub fn build(self) -> Option<Assembly> {
+        matches!(self, Self::Acid(_))
+            .then(AcidScene::build)
+            .flatten()
+    }
+
     /// The salvage items it lays in the match when it is staged.
     #[must_use]
     pub fn salvage(self) -> Vec<crate::salvage::Salvage> {
         match self {
             Self::Salvage(scene) => scene.items(),
-            Self::Cover(_) | Self::Swing(_) | Self::Resupply(_) | Self::Walk(_) | Self::Turn(_) => {
-                Vec::new()
-            }
+            _ => Vec::new(),
         }
     }
 
@@ -1455,6 +1532,7 @@ impl Staged {
             Self::Resupply(scene) => scene.intent(tick),
             Self::Walk(scene) => scene.intent(tick),
             Self::Turn(scene) => scene.intent(tick),
+            Self::Acid(scene) => scene.intent(tick),
         }
     }
 }

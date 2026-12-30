@@ -21,6 +21,7 @@ impl Reader<'_> {
         Vec3::from_array(self.xyz())
     }
 
+    #[cfg(test)]
     pub(super) fn mesh(&mut self) -> (MeshData, Vec3) {
         let mut mesh = MeshData::default();
         let (emissive, indices) = self.read_mesh(|position, normal, color| {
@@ -50,16 +51,6 @@ fn instance(
         world_from_local: HIDDEN,
         skin: None,
     }
-}
-pub(crate) fn spill(world: &mut World) -> Vec<Instance> {
-    let mut data = Reader(include_bytes!("../../assets/spill.mesh"));
-    let mut layers = Vec::new();
-    while !data.0.is_empty() {
-        let (mesh, emissive) = data.mesh();
-        let id = world.add_mesh(&mesh);
-        layers.push(instance(world, id, emissive, None));
-    }
-    layers
 }
 struct Frame {
     angles: Vec3,

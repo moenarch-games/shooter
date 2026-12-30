@@ -242,8 +242,7 @@ const WEAPONS: usize = Weapon::ALL.len();
 
 pub struct Effects {
     rail: laser::Beams,
-    film: Vec<crate::gfx::Instance>,
-    puddles: Vec<crate::gfx::InstanceId>,
+    pub(crate) acid: crate::acid::AcidView,
     beams: laser::Beams,
     tracers: laser::Beams,
     shot: laser::Beams,
@@ -346,8 +345,7 @@ impl Effects {
         });
         Self {
             rail: laser::Beams::rail(world),
-            film: crate::robots::cycle::spill(world),
-            puddles: Vec::new(),
+            acid: crate::acid::AcidView::new(world),
             beams: laser::Beams::new(world),
             tracers: laser::Beams::tracers(world),
             shot: laser::Beams::shot(world),
@@ -400,35 +398,8 @@ impl Effects {
         self.flares.finish_tick(world);
         self.shot.finish_tick(world);
         self.streaks.clear();
-        self.acid(world, &[]);
+        self.acid.clear(world);
         self.decals.clear(world);
-    }
-
-    /// Diff persistent surface layers against authoritative snapshots, including on join.
-    pub(crate) fn acid(&mut self, world: &mut World, patches: &[([f32; 3], [f32; 3])]) {
-        let mut used = 0;
-        for &(at, normal) in patches {
-            let at = units(at);
-            let rotation =
-                Quat::from_rotation_arc(Vec3::Y, Vec3::from(normal).normalize_or(Vec3::Y))
-                    * Quat::from_rotation_y(at.x * 2. + at.z);
-            let frame = Mat4::from_rotation_translation(rotation, at);
-            for &layer in &self.film {
-                let instance = crate::gfx::Instance {
-                    world_from_local: frame,
-                    ..layer
-                };
-                if let Some(&id) = self.puddles.get(used) {
-                    world.set_instance(id, instance);
-                } else {
-                    self.puddles.push(world.add_instance(instance));
-                }
-                used += 1;
-            }
-        }
-        for id in self.puddles.drain(used..) {
-            world.remove_instance(id);
-        }
     }
 
     /// Starts the effects of a tick's events, each ranged shot from the simulation's muzzle, the
@@ -440,6 +411,8 @@ impl Effects {
         muzzle: impl Fn(u8, Weapon) -> Option<Muzzle>,
     ) {
         self.shots.clear();
+        // Whose shots the beams are.
+        let mut firing = u8::MAX;
         for (at, event) in events.iter().enumerate() {
             match *event {
                 // The blade has no muzzle: its swing is drawn by the actors.
@@ -469,6 +442,7 @@ impl Effects {
                     tube,
                     ..
                 } => {
+                    firing = slot;
                     let direction = Vec3::from(direction);
                     let muzzle = if weapon == Weapon::Grapple {
                         muzzle(slot, weapon).map_or_else(
@@ -548,21 +522,7 @@ impl Effects {
                     let end = units(end);
                     let muzzle = self.muzzle_of(from);
                     if weapon == Weapon::AcidSprayer {
-                        let span = end - muzzle;
-                        // As far as the simulation bends the stream over that distance.
-                        let rise = 0.08 * span.length_squared();
-                        for i in 0..96u16 {
-                            let t = f32::from(i) / 96.;
-                            let at = muzzle + span * t + Vec3::Y * (rise * t * (1. - t));
-                            world.burst(self.trail[index(weapon)], 1, Mat4::from_translation(at));
-                        }
-                        if struck {
-                            world.burst(
-                                self.muzzle[index(weapon)],
-                                4,
-                                facing(end, Vec3::from(normal)),
-                            );
-                        }
+                        self.acid.spray(firing, muzzle, end - units(from));
                         continue;
                     }
                     if weapon == Weapon::RailGun {

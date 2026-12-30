@@ -271,7 +271,7 @@ checksum = "72f5acc6cb2ba439de613abc23857ec3d78374d8ed5ac84e9d11336e87da8649"
 [[package]]
 name = "bvh-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?rev=7c4cc7c9e1c432969a28304db39f8b11e08f8129#7c4cc7c9e1c432969a28304db39f8b11e08f8129"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f9b76cc1f60f37f17e5f55a8b77f64c9a6665328"
 dependencies = [
  "spatial-kernels",
 ]
@@ -855,7 +855,7 @@ dependencies = [
 [[package]]
 name = "geometry-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?rev=7c4cc7c9e1c432969a28304db39f8b11e08f8129#7c4cc7c9e1c432969a28304db39f8b11e08f8129"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f9b76cc1f60f37f17e5f55a8b77f64c9a6665328"
 dependencies = [
  "spatial-kernels",
 ]
@@ -2236,7 +2236,7 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 [[package]]
 name = "physics-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/physics-engine?rev=302416a98cf9d06ca84520e5b217834fef66c479#302416a98cf9d06ca84520e5b217834fef66c479"
+source = "git+https://github.com/moritzbrantner/physics-engine?rev=d2ebb3e99e836e97cf017eb73620e285489b4a72#d2ebb3e99e836e97cf017eb73620e285489b4a72"
 dependencies = [
  "bvh-kernels",
  "geometry-kernels",
@@ -2560,7 +2560,7 @@ checksum = "cab834c73d247e67f4fae452806d17d3c7501756d98c8808d7c9c7aa7d18f973"
 [[package]]
 name = "render-engine"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/render-engine.git?rev=9bee413a4680dbebedc30367d740222e470b2dea#9bee413a4680dbebedc30367d740222e470b2dea"
+source = "git+https://github.com/moritzbrantner/render-engine.git?rev=b0febf4f081e91fa9ded4aa54699291f690eb689#b0febf4f081e91fa9ded4aa54699291f690eb689"
 dependencies = [
  "arrayvec",
  "bevy_mikktspace",
@@ -3017,7 +3017,7 @@ dependencies = [
 [[package]]
 name = "spatial-kernels"
 version = "0.1.0"
-source = "git+https://github.com/moritzbrantner/rust-kernels?rev=7c4cc7c9e1c432969a28304db39f8b11e08f8129#7c4cc7c9e1c432969a28304db39f8b11e08f8129"
+source = "git+https://github.com/moritzbrantner/rust-kernels?branch=main#f9b76cc1f60f37f17e5f55a8b77f64c9a6665328"
 
 [[package]]
 name = "spirv"

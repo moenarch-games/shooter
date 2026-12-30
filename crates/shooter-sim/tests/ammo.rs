@@ -393,14 +393,19 @@ fn assert_bot_leaves_firing_position(build: Assembly) {
 }
 
 #[test]
-fn acid_persists_on_the_floor_and_corrosion_stops_after_ten_seconds() {
+fn acid_spreads_on_the_floor_eats_who_stands_in_it_and_dries_up() {
     let mut build = STANDARD.candidate();
     build.parts.iter_mut().find(|p| p.id == 10).unwrap().kind =
         shooter_sim::robot::parts::ACID_SPRAYER.id.0;
     let mut session = duel(BETA.validate(&build).unwrap(), STANDARD, None);
-    assert_eq!(fire_for(&mut session, &[10], Weapon::AcidSprayer, 3), 3);
+    session.stand(1, [0., 0., 600.]).unwrap();
+    assert_eq!(fire_for(&mut session, &[10], Weapon::AcidSprayer, 40), 40);
+    assert!(session.snapshot().acid.len() < 5, "most of it still flies");
+    for _ in 0..90 {
+        step(&mut session, &[]);
+    }
     let snap = session.snapshot();
-    assert_eq!(snap.acid.len(), 1);
+    assert!(snap.acid.len() > 1, "{:?}", snap.acid);
     assert_eq!(decode_snapshot(&encode_snapshot(&snap)).unwrap(), snap);
     let (at, normal) = snap.acid[0];
     assert!(normal[1] > 0.99);
@@ -411,11 +416,9 @@ fn acid_persists_on_the_floor_and_corrosion_stops_after_ten_seconds() {
     }
     assert_ne!(session.fighters[1].parts, before);
     session.stand(1, [0., 0., 600.]).unwrap();
-    for _ in 31..599 {
+    for _ in 0..shooter_sim::acid::LIFE_TICKS {
         step(&mut session, &[]);
     }
-    assert_eq!(session.snapshot().acid.len(), 1);
-    step(&mut session, &[]);
     assert!(session.snapshot().acid.is_empty());
 }
 
@@ -473,16 +476,19 @@ fn both_new_weapons_keep_independent_loads_through_snapshots() {
     ));
 }
 
-/// The stream eats at the part it hits, where that part is, and leaves its pool only on ground.
+/// A droplet eats at the first part it hits, when it gets there, and drips to the ground.
 #[test]
 fn an_acid_stream_eats_the_part_it_hits() {
     let mut build = STANDARD.candidate();
     build.parts.iter_mut().find(|p| p.id == 10).unwrap().kind =
         shooter_sim::robot::parts::ACID_SPRAYER.id.0;
     let mut session = duel(BETA.validate(&build).unwrap(), STANDARD, None);
-    // Where the stream goes, two metres on; the target steps into it.
-    let stream = |session: &Session| {
-        let found = session.events.iter().find_map(|event| match *event {
+    let intent = at_b(&session, &[10]);
+    step(&mut session, &[intent]);
+    let (from, end) = session
+        .events
+        .iter()
+        .find_map(|event| match *event {
             Event::Beam {
                 weapon: Weapon::AcidSprayer,
                 from,
@@ -490,34 +496,39 @@ fn an_acid_stream_eats_the_part_it_hits() {
                 ..
             } => Some((from, end)),
             _ => None,
-        });
-        found.expect("a stream")
-    };
-    let intent = at_b(&session, &[10]);
-    step(&mut session, &[intent]);
-    let (from, end) = stream(&session);
+        })
+        .expect("a stream");
+    // Two metres on; the target steps into it.
     let share = 200.0 / (end[2] - from[2]);
     let x = from[0] + (end[0] - from[0]) * share;
     session.stand(1, [x, 0.0, from[2] + 200.0]).unwrap();
-    step(&mut session, &[]);
-    let pools = session.snapshot().acid.len();
-    let before = session.fighters[1].parts.health().to_vec();
-    for _ in 0..20 {
+    let total = |session: &Session| -> u32 {
+        let health = session.fighters[1].parts.health();
+        health.iter().map(|&part| u32::from(part)).sum()
+    };
+    let whole = total(&session);
+    let mut arrived = 0;
+    while total(&session) == whole {
         step(&mut session, &[intent]);
         assert_eq!(
             shots(&session, Weapon::AcidSprayer),
             1,
             "a stream every tick"
         );
+        arrived += 1;
+        assert!(arrived < 60, "the stream never arrives");
     }
-    let (_, end) = stream(&session);
-    let (index, on) = session.fighters[1].hitboxes().nearest(end).unwrap();
-    let gap = [0, 1, 2].map(|i| on[i] - end[i]);
-    assert!(gap.iter().map(|g| g * g).sum::<f32>() < 4.0, "{gap:?}");
-    let after = session.fighters[1].parts.health();
-    assert!(after[index] < before[index], "{before:?} {after:?}");
-    let total = |health: &[u16]| health.iter().map(|&part| u32::from(part)).sum::<u32>();
-    let lost = total(&before) - total(after);
-    assert!((1..=20).contains(&lost), "{lost}");
-    assert_eq!(session.snapshot().acid.len(), pools, "none on the ground");
+    // Two metres less the robot's own depth, at eight metres a second.
+    assert!((4..20).contains(&arrived), "{arrived}");
+    assert_eq!(whole - total(&session), 1, "one droplet's damage");
+    for _ in 0..60 {
+        step(&mut session, &[intent]);
+    }
+    assert!(whole - total(&session) > 30);
+    let feet = session.fighters[1].center();
+    let near = |at: [f32; 3]| (at[0] - feet[0]).hypot(at[2] - feet[2]) < 150.0;
+    assert!(
+        session.snapshot().acid.iter().any(|&(at, _)| near(at)),
+        "it drips"
+    );
 }

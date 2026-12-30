@@ -46,6 +46,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 59: acid is a liquid ([`crate::acid`]): a sprayer's beam is its jet's first metre, not where
+/// it lands, and `acid` is a coarse list of where it lies.
 /// 58: an input says whether it is played in first person and no longer holds resupply. Robots
 /// refill standing still, are faster on more legs and wheels, swing blades where they are mounted,
 /// carry what their magnet brings, drop what they lose to the ground and stay inside the map; acid
@@ -109,7 +111,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 58;
+pub const WIRE_VERSION: u8 = 59;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -266,6 +268,7 @@ pub struct Snapshot {
     pub fighters: Vec<FighterState>,
     pub rockets: Vec<RocketState>,
     pub pellets: Vec<PelletState>,
+    /// Where acid lies on the arena, coarsely: points and normals ([`crate::acid::Acid::pools`]).
     pub acid: Vec<([f32; 3], [f32; 3])>,
     /// The module pads, in the map's order.
     pub pickups: Vec<PickupState>,
@@ -406,7 +409,7 @@ impl Session {
                     age: rocket.age,
                 })
                 .collect(),
-            acid: self.acid.iter().map(|p| (p.at, p.normal)).collect(),
+            acid: self.acid_pools(),
             pellets: self
                 .pellets
                 .iter()

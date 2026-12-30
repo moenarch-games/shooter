@@ -6,11 +6,11 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use physics_engine::BodyId as EngineId;
 use physics_engine::approximate::{
     Autostep, Body, CharacterMove, CharacterMoveResult, CharacterSettings, Config, Quaternion,
     QueryFilter, QueryHit, QueryPose, RayCast, Shape, ShapeCast, Vector,
 };
+use physics_engine::{BodyId as EngineId, CollisionLayers3d};
 
 use super::{
     BodyId, CEILING_TOLERANCE_UNITS, CONTACT_OFFSET_UNITS, GROUND_PREDICTION_UNITS, Kind,
@@ -43,6 +43,16 @@ fn capsule(half_extents: Vec3i) -> Shape {
     Shape::capsule(half_height, radius)
 }
 
+/// The layer of queries that meet no character.
+const SCENERY_ONLY: u32 = 1;
+
+pub(super) fn scenery_filter() -> QueryFilter {
+    QueryFilter {
+        layers: CollisionLayers3d::new(SCENERY_ONLY, u32::MAX),
+        ..QueryFilter::default()
+    }
+}
+
 fn engine_error(what: &str, failure: impl fmt::Debug) -> PhysicsError {
     error(format!("physics-engine {what} failed: {failure:?}"))
 }
@@ -56,6 +66,8 @@ pub(super) fn engine_body(body: &RigidBody) -> Body {
             let mut engine_body =
                 Body::keyed(key, capsule(body.half_extents), lifted(body.position), 1.0);
             engine_body.external = true;
+            // Everything but [`scenery_filter`] meets it.
+            engine_body.layers = CollisionLayers3d::new(u32::MAX, !SCENERY_ONLY);
             engine_body
         }
         Kind::Floor => Body::keyed(key, Shape::HalfSpace, vector(body.position), 0.0),
@@ -139,6 +151,10 @@ impl World {
             results: Vec::new(),
             velocities: Vec::new(),
         }
+    }
+
+    pub const fn engine(&self) -> &physics_engine::approximate::World {
+        &self.engine
     }
 
     pub fn add_body(&mut self, body: RigidBody) -> Result<(), PhysicsError> {
