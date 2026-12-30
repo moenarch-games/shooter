@@ -658,9 +658,9 @@ impl Gpu {
 // deduplicates shared pipelines, including those still compiling.
 fn lighting_requests(mut all: Warmup, world: &World) -> impl Iterator<Item = Warmup> {
     let separate = all.double_sided && all.blended && !world.has_double_sided_blend;
-    let single_sided = separate.then_some(Warmup {
+    let single_sided = separate.then(|| Warmup {
         double_sided: false,
-        ..all
+        ..all.clone()
     });
     if separate {
         all.blended = false;
@@ -949,29 +949,29 @@ fn lighting_covers_separate_and_combined_materials() {
     };
     world.add_material(&surface);
     let id = world.add_material(&ghost);
-    let all = Warmup {
+    let all = || Warmup {
         skinned: true,
         double_sided: true,
         blended: true,
         ..Warmup::default()
     };
-    let requests = lighting_requests(all, &world).collect::<Vec<_>>();
+    let requests = lighting_requests(all(), &world).collect::<Vec<_>>();
     assert_eq!(
         requests,
         [
             Warmup {
                 blended: false,
-                ..all
+                ..all()
             },
             Warmup {
                 double_sided: false,
-                ..all
+                ..all()
             },
         ]
     );
     world.set_material(id, &combined);
-    assert!(lighting_requests(all, &world).eq([all]));
+    assert!(lighting_requests(all(), &world).eq([all()]));
     let mut other = World::engine(render_engine::world::World::mirrored());
     other.add_material(&combined);
-    assert!(lighting_requests(all, &other).eq([all]));
+    assert!(lighting_requests(all(), &other).eq([all()]));
 }

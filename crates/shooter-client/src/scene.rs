@@ -1295,6 +1295,7 @@ pub fn frame(
         camera: Camera {
             eye: camera,
             target: camera + forward,
+            up: Vec3::Y,
             fov_y: camera::FOV_Y,
             near: 0.05,
             ev100: 13.0,
