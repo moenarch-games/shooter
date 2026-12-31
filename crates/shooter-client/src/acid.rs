@@ -1,0 +1,264 @@
+//! The acid as it is drawn: a liquid of the client's own ([`shooter_sim::acid`]) fed by the streams
+//! shown, its surface meshed by render-engine. The host's decides what is hurt.
+
+use crate::gfx::World;
+use crate::scene::METRES_PER_UNIT;
+use render_engine::fluid::{Blob, LiquidSurface, LiquidSurfaceConfig, Lying};
+use render_engine::glam::Vec3;
+use render_engine::material::WaterMaterial;
+use shooter_sim::MapId;
+use shooter_sim::acid::{Acid, DROPLET_UNITS, Pool, Puddle, surface};
+use shooter_sim::damage::Hitboxes;
+use shooter_sim::physics;
+
+/// Ticks between looks at the host's pools for acid missed here.
+const LOOK_TICKS: u32 = 60;
+/// How much deeper than it is a film is drawn: millimetres of acid would show neither colour nor
+/// an edge at a fighter's distance. Its volume grows with it, so that it covers the same ground.
+const BODY: f32 = 2.5;
+/// Units between the blobs a puddle is drawn as.
+const GRAIN: f32 = 15.0;
+/// Metres between the blobs that draw a stream's thread from one tick's droplet to the next.
+const THREAD: f32 = 0.06;
+
+pub(crate) struct AcidView {
+    /// The liquid, and the map it runs over.
+    liquid: Option<(Option<MapId>, Acid)>,
+    surface: LiquidSurface,
+    /// This tick's streams: whose, where they leave (metres) and which way.
+    sprays: Vec<(u8, Vec3, Vec3)>,
+    blobs: Vec<Blob>,
+    /// The droplets in the air: whose, and how old.
+    flying: Vec<(usize, f32, Blob)>,
+    /// Puddles as last laid out over the arena.
+    laid: Vec<Laid>,
+    ticks: u32,
+}
+
+/// A puddle's blobs: where the arena is under its disc, and its normal there (units).
+struct Laid {
+    id: u32,
+    pool: Pool,
+    spots: Vec<([f32; 3], [f32; 3])>,
+    seen: bool,
+}
+
+impl AcidView {
+    pub fn new(world: &mut World) -> Self {
+        let material = world.world.add_water_material(&WaterMaterial {
+            absorption: Vec3::new(75.0, 14.0, 160.0),
+            scattering: Vec3::new(0.2, 0.5, 0.02),
+            glow: Vec3::new(260.0, 900.0, 20.0),
+            ripple_strength: 0.14,
+            perceptual_roughness: 0.16,
+            ..WaterMaterial::liquid()
+        });
+        let config = LiquidSurfaceConfig {
+            cell: 0.05,
+            ..LiquidSurfaceConfig::default()
+        };
+        Self {
+            liquid: None,
+            surface: LiquidSurface::new(material, config),
+            sprays: Vec::new(),
+            blobs: Vec::new(),
+            flying: Vec::new(),
+            laid: Vec::new(),
+            ticks: 0,
+        }
+    }
+
+    pub fn clear(&mut self, world: &mut World) {
+        self.liquid = None;
+        self.laid.clear();
+        self.sprays.clear();
+        self.surface.clear(&mut world.world);
+    }
+
+    /// A tick of `slot`'s stream leaving `muzzle` (metres) along `way`.
+    pub fn spray(&mut self, slot: u8, muzzle: Vec3, way: Vec3) {
+        self.sprays.push((slot, muzzle, way));
+    }
+
+    /// The tick's streams leave, and the acid flows on over `arena` (`map`'s) and `robots`.
+    pub fn flow(
+        &mut self,
+        arena: &physics::World,
+        map: Option<MapId>,
+        robots: &[Option<Hitboxes>],
+    ) {
+        self.ticks = self.ticks.wrapping_add(1);
+        if self.liquid.as_ref().is_none_or(|(on, _)| *on != map) {
+            self.liquid = Some((map, Acid::new(arena)));
+        }
+        let Some((_, acid)) = &mut self.liquid else {
+            return;
+        };
+        for (slot, muzzle, way) in self.sprays.drain(..) {
+            let from = (muzzle / METRES_PER_UNIT).to_array();
+            let way = way.normalize_or(Vec3::Z).to_array();
+            if let Err(error) = acid.spray(usize::from(slot), from, way) {
+                crate::log(&error.to_string());
+            }
+        }
+        if let Err(error) = acid.step(arena, robots) {
+            crate::log(&error.to_string());
+            acid.clear();
+        }
+    }
+
+    /// Meshes the acid as it is now on `arena`, after a look at the host's `pools` for what it
+    /// lacks.
+    pub fn draw(&mut self, world: &mut World, arena: &physics::World, pools: &[Pool]) {
+        let Some((_, acid)) = &mut self.liquid else {
+            return;
+        };
+        if self.ticks >= LOOK_TICKS {
+            self.ticks = 0;
+            acid.adopt(pools);
+        }
+        let metres = |v: [f32; 3]| Vec3::from(v) * METRES_PER_UNIT;
+        self.blobs.clear();
+        self.flying.clear();
+        self.flying.extend(acid.drops().map(|drop| {
+            let velocity = metres(drop.velocity);
+            let blob = Blob {
+                position: metres(drop.position),
+                radius: DROPLET_UNITS * METRES_PER_UNIT,
+                velocity,
+                lying: None,
+                foam: ((velocity.length() - 4.0) / 12.0).clamp(0.0, 0.3),
+            };
+            (drop.owner, drop.age, blob)
+        }));
+        (self.flying).sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
+        self.blobs.extend(self.flying.iter().map(|drop| drop.2));
+        for pair in self.flying.windows(2) {
+            let [(owner, age, a), (next_owner, next_age, b)] = pair else {
+                continue;
+            };
+            if owner == next_owner && next_age - age < 2.0 / 60.0 {
+                thread(a, b, &mut self.blobs);
+            }
+        }
+        for laid in &mut self.laid {
+            laid.seen = false;
+        }
+        for puddle in acid.puddles() {
+            let spots = lay(&mut self.laid, arena, &puddle);
+            let depth = puddle.depth.min(3.0) * puddle.left * BODY * METRES_PER_UNIT;
+            let volume = (GRAIN * METRES_PER_UNIT).powi(2) * depth;
+            self.blobs.extend(spots.iter().map(|&(at, normal)| Blob {
+                position: metres(at),
+                radius: (volume * 0.75 / std::f32::consts::PI).cbrt(),
+                velocity: Vec3::ZERO,
+                lying: Some(Lying {
+                    point: metres(at),
+                    normal: normal.into(),
+                    depth,
+                }),
+                foam: 0.0,
+            }));
+        }
+        self.laid.retain(|laid| laid.seen);
+        self.surface.update(&mut world.world, &self.blobs);
+    }
+}
+
+/// `puddle`'s blobs, in a sunflower's spiral out to its rim, where `arena` is under them: a
+/// puddle runs up to a wall and stops at an edge. Looked up again when it has moved or grown.
+fn lay<'a>(
+    laid: &'a mut Vec<Laid>,
+    arena: &physics::World,
+    puddle: &Puddle,
+) -> &'a [([f32; 3], [f32; 3])] {
+    let pool = puddle.pool;
+    let index = laid.iter().position(|l| l.id == puddle.id);
+    let index = index.unwrap_or_else(|| {
+        laid.push(Laid {
+            id: puddle.id,
+            pool: Pool {
+                radius: -1.0,
+                ..pool
+            },
+            spots: Vec::new(),
+            seen: true,
+        });
+        laid.len() - 1
+    });
+    let laid = &mut laid[index];
+    laid.seen = true;
+    let (at, normal) = (Vec3::from(pool.at), Vec3::from(pool.normal));
+    if (laid.pool.radius - pool.radius).abs() < 0.5 && at.distance(laid.pool.at.into()) < 0.5 {
+        return &laid.spots;
+    }
+    laid.pool = pool;
+    let (u, v) = normal.any_orthonormal_pair();
+    #[allow(clippy::cast_precision_loss)]
+    let spots = (0_u16..).map_while(|k| {
+        let turn = f32::from(k) * 2.399_963 + (puddle.id % 64) as f32;
+        let out = GRAIN * (f32::from(k) / std::f32::consts::PI).sqrt();
+        // The blob's own width beyond its middle.
+        (k == 0 || out < pool.radius - 0.4 * GRAIN)
+            .then(|| at + (u * turn.cos() + v * turn.sin()) * out)
+    });
+    laid.spots.clear();
+    (laid.spots).extend(spots.filter_map(|p| surface(arena, p.to_array(), pool.normal)));
+    &laid.spots
+}
+
+/// The liquid between two droplets that left one nozzle a tick apart, while they still fly as a
+/// stream: a tick of spray is one droplet, but a jet has no gaps.
+fn thread(a: &Blob, b: &Blob, blobs: &mut Vec<Blob>) {
+    let gap = a.position.distance(b.position);
+    let tick = a.velocity.length().max(b.velocity.length()) / 60.0;
+    let together = a
+        .velocity
+        .normalize_or_zero()
+        .dot(b.velocity.normalize_or_zero())
+        > 0.95;
+    if !together || gap > 2.2 * tick {
+        return;
+    }
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let pieces = (gap / THREAD).ceil().clamp(1.0, 12.0) as u8;
+    for piece in 1..pieces {
+        let t = f32::from(piece) / f32::from(pieces);
+        // Thinnest half way between the two.
+        let waist = 1.0 - 0.8 * t * (1.0 - t);
+        blobs.push(Blob {
+            position: a.position.lerp(b.position, t),
+            radius: (a.radius + (b.radius - a.radius) * t) * waist,
+            velocity: a.velocity.lerp(b.velocity, t),
+            ..*a
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn drop(x: f32, velocity: Vec3) -> Blob {
+        Blob {
+            position: Vec3::new(x, 1.0, 0.0),
+            radius: 0.05,
+            velocity,
+            lying: None,
+            foam: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_stream_is_drawn_without_gaps_and_a_splash_is_not_joined() {
+        let along = Vec3::X * 18.0;
+        let mut blobs = Vec::new();
+        thread(&drop(0.28, along), &drop(0.0, along), &mut blobs);
+        assert_eq!(blobs.len(), 4);
+        assert!(blobs.iter().all(|b| (0.04..0.05).contains(&b.radius)));
+        blobs.clear();
+        thread(&drop(0.28, along), &drop(0.0, Vec3::Y * 5.0), &mut blobs);
+        thread(&drop(3.0, along), &drop(0.0, along), &mut blobs);
+        assert!(blobs.is_empty());
+    }
+}

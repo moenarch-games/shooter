@@ -67,6 +67,7 @@
 //! dies by its own kill and its volatile contents blast every other robot's parts in reach that
 //! the arena does not shelter, after the tick's shots and before the repairs.
 
+use crate::acid::Acid;
 use crate::aim;
 use crate::ammo::{self, AmmoDrop};
 use crate::arena::{Arena, FIRST_DUMMY_BODY, FIRST_PLAYER_BODY, Spawn};
@@ -1276,85 +1277,28 @@ struct Blast {
     weapon: Option<Weapon>,
 }
 
-fn near_patch(a: [f32; 3], b: [f32; 3], radius: f32) -> bool {
-    let [x, y, z] = std::array::from_fn(|i| a[i] - b[i]);
-    y.abs() < 40. && x * x + z * z <= radius * radius
-}
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct AcidPatch {
-    pub at: [f32; 3],
-    pub normal: [f32; 3],
-    owner: usize,
-    expires: u32,
-}
-/// What the acid stream takes from a part it hits, a tick (provisional).
-const ACID_STREAM_DAMAGE: i32 = 1;
-/// What a pool takes from every part touching it, each half second (provisional).
+/// What a droplet of acid takes from the part it hits (provisional).
+const ACID_SPLASH_DAMAGE: i32 = 1;
+/// What acid on the ground takes from every part in it, each half second (provisional).
 const ACID_POOL_DAMAGE: i32 = 8;
-/// How far a pool spreads about its centre and how high its film stands (units), as it is drawn.
-const ACID_POOL_UNITS: (f32, f32) = (110.0, 5.0);
 
-/// A falling stream of acid, up to the first thing it meets.
-struct Stream {
-    end: [f32; 3],
-    /// Out of what it met; zero when it met nothing.
-    normal: [f32; 3],
-    /// It ended on the scenery.
-    landed: bool,
-    /// The robot it met, with the piece of the stream (origin and translation) that did.
-    met: Option<(usize, [f32; 3], [f32; 3])>,
-}
-
-/// The stream leaving `from` along the Q16 `direction`: short straight pieces bent down by
-/// gravity, so cover and the parts of `fighters`, where they are, stop it on its way.
-fn stream<'a>(
-    world: &World,
-    from: [f32; 3],
-    direction: [i32; 3],
-    fighters: impl Iterator<Item = (usize, &'a Hitboxes)> + Clone,
-) -> Stream {
-    let mut step = aim::unit(direction).map(|d| d * 50.);
-    let mut end = from;
-    for _ in 0..20 {
-        step[1] -= 4.;
-        let scenery = world.cast_ray(end, step, |id| slot_of(id).is_none());
-        let robot = fighters
-            .clone()
-            .filter_map(|(slot, parts)| Some((parts.first(end, step)?, slot)))
-            .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-        let along = |fraction: f32| std::array::from_fn(|i| end[i] + step[i] * fraction);
-        if let Some((fraction, slot)) = robot
-            && scenery.is_none_or(|hit| fraction < hit.fraction)
-        {
-            let length = libm::sqrtf(step.iter().map(|axis| axis * axis).sum()).max(1.0);
-            return Stream {
-                end: along(fraction),
-                normal: step.map(|axis| -axis / length),
-                landed: false,
-                met: Some((slot, end, step)),
-            };
-        }
-        if let Some(hit) = scenery {
-            return Stream {
-                end: along(hit.fraction),
-                normal: hit.normal,
-                landed: true,
-                met: None,
-            };
-        }
-        end = along(1.0);
-    }
-    Stream {
-        end,
-        normal: [0.; 3],
-        landed: false,
-        met: None,
+/// The jet an acid sprayer at `from` throws along the unit `direction`: its first metre. The
+/// rest is the liquid's ([`crate::acid`]).
+fn jet(from: [f32; 3], direction: [f32; 3]) -> Event {
+    Event::Beam {
+        weapon: Weapon::AcidSprayer,
+        from,
+        end: [0, 1, 2].map(|i| from[i] + 100.0 * direction[i]),
+        normal: [0.0; 3],
+        struck: false,
     }
 }
 
 #[derive(Debug)]
 pub struct Session {
-    pub(crate) acid: Vec<AcidPatch>,
+    /// The acid sprayed ([`crate::acid`]); `None` in a prediction, whose host has it
+    /// ([`Self::without_acid`]).
+    acid: Option<Acid>,
     /// The catalogued map `arena` is ([`Session::on_map`]); `None` for a scripted arena.
     pub map: Option<MapId>,
     /// The map the next round is played on, if another ([`Session::play_next`]).
@@ -1467,6 +1411,7 @@ impl Session {
         // Only the robots meet the map's bounds: shots, hooks and cameras pass.
         statics.extend(map.into_iter().flat_map(MapId::bounds));
         let mechanics = Mechanics::for_match(&statics, match_gravity())?;
+        let acid = Acid::new(&world);
         let mut session = Self {
             map,
             next_map: None,
@@ -1484,7 +1429,7 @@ impl Session {
             dummies: Vec::new(),
             rockets: Vec::new(),
             pellets: Vec::new(),
-            acid: Vec::new(),
+            acid: Some(acid),
             bullets: Vec::new(),
             pickups: Vec::new(),
             pad_rng,
@@ -3159,7 +3104,7 @@ impl Session {
             }
         }
         self.fly_pellets();
-        self.corrode();
+        self.corrode()?;
         // Every shot of the tick is in: the self-destructs whose countdown ends go off.
         self.detonate();
         // Every hit of the tick is in: the repairs take their orders and work.
@@ -3574,7 +3519,9 @@ impl Session {
         self.clear_scores();
         self.rockets.clear();
         self.pellets.clear();
-        self.acid.clear();
+        if let Some(acid) = &mut self.acid {
+            acid.clear();
+        }
         self.bullets.clear();
         self.reset_pickups();
         // The teams start the round from nothing.
@@ -4230,16 +4177,7 @@ impl Session {
                                     struck: flame.hit.is_some(),
                                 })
                             }
-                            Delivery::Acid => {
-                                let stream = stream(&self.world, from, aimed, fighters());
-                                Some(Event::Beam {
-                                    weapon,
-                                    from,
-                                    end: stream.end,
-                                    normal: stream.normal,
-                                    struck: stream.landed || stream.met.is_some(),
-                                })
-                            }
+                            Delivery::Acid => Some(jet(from, aim::unit(aimed))),
                             _ => None,
                         };
                     }
@@ -4455,7 +4393,7 @@ impl Session {
                     }));
                 }
             }
-            Delivery::Acid => self.spray(slot, from, direction),
+            Delivery::Acid => self.spray(slot, from, direction)?,
             // Still igniting: the muzzle glows, nothing burns yet.
             Delivery::Flame { .. } if !self.fighters[slot].arsenal.ignited() => {}
             Delivery::Flame { damage } => self.burn(slot, weapon, from, direction, damage)?,
@@ -4642,64 +4580,85 @@ impl Session {
         }
     }
 
-    /// One tick of `slot`'s acid stream: it eats at the first part it meets, where the shooter saw
-    /// it, else leaves a pool on the ground it lands on.
-    fn spray(&mut self, slot: usize, from: [f32; 3], direction: [i32; 3]) {
-        let seen = self.seen_by(slot);
-        let fighters = seen.iter().map(|(other, _, parts)| (*other, parts));
-        let stream = stream(&self.world, from, direction, fighters);
-        self.events.push(Event::Beam {
-            weapon: Weapon::AcidSprayer,
-            from,
-            end: stream.end,
-            normal: stream.normal,
-            struck: stream.landed || stream.met.is_some(),
-        });
-        if let Some((victim, origin, step)) = stream.met {
-            let blows = seen
-                .iter()
-                .find(|(other, _, _)| *other == victim)
-                .map(|(_, _, parts)| parts.pierce(origin, step, ACID_STREAM_DAMAGE, 0))
-                .unwrap_or_default();
-            self.strike(victim, slot, &blows, Weapon::AcidSprayer);
-        } else if stream.landed && stream.normal[1] > 0.55 {
-            self.acid
-                .retain(|p| p.owner != slot || !near_patch(p.at, stream.end, 45.));
-            if self.acid.len() >= 128 {
-                self.acid.remove(0);
-            }
-            self.acid.push(AcidPatch {
-                at: stream.end,
-                normal: stream.normal,
-                owner: slot,
-                expires: self.tick + 600,
-            });
-        }
+    /// The same session without acid of its own: a prediction, which runs ticks again.
+    #[must_use]
+    pub fn without_acid(mut self) -> Self {
+        self.acid = None;
+        self
     }
 
-    /// Every half second the pools eat at every part standing in one, where the part is
-    /// ([`Hitboxes::in_pool`]); a part in several takes the newest one's bite.
-    fn corrode(&mut self) {
-        self.acid.retain(|p| p.expires > self.tick);
-        if self.acid.is_empty() || !self.tick.is_multiple_of(30) {
-            return;
+    /// Where acid lies ([`Acid::pools`]).
+    #[must_use]
+    pub fn acid_pools(&self) -> Vec<crate::acid::Pool> {
+        self.acid.as_ref().map(Acid::pools).unwrap_or_default()
+    }
+
+    /// One tick of `slot`'s acid sprayer: a droplet more. What it meets, it meets when it gets
+    /// there ([`Self::corrode`]).
+    fn spray(
+        &mut self,
+        slot: usize,
+        from: [f32; 3],
+        direction: [i32; 3],
+    ) -> Result<(), PhysicsError> {
+        let direction = aim::unit(direction);
+        self.events.push(jet(from, direction));
+        self.acid
+            .as_mut()
+            .map_or(Ok(()), |acid| acid.spray(slot, from, direction))
+    }
+
+    /// The acid flows on for a tick. Each droplet hurts the first part it hits; every half
+    /// second what lies on the arena eats at every part standing in it, where the part is
+    /// ([`Hitboxes::in_pool`]); a part in several puddles takes the newest one's bite.
+    fn corrode(&mut self) -> Result<(), PhysicsError> {
+        let Some(mut acid) = self.acid.take_if(|acid| !acid.is_empty()) else {
+            return Ok(());
+        };
+        let stepped = acid.step(&self.world, &self.hitboxes_now());
+        for splash in acid.splashes() {
+            if self.spared(splash.victim, Some(splash.owner))
+                || !self.fighters[splash.victim].alive()
+            {
+                continue;
+            }
+            let parts = self.fighters[splash.victim].hitboxes();
+            let blows = parts.pierce(splash.origin, splash.translation, ACID_SPLASH_DAMAGE, 0);
+            self.strike(splash.victim, splash.owner, &blows, Weapon::AcidSprayer);
         }
-        let (radius, depth) = ACID_POOL_UNITS;
+        if self.tick.is_multiple_of(30) {
+            self.bite(&acid);
+        }
+        self.acid = Some(acid);
+        stepped
+    }
+
+    /// What lies on the arena eats at the parts in it.
+    fn bite(&mut self, acid: &Acid) {
         for victim in 0..self.fighters.len() {
             let fighter = &self.fighters[victim];
             if !fighter.alive() {
                 continue;
             }
             let parts = fighter.hitboxes();
+            let Some((centre, radius)) = parts.ball() else {
+                continue;
+            };
             let mut bites: Vec<(usize, Blow)> = Vec::new();
-            for patch in self.acid.iter().rev() {
-                if patch.owner == victim || self.spared(victim, Some(patch.owner)) {
+            for (pool, owner) in acid.wet() {
+                let gap: f32 = (0..3).map(|i| (centre[i] - pool.at[i]).powi(2)).sum();
+                if owner == victim
+                    || gap > (radius + pool.radius).powi(2)
+                    || self.spared(victim, Some(owner))
+                {
                     continue;
                 }
-                for (index, at) in parts.in_pool(patch.at, patch.normal, radius, depth) {
+                for (index, at) in
+                    parts.in_pool(pool.at, pool.normal, pool.radius, crate::acid::DEPTH_UNITS)
+                {
                     if bites.iter().all(|(_, blow)| blow.index != index) {
                         bites.push((
-                            patch.owner,
+                            owner,
                             Blow {
                                 index,
                                 damage: ACID_POOL_DAMAGE,

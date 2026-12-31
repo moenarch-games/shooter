@@ -1403,6 +1403,12 @@ whether resupply locks movement or firing (Q2.i123.3).
   first, and on legs walks where it means to while its view still comes round. In twelve 90 s
   preset matches the SMG hit 48 % of its rounds (was 59 %), the laser 38 % of its ticks (was
   52 %), with 209 kills (was 266). Provisional: the numbers. Replay format 48. `bots::ease`.
+- **Acid is a real liquid** (owner, 2026-12-30: it should be sprayed on the ground, spread and flow down
+  slopes, and look like it; wire 59, replay format 50). Physics-engine simulates it and
+  render-engine draws it. Its jet takes time to arrive, so a shooter leads a moving target: there is no lag
+  compensation for it. Damage per droplet and per puddle stays as it was.
+  The model is a very simple one (owner, 2026-12-31: "We don't need splash or something, we need a very
+  simplified model"): droplets that fly, and a few coarse puddles. Provisional: the numbers.
 - **Playtest requests of 2026-12-29** (owner; wire 58, replay format 49). Numbers are provisional.
   - Refuelling, recharging and taking on ammunition need no key: a robot that stands still in a
     station's reach refills (supersedes the held binding of D2.i123.6; Q2.i123.3 is moot). Standing

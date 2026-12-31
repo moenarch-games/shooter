@@ -590,8 +590,11 @@ pub mod online {
                 .map
                 .ok_or("the host plays an arena outside the map catalog")?;
             if self.map() != Some(map) {
-                self.predictor =
-                    Some(Session::on_map(map, Rules::solo()).map_err(|error| error.to_string())?);
+                self.predictor = Some(
+                    Session::on_map(map, Rules::solo())
+                        .map_err(|error| error.to_string())?
+                        .without_acid(),
+                );
                 self.predicting = false;
                 self.pending.clear();
                 // Nobody is drawn on the way from one arena to the next.

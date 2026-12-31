@@ -3240,17 +3240,42 @@ impl App {
                     .find(|muzzle| muzzle.weapon == weapon)
                     .copied()
             };
-            effects.acid(&mut gpu.world, snapshot.map_or(&[], |s| s.acid.as_slice()));
             effects.decals.update(
                 &mut gpu.world,
                 seconds,
                 snapshot.map_or(&[], |s| s.scenery.as_slice()),
                 self.pending.iter().flat_map(|tick| &tick.events),
             );
+            let ticks = self.pending.len();
+            // The robots as the newest snapshot has them: what acid meets.
+            let robots: Vec<_> = snapshot
+                .filter(|_| ticks > 0)
+                .into_iter()
+                .flat_map(|snapshot| &snapshot.fighters)
+                .map(|fighter| {
+                    fighter.alive.then(|| {
+                        shooter_sim::damage::Hitboxes::place(
+                            &fighter.build,
+                            &fighter.parts,
+                            fighter.position,
+                            fighter.yaw,
+                        )
+                    })
+                })
+                .collect();
             for tick in self.pending.drain(..) {
                 effects.play(&mut gpu.world, &tick.events, muzzle);
+                if let Some(arena) = game.world() {
+                    effects.acid.flow(arena, game.map(), &robots);
+                }
                 effects.rockets(&mut gpu.world, &tick.rockets);
                 effects.pellets(&mut gpu.world, &tick.pellets);
+            }
+            if ticks > 0
+                && let Some(arena) = game.world()
+            {
+                let pools = snapshot.map_or(&[][..], |s| s.acid.as_slice());
+                effects.acid.draw(&mut gpu.world, arena, pools);
             }
         }
         for robot in &drawn {

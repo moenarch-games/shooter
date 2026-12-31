@@ -760,7 +760,7 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | 5 | Laser | A continuous beam while the trigger is down: 2 damage a tick (120 a second) to the first target within 30 m. It burns 9 s from cold, then overheats and cools for 3 s. Let go early and it cools three times as fast as it heated |
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
 | 7 | Pump gun | Eight shells in the drum. Hold to fire every 0.4 s. Release to refill after the pump stroke, 0.5 s per missing shell. An empty drum refills automatically. |
-| 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The stream does 1 damage a tick (60 a second) to the part it hits, and leaves corrosive patches on the ground. |
+| 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The jet does 1 damage a droplet (60 a second) to the part it hits; what lands spreads into corrosive puddles that run down walls and slopes. |
 
 Each SMG starts with 18 bullets loaded and 54 in reserve. Its five amber indicators
 dim as the magazine empties and turn red for the last few rounds. After shot 18
@@ -789,11 +789,18 @@ indexes its drum in reverse during a refill. On a long arm, the feeder rises fro
 the chassis, the acid tank docks nozzle down and the bazooka extends vertically
 over a hatch one cell behind the rotor. The wrist supports the bazooka at its grip.
 
-Acid follows a falling path until it meets cover or a robot, whose part there it eats at.
-Floor patches last ten seconds from the last spray and are 1.1 m in radius. Every half second
-every part standing in one takes 8 damage: the feet and wheels in it, a tracked robot's low hull,
-not a hull above it and nothing in a jump. Overlapping pools do not multiply damage. The shooter and
-teammates are immune. A match retains up to 128 patches.
+Acid is a liquid ([physics-engine's fluids](https://github.com/moritzbrantner/physics-engine/blob/main/docs/fluids.md)) ([capture](docs/captures/acid/ramp.jpg)),
+and a simple one: a droplet of a quarter of a litre a tick, thrown at 7.8 m/s, so a jet needs half a
+second over four metres and reaches about six on level ground. Where a droplet lands it joins a puddle
+8 mm deep and up to 80 cm wide; what a full one cannot hold lies down beside it. Puddles run down walls
+and ramps and empty at the foot or over an edge. A robot a droplet hits takes the damage where it
+arrives, on the part it meets, and the droplet drips to the ground there. Every half second
+every part standing in acid takes 8 damage: the feet and wheels in it, a tracked robot's low hull,
+not a hull above it and nothing in a jump. Several puddles do not multiply damage. The shooter and
+teammates are immune. Acid is there for eleven seconds and dries up over the last two; a match
+holds up to 128 puddles. The host decides what is hurt. Each client runs the same liquid from the
+jets it is shown, to draw it, and adds puddles it missed from the host's list (the newest 96
+in a snapshot; wire 59, replay format 50).
 
 Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns
 to put the reload port behind the rotor, with both slots on the same mounting face.

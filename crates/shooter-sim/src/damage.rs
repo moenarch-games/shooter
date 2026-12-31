@@ -547,6 +547,22 @@ impl Hitboxes {
         hits
     }
 
+    /// A ball about every part: its centre and radius. `None` without parts.
+    #[must_use]
+    pub fn ball(&self) -> Option<([f32; 3], f32)> {
+        #[allow(clippy::cast_precision_loss)]
+        let share = 1.0 / self.boxes.len() as f32;
+        let centre: [f32; 3] =
+            [0, 1, 2].map(|i| self.boxes.iter().map(|part| part.center[i]).sum::<f32>() * share);
+        let radius = (self.boxes.iter())
+            .map(|part| {
+                let gap = [0, 1, 2].map(|i| part.center[i] - centre[i]);
+                libm::sqrtf(dot(gap, gap)) + libm::sqrtf(dot(part.half, part.half))
+            })
+            .max_by(f32::total_cmp)?;
+        Some((centre, radius))
+    }
+
     /// Where along `translation` a ray from `origin` first meets a part.
     #[must_use]
     pub fn first(&self, origin: [f32; 3], translation: [f32; 3]) -> Option<f32> {
