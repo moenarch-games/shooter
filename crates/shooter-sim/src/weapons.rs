@@ -16,6 +16,7 @@
 
 use crate::energy::Resource;
 use crate::fixed::subunits_per_tick;
+use crate::liquid::Fluid;
 use crate::physics::{BodyId, PhysicsError, RayHit, SUBUNITS_PER_UNIT, World};
 use crate::robot::{MAX_PARTS, PartId};
 use crate::trig;
@@ -45,24 +46,21 @@ pub enum Weapon {
     Flamethrower,
     /// An eight-shell drum, indexed between shots and topped up when idle.
     PumpGun,
-    /// A five-second tank that leaves corrosive patches on the arena.
+    /// A five-second tank of acid that eats the parts it lands on ([`crate::liquid`]).
     AcidSprayer,
+    /// The same tank of oil: slick on the ground, and it burns ([`crate::liquid`]).
+    OilSprayer,
 }
 
 /// How a weapon's shot reaches its target.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Delivery {
-    Acid,
+    /// A jet that lands where it is aimed ([`crate::liquid`]).
+    Liquid(Fluid),
     /// An instant ray: `damage` to the first target within `range_units`.
-    Hitscan {
-        damage: i32,
-        range_units: i32,
-    },
+    Hitscan { damage: i32, range_units: i32 },
     /// A round swept through a limited stretch of the world each tick.
-    Bullet {
-        damage: i32,
-        range_units: i32,
-    },
+    Bullet { damage: i32, range_units: i32 },
     /// A [`Rocket`].
     Rocket,
     /// A [`crate::grapple::Hook`].
@@ -70,13 +68,9 @@ pub enum Delivery {
     /// A [`crate::melee`] swing.
     Melee,
     /// [`PELLETS`] [`Pellet`]s, each `damage` at the muzzle's speed.
-    Pellets {
-        damage: i32,
-    },
+    Pellets { damage: i32 },
     /// A flame ([`flame`]): `damage` to everything in it.
-    Flame {
-        damage: i32,
-    },
+    Flame { damage: i32 },
 }
 
 /// Distance covered per simulation tick, in world units.
@@ -84,7 +78,7 @@ pub const BULLET_STEP: i32 = 1_200;
 
 impl Weapon {
     /// Every weapon, in [`Weapon::index`] order.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::EnergyRifle,
         Self::RailGun,
         Self::RocketLauncher,
@@ -95,10 +89,11 @@ impl Weapon {
         Self::Flamethrower,
         Self::PumpGun,
         Self::AcidSprayer,
+        Self::OilSprayer,
     ];
-    /// The weapons a player can hold (the 1 to 8 keys); the blade is swung and the grapple
+    /// The weapons a player can hold (the 1 to 9 keys); the blade is swung and the grapple
     /// module hooked on their own keys, never held.
-    pub const ROTATION: [Self; 8] = [
+    pub const ROTATION: [Self; 9] = [
         Self::EnergyRifle,
         Self::RailGun,
         Self::RocketLauncher,
@@ -107,6 +102,7 @@ impl Weapon {
         Self::Flamethrower,
         Self::PumpGun,
         Self::AcidSprayer,
+        Self::OilSprayer,
     ];
 
     /// Its place in [`Weapon::ALL`] (the wire).
@@ -123,6 +119,7 @@ impl Weapon {
             Self::Flamethrower => 7,
             Self::PumpGun => 8,
             Self::AcidSprayer => 9,
+            Self::OilSprayer => 10,
         }
     }
 
@@ -140,6 +137,7 @@ impl Weapon {
             7 => Some(Self::Flamethrower),
             8 => Some(Self::PumpGun),
             9 => Some(Self::AcidSprayer),
+            10 => Some(Self::OilSprayer),
             _ => None,
         }
     }
@@ -160,7 +158,7 @@ impl Weapon {
             // 0.9 s.
             Self::Shotgun => 54,
             Self::PumpGun => 24,
-            Self::AcidSprayer => 1,
+            Self::AcidSprayer | Self::OilSprayer => 1,
             // Continuous: every tick the trigger is held.
             Self::Laser | Self::Flamethrower => 1,
         }
@@ -180,6 +178,7 @@ impl Weapon {
             | Self::Shotgun
             | Self::PumpGun
             | Self::AcidSprayer
+            | Self::OilSprayer
             | Self::Laser => Resource::Electricity,
         }
     }
@@ -200,7 +199,7 @@ impl Weapon {
             Self::EnergyBlade => 5_000,
             Self::Shotgun => 12_000,
             Self::PumpGun => 6000,
-            Self::AcidSprayer => 180,
+            Self::AcidSprayer | Self::OilSprayer => 180,
             Self::Laser => 350,
             Self::Flamethrower => 500,
         }
@@ -221,7 +220,8 @@ impl Weapon {
             Self::Grapple => Delivery::Grapple,
             Self::EnergyBlade => Delivery::Melee,
             Self::PumpGun | Self::Shotgun => Delivery::Pellets { damage: 8 },
-            Self::AcidSprayer => Delivery::Acid,
+            Self::AcidSprayer => Delivery::Liquid(Fluid::Acid),
+            Self::OilSprayer => Delivery::Liquid(Fluid::Oil),
             Self::Laser => Delivery::Hitscan {
                 damage: 2,
                 range_units: 3_000,
@@ -233,7 +233,10 @@ impl Weapon {
     /// Whether it fires every tick the trigger is held (a beam or a flame, not single shots).
     #[must_use]
     pub const fn continuous(self) -> bool {
-        matches!(self, Self::AcidSprayer | Self::Laser | Self::Flamethrower)
+        matches!(
+            self,
+            Self::AcidSprayer | Self::OilSprayer | Self::Laser | Self::Flamethrower
+        )
     }
 
     /// Its family's shared salvo limit on one robot (shooter#127, Atlas D2.i123.5), if it has
@@ -533,7 +536,7 @@ pub enum Load {
         left: u8,
     },
     /// Spray ticks already used.
-    Acid(u16),
+    Tank(u16),
     /// Remaining ticks until ready, including the final spray tick.
     Flushing(u16),
     Reloading(u8),
@@ -560,7 +563,7 @@ impl Load {
                 left: decay(left),
             },
             Self::Flushing(t) if elapsed < u32::from(t) => Self::Flushing(t - elapsed as u16),
-            Self::Drum(_) | Self::Acid(_) | Self::Magazine(_) => self,
+            Self::Drum(_) | Self::Tank(_) | Self::Magazine(_) => self,
             _ => Self::Ready,
         }
     }
@@ -586,9 +589,9 @@ impl Load {
     }
 
     #[must_use]
-    pub fn acid_fill(self) -> f32 {
+    pub fn tank_fill(self) -> f32 {
         let left = match self {
-            Self::Acid(t) | Self::Flushing(t) => t.min(300),
+            Self::Tank(t) | Self::Flushing(t) => t.min(300),
             _ => 0,
         };
         1. - f32::from(left) / 300.
@@ -655,12 +658,12 @@ impl Loads {
                 let missing = if let Load::Drum(n) = prior { n + 1 } else { 1 };
                 (Load::Drum(missing), 0)
             }
-            Weapon::AcidSprayer => {
-                let spent = if let Load::Acid(n) = prior { n + 1 } else { 1 };
+            Weapon::AcidSprayer | Weapon::OilSprayer => {
+                let spent = if let Load::Tank(n) = prior { n + 1 } else { 1 };
                 if spent == 300 {
                     (Load::Flushing(301), 301)
                 } else {
-                    (Load::Acid(spent), 0)
+                    (Load::Tank(spent), 0)
                 }
             }
             Weapon::Laser => {
@@ -874,7 +877,11 @@ impl Arsenal {
                 let mut delay = refire(instance);
                 if matches!(
                     instance.weapon,
-                    Weapon::EnergyRifle | Weapon::Laser | Weapon::PumpGun | Weapon::AcidSprayer
+                    Weapon::EnergyRifle
+                        | Weapon::Laser
+                        | Weapon::PumpGun
+                        | Weapon::AcidSprayer
+                        | Weapon::OilSprayer
                 ) {
                     self.loads = self.loads_at(tick);
                     self.load_tick = tick;

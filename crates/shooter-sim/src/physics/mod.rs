@@ -375,7 +375,7 @@ impl World {
         Self(engine::World::new(gravity))
     }
 
-    /// The engine's world, for what steps beside it ([`crate::acid`]).
+    /// The engine's world, for what steps beside it ([`crate::liquid`]).
     pub(crate) const fn engine(&self) -> &physics_engine::approximate::World {
         self.0.engine()
     }

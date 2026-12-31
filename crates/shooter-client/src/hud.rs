@@ -401,7 +401,7 @@ mod tests {
             fighters: Vec::new(),
             rockets: Vec::new(),
             pellets: Vec::new(),
-            acid: Vec::new(),
+            pools: Vec::new(),
             pickups: Vec::new(),
             drops: Vec::new(),
             salvage: Vec::new(),

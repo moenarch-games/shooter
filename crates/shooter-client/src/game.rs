@@ -593,7 +593,7 @@ pub mod online {
                 self.predictor = Some(
                     Session::on_map(map, Rules::solo())
                         .map_err(|error| error.to_string())?
-                        .without_acid(),
+                        .without_liquids(),
                 );
                 self.predicting = false;
                 self.pending.clear();
@@ -849,6 +849,8 @@ pub mod online {
                 predictor.next_salvage = snapshot.next_salvage;
                 // And its rounds and the dropped ammunition (shooter#185).
                 predictor.ammo_drops.clone_from(&snapshot.ammo_drops);
+                // And the oil it slides on.
+                predictor.pools.clone_from(&snapshot.pools);
             }
             let place = |predictor: &mut Session| {
                 // The lifts where the host's stood, before the robot stands on one.

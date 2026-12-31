@@ -27,7 +27,7 @@ use shooter_sim::{MapId, Mode, Session};
 use std::fmt;
 
 const MAGIC: &[u8; 4] = b"SHRP";
-/// 52: wire-61 rules: acid lands where it is aimed.
+/// 52: wire-61 rules: acid lands where it is aimed, and oil.
 /// 51: wire-60 rules: more and thicker acid.
 /// 50: wire-59 rules: acid is a liquid.
 /// 49: wire-58 inputs and rules: the view, standing refills, contact speed, blades, acid, bounds.

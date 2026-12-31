@@ -2,18 +2,19 @@
 //! review of how much comes out, how it runs and how it looks:
 //!
 //! ```text
-//! cargo run -p shooter-client --release --example acid_views -- [<directory>]
+//! cargo run -p shooter-client --release --example liquid_views -- [<directory>]
 //! ```
 //!
-//! writes `<place>-<tick>.ppm` (default directory `target/acid-views`).
+//! writes `<place>-<tick>.ppm` (default directory `target/liquid-views`).
 
 use render_engine::glam::Vec3;
-use shooter_client::acid::AcidView;
 use shooter_client::arena_art::ArenaArt;
 use shooter_client::gpu::Gpu;
+use shooter_client::liquid::LiquidView;
 use shooter_client::robots;
 use shooter_client::scene::{self, Lighting};
 use shooter_sim::MapId;
+use shooter_sim::liquid::Fluid;
 use shooter_sim::physics::Vec3i;
 use shooter_sim::scenarios::AcidScene;
 
@@ -69,7 +70,7 @@ fn places() -> Result<[Place; 3], String> {
 
 fn main() -> Result<(), String> {
     let out = std::env::args().nth(1);
-    let out = std::path::PathBuf::from(out.unwrap_or_else(|| "target/acid-views".into()));
+    let out = std::path::PathBuf::from(out.unwrap_or_else(|| "target/liquid-views".into()));
     std::fs::create_dir_all(&out).map_err(|error| error.to_string())?;
     for place in places()? {
         let mut gpu = Gpu::offscreen(1280, 720)?;
@@ -79,7 +80,7 @@ fn main() -> Result<(), String> {
         scene::build_map(&mut gpu.world, place.map, &arena, Some(&art));
         let lighting = Lighting::of(place.map);
         gpu.set_lighting(lighting);
-        let mut acid = AcidView::new(&mut gpu.world);
+        let mut acid = LiquidView::new(&mut gpu.world, Fluid::Acid);
         let mut took = [Vec::new(), Vec::new()];
         for tick in 1..=SEEN[SEEN.len() - 1] {
             if tick <= SPRAY {

@@ -4,7 +4,6 @@
 //! game-audio footsteps and gunfire, render-engine weapon lights and particles over the shared
 //! `shooter-sim` simulation.
 
-pub mod acid;
 pub mod app;
 pub mod arena_art;
 pub mod audio;
@@ -20,6 +19,7 @@ pub mod gpu;
 mod halls;
 pub mod hud;
 pub mod interpolation;
+pub mod liquid;
 pub mod menu;
 pub mod net;
 pub mod ordnance;

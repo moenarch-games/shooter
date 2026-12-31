@@ -1,21 +1,65 @@
-//! The acid the sprayers throw: a liquid ([`physics_engine::fluid`]) beside the arena's world.
+//! What the sprayers throw, acid and oil: liquids ([`physics_engine::fluid`]) beside the arena's
+//! world.
 //!
 //! A tick of spray is one droplet. It flies until it meets something and joins the puddle there;
-//! puddles spread, run down walls and slopes, pour over edges and are gone [`LIFE_TICKS`] after
-//! the newest of them left the nozzle. The host's decides what is hurt ([`crate::Session`]); a
+//! puddles spread, run down walls and slopes, pour over edges and are gone some time after the
+//! newest of them left the nozzle ([`Fluid::life_ticks`]). Acid eats what is in it. Oil is slick
+//! ([`slick`]) and burns once fire reaches it ([`Spill::ignite`]), from puddle to puddle, until it
+//! has burnt away. The host's decides what is hurt ([`crate::Session`]); a
 //! client runs one of its own from the streams it is shown, to draw, and looks for what it missed
-//! among the host's pools ([`Acid::adopt`]).
+//! among the host's pools ([`Spill::adopt`]).
 
 use crate::damage::Hitboxes;
 use crate::physics::{PhysicsError, World};
 use physics_engine::approximate::{RayCast, Vector};
 use physics_engine::fluid::{DropletDesc, Liquid, LiquidConfig, Nozzle};
 
-/// Ticks acid is there, from the nozzle on.
-pub const LIFE_TICKS: u32 = 660;
-/// Seconds of that, and the last ones, in which it dries up.
-const LIFE: f32 = 11.0;
+/// What a sprayer throws.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Fluid {
+    Acid,
+    Oil,
+}
+
+impl Fluid {
+    pub const ALL: [Self; 2] = [Self::Acid, Self::Oil];
+
+    /// Seconds it is there, from the nozzle on.
+    const fn life(self) -> f32 {
+        match self {
+            Self::Acid => 11.0,
+            Self::Oil => 25.0,
+        }
+    }
+
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub const fn life_ticks(self) -> u32 {
+        (self.life() * 60.0) as u32
+    }
+
+    /// How thick it is, m²/s: the higher, the slower it runs, spreads and drains. Water has 1e-6,
+    /// olive oil 1e-4, honey 7e-3; at 5e-4 it runs down a wall at 0.9 m/s.
+    const fn viscosity(self) -> f32 {
+        match self {
+            Self::Acid => 5e-4,
+            Self::Oil => 3e-4,
+        }
+    }
+}
+
+/// The last seconds, in which it dries up.
 const DRYING: f32 = 2.0;
+/// Ticks oil burns, and how long a puddle on fire takes to light those that touch it.
+const BURNS: u16 = 300;
+const CATCHES: u16 = 18;
+/// How far apart (units) two puddles still touch.
+const TOUCH: f32 = 15.0;
+/// How high flames reach over burning oil (units).
+pub(crate) const FLAMES_UNITS: f32 = 45.0;
+/// How fast a robot on oil changes its speed at most, units a second each second: from a run it
+/// slides some three metres.
+const SLIP: f32 = 400.0;
 /// How fast it leaves the nozzle, units a second.
 const SPEED: f32 = 1_600.0;
 /// How far off it still lands where the sprayer aims ([`launch`]), units; past that it falls short.
@@ -23,9 +67,6 @@ pub const REACH_UNITS: i32 = 1_200;
 /// Units a second, each second.
 const GRAVITY: f32 = 981.0;
 const DT: f64 = 1.0 / 60.0;
-/// How thick it is, m²/s: the higher, the slower it runs, spreads and drains. Water has 1e-6, olive
-/// oil 1e-4, honey 7e-3; at 5e-4 it runs down a wall at 0.9 m/s.
-const VISCOSITY: f32 = 5e-4;
 /// A droplet, one a tick: cubic metres (60 litres a second), and as a ball (units).
 const DROPLET: f32 = 0.001;
 pub const DROPLET_UNITS: f32 = 6.2;
@@ -36,18 +77,14 @@ const WIDEST: f32 = 0.7;
 const PUDDLES: usize = 128;
 /// How high above it a part is still in it (units).
 pub(crate) const DEPTH_UNITS: f32 = 5.0;
-/// The most pools shown to those who join.
-const MAX_POOLS: usize = 96;
+/// The most pools of each liquid in a snapshot.
+const MAX_POOLS: usize = 80;
 
 /// In a droplet's tag, beside whose it is: a robot has met it.
 const SPENT: u32 = 1 << 8;
 
 fn owner(tag: u32) -> usize {
     (tag & 0xff) as usize
-}
-
-fn left(age: f32) -> f32 {
-    ((LIFE - age) / DRYING).clamp(0.0, 1.0)
 }
 
 const fn array(v: Vector) -> [f32; 3] {
@@ -78,12 +115,14 @@ pub struct Drop {
     pub age: f32,
 }
 
-/// Acid on a surface: a disc (units).
+/// Liquid on a surface: a disc (units).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pool {
+    pub fluid: Fluid,
     pub at: [f32; 3],
     pub normal: [f32; 3],
     pub radius: f32,
+    pub burning: bool,
 }
 
 /// A [`Pool`] to draw.
@@ -100,42 +139,49 @@ pub struct Puddle {
     pub left: f32,
 }
 
+/// All of one liquid in a match.
 #[derive(Clone, Debug)]
-pub struct Acid {
+pub struct Spill {
+    fluid: Fluid,
     liquid: Liquid,
     /// Where the droplets were before the step, by id.
     before: Vec<(u32, [f32; 3])>,
     splashes: Vec<Splash>,
+    /// The puddles on fire, by id, and the ticks each burns yet.
+    fires: Vec<(u32, u16)>,
 }
 
-impl Acid {
-    /// None yet, over `world`.
+impl Spill {
+    /// No `fluid` yet, over `world`.
     ///
     /// # Panics
     ///
     /// Never: its settings are valid.
     #[must_use]
-    pub fn new(world: &World) -> Self {
+    pub fn new(fluid: Fluid, world: &World) -> Self {
         let config = LiquidConfig {
-            viscosity: VISCOSITY,
+            viscosity: fluid.viscosity(),
             film: FILM,
             widest: WIDEST,
-            lasts: LIFE,
+            lasts: fluid.life(),
             droplets: 1_024,
             puddles: PUDDLES,
             filter: crate::physics::scenery_filter(),
             ..LiquidConfig::default()
         };
         Self {
-            liquid: Liquid::new(world.engine(), config).expect("the acid's settings are valid"),
+            fluid,
+            liquid: Liquid::new(world.engine(), config).expect("a liquid's settings are valid"),
             before: Vec::new(),
             splashes: Vec::new(),
+            fires: Vec::new(),
         }
     }
 
     pub fn clear(&mut self) {
         self.liquid.clear();
         self.splashes.clear();
+        self.fires.clear();
     }
 
     #[must_use]
@@ -165,7 +211,7 @@ impl Acid {
         };
         self.liquid
             .pour(&nozzle, DT)
-            .map_err(|failure| crate::physics::failed("the acid's nozzle", &failure))
+            .map_err(|failure| crate::physics::failed("a liquid's nozzle", &failure))
     }
 
     /// One tick against `world` and the robots in `parts`, by slot. A droplet that meets a robot
@@ -184,7 +230,8 @@ impl Acid {
         );
         self.liquid
             .step(world.engine(), DT)
-            .map_err(|failure| crate::physics::failed("the acid's step", &failure))?;
+            .map_err(|failure| crate::physics::failed("a liquid's step", &failure))?;
+        self.burn();
         // A ball about each robot: most droplets are near none.
         let robots: Vec<(usize, &Hitboxes, [f32; 3], f32)> = (parts.iter().enumerate())
             .filter_map(|(slot, parts)| {
@@ -244,22 +291,67 @@ impl Acid {
         Ok(())
     }
 
+    /// The fires burn on for a tick: each lights what it touches, once, and takes its puddle away.
+    fn burn(&mut self) {
+        if self.fires.is_empty() {
+            return;
+        }
+        for (_, left) in &mut self.fires {
+            *left -= 1;
+        }
+        let spreads: Vec<_> = (self.fires.iter())
+            .filter(|(_, left)| *left == BURNS - CATCHES)
+            .filter_map(|(id, _)| self.liquid.puddles().iter().find(|p| p.id == *id))
+            .map(|p| (array(p.point), p.radius + TOUCH))
+            .collect();
+        for (at, radius) in spreads {
+            self.ignite(at, at, radius);
+        }
+        let fires = &self.fires;
+        (self.liquid).retain_puddles(|p| fires.iter().all(|(id, left)| *id != p.id || *left > 0));
+        let puddles = self.liquid.puddles();
+        (self.fires).retain(|(id, left)| *left > 0 && puddles.iter().any(|p| p.id == *id));
+    }
+
+    /// Fire along the way `from`–`to` lights the oil within `radius` units of it.
+    pub fn ignite(&mut self, from: [f32; 3], to: [f32; 3], radius: f32) {
+        if self.fluid != Fluid::Oil {
+            return;
+        }
+        let way = [0, 1, 2].map(|i| to[i] - from[i]);
+        let length = way.iter().map(|w| w * w).sum::<f32>().max(1e-6);
+        for p in self.liquid.puddles() {
+            let at = array(p.point);
+            let along: f32 = (0..3).map(|i| (at[i] - from[i]) * way[i]).sum();
+            let share = (along / length).clamp(0.0, 1.0);
+            let gap: f32 = (0..3)
+                .map(|i| (at[i] - from[i] - way[i] * share).powi(2))
+                .sum();
+            if gap <= (radius + p.radius).powi(2) && self.fires.iter().all(|(id, _)| *id != p.id) {
+                self.fires.push((p.id, BURNS));
+            }
+        }
+    }
+
     /// The droplets that met a robot in the last step.
     #[must_use]
     pub fn splashes(&self) -> &[Splash] {
         &self.splashes
     }
 
-    /// Where acid lies on the arena, newest first, and whose it is.
+    fn pool(&self, p: &physics_engine::fluid::Puddle) -> Pool {
+        Pool {
+            fluid: self.fluid,
+            at: array(p.point),
+            normal: array(p.normal),
+            radius: p.radius,
+            burning: self.fires.iter().any(|(id, _)| *id == p.id),
+        }
+    }
+
+    /// Where it lies on the arena, newest first, and whose it is.
     pub(crate) fn wet(&self) -> impl Iterator<Item = (Pool, usize)> {
-        (self.liquid.puddles().iter().rev()).map(|p| {
-            let pool = Pool {
-                at: array(p.point),
-                normal: array(p.normal),
-                radius: p.radius,
-            };
-            (pool, owner(p.tag))
-        })
+        (self.liquid.puddles().iter().rev()).map(|p| (self.pool(p), owner(p.tag)))
     }
 
     /// Where it lies, for those who missed the spraying; radii in whole units.
@@ -274,10 +366,18 @@ impl Acid {
             .collect()
     }
 
-    /// Adds acid at the host's `pools` with none near: a client that joined late or lost a
+    /// What burns among the host's `pools` burns here.
+    pub fn catch(&mut self, pools: &[Pool]) {
+        for pool in pools.iter().filter(|pool| pool.burning) {
+            self.ignite(pool.at, pool.at, 0.0);
+        }
+    }
+
+    /// Adds its liquid at the host's `pools` with none near: a client that joined late or lost a
     /// stream. It stays for half a life, for nobody says how old it is.
     pub fn adopt(&mut self, pools: &[Pool]) {
-        for pool in pools {
+        let fluid = self.fluid;
+        for pool in (pools.iter()).filter(|pool| pool.fluid == fluid && !pool.burning) {
             let near = |p: Vector| {
                 let gap: f32 = (0..3).map(|i| (array(p)[i] - pool.at[i]).powi(2)).sum();
                 gap < (140.0 * WIDEST).powi(2)
@@ -292,7 +392,7 @@ impl Acid {
                 position: vector([0, 1, 2].map(|i| pool.at[i] + pool.normal[i] * 6.0)),
                 velocity: vector(pool.normal.map(|n| n * -400.0)),
                 volume: std::f32::consts::PI * radius * radius * FILM,
-                age: 0.5 * LIFE,
+                age: 0.5 * self.fluid.life(),
                 tag: SPENT | 0xff,
             };
             // A place that is no number is nothing to draw.
@@ -314,17 +414,42 @@ impl Acid {
     pub fn puddles(&self) -> impl Iterator<Item = Puddle> {
         self.liquid.puddles().iter().map(|p| Puddle {
             id: p.id,
-            pool: Pool {
-                at: array(p.point),
-                normal: array(p.normal),
-                radius: p.radius,
-            },
+            pool: self.pool(p),
             velocity: array(p.velocity),
             depth: p.depth,
             age: p.age,
-            left: left(p.age),
+            left: ((self.fluid.life() - p.age) / DRYING).clamp(0.0, 1.0),
         })
     }
+}
+
+/// Whether a robot whose feet are at `feet` stands on oil: `pools` as a snapshot has them, so that
+/// a predicting client slides as the host does.
+#[must_use]
+pub fn slick(pools: &[Pool], feet: [f32; 3]) -> bool {
+    pools.iter().any(|pool| {
+        let off = [0, 1, 2].map(|i| feet[i] - pool.at[i]);
+        let up: f32 = (0..3).map(|i| off[i] * pool.normal[i]).sum();
+        let gap: f32 = off.iter().map(|o| o * o).sum::<f32>() - up * up;
+        pool.fluid == Fluid::Oil
+            && pool.normal[1] > 0.5
+            && up.abs() < 20.0
+            && gap < (pool.radius + 10.0).powi(2)
+    })
+}
+
+/// The velocity a robot on oil gets that moves at `now` and would at `wanted` (units a second):
+/// it can neither start, turn nor stop at once.
+#[must_use]
+pub fn slide(now: [f32; 3], wanted: [f32; 3]) -> [f32; 3] {
+    let change = [wanted[0] - now[0], wanted[2] - now[2]];
+    let much = libm::sqrtf(change[0] * change[0] + change[1] * change[1]);
+    let share = (SLIP / 60.0 / much.max(1e-3)).min(1.0);
+    [
+        now[0] + change[0] * share,
+        wanted[1],
+        now[2] + change[1] * share,
+    ]
 }
 
 /// The unit direction in which a jet leaves `from` to come down on `to`, by the flatter of its two
@@ -421,7 +546,7 @@ mod tests {
     #[test]
     fn a_stream_lands_spreads_and_dries_up() {
         let world = floor();
-        let mut acid = Acid::new(&world);
+        let mut acid = Spill::new(Fluid::Acid, &world);
         let from = [0.0, 150.0, 0.0];
         let way = launch(from, [0.0, 0.0, 800.0]).unwrap();
         for _ in 0..60 {
@@ -440,7 +565,7 @@ mod tests {
             assert!((550.0..1_050.0).contains(&pool.at[2]), "{pool:?}");
             assert!(pool.radius > 5.0 && pool.at[1].abs() < 0.1, "{pool:?}");
         }
-        for _ in 0..LIFE_TICKS {
+        for _ in 0..Fluid::Acid.life_ticks() {
             acid.step(&world, &[]).unwrap();
         }
         assert!(acid.is_empty());
@@ -457,7 +582,7 @@ mod tests {
             [-300.0, 0.0, 1_100.0],
         ] {
             let world = floor();
-            let mut acid = Acid::new(&world);
+            let mut acid = Spill::new(Fluid::Acid, &world);
             acid.spray(0, from, launch(from, to).unwrap()).unwrap();
             for _ in 0..90 {
                 acid.step(&world, &[]).unwrap();
@@ -485,7 +610,7 @@ mod tests {
                 RampRise::NegX,
             ))
             .unwrap();
-        let mut acid = Acid::new(&world);
+        let mut acid = Spill::new(Fluid::Acid, &world);
         for _ in 0..30 {
             acid.spray(0, [-60.0, 240.0, 0.0], [0.0, -1.0, 0.0])
                 .unwrap();
@@ -531,12 +656,12 @@ mod tests {
     #[test]
     fn a_client_that_joins_finds_the_pools() {
         let world = floor();
-        let mut host = Acid::new(&world);
+        let mut host = Spill::new(Fluid::Acid, &world);
         for _ in 0..90 {
             host.spray(2, [0.0, 100.0, 0.0], [1.0, 0.0, 0.0]).unwrap();
             host.step(&world, &[]).unwrap();
         }
-        let mut late = Acid::new(&world);
+        let mut late = Spill::new(Fluid::Acid, &world);
         late.adopt(&host.pools());
         for _ in 0..60 {
             late.step(&world, &[]).unwrap();

@@ -78,7 +78,7 @@ const fn fire_cue(weapon: Weapon) -> &'static str {
         Weapon::EnergyBlade => "weapon.energyBlade",
         Weapon::PumpGun | Weapon::Shotgun => "weapon.shotgun",
         Weapon::Laser => "weapon.laser",
-        Weapon::AcidSprayer | Weapon::Flamethrower => "weapon.flamethrower",
+        Weapon::AcidSprayer | Weapon::OilSprayer | Weapon::Flamethrower => "weapon.flamethrower",
     }
 }
 

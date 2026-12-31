@@ -146,7 +146,8 @@ fn entries(zone: Zone) -> [Vec3i; 8] {
 /// The guns for a target at `distance` (units), best first; bots in `odd` slots differ in taste.
 const fn guns_for(distance: i64, odd: bool) -> [Weapon; Weapon::ROTATION.len()] {
     use Weapon::{
-        AcidSprayer, EnergyRifle, Flamethrower, Laser, PumpGun, RailGun, RocketLauncher, Shotgun,
+        AcidSprayer, EnergyRifle, Flamethrower, Laser, OilSprayer, PumpGun, RailGun,
+        RocketLauncher, Shotgun,
     };
     if distance < FLAME_RANGE_UNITS {
         [
@@ -158,6 +159,7 @@ const fn guns_for(distance: i64, odd: bool) -> [Weapon; Weapon::ROTATION.len()] 
             Laser,
             RailGun,
             RocketLauncher,
+            OilSprayer,
         ]
     } else if distance < RIFLE_RANGE_UNITS {
         if odd {
@@ -170,6 +172,7 @@ const fn guns_for(distance: i64, odd: bool) -> [Weapon; Weapon::ROTATION.len()] 
                 RailGun,
                 RocketLauncher,
                 Flamethrower,
+                OilSprayer,
             ]
         } else {
             [
@@ -181,6 +184,7 @@ const fn guns_for(distance: i64, odd: bool) -> [Weapon; Weapon::ROTATION.len()] 
                 RailGun,
                 RocketLauncher,
                 Flamethrower,
+                OilSprayer,
             ]
         }
     } else if distance < ROCKET_RANGE_UNITS {
@@ -194,6 +198,7 @@ const fn guns_for(distance: i64, odd: bool) -> [Weapon; Weapon::ROTATION.len()] 
                 Shotgun,
                 AcidSprayer,
                 Flamethrower,
+                OilSprayer,
             ]
         } else {
             [
@@ -205,6 +210,7 @@ const fn guns_for(distance: i64, odd: bool) -> [Weapon; Weapon::ROTATION.len()] 
                 Shotgun,
                 AcidSprayer,
                 Flamethrower,
+                OilSprayer,
             ]
         }
     } else {
@@ -217,6 +223,7 @@ const fn guns_for(distance: i64, odd: bool) -> [Weapon; Weapon::ROTATION.len()] 
             Shotgun,
             AcidSprayer,
             Flamethrower,
+            OilSprayer,
         ]
     }
 }

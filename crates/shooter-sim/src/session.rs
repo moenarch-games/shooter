@@ -67,7 +67,6 @@
 //! dies by its own kill and its volatile contents blast every other robot's parts in reach that
 //! the arena does not shelter, after the tick's shots and before the repairs.
 
-use crate::acid::Acid;
 use crate::aim;
 use crate::ammo::{self, AmmoDrop};
 use crate::arena::{Arena, FIRST_DUMMY_BODY, FIRST_PLAYER_BODY, Spawn};
@@ -78,7 +77,9 @@ use crate::damage::{BATTERY_BLAST_DAMAGE, BATTERY_BLAST_RADIUS_UNITS, Blow, Hitb
 use crate::destruct;
 use crate::dummies::Dummy;
 use crate::energy::{self, Flow, Pool};
+use crate::liquid::{Fluid, Pool as LiquidPool, Spill};
 mod forage;
+mod liquids;
 mod magnet;
 use crate::grapple::{Hook, Target as MagneticTarget};
 use crate::handling::Handling;
@@ -1277,43 +1278,13 @@ struct Blast {
     weapon: Option<Weapon>,
 }
 
-/// What a droplet of acid takes from the part it hits (provisional).
-const ACID_SPLASH_DAMAGE: i32 = 1;
-/// What acid on the ground takes from every part in it, each half second (provisional).
-const ACID_POOL_DAMAGE: i32 = 8;
-
-/// The way an acid sprayer's jet leaves `from` to land where its own line along the Q16
-/// `direction` first meets something ([`crate::acid::launch`]).
-fn lob<'a>(
-    world: &World,
-    from: [f32; 3],
-    direction: [i32; 3],
-    owner: BodyId,
-    fighters: impl IntoIterator<Item = (usize, &'a Hitboxes)>,
-) -> [f32; 3] {
-    let scenery = |body| slot_of(body).is_none();
-    let reach = crate::acid::REACH_UNITS;
-    let sight = aim::sight(world, from, direction, reach, owner, scenery, fighters);
-    crate::acid::launch(from, sight.end).unwrap_or_else(|| aim::unit(direction))
-}
-
-/// The jet an acid sprayer at `from` throws along the unit `direction`: its first metre. The
-/// rest is the liquid's ([`crate::acid`]).
-fn jet(from: [f32; 3], direction: [f32; 3]) -> Event {
-    Event::Beam {
-        weapon: Weapon::AcidSprayer,
-        from,
-        end: [0, 1, 2].map(|i| from[i] + 100.0 * direction[i]),
-        normal: [0.0; 3],
-        struck: false,
-    }
-}
-
 #[derive(Debug)]
 pub struct Session {
-    /// The acid sprayed ([`crate::acid`]); `None` in a prediction, whose host has it
-    /// ([`Self::without_acid`]).
-    acid: Option<Acid>,
+    /// The acid and the oil sprayed, by [`Fluid`]; `None` in a prediction, whose host has them
+    /// ([`Self::without_liquids`]).
+    liquids: Option<[Spill; 2]>,
+    /// Where they lie, as a snapshot has it: a prediction takes the host's.
+    pub pools: Vec<LiquidPool>,
     /// The catalogued map `arena` is ([`Session::on_map`]); `None` for a scripted arena.
     pub map: Option<MapId>,
     /// The map the next round is played on, if another ([`Session::play_next`]).
@@ -1426,7 +1397,7 @@ impl Session {
         // Only the robots meet the map's bounds: shots, hooks and cameras pass.
         statics.extend(map.into_iter().flat_map(MapId::bounds));
         let mechanics = Mechanics::for_match(&statics, match_gravity())?;
-        let acid = Acid::new(&world);
+        let liquids = Fluid::ALL.map(|fluid| Spill::new(fluid, &world));
         let mut session = Self {
             map,
             next_map: None,
@@ -1444,7 +1415,8 @@ impl Session {
             dummies: Vec::new(),
             rockets: Vec::new(),
             pellets: Vec::new(),
-            acid: Some(acid),
+            liquids: Some(liquids),
+            pools: Vec::new(),
             bullets: Vec::new(),
             pickups: Vec::new(),
             pad_rng,
@@ -2779,6 +2751,8 @@ impl Session {
                             carried,
                             self.rules.handling,
                         );
+                        let velocity =
+                            liquids::grip(&self.pools, stance.feet(), stance.velocity, velocity);
                         self.mechanics.drive(id, velocity, [0., yaw, 0.])?;
                     }
                 } else {
@@ -2927,7 +2901,10 @@ impl Session {
                 traction,
                 self.rules.handling,
             );
-            let velocity = per_second(velocity);
+            let mut velocity = per_second(velocity);
+            if footing.grounded && !hooked && !moved.launched {
+                velocity = liquids::grip(&self.pools, stance.feet(), stance.velocity, velocity);
+            }
             let angular_velocity = steer(
                 origin.orientation,
                 turn_to,
@@ -3119,7 +3096,7 @@ impl Session {
             }
         }
         self.fly_pellets();
-        self.corrode()?;
+        self.flow()?;
         // Every shot of the tick is in: the self-destructs whose countdown ends go off.
         self.detonate();
         // Every hit of the tick is in: the repairs take their orders and work.
@@ -3534,8 +3511,8 @@ impl Session {
         self.clear_scores();
         self.rockets.clear();
         self.pellets.clear();
-        if let Some(acid) = &mut self.acid {
-            acid.clear();
+        for spill in self.liquids.iter_mut().flatten() {
+            spill.clear();
         }
         self.bullets.clear();
         self.reset_pickups();
@@ -4192,9 +4169,9 @@ impl Session {
                                     struck: flame.hit.is_some(),
                                 })
                             }
-                            Delivery::Acid => {
-                                let way = lob(&self.world, from, aimed, owner, fighters());
-                                Some(jet(from, way))
+                            Delivery::Liquid(_) => {
+                                let way = liquids::lob(&self.world, from, aimed, owner, fighters());
+                                Some(liquids::jet(weapon, from, way))
                             }
                             _ => None,
                         };
@@ -4411,10 +4388,10 @@ impl Session {
                     }));
                 }
             }
-            Delivery::Acid => {
+            Delivery::Liquid(fluid) => {
                 let others = seen.iter().map(|(other, _, parts)| (*other, parts));
-                let way = lob(&self.world, from, direction, body, others);
-                self.spray(slot, from, way)?;
+                let way = liquids::lob(&self.world, from, direction, body, others);
+                self.spray(slot, weapon, fluid, from, way)?;
             }
             // Still igniting: the muzzle glows, nothing burns yet.
             Delivery::Flame { .. } if !self.fighters[slot].arsenal.ignited() => {}
@@ -4599,101 +4576,6 @@ impl Session {
                 self.scenery.hurt(index, damage);
             }
             Target::Nothing => {}
-        }
-    }
-
-    /// The same session without acid of its own: a prediction, which runs ticks again.
-    #[must_use]
-    pub fn without_acid(mut self) -> Self {
-        self.acid = None;
-        self
-    }
-
-    /// Where acid lies ([`Acid::pools`]).
-    #[must_use]
-    pub fn acid_pools(&self) -> Vec<crate::acid::Pool> {
-        self.acid.as_ref().map(Acid::pools).unwrap_or_default()
-    }
-
-    /// One tick of `slot`'s acid sprayer: a droplet more. What it meets, it meets when it gets
-    /// there ([`Self::corrode`]).
-    fn spray(
-        &mut self,
-        slot: usize,
-        from: [f32; 3],
-        direction: [f32; 3],
-    ) -> Result<(), PhysicsError> {
-        self.events.push(jet(from, direction));
-        self.acid
-            .as_mut()
-            .map_or(Ok(()), |acid| acid.spray(slot, from, direction))
-    }
-
-    /// The acid flows on for a tick. Each droplet hurts the first part it hits; every half
-    /// second what lies on the arena eats at every part standing in it, where the part is
-    /// ([`Hitboxes::in_pool`]); a part in several puddles takes the newest one's bite.
-    fn corrode(&mut self) -> Result<(), PhysicsError> {
-        let Some(mut acid) = self.acid.take_if(|acid| !acid.is_empty()) else {
-            return Ok(());
-        };
-        let stepped = acid.step(&self.world, &self.hitboxes_now());
-        for splash in acid.splashes() {
-            if self.spared(splash.victim, Some(splash.owner))
-                || !self.fighters[splash.victim].alive()
-            {
-                continue;
-            }
-            let parts = self.fighters[splash.victim].hitboxes();
-            let blows = parts.pierce(splash.origin, splash.translation, ACID_SPLASH_DAMAGE, 0);
-            self.strike(splash.victim, splash.owner, &blows, Weapon::AcidSprayer);
-        }
-        if self.tick.is_multiple_of(30) {
-            self.bite(&acid);
-        }
-        self.acid = Some(acid);
-        stepped
-    }
-
-    /// What lies on the arena eats at the parts in it.
-    fn bite(&mut self, acid: &Acid) {
-        for victim in 0..self.fighters.len() {
-            let fighter = &self.fighters[victim];
-            if !fighter.alive() {
-                continue;
-            }
-            let parts = fighter.hitboxes();
-            let Some((centre, radius)) = parts.ball() else {
-                continue;
-            };
-            let mut bites: Vec<(usize, Blow)> = Vec::new();
-            for (pool, owner) in acid.wet() {
-                let gap: f32 = (0..3).map(|i| (centre[i] - pool.at[i]).powi(2)).sum();
-                if owner == victim
-                    || gap > (radius + pool.radius).powi(2)
-                    || self.spared(victim, Some(owner))
-                {
-                    continue;
-                }
-                for (index, at) in
-                    parts.in_pool(pool.at, pool.normal, pool.radius, crate::acid::DEPTH_UNITS)
-                {
-                    if bites.iter().all(|(_, blow)| blow.index != index)
-                        && crate::acid::reaches(&self.world, pool.at, pool.normal, at)
-                    {
-                        bites.push((
-                            owner,
-                            Blow {
-                                index,
-                                damage: ACID_POOL_DAMAGE,
-                                at,
-                            },
-                        ));
-                    }
-                }
-            }
-            for (owner, blow) in bites {
-                self.strike(victim, owner, &[blow], Weapon::AcidSprayer);
-            }
         }
     }
 

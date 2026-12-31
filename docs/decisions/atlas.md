@@ -1411,10 +1411,12 @@ whether resupply locks movement or firing (Q2.i123.3).
   simplified model"): droplets that fly, and a few coarse puddles. Provisional: the numbers.
   "There should be much more coming out, creating bigger puddles", and a viscosity number (owner, 2026-12-31):
   60 litres a second (was 15) at unchanged damage a second, puddles up to 1.4 m wide, and
-  `acid::VISCOSITY`, which sets how fast the acid runs, spreads and drains.
+  `liquid::Fluid::viscosity`, which sets how fast the acid runs, spreads and drains.
   "Too much splatter, for gameplay sake, the acid should [land] exactly where you target" (owner, 2026-12-31;
   wire 61, replay format 52): the jet does not scatter and its launch is solved to come down where the barrel
   points, up to twelve metres off.
+- **Oil** (owner, 2026-12-31: "Also do oil"): a sprayer like the acid's. Robots slide on oil, everyone alike,
+  and fire lights it and runs through the pool. Provisional: what it does and the numbers.
 - **Acid shows on what it eats** (owner, 2026-12-31): it clings to and runs down the parts it hits, they fizz
   and darken, and what it destroys melts. Drawn only; the host's rules stay.
 - **Playtest requests of 2026-12-29** (owner; wire 58, replay format 49). Numbers are provisional.

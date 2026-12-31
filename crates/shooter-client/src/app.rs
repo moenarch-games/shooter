@@ -3277,7 +3277,7 @@ impl App {
             for tick in self.pending.drain(..) {
                 effects.play(&mut gpu.world, &tick.events, muzzle);
                 if let Some(arena) = game.world() {
-                    effects.acid.flow(arena, game.map(), &robots);
+                    effects.flow(arena, game.map(), &robots);
                 }
                 effects.rockets(&mut gpu.world, &tick.rockets);
                 effects.pellets(&mut gpu.world, &tick.pellets);
@@ -3285,11 +3285,8 @@ impl App {
             if ticks > 0
                 && let Some(arena) = game.world()
             {
-                let pools = snapshot.map_or(&[][..], |s| s.acid.as_slice());
-                let clinging = drawn
-                    .iter()
-                    .flat_map(|robot| robot.clinging.acid.iter().copied());
-                effects.acid.draw(&mut gpu.world, arena, pools, clinging);
+                let pools = snapshot.map_or(&[][..], |s| s.pools.as_slice());
+                effects.draw_liquids(&mut gpu.world, arena, pools, &drawn);
             }
         }
         for robot in &drawn {

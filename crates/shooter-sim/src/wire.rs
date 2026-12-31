@@ -46,11 +46,12 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
-/// 61: the acid sprayer lands its jet where it is aimed, up to twelve metres off.
+/// 61: a sprayer lands its jet where it is aimed, up to twelve metres off, and there is one for oil:
+/// `pools` lists acid and oil, and which oil burns; robots slide on oil.
 /// 60: the acid sprayer throws four times as much, thicker acid, in wider and deeper puddles; the
 /// clients run the same liquid as the host.
-/// 59: acid is a liquid ([`crate::acid`]): a sprayer's beam is its jet's first metre, not where
-/// it lands, and `acid` lists its puddles.
+/// 59: acid is a liquid ([`crate::liquid`]): a sprayer's beam is its jet's first metre, not where
+/// it lands, and its puddles are listed.
 /// 58: an input says whether it is played in first person and no longer holds resupply. Robots
 /// refill standing still, are faster on more legs and wheels, swing blades where they are mounted,
 /// carry what their magnet brings, drop what they lose to the ground and stay inside the map; acid
@@ -271,8 +272,8 @@ pub struct Snapshot {
     pub fighters: Vec<FighterState>,
     pub rockets: Vec<RocketState>,
     pub pellets: Vec<PelletState>,
-    /// Where acid lies on the arena ([`crate::acid::Acid::pools`]).
-    pub acid: Vec<crate::acid::Pool>,
+    /// Where acid and oil lie on the arena ([`crate::liquid::Spill::pools`]).
+    pub pools: Vec<crate::liquid::Pool>,
     /// The module pads, in the map's order.
     pub pickups: Vec<PickupState>,
     /// The modules dead carriers dropped, oldest first, exact (a client predicts taking them).
@@ -412,7 +413,7 @@ impl Session {
                     age: rocket.age,
                 })
                 .collect(),
-            acid: self.acid_pools(),
+            pools: self.pools.clone(),
             pellets: self
                 .pellets
                 .iter()
@@ -526,7 +527,7 @@ impl Out {
                 Load::Magazine(n) => (1, n),
                 Load::Drum(n) => (5, n),
                 Load::Refilling { missing, left } => (10 + missing, left),
-                Load::Acid(t) => (6 + (t >> 8) as u8, t as u8),
+                Load::Tank(t) => (6 + (t >> 8) as u8, t as u8),
                 Load::Flushing(t) => (8 + (t >> 8) as u8, t as u8),
                 Load::Reloading(t) => (2, t),
                 Load::Laser { heat, locked } => (if locked { 4 } else { 3 }, heat as u8),
@@ -747,7 +748,7 @@ impl In<'_> {
                     missing: tag - 10,
                     left: value,
                 },
-                6 | 7 if (1..300).contains(&ticks) => Load::Acid(ticks),
+                6 | 7 if (1..300).contains(&ticks) => Load::Tank(ticks),
                 8 | 9 if (1..=301).contains(&ticks) => Load::Flushing(ticks),
                 1 if (1..RIFLE_MAG).contains(&value) => Load::Magazine(value),
                 2 if (1..=RELOAD_TICKS).contains(&value) => Load::Reloading(value),
@@ -1552,12 +1553,13 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
         out.vec3(pellet.to);
         out.u8(u8::from(pellet.launched));
     }
-    out.u8(count(snapshot.acid.len()));
-    for pool in snapshot.acid.iter().take(255) {
+    out.u8(count(snapshot.pools.len()));
+    for pool in snapshot.pools.iter().take(255) {
         out.vec3(pool.at);
         out.vec3(pool.normal);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         out.u8(libm::roundf(pool.radius) as u8);
+        out.u8(pool.fluid as u8 | u8::from(pool.burning) << 1);
     }
     out.u8(count(snapshot.pickups.len()));
     for pickup in snapshot.pickups.iter().take(usize::from(u8::MAX)) {
@@ -1829,12 +1831,20 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
             })
         })
         .collect::<Result<Vec<_>, WireError>>()?;
-    let acid = (0..input.u8()?)
+    let pools = (0..input.u8()?)
         .map(|_| {
-            Ok(crate::acid::Pool {
-                at: input.vec3()?,
-                normal: input.vec3()?,
-                radius: f32::from(input.u8()?),
+            let (at, normal) = (input.vec3()?, input.vec3()?);
+            let radius = f32::from(input.u8()?);
+            let state = input.u8()?;
+            if state > 3 {
+                return Err(WireError::Malformed("unknown liquid"));
+            }
+            Ok(crate::liquid::Pool {
+                fluid: crate::liquid::Fluid::ALL[usize::from(state & 1)],
+                at,
+                normal,
+                radius,
+                burning: state & 2 != 0,
             })
         })
         .collect::<Result<Vec<_>, WireError>>()?;
@@ -1965,7 +1975,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         fighters,
         rockets,
         pellets,
-        acid,
+        pools,
         pickups,
         drops,
         salvage,

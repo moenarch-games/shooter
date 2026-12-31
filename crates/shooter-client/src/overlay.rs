@@ -83,6 +83,7 @@ pub const fn weapon_name(weapon: Weapon) -> &'static str {
         Weapon::Shotgun => "Double barrel",
         Weapon::PumpGun => "Pump gun",
         Weapon::AcidSprayer => "Acid sprayer",
+        Weapon::OilSprayer => "Oil sprayer",
         Weapon::Laser => "Laser",
         Weapon::Flamethrower => "Flamethrower",
     }
@@ -154,6 +155,7 @@ const fn short_name(weapon: Weapon) -> &'static str {
         Weapon::Shotgun => "Double barrel",
         Weapon::PumpGun => "Pump gun",
         Weapon::AcidSprayer => "Acid sprayer",
+        Weapon::OilSprayer => "Oil sprayer",
         Weapon::Laser => "Laser",
         Weapon::Flamethrower => "Flamer",
     }
@@ -777,8 +779,8 @@ impl Overlay {
         } else if armed && vitals.held.weapon == Weapon::PumpGun {
             let n = vitals.load.drum_rounds(rounds);
             name = format!("{name}  {n} / {}", rounds - n);
-        } else if armed && vitals.held.weapon == Weapon::AcidSprayer {
-            name = format!("{name}  {:.0}%", vitals.load.acid_fill() * 100.);
+        } else if armed && matches!(vitals.held.weapon, Weapon::AcidSprayer | Weapon::OilSprayer) {
+            name = format!("{name}  {:.0}%", vitals.load.tank_fill() * 100.);
         }
         painter.label_right(
             right,
@@ -924,8 +926,8 @@ fn dual_readouts(painter: &mut Painter, vitals: &Vitals, right: f32, pair: &[Ins
                 ORANGE,
             ),
             (Load::Flushing(left), _) => ("Refill".into(), 1. - f32::from(left) / 300., ORANGE),
-            _ if weapon == Weapon::AcidSprayer => {
-                let fill = m.load.acid_fill();
+            _ if matches!(weapon, Weapon::AcidSprayer | Weapon::OilSprayer) => {
+                let fill = m.load.tank_fill();
                 (format!("{:.0}%", fill * 100.), fill, PALE)
             }
             _ if weapon == Weapon::PumpGun => {

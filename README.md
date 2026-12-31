@@ -54,7 +54,7 @@ weapons.
 
 The current slice is a deathmatch in an arena (by default the greybox yard, below) with ramps,
 a raised level and jump pads onto it,
-eight guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun and acid sprayer), an energy blade, a longer energy sword and the grapple hook, a mounted module on its own key. Twelve slots by default; offline bots fill every slot no
+nine guns (SMG, rail gun, bazooka, double barrel, laser, flamethrower, pump gun, acid sprayer and oil sprayer), an energy blade, a longer energy sword and the grapple hook, a mounted module on its own key. Twelve slots by default; offline bots fill every slot no
 person holds, online only where the players choose them. A kill scores a frag; dying by your own rocket, your own battery's blast or a fall costs one. The dead respawn after 10 s (unless they press B, Edit Robot, below) at the spawn point
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
@@ -725,7 +725,7 @@ The mouse wheel steps through the weapons your robot carries and
 still has (down or E for the next, up or Q for the previous), in the order below, wrapping round
 and skipping the ones it does not carry or has lost; the blade stays on V, unless it is the last
 weapon left, when it is held and the trigger swings it. One wheel notch is one step, whether the
-wheel reports lines or pixels: a burst of events within 60 ms is one notch. 1 to 8 pick a weapon
+wheel reports lines or pixels: a burst of events within 60 ms is one notch. 1 to 9 pick a weapon
 directly (the copy held if it is one, else that weapon's first copy). A fighter holds and fires
 only the weapons its build mounts (#92): the host refuses a switch to any other, and the
 prediction follows the host. A build may mount one weapon several times (#125): every copy is
@@ -763,6 +763,7 @@ latency; `tests/hosted_cooldowns.rs` plays them through delayed inputs and snaps
 | 6 | Flamethrower | A 6 m flame, 1.2 m across, cut short by walls: after a 0.25 s ignition, 3 damage a tick (180 a second) to everyone in it |
 | 7 | Pump gun | Eight shells in the drum. Hold to fire every 0.4 s. Release to refill after the pump stroke, 0.5 s per missing shell. An empty drum refills automatically. |
 | 8 | Acid sprayer | Five seconds of spray per tank, then five seconds to refill. The jet does 1 damage a droplet (60 a second) to the part it hits; what lands spreads into corrosive puddles that run down walls and slopes. |
+| 9 | Oil sprayer | The same tank and jet of oil. Robots slide on it, and it burns once a flame, a laser or an explosion reaches it. |
 
 Each SMG starts with 18 bullets loaded and 54 in reserve. Its five amber indicators
 dim as the magazine empties and turn red for the last few rounds. After shot 18
@@ -795,9 +796,10 @@ Acid is a liquid ([physics-engine's fluids](https://github.com/moritzbrantner/ph
 and a simple one: a droplet of a litre a tick, thrown at 16 m/s in the arc that comes down exactly
 where its barrel points, up to twelve metres off (half a second over eight metres). It does not scatter;
 past twelve metres it falls short. Where a droplet lands it joins a puddle 12 mm deep
-and up to 1.4 m wide; what a full one cannot hold lies down beside it, so a tank covers about 25 m².
+and up to 1.4 m wide; what a full one cannot hold lies down at its rim, so a pool grows outwards from
+there in one piece.
 Puddles run down walls and ramps, leave them wet for two seconds, and empty at the foot or over an
-edge. How fast is one number, `VISCOSITY` in `shooter_sim::acid` (m²/s; higher is thicker): at 5e-4,
+edge. How fast is one number, `Fluid::viscosity` in `shooter_sim::liquid` (m²/s; higher is thicker): at 5e-4,
 five times olive oil's, 0.9 m/s down a wall. A robot a droplet hits takes the damage where it
 arrives, on the part it meets, and the droplet drips to the ground there. Every half second
 every part standing in acid takes 8 damage: the feet and wheels in it, a tracked robot's low hull,
@@ -805,12 +807,19 @@ not a hull above it, nothing in a jump and nothing behind a wall from the puddle
 not multiply damage. The shooter and teammates are immune. Acid is there for eleven seconds and dries
 up over the last two; a match holds up to 128 puddles. The host decides what is hurt. Each client runs
 the same liquid from the jets it is shown, to draw it, and adds puddles it missed from the host's list
-(the newest 96 in a snapshot; wire 61, replay format 52).
+(the newest 80 of each liquid in a snapshot; wire 61, replay format 52).
 
 Acid shows on the robot it eats: it clings to the part it hits, runs down it and drips off, the part
 gives off vapour and darkens with the health acid took (repair cleans it), and a part acid destroys sags
 and melts into the ground in 2.6 seconds. A robot killed by acid slumps to a heap. This is drawn from the
 host's hits and decides nothing (`shooter_client::robots::corrosion`).
+
+Oil is the second liquid, from its own sprayer with the same tank and jet. It hurts nobody by itself and lies
+for 25 seconds. Any robot on it, the shooter's own too, changes its speed by at most 4 m/s each second: it
+can neither start, turn nor stop at once, and slides on from a run. A flame, the end of a laser beam or an
+explosion lights it. Fire runs from puddle to puddle through a pool, burns each for five seconds and leaves
+nothing. Every half second it takes 6 damage from every part in it up to 45 cm above the ground; the shooter
+and teammates are immune to that. Prediction slides on the pools of the host's last snapshot.
 
 Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns
 to put the reload port behind the rotor, with both slots on the same mounting face.

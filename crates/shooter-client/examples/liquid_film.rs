@@ -1,19 +1,21 @@
 //! Films the acid: poured over a floor, a wall and a ramp, and eating a robot in a running match.
 //!
-//! `acid_film builds` lists the presets' parts; `acid_film plan <scene>` runs a duel without
-//! drawing; `acid_film <directory> [<scene>…]` writes `<scene>.mp4` and `<scene>.ass`.
+//! `liquid_film builds` lists the presets' parts; `liquid_film plan <scene>` runs a duel without
+//! drawing; `liquid_film <directory> [<scene>…]` writes `<scene>.mp4` and `<scene>.ass`.
 
 use render_engine::glam::Vec3;
-use shooter_client::acid::AcidView;
 use shooter_client::arena_art::ArenaArt;
 use shooter_client::effects::Effects;
 use shooter_client::gpu::Gpu;
+use shooter_client::liquid::LiquidView;
 use shooter_client::robots::{self, Frames, PartStates, RobotState, RobotView, Robots, track};
 use shooter_client::scene::{self, Lighting, METRES_PER_UNIT};
 use shooter_sim::damage::Hitboxes;
+use shooter_sim::liquid::Fluid;
 use shooter_sim::physics::Vec3i;
 use shooter_sim::robot::{Assembly, BETA, Kind, LOADOUTS, PartId};
 use shooter_sim::scenarios::AcidScene;
+use shooter_sim::weapons::Triggers;
 use shooter_sim::{Event, Input, Intent, MapId, Rules, Session, Weapon, aim};
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -61,7 +63,7 @@ impl Film {
     }
 }
 
-/// The acid alone, as `acid_views` stages it, but filmed.
+/// The acid alone, as `liquid_views` stages it, but filmed.
 fn pour(name: &str, dir: &Path) -> Res<()> {
     let yard = MapId::GreyboxYard;
     let staged = AcidScene::of(yard).ok_or("no ramp")?;
@@ -100,7 +102,7 @@ fn pour(name: &str, dir: &Path) -> Res<()> {
     scene::build_map(&mut gpu.world, map, &arena, Some(&art));
     let lighting = Lighting::of(map);
     gpu.set_lighting(lighting);
-    let mut acid = AcidView::new(&mut gpu.world);
+    let mut acid = LiquidView::new(&mut gpu.world, Fluid::Acid);
     let mut film = Film::new(&dir.join(format!("{name}.mp4")))?;
     for tick in 0u16..420 {
         if (15..200).contains(&tick) {
@@ -135,11 +137,17 @@ impl Duel {
         };
         let mut session = Session::on_map(MapId::ProvingCell, rules).map_err(text)?;
         let target = match scene {
+            "oil" => 0,
             "wheels" => 2,
+            "puddle" => 3,
             _ => 1,
         };
         let target = std::env::var("TARGET").map_or(Ok(target), |t| t.parse().map_err(text))?;
-        let builds = [AcidScene::build().ok_or("no sprayer")?, LOADOUTS[target].1];
+        let mut sprayer = AcidScene::build().ok_or("no sprayer")?;
+        if scene == "oil" {
+            sprayer = oiler()?;
+        }
+        let builds = [sprayer, LOADOUTS[target].1];
         for (slot, build) in builds.into_iter().enumerate() {
             session.join(PEOPLE[slot]).map_err(text)?;
             session.fighters[slot].configured = build;
@@ -147,7 +155,11 @@ impl Duel {
             session.rebuild(slot, build).map_err(text)?;
         }
         session.stand(0, [1_000.0, 0.0, 0.0]).map_err(text)?;
-        let x = if scene == "puddle" { 420.0 } else { 600.0 };
+        let x = match scene {
+            "puddle" => 420.0,
+            "oil" => 250.0,
+            _ => 600.0,
+        };
         session.stand(1, [x, 0.0, 0.0]).map_err(text)?;
         Ok(Self {
             session,
@@ -158,6 +170,7 @@ impl Duel {
     fn ticks(&self) -> u32 {
         match self.scene.as_str() {
             "puddle" => 840,
+            "oil" => 900,
             _ => 1_140,
         }
     }
@@ -170,6 +183,14 @@ impl Duel {
         let point = if self.scene == "puddle" {
             // On the floor between them.
             [600.0, 0.0, 45.0 * (t * 2.2).sin()]
+        } else if self.scene == "oil" {
+            if tick < 400 {
+                // A strip for the other to run onto.
+                let along = (t / 4.0).clamp(0.0, 1.0);
+                [420.0 + 260.0 * along, 0.0, 30.0 * (t * 4.0).sin()]
+            } else {
+                [640.0, 0.0, 45.0]
+            }
         } else {
             [
                 at[0],
@@ -180,6 +201,8 @@ impl Duel {
         let (yaw, pitch) = aim::at(Some(&self.session.world), me.eye(), point);
         let spray = if self.scene == "puddle" {
             (40..280).contains(&tick)
+        } else if self.scene == "oil" {
+            (20..250).contains(&tick)
         } else {
             tick >= 40
         };
@@ -191,11 +214,18 @@ impl Duel {
         if self.scene == "puddle" && tick > 250 && other.feet()[0] < 585.0 {
             second.forward = 1;
         }
+        if self.scene == "oil" && tick > 300 && other.feet()[0] < 470.0 {
+            second.forward = 1;
+        }
+        let mut triggers: Triggers = spray.then_some(PartId(10)).into_iter().collect();
+        if self.scene == "oil" && (430..480).contains(&tick) {
+            triggers = std::iter::once(PartId(7)).collect();
+        }
         [
             Intent {
                 yaw,
                 pitch,
-                triggers: spray.then_some(PartId(10)).into_iter().collect(),
+                triggers,
                 ..Intent::IDLE
             },
             second,
@@ -229,6 +259,20 @@ impl Duel {
             })
             .collect()
     }
+}
+
+/// The standard build with the oil sprayer (10) and a flamethrower (7).
+fn oiler() -> Res<Assembly> {
+    use shooter_sim::robot::parts::{FLAMETHROWER, OIL_SPRAYER};
+    let mut build = shooter_sim::robot::STANDARD.candidate();
+    for part in &mut build.parts {
+        match part.id {
+            10 => part.kind = OIL_SPRAYER.id.0,
+            7 => part.kind = FLAMETHROWER.id.0,
+            _ => {}
+        }
+    }
+    BETA.validate(&build).map_err(|error| format!("{error:?}"))
 }
 
 fn damaged(build: &Assembly, parts: &shooter_sim::damage::PartDamage) -> Vec<PartId> {
@@ -273,7 +317,7 @@ fn plan(scene: &str) -> Res<()> {
             println!(
                 "{tick}: at {:?}, {} pools, {:?}",
                 other.feet(),
-                duel.session.snapshot().acid.len(),
+                duel.session.pools.len(),
                 duel.worn()
             );
         }
@@ -413,11 +457,8 @@ fn fight(name: &str, dir: &Path) -> Res<()> {
             })
             .collect();
         effects.play(&mut gpu.world, &session.events, muzzle);
-        effects.acid.flow(&session.world, Some(map), &boxes);
-        let clinging = drawn.iter().flat_map(|r| r.clinging.acid.iter().copied());
-        effects
-            .acid
-            .draw(&mut gpu.world, &session.world, &snapshot.acid, clinging);
+        effects.flow(&session.world, Some(map), &boxes);
+        effects.draw_liquids(&mut gpu.world, &session.world, &snapshot.pools, &drawn);
         effects.fizz(&mut gpu.world, drawn.iter().flat_map(|r| &r.clinging.fizz));
         corrosion.drawn();
         effects.run(&mut gpu.world, DT);
@@ -434,6 +475,9 @@ fn fight(name: &str, dir: &Path) -> Res<()> {
             // The puddle first, then the robot in it.
             let near = ((x - 4.2) / 1.6).clamp(0.0, 1.0);
             (5.2 + 0.7 * near, 4.0 - 1.1 * near, 0.25 + 0.55 * ease)
+        } else if name == "oil" {
+            // The strip, then who runs onto it.
+            (x.clamp(4.6, 5.8), 4.4 - 1.2 * ease, 0.25 + 0.3 * ease)
         } else {
             (x + 0.3 - 0.25 * ease, 3.1 - 0.4 * ease, 0.3 + 0.5 * ease)
         };
@@ -513,6 +557,6 @@ fn main() -> Res<()> {
             }
             Ok(())
         }
-        None => Err("acid_film <directory> <scene>…".into()),
+        None => Err("liquid_film <directory> <scene>…".into()),
     }
 }

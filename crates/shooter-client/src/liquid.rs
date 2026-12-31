@@ -1,5 +1,6 @@
-//! The acid as it is drawn: a liquid of the client's own ([`shooter_sim::acid`]) fed by the streams
-//! shown, its surface meshed by render-engine. The host's decides what is hurt.
+//! The acid and the oil as they are drawn: each a liquid of the client's own
+//! ([`shooter_sim::liquid`]) fed by the streams shown, its surface meshed by render-engine. The
+//! host's decides what is hurt.
 
 use crate::gfx::World;
 use crate::scene::METRES_PER_UNIT;
@@ -7,8 +8,8 @@ use render_engine::fluid::{Blob, LiquidSurface, LiquidSurfaceConfig, Lying};
 use render_engine::glam::Vec3;
 use render_engine::material::WaterMaterial;
 use shooter_sim::MapId;
-use shooter_sim::acid::{Acid, DROPLET_UNITS, Pool, Puddle, spreads};
 use shooter_sim::damage::Hitboxes;
+use shooter_sim::liquid::{DROPLET_UNITS, Fluid, Pool, Puddle, Spill, spreads};
 use shooter_sim::physics;
 
 /// Ticks between looks at the host's pools for acid missed here.
@@ -26,9 +27,10 @@ const THREAD: f32 = 0.06;
 const WET_TICKS: u32 = 110;
 const WET_DEPTH: f32 = 0.015;
 
-pub struct AcidView {
+pub struct LiquidView {
+    fluid: Fluid,
     /// The liquid, and the map it runs over.
-    liquid: Option<(Option<MapId>, Acid)>,
+    liquid: Option<(Option<MapId>, Spill)>,
     surface: LiquidSurface,
     /// This tick's streams: whose, where they leave (metres) and which way.
     sprays: Vec<(u8, Vec3, Vec3)>,
@@ -38,6 +40,8 @@ pub struct AcidView {
     /// Puddles as last laid out over the arena.
     laid: Vec<Laid>,
     wet: Vec<Wet>,
+    /// Where oil burns now (metres), some twenty centimetres apart.
+    pub flames: Vec<Vec3>,
     ticks: u32,
 }
 
@@ -58,16 +62,28 @@ struct Laid {
     seen: bool,
 }
 
-impl AcidView {
-    pub fn new(world: &mut World) -> Self {
-        let material = world.world.add_water_material(&WaterMaterial {
-            absorption: Vec3::new(60.0, 12.0, 110.0),
-            scattering: Vec3::new(0.17, 0.52, 0.02),
-            glow: Vec3::new(230.0, 760.0, 12.0),
-            ripple_strength: 0.12,
-            perceptual_roughness: 0.09,
-            ..WaterMaterial::liquid()
-        });
+impl LiquidView {
+    pub fn new(world: &mut World, fluid: Fluid) -> Self {
+        let material = match fluid {
+            Fluid::Acid => WaterMaterial {
+                absorption: Vec3::new(60.0, 12.0, 110.0),
+                scattering: Vec3::new(0.17, 0.52, 0.02),
+                glow: Vec3::new(230.0, 760.0, 12.0),
+                ripple_strength: 0.12,
+                perceptual_roughness: 0.09,
+                ..WaterMaterial::liquid()
+            },
+            // Engine oil: nearly black where it is deep, amber at its rim, and a mirror.
+            Fluid::Oil => WaterMaterial {
+                absorption: Vec3::new(38.0, 70.0, 150.0),
+                scattering: Vec3::new(0.035, 0.018, 0.004),
+                glow: Vec3::ZERO,
+                ripple_strength: 0.05,
+                perceptual_roughness: 0.04,
+                ..WaterMaterial::liquid()
+            },
+        };
+        let material = world.world.add_water_material(&material);
         let config = LiquidSurfaceConfig {
             cell: 0.06,
             // Creeping puddles take turns: a browser meshes on the thread that plays.
@@ -75,6 +91,7 @@ impl AcidView {
             ..LiquidSurfaceConfig::default()
         };
         Self {
+            fluid,
             liquid: None,
             surface: LiquidSurface::new(material, config),
             sprays: Vec::new(),
@@ -82,6 +99,7 @@ impl AcidView {
             flying: Vec::new(),
             laid: Vec::new(),
             wet: Vec::new(),
+            flames: Vec::new(),
             ticks: 0,
         }
     }
@@ -99,7 +117,7 @@ impl AcidView {
         self.sprays.push((slot, muzzle, way));
     }
 
-    /// The tick's streams leave, and the acid flows on over `arena` (`map`'s) and `robots`.
+    /// The tick's streams leave, and the liquid flows on over `arena` (`map`'s) and `robots`.
     pub fn flow(
         &mut self,
         arena: &physics::World,
@@ -112,25 +130,25 @@ impl AcidView {
             wet.ticks > 0
         });
         if self.liquid.as_ref().is_none_or(|(on, _)| *on != map) {
-            self.liquid = Some((map, Acid::new(arena)));
+            self.liquid = Some((map, Spill::new(self.fluid, arena)));
         }
-        let Some((_, acid)) = &mut self.liquid else {
+        let Some((_, spill)) = &mut self.liquid else {
             return;
         };
         for (slot, muzzle, way) in self.sprays.drain(..) {
             let from = (muzzle / METRES_PER_UNIT).to_array();
             let way = way.normalize_or(Vec3::Z).to_array();
-            if let Err(error) = acid.spray(usize::from(slot), from, way) {
+            if let Err(error) = spill.spray(usize::from(slot), from, way) {
                 crate::log(&error.to_string());
             }
         }
-        if let Err(error) = acid.step(arena, robots) {
+        if let Err(error) = spill.step(arena, robots) {
             crate::log(&error.to_string());
-            acid.clear();
+            spill.clear();
         }
     }
 
-    /// Meshes the acid as it is now on `arena`, after a look at the host's `pools` for what it
+    /// Meshes the liquid as it is now on `arena`, after a look at the host's `pools` for what it
     /// lacks; `clinging` is what sticks to the robots ([`crate::robots::Drawn::clinging`]).
     pub fn draw(
         &mut self,
@@ -139,17 +157,19 @@ impl AcidView {
         pools: &[Pool],
         clinging: impl IntoIterator<Item = Blob>,
     ) {
-        let Some((_, acid)) = &mut self.liquid else {
+        let Some((_, spill)) = &mut self.liquid else {
             return;
         };
         if self.ticks >= LOOK_TICKS {
             self.ticks = 0;
-            acid.adopt(pools);
+            spill.adopt(pools);
         }
+        spill.catch(pools);
+        self.flames.clear();
         let metres = |v: [f32; 3]| Vec3::from(v) * METRES_PER_UNIT;
         self.blobs.clear();
         self.flying.clear();
-        for drop in acid.drops() {
+        for drop in spill.drops() {
             let blob = Blob {
                 position: metres(drop.position),
                 radius: DROPLET_UNITS * METRES_PER_UNIT,
@@ -172,7 +192,7 @@ impl AcidView {
         for laid in &mut self.laid {
             laid.seen = false;
         }
-        for puddle in acid.puddles() {
+        for puddle in spill.puddles() {
             let laid = lay(&mut self.laid, arena, &puddle);
             let depth = puddle.depth.min(DEEPEST) * puddle.left * BODY * METRES_PER_UNIT;
             let foam = 0.6 * (1.0 - 0.5 * puddle.age).clamp(0.0, 1.0);
@@ -184,6 +204,9 @@ impl AcidView {
                     let swell = 1.25 - 0.55 * out * out + 0.5 * (chance(puddle.id, k) - 0.5);
                     film(at, normal, depth * swell, foam)
                 }));
+            if puddle.pool.burning {
+                (self.flames).extend(laid.spots.iter().map(|&(at, _)| metres(at)));
+            }
             let slides = Vec3::from(puddle.velocity);
             if slides.length() > 10.0 && middle.distance(laid.trailed) > GRAIN {
                 laid.trailed = middle;
@@ -212,7 +235,7 @@ impl AcidView {
     }
 }
 
-/// Acid `depth` metres deep about `at` (units).
+/// Liquid `depth` metres deep about `at` (units).
 fn film(at: [f32; 3], normal: [f32; 3], depth: f32, foam: f32) -> Blob {
     let point = Vec3::from(at) * METRES_PER_UNIT;
     let volume = (GRAIN * METRES_PER_UNIT).powi(2) * depth;

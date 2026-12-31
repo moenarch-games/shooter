@@ -157,11 +157,12 @@ pub(super) fn sample(
     let Kind::Weapon(weapon) = part.kind else {
         return None;
     };
-    let cycle = CYCLES.iter().find(|c| c.weapon == weapon)?;
     let since = state.since_shot(shooter_sim::Instance {
         part: part.id,
         weapon,
     });
+    let weapon = drawn_as(weapon);
+    let cycle = CYCLES.iter().find(|c| c.weapon == weapon)?;
     let (clip, phase) = match (weapon, parts.loads.get(part.id)) {
         (Weapon::PumpGun, Load::Refilling { missing, left }) => (
             usize::from(missing) * 2 - 1,
@@ -170,7 +171,7 @@ pub(super) fn sample(
         (Weapon::PumpGun, Load::Drum(n)) => (usize::from(n - 1) * 2, since / part.refire),
         (Weapon::PumpGun, _) => (1, 1.),
         (Weapon::AcidSprayer, Load::Flushing(left)) => (1, 1. - f32::from(left.min(300)) / 300.),
-        (Weapon::AcidSprayer, Load::Acid(spent)) => (0, f32::from(spent) / 300.),
+        (Weapon::AcidSprayer, Load::Tank(spent)) => (0, f32::from(spent) / 300.),
         (Weapon::AcidSprayer, _) => (0, 0.),
         (Weapon::Shotgun, _) if parts.shells == Some(0) => (0, 1.),
         (Weapon::Grapple, _) if state.hook.is_some() => (0, (memory.hook_for / 0.75).min(0.26)),
@@ -209,8 +210,18 @@ pub(super) fn sample(
         blend,
     })
 }
+/// The oil sprayer is the acid sprayer with oil in its tank.
+const fn drawn_as(weapon: Weapon) -> Weapon {
+    match weapon {
+        Weapon::OilSprayer => Weapon::AcidSprayer,
+        weapon => weapon,
+    }
+}
 pub(super) fn index(kind: Kind) -> Option<usize> {
-    CYCLES.iter().position(|c| kind == Kind::Weapon(c.weapon))
+    let Kind::Weapon(weapon) = kind else {
+        return None;
+    };
+    CYCLES.iter().position(|c| c.weapon == drawn_as(weapon))
 }
 
 pub(super) struct Library(Vec<Vec<(Instance, Levels)>>);
