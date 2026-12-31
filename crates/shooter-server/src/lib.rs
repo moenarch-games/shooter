@@ -16,10 +16,12 @@ use game_server::{
     SimulationError, SimulationSnapshot,
 };
 use shooter_sim::Mode;
+use shooter_sim::balance::Balance;
 use shooter_sim::handling::Handling;
 use shooter_sim::session::{DEATHMATCH_SLOTS, Fighter, Phase};
 use shooter_sim::wire::{decode_input, encode_snapshot};
 use shooter_sim::{Input, MapId, Rules, Session, TICK_HZ, UnknownMap};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// The maps a rotating match ([`MatchSpec::rotates`]) plays, a round each, over and over: small,
 /// medium and large ones in turn.
@@ -54,7 +56,12 @@ pub struct DeathmatchHost {
     session: Session,
     /// Every round is on another map ([`ROTATION`]).
     rotates: bool,
+    /// Where the person hosting the match leaves its new balance (a private match's).
+    dial: Dial,
 }
+
+/// Where a match's new balance waits for its next tick ([`DeathmatchHost::with_dial`]).
+pub type Dial = Arc<Mutex<Option<Balance>>>;
 
 /// FNV-1a: a match's bot seed from its ID, so a match ID always plays the same bots.
 #[must_use]
@@ -67,10 +74,11 @@ pub fn seed_of(match_id: &str) -> u64 {
 }
 
 impl DeathmatchHost {
-    const fn playing(session: Session) -> Self {
+    fn playing(session: Session) -> Self {
         Self {
             session,
             rotates: false,
+            dial: Dial::default(),
         }
     }
 
@@ -100,6 +108,15 @@ impl DeathmatchHost {
     #[must_use]
     pub fn with_handling(mut self, handling: Handling) -> Self {
         self.session.rules.handling = handling.clamped();
+        self
+    }
+
+    /// This match played with `balance`, and with whatever `dial` is set to while it runs, from
+    /// the tick after. Made after everything that makes the match anew ([`Self::with_mode`], ...).
+    #[must_use]
+    pub fn with_dial(mut self, balance: Balance, dial: Dial) -> Self {
+        self.session.rules.balance = balance;
+        self.dial = dial;
         self
     }
 
@@ -242,6 +259,14 @@ impl GameSimulation for DeathmatchHost {
     }
 
     fn advance_tick(&mut self) -> Result<(), SimulationError> {
+        if let Some(balance) = self
+            .dial
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            self.session.rules.balance = balance;
+        }
         // Chosen up to the end of the intermission, for the people there by then.
         if self.rotates && matches!(self.session.phase, Phase::Intermission { .. }) {
             let people = self.session.fighters.iter().filter_map(Fighter::human);

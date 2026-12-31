@@ -80,7 +80,9 @@ use crate::energy::{self, Flow, Pool};
 use crate::liquid::{Fluid, Pool as LiquidPool, Spill};
 mod forage;
 mod liquids;
+pub use liquids::{ACID_POOL_DAMAGE, OIL_FIRE_DAMAGE};
 mod magnet;
+use crate::balance::{self, Balance, General, Knob, Stat};
 use crate::grapple::{Hook, Target as MagneticTarget};
 use crate::handling::Handling;
 use crate::maps::MapId;
@@ -157,6 +159,8 @@ pub struct Rules {
     pub respawn_ticks: u32,
     /// How realistic the handling is (shooter#223): the same for everyone in the match.
     pub handling: Handling,
+    /// The numbers the host changed ([`crate::balance`]).
+    pub balance: Balance,
     /// Deathmatch or the control point (shooter#59, [`crate::control`]).
     pub mode: Mode,
 }
@@ -176,6 +180,7 @@ impl Rules {
             intermission_ticks: 0,
             respawn_ticks: RESPAWN_TICKS,
             handling: Handling::SIMULATION,
+            balance: Balance::STANDARD,
             mode: Mode::Deathmatch,
         }
     }
@@ -194,6 +199,7 @@ impl Rules {
             intermission_ticks: INTERMISSION_TICKS,
             respawn_ticks: RESPAWN_TICKS,
             handling: Handling::SIMULATION,
+            balance: Balance::STANDARD,
             mode: Mode::Deathmatch,
         }
     }
@@ -220,6 +226,12 @@ impl Rules {
             bot_presets: true,
             ..self
         }
+    }
+
+    /// The handling its robots move with: the match's, at the balance's speed and jump.
+    #[must_use]
+    pub fn moves(&self) -> Handling {
+        self.balance.handling(self.handling)
     }
 
     /// The fighter `pilot` starts in `slot` with: a bot's build is its own from the start.
@@ -434,11 +446,17 @@ impl Fighter {
         self.grounded
     }
 
-    /// How the weapon copy `instance` fires for it: its build's mod on that copy, then the
-    /// module it carries.
+    /// How the weapon copy `instance` fires for it as shipped: its build's mod on that copy, then
+    /// the module it carries.
     #[must_use]
     pub fn tuning(&self, instance: Instance) -> Tuning {
-        tuning_of(&self.build, self.carried, instance)
+        self.balanced_tuning(instance, &Balance::STANDARD)
+    }
+
+    /// [`Self::tuning`] in a match with `balance`.
+    #[must_use]
+    pub fn balanced_tuning(&self, instance: Instance, balance: &Balance) -> Tuning {
+        tuning_of(balance, &self.build, self.carried, instance)
     }
 
     /// The weapon copies it still has, in part ID order ([`PartDamage::instances`]).
@@ -1011,11 +1029,17 @@ fn preset_motors(mechanics: &Mechanics, slot: u8, intent: Intent) -> crate::bind
         })
 }
 
-fn tuning_of(build: &Assembly, carried: Option<Carried>, instance: Instance) -> Tuning {
+fn tuning_of(
+    balance: &Balance,
+    build: &Assembly,
+    carried: Option<Carried>,
+    instance: Instance,
+) -> Tuning {
     let tuning = BETA.tuning(build, instance);
-    carried.map_or(tuning, |carried| {
+    let tuning = carried.map_or(tuning, |carried| {
         carried.module.tune(instance.weapon, tuning)
-    })
+    });
+    balance.tune(instance.weapon, tuning)
 }
 
 /// One use of `fighter`'s module spent; the last one spends the module.
@@ -1328,6 +1352,9 @@ pub struct Session {
     history: VecDeque<Frame>,
     /// Damage each slot dealt to others this tick.
     dealt: Vec<i32>,
+    /// What the balance's shares of small hits left over ([`balance::share`]), by slot: of the
+    /// damage each weapon deals, and of the damage its parts take.
+    leftover: Vec<([u32; Weapon::ALL.len()], u32)>,
     /// Battery blasts set off and not yet resolved.
     blasts: VecDeque<Blast>,
 }
@@ -1428,6 +1455,7 @@ impl Session {
             tick,
             history: VecDeque::new(),
             dealt: vec![0; usize::from(rules.slots)],
+            leftover: vec![Default::default(); usize::from(rules.slots)],
             blasts: VecDeque::new(),
         };
         session.reset_pickups();
@@ -1829,13 +1857,16 @@ impl Session {
                 continue;
             };
             let id = u8::try_from(index).unwrap_or(u8::MAX);
-            let served = match previous[usize::from(slot)] {
-                Some(last) if last.station == id => last.served.saturating_add(1),
-                _ => 1,
+            let mut served = match previous[usize::from(slot)] {
+                Some(last) if last.station == id => last.served,
+                _ => 0,
             };
             let fighter = &mut self.fighters[usize::from(slot)];
             let mut stores = fighter.stores();
-            resupply::refill(&mut stores, station.resource, served);
+            for _ in 0..self.rules.balance.turns(General::Resupply, self.tick) {
+                served = served.saturating_add(1);
+                resupply::refill(&mut stores, station.resource, served);
+            }
             fighter.energy = stores.energy;
             fighter.fuel = stores.fuel;
             fighter.ammo = stores.ammo;
@@ -2730,7 +2761,7 @@ impl Session {
                         (intent.forward, intent.strafe)
                     };
                     let top = crate::tank::top_speed(
-                        self.rules.handling,
+                        self.rules.moves(),
                         tracked,
                         traction.connected,
                         traction.mounted,
@@ -2749,7 +2780,7 @@ impl Session {
                             (forward, strafe),
                             top,
                             carried,
-                            self.rules.handling,
+                            self.rules.moves(),
                         );
                         let velocity =
                             liquids::grip(&self.pools, stance.feet(), stance.velocity, velocity);
@@ -2881,7 +2912,7 @@ impl Session {
             let jump_velocity = if boosted {
                 jump_velocity
             } else {
-                Handling::scale(jump_velocity, self.rules.handling.jump)
+                Handling::scale(jump_velocity, self.rules.moves().jump)
             };
             let origin = stance.origin;
             let traction = fighter.traction();
@@ -2899,18 +2930,14 @@ impl Session {
                 hooked,
                 jump_velocity,
                 traction,
-                self.rules.handling,
+                self.rules.moves(),
             );
             let mut velocity = per_second(velocity);
             if footing.grounded && !hooked && !moved.launched {
                 velocity = liquids::grip(&self.pools, stance.feet(), stance.velocity, velocity);
             }
-            let angular_velocity = steer(
-                origin.orientation,
-                turn_to,
-                leans[slot],
-                self.rules.handling,
-            );
+            let angular_velocity =
+                steer(origin.orientation, turn_to, leans[slot], self.rules.moves());
             self.mechanics.drive(id, velocity, angular_velocity)?;
             if moved.jumped
                 && boosted
@@ -2952,6 +2979,7 @@ impl Session {
             }
             let intent = fighter.intent;
             let (build, carried, parts) = (fighter.build, fighter.carried, fighter.parts);
+            let balance = self.rules.balance;
             // The grapple module (Atlas D2.i104.2) on its own key, whatever gun is held: a set
             // hook holds while the key stays down and the module is still connected
             // ([`crate::damage`]); let go, or with the module lost or cut off, the rope goes. A
@@ -2969,11 +2997,12 @@ impl Session {
                     .arsenal
                     .hook(
                         self.tick,
-                        tuning_of(&build, carried, grapple).refire_ticks(Weapon::Grapple),
+                        tuning_of(&balance, &build, carried, grapple).refire_ticks(Weapon::Grapple),
                         || {
                             energy::spend(
                                 &mut fighter.energy,
-                                tuning_of(&build, carried, grapple).energy(Weapon::Grapple),
+                                tuning_of(&balance, &build, carried, grapple)
+                                    .energy(Weapon::Grapple),
                             )
                         },
                     )
@@ -3022,7 +3051,9 @@ impl Session {
                 parts.blade(&build).filter(|_| intent.melee && playing),
                 &requests,
                 self.tick,
-                |instance| tuning_of(&build, carried, instance).refire_ticks(instance.weapon),
+                |instance| {
+                    tuning_of(&balance, &build, carried, instance).refire_ticks(instance.weapon)
+                },
                 |instance| {
                     // A fed weapon needs a round left (shooter#185) and takes it only when its
                     // energy is granted too: a refused shot takes nothing.
@@ -3034,8 +3065,13 @@ impl Session {
                             charge,
                             fuel,
                             match instance.weapon {
-                                Weapon::EnergyBlade => melee::edge(&build, instance.part).energy,
-                                weapon => tuning_of(&build, carried, instance).energy(weapon),
+                                Weapon::EnergyBlade => balance.cost(
+                                    instance.weapon,
+                                    melee::edge(&build, instance.part).energy,
+                                ),
+                                weapon => {
+                                    tuning_of(&balance, &build, carried, instance).energy(weapon)
+                                }
                             },
                         )
                         && fed.is_none_or(|ammo| ammo::take(rounds, ammo));
@@ -3107,9 +3143,9 @@ impl Session {
             if fighter.alive() {
                 let used = start.saturating_sub(fighter.energy);
                 let fueled = start_fuel.saturating_sub(fighter.fuel);
-                let (burned, made) = fighter
-                    .pool()
-                    .generate(&mut fighter.energy, &mut fighter.fuel);
+                let mut pool = fighter.pool();
+                pool.burn = self.rules.balance.scaled(General::Generators, pool.burn);
+                let (burned, made) = pool.generate(&mut fighter.energy, &mut fighter.fuel);
                 fighter.flow = Flow {
                     used,
                     fueled,
@@ -3147,7 +3183,7 @@ impl Session {
                 robot.fuel = fuel;
             }
         }
-        self.mechanics.set_handling(self.rules.handling);
+        self.mechanics.set_handling(self.rules.moves());
         observe(StepBoundary::PhysicsStart);
         self.run_machinery()?;
         self.mechanics.step(&controls)?;
@@ -3256,7 +3292,7 @@ impl Session {
                 let armed = Weapon::ALL.map(|weapon| {
                     fighter.parts.armed(&fighter.build, weapon)
                         && ammo::loaded(&fighter.ammo, weapon)
-                        && fighter.powers(weapon)
+                        && fighter.powers(weapon, &self.rules.balance)
                 });
                 let disarmed = !Weapon::ROTATION
                     .into_iter()
@@ -3377,6 +3413,7 @@ impl Session {
     /// the host refuses (the part not eligible now) changes nothing; asking again for the part
     /// under repair keeps the work done. Repairs work only while the round is played.
     fn run_repairs(&mut self, playing: bool) {
+        let turns = self.rules.balance.turns(General::Repair, self.tick);
         for fighter in &mut self.fighters {
             if !fighter.alive() {
                 continue;
@@ -3397,12 +3434,14 @@ impl Session {
             if !playing {
                 continue;
             }
-            let Some(work) = fighter.repair.as_mut() else {
-                continue;
-            };
-            match work.tick(&build, &mut fighter.parts, &boxes, &mut fighter.energy) {
-                Outcome::Done | Outcome::Stopped => fighter.repair = None,
-                Outcome::Worked | Outcome::Paused | Outcome::Starved => {}
+            for _ in 0..turns {
+                let Some(work) = fighter.repair.as_mut() else {
+                    break;
+                };
+                match work.tick(&build, &mut fighter.parts, &boxes, &mut fighter.energy) {
+                    Outcome::Done | Outcome::Stopped => fighter.repair = None,
+                    Outcome::Worked | Outcome::Paused | Outcome::Starved => {}
+                }
             }
         }
     }
@@ -3630,6 +3669,8 @@ impl Session {
             }
             let next = pad.roll(&mut self.pad_rng);
             self.pickups[index].empty(next);
+            let wait = &mut self.pickups[index].ready_in;
+            *wait = self.rules.balance.scaled(General::Pads, *wait);
         }
         // Then the drops, oldest first, by the same rule; one not taken lies a tick less.
         let mut index = 0;
@@ -3737,7 +3778,34 @@ impl Session {
         }
     }
 
-    fn hurt_dummy(&mut self, index: usize, attacker: usize, damage: i32, at: [f32; 3]) {
+    /// `damage` by a hit of `attacker`'s `weapon` as the match's balance has it.
+    fn balanced(&mut self, attacker: usize, weapon: Weapon, damage: i32) -> i32 {
+        let part = self.rules.balance.get(Knob::Weapon(weapon, Stat::Damage));
+        match self.leftover.get_mut(attacker) {
+            Some((dealt, _)) => {
+                let carry = &mut dealt[usize::from(weapon.index())];
+                balance::share(carry, damage, part, 100)
+            }
+            None => damage,
+        }
+    }
+
+    /// `damage` by `attacker`'s `weapon` to the placeable at `index`.
+    fn hurt_placeable(&mut self, index: usize, attacker: usize, weapon: Weapon, damage: i32) {
+        let damage = self.balanced(attacker, weapon, damage);
+        self.scenery.hurt(index, damage);
+    }
+
+    /// `damage` by `attacker`'s `weapon` (none: a self-destruct) to the dummy at `index`.
+    fn hurt_dummy(
+        &mut self,
+        index: usize,
+        attacker: usize,
+        weapon: Option<Weapon>,
+        damage: i32,
+        at: [f32; 3],
+    ) {
+        let damage = weapon.map_or(damage, |weapon| self.balanced(attacker, weapon, damage));
         let dummy = &mut self.dummies[index];
         if !dummy.alive() || damage <= 0 {
             return;
@@ -3756,7 +3824,13 @@ impl Session {
     /// every battery blast they set off.
     fn strike(&mut self, victim: usize, attacker: usize, blows: &[Blow], weapon: Weapon) {
         for blow in blows {
-            self.hurt_part(victim, Some(attacker), *blow, Some(weapon));
+            // A robot that is dead or spared takes nothing of the attacker's share.
+            if !self.fighters[victim].alive() || self.spared(victim, Some(attacker)) {
+                break;
+            }
+            let damage = self.balanced(attacker, weapon, blow.damage);
+            let blow = Blow { damage, ..*blow };
+            self.hurt_part(victim, Some(attacker), blow, Some(weapon));
         }
         self.settle_blasts();
     }
@@ -3783,6 +3857,13 @@ impl Session {
             .as_ref()
             .map(|stance| stance.hitboxes.clone())
             .unwrap_or_default();
+        // Parts with twice the health take half the damage.
+        let health = self.rules.balance.get(Knob::General(General::PartHealth));
+        let taken = &mut self.leftover[victim].1;
+        let blow = Blow {
+            damage: balance::share(taken, blow.damage, 100, health),
+            ..blow
+        };
         let fighter = &mut self.fighters[victim];
         let build = fighter.build;
         let before = fighter.pool();
@@ -3944,7 +4025,8 @@ impl Session {
                 .is_some()
         };
         for (slot, at, charge) in going {
-            let (damage, radius) = (charge.damage(), charge.radius_units());
+            let radius = charge.radius_units();
+            let damage = self.rules.balance.destruct(charge);
             self.events.push(Event::Detonated {
                 slot: slot as u8,
                 at,
@@ -3973,7 +4055,7 @@ impl Session {
                     continue;
                 }
                 if let Some(dealt) = weapons::falloff(at, center, radius, damage) {
-                    self.hurt_dummy(index, slot, dealt, center);
+                    self.hurt_dummy(index, slot, None, dealt, center);
                 }
             }
             for (victim, parts) in self.hitboxes_now().into_iter().enumerate() {
@@ -4046,7 +4128,11 @@ impl Session {
             self.events.push(Event::AmmoDropped { slot, rounds });
         }
         let fighter = &mut self.fighters[victim];
-        fighter.respawn_at = Some(self.tick + self.rules.respawn_ticks);
+        let wait = self
+            .rules
+            .balance
+            .scaled(General::Respawn, self.rules.respawn_ticks);
+        fighter.respawn_at = Some(self.tick + wait);
         fighter.deaths += 1;
         match killer.filter(|killer| *killer != victim) {
             Some(killer) => self.fighters[killer].frags += 1,
@@ -4555,9 +4641,11 @@ impl Session {
                         boxes = self.hitboxes_now();
                     } else {
                         match self.target_of(body) {
-                            Target::Dummy(dummy) => self.hurt_dummy(dummy, attacker, damage, at),
+                            Target::Dummy(dummy) => {
+                                self.hurt_dummy(dummy, attacker, Some(pellet.weapon), damage, at)
+                            }
                             Target::Placeable(index) => {
-                                self.scenery.hurt(index, damage);
+                                self.hurt_placeable(index, attacker, pellet.weapon, damage);
                             }
                             Target::Fighter(..) | Target::Nothing => {}
                         }
@@ -4572,9 +4660,9 @@ impl Session {
         self.events.push(shot.beam);
         match shot.target {
             Target::Fighter(victim, blows) => self.strike(victim, slot, &blows, weapon),
-            Target::Dummy(index) => self.hurt_dummy(index, slot, damage, shot.at),
+            Target::Dummy(index) => self.hurt_dummy(index, slot, Some(weapon), damage, shot.at),
             Target::Placeable(index) => {
-                self.scenery.hurt(index, damage);
+                self.hurt_placeable(index, slot, weapon, damage);
             }
             Target::Nothing => {}
         }
@@ -4636,9 +4724,9 @@ impl Session {
         for (target, at) in targets {
             match target {
                 Target::Fighter(victim, blows) => self.strike(victim, slot, &blows, weapon),
-                Target::Dummy(index) => self.hurt_dummy(index, slot, damage, at),
+                Target::Dummy(index) => self.hurt_dummy(index, slot, Some(weapon), damage, at),
                 Target::Placeable(index) => {
-                    self.scenery.hurt(index, damage);
+                    self.hurt_placeable(index, slot, weapon, damage);
                 }
                 Target::Nothing => {}
             }
@@ -4719,7 +4807,7 @@ impl Session {
                 });
                 // A placeable within reach takes the blade.
                 if let Some(index) = self.scenery.of_body(hit.body) {
-                    self.scenery.hurt(index, edge.damage);
+                    self.hurt_placeable(index, slot, Weapon::EnergyBlade, edge.damage);
                 }
             }
             return Ok(());
@@ -4732,7 +4820,7 @@ impl Session {
         for (index, center) in dummies {
             let at = melee::contact(hilt, center);
             self.events.push(strike(at));
-            self.hurt_dummy(index, slot, edge.damage, at);
+            self.hurt_dummy(index, slot, Some(Weapon::EnergyBlade), edge.damage, at);
         }
         Ok(())
     }
@@ -4749,7 +4837,13 @@ impl Session {
                 continue;
             };
             if let Some((damage, _)) = weapons::splash(at, center) {
-                self.hurt_dummy(index, attacker, damage, center);
+                self.hurt_dummy(
+                    index,
+                    attacker,
+                    Some(Weapon::RocketLauncher),
+                    damage,
+                    center,
+                );
             }
         }
         // Every damageable placeable in reach, by the point of its pieces nearest the blast.
@@ -4766,7 +4860,7 @@ impl Session {
                 weapons::SPLASH_RADIUS_UNITS,
                 weapons::SPLASH_DAMAGE,
             ) {
-                self.scenery.hurt(index, damage);
+                self.hurt_placeable(index, attacker, Weapon::RocketLauncher, damage);
             }
         }
         for slot in 0..self.fighters.len() {

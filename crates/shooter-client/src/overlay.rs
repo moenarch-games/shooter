@@ -28,6 +28,7 @@ pub(crate) mod rear;
 pub(crate) mod combat;
 use crate::ui::{self, CAP_HEIGHT, Item};
 use render_engine::glam::{Vec2, Vec3, Vec4};
+use shooter_sim::balance::Balance;
 use shooter_sim::energy::{Flow, MILLI, Resource};
 use shooter_sim::robot::{BETA, ModId};
 use shooter_sim::session::Fighter;
@@ -105,9 +106,13 @@ fn activation_cost(
     build: &Assembly,
     tuning: shooter_sim::robot::Tuning,
     instance: Instance,
+    balance: &Balance,
 ) -> u32 {
     match instance.weapon {
-        Weapon::EnergyBlade => shooter_sim::melee::edge(build, instance.part).energy,
+        Weapon::EnergyBlade => {
+            let edge = shooter_sim::melee::edge(build, instance.part);
+            balance.cost(instance.weapon, edge.energy)
+        }
         weapon => tuning.energy(weapon),
     }
 }
@@ -455,15 +460,21 @@ impl Vitals {
     /// The local fighter's, as it stands at `tick`.
     #[must_use]
     pub fn of(fighter: &Fighter, tick: u32) -> Self {
+        Self::balanced(fighter, tick, &Balance::STANDARD)
+    }
+
+    /// [`Self::of`] in a match with `balance`.
+    #[must_use]
+    pub fn balanced(fighter: &Fighter, tick: u32, balance: &Balance) -> Self {
         let build = &fighter.build;
         let held = fighter.arsenal.held;
-        let tuning = fighter.tuning(held);
+        let tuning = fighter.balanced_tuning(held, balance);
         let armed = fighter.instances();
         let loads = fighter.arsenal.loads_at(tick);
         let carried = BETA
             .weapons(build)
             .map(|instance| {
-                let tuning = fighter.tuning(instance);
+                let tuning = fighter.balanced_tuning(instance, balance);
                 let arsenal = &fighter.arsenal;
                 Mounted {
                     load: loads.get(instance.part),
@@ -489,7 +500,7 @@ impl Vitals {
                         ),
                         _ => tuning.refire_ticks(instance.weapon),
                     },
-                    cost: activation_cost(build, tuning, instance),
+                    cost: activation_cost(build, tuning, instance, balance),
                     rounds: shooter_sim::ammo::feeds(build, instance.part)
                         .map(|ammo| fighter.ammo[ammo.index()]),
                 }
@@ -501,7 +512,7 @@ impl Vitals {
             cooldown: fighter.arsenal.cooldown(tick),
             carried,
             held_mod: BETA.mod_at(build, held.part),
-            cost: activation_cost(build, tuning, held),
+            cost: activation_cost(build, tuning, held, balance),
             continuous: tuning.refire_ticks(held.weapon) <= 1,
             energy: fighter.energy,
             capacity: fighter.pool().capacity,

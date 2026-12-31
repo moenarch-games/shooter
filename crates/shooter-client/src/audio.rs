@@ -435,7 +435,13 @@ impl Sounds {
     }
 
     /// Play each mechanical stop once, including when prediction skips a tick.
-    pub fn reloads(&mut self, fighter: &shooter_sim::Fighter, tick: u32, now_ms: f64) {
+    pub fn reloads(
+        &mut self,
+        fighter: &shooter_sim::Fighter,
+        balance: &shooter_sim::balance::Balance,
+        tick: u32,
+        now_ms: f64,
+    ) {
         use shooter_sim::{
             aim::AimArm,
             robot::{Ammo, BETA},
@@ -453,7 +459,9 @@ impl Sounds {
                 if ready <= tick {
                     continue;
                 }
-                let period = fighter.tuning(gun).refire_ticks(gun.weapon);
+                let period = fighter
+                    .balanced_tuning(gun, balance)
+                    .refire_ticks(gun.weapon);
                 let crosses = |percent: u32| {
                     let stop = ready.saturating_sub(period * percent / 100);
                     before < stop && stop <= tick

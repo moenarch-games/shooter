@@ -8,6 +8,7 @@ use crate::interpolation::Interpolation;
 use crate::robots::Frames;
 use crate::scene::METRES_PER_UNIT;
 use render_engine::glam::Vec3;
+use shooter_sim::balance::Balance;
 use shooter_sim::handling::Handling;
 use shooter_sim::physics::World;
 use shooter_sim::session::{Fighter, LOCAL_PLAYER};
@@ -157,6 +158,23 @@ impl Game {
                 true
             }
             Self::Online(_) => false,
+        }
+    }
+
+    /// The match's balance, once known (online: the host's snapshots).
+    #[must_use]
+    pub fn balance(&self) -> Option<Balance> {
+        match self {
+            Self::Practice { session, .. } => Some(session.rules.balance),
+            Self::Online(_) => self.snapshot().map(|snapshot| snapshot.balance),
+        }
+    }
+
+    /// Plays `balance` from the next tick, for everyone in a match in this process; a hosted one
+    /// takes it from who hosts it ([`crate::private::Hosting`]).
+    pub fn set_balance(&mut self, balance: Balance) {
+        if let Self::Practice { session, .. } = self {
+            session.rules.balance = balance;
         }
     }
 
@@ -603,6 +621,7 @@ pub mod online {
             // It predicts with the host's handling (shooter#223).
             if let Some(predictor) = &mut self.predictor {
                 predictor.rules.handling = snapshot.handling;
+                predictor.rules.balance = snapshot.balance;
             }
             Ok(())
         }

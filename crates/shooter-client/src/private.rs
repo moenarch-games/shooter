@@ -11,6 +11,7 @@
 
 use crate::public::Pending;
 use shooter_sim::MapId;
+use shooter_sim::balance::Balance;
 
 /// The symbols of a room code (`shooter_server::private::ALPHABET`): digits and lower-case letters
 /// without look-alikes.
@@ -102,6 +103,8 @@ pub struct Joining {
     pub room: Room,
     /// The person just made it.
     pub created: bool,
+    /// What they then change its balance with ([`Hosting`]).
+    pub key: Option<String>,
 }
 
 impl Joining {
@@ -120,14 +123,134 @@ impl Joining {
     }
 }
 
+/// The private match the person made, whose balance they may change while it is played
+/// ([`crate::balance`]): one request to the host at a time, the last change always sent.
+pub struct Hosting {
+    /// The room below the host ([`crate::public::host`]) and its key.
+    room: String,
+    key: String,
+    /// What they last asked for, until the match plays it.
+    wanted: Option<Balance>,
+    sending: Option<(Balance, Pending<()>)>,
+    /// What the host last took.
+    taken: Option<Balance>,
+}
+
+impl Hosting {
+    /// The room `joining` leads to, if the person made it.
+    #[must_use]
+    pub fn of(joining: &Joining) -> Option<Self> {
+        let (host, _) = joining.url.rsplit_once("/matches/")?;
+        Some(Self {
+            room: format!("{host}/private/{}", joining.room.code),
+            key: joining.key.clone()?,
+            wanted: None,
+            sending: None,
+            taken: None,
+        })
+    }
+
+    /// The match shall play `balance`.
+    pub fn set(&mut self, balance: Balance) {
+        self.wanted = Some(balance);
+        self.taken = None;
+    }
+
+    /// What the person last asked for, while the match does not play it yet.
+    #[must_use]
+    pub const fn wanted(&self) -> Option<Balance> {
+        self.wanted
+    }
+
+    /// Sends what is still to send, the match playing `played` now.
+    ///
+    /// # Errors
+    ///
+    /// Why the host did not take the last change; the match goes on as it was.
+    pub fn follow(&mut self, played: Option<Balance>) -> Result<(), String> {
+        if let Some((sent, request)) = &mut self.sending {
+            let sent = *sent;
+            match request.poll() {
+                None => return Ok(()),
+                Some(outcome) => {
+                    self.sending = None;
+                    if let Err(error) = outcome {
+                        self.wanted = None;
+                        return Err(error);
+                    }
+                    self.taken = Some(sent);
+                }
+            }
+        }
+        if self.wanted.is_some() && self.wanted == self.taken {
+            if self.wanted == played {
+                self.wanted = None;
+            }
+        } else if let Some(balance) = self.wanted {
+            self.sending = Some((balance, self.send(balance)));
+        }
+        Ok(())
+    }
+
+    /// Where the request (a POST) that sets `balance` goes.
+    #[must_use]
+    pub fn url(&self, balance: Balance) -> String {
+        format!(
+            "{}/balance?key={}&balance={}",
+            self.room,
+            self.key,
+            balance.text()
+        )
+    }
+
+    fn send(&self, balance: Balance) -> Pending<()> {
+        let url = self.url(balance);
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let trust = crate::public::trust();
+            Pending::spawn(move || {
+                let (status, body) =
+                    crate::public::native::request("POST", &url, trust.as_deref())?;
+                taken(status, &body)
+            })
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Pending::spawn(async move {
+                let (status, body) = crate::public::browser::request("POST", &url).await?;
+                taken(status, &body)
+            })
+        }
+    }
+}
+
+/// Whether the host took a new balance, by its answer.
+fn taken(status: u16, body: &str) -> Result<(), String> {
+    if status == 200 {
+        Ok(())
+    } else {
+        Err(refusal(status, body))
+    }
+}
+
+/// Why the host refused, as its answer says.
+fn refusal(status: u16, body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
+        .unwrap_or_else(|| format!("the host answered HTTP {status}"))
+}
+
 /// What the person asked of the host.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Ask {
-    /// A new room on `map` with `fighters` slots, `bots` filling those nobody holds.
+    /// A new room on `map` with `fighters` slots, `bots` filling those nobody holds, played with
+    /// `balance`.
     Create {
         map: MapId,
         fighters: u8,
         bots: bool,
+        balance: Balance,
     },
     /// The room `code` (as typed).
     Join { code: String },
@@ -145,14 +268,19 @@ impl Ask {
                 map,
                 fighters,
                 bots,
-            } => Ok((
-                "POST",
-                format!(
+                balance,
+            } => {
+                let mut path = format!(
                     "/private?map={}&slots={fighters}&bots={}",
                     map.as_str(),
                     u8::from(*bots)
-                ),
-            )),
+                );
+                let balance = balance.text();
+                if !balance.is_empty() {
+                    path.push_str(&format!("&balance={balance}"));
+                }
+                Ok(("POST", path))
+            }
             Self::Join { code } => {
                 let code = normalise(code).ok_or_else(|| {
                     format!(
@@ -177,12 +305,6 @@ impl Ask {
             }
             Self::Create { .. } => String::new(),
         };
-        let said = || {
-            serde_json::from_str::<serde_json::Value>(body)
-                .ok()
-                .and_then(|value| value.get("error")?.as_str().map(str::to_owned))
-                .unwrap_or_else(|| format!("the host answered HTTP {status}"))
-        };
         match (self, status) {
             (Self::Create { .. }, 201) | (Self::Join { .. }, 200) => {
                 let room = parse(body)?;
@@ -195,6 +317,9 @@ impl Ask {
                 Ok(Joining {
                     url: format!("{host}/matches/room-{}", room.code),
                     created: matches!(self, Self::Create { .. }),
+                    key: serde_json::from_str::<serde_json::Value>(body)
+                        .ok()
+                        .and_then(|value| value.get("key")?.as_str().map(str::to_owned)),
                     room,
                 })
             }
@@ -209,7 +334,7 @@ impl Ask {
             (Self::Join { .. }, 410) => Err(format!(
                 "the private match {shown} has closed (nobody played in it for 5 minutes)"
             )),
-            _ => Err(said()),
+            _ => Err(refusal(status, body)),
         }
     }
 
@@ -264,6 +389,7 @@ mod tests {
             map: MapId::ProvingCell,
             fighters: 4,
             bots: false,
+            balance: Balance::STANDARD,
         };
         assert_eq!(
             create.request().unwrap(),

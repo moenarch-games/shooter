@@ -159,6 +159,8 @@ pub struct App {
     private_request: Option<crate::public::Pending<crate::private::Joining>>,
     /// The match playing is a private match: its end goes back to Private Match, which says why.
     private_match: bool,
+    /// That match is one the person made: they may change its balance.
+    hosting: Option<crate::private::Hosting>,
     /// The pointer in the window's pixels (the Leave button while the pointer is free).
     cursor: render_engine::glam::Vec2,
     /// The map drawn in the GPU's world (the match's, or the menu's live view's), once the GPU
@@ -196,6 +198,8 @@ pub struct App {
     board: bool,
     /// The handling panel (shooter#223, [`crate::tuning`]).
     panel: crate::tuning::Panel,
+    /// The balance panel ([`crate::balance`]).
+    balance: crate::balance::Panel,
     /// Weapon effects and the moving actors, once the GPU is up.
     effects: Option<Effects>,
     actors: Option<Actors>,
@@ -424,6 +428,7 @@ impl App {
             public_match: false,
             private_request: None,
             private_match: false,
+            hosting: None,
             public_host: None,
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
@@ -449,6 +454,7 @@ impl App {
             shown: HudText::default(),
             board: false,
             panel: crate::tuning::Panel::default(),
+            balance: crate::balance::Panel::default(),
             effects: None,
             actors: None,
             robots: None,
@@ -829,14 +835,20 @@ impl App {
                 fallback,
                 handling,
                 mode,
+                balance,
             }) => {
                 // Named when it is not the default (shooter#223).
-                let handled = handling
+                let mut handled = handling
                     .preset()
                     .filter(|preset| *preset != shooter_sim::handling::Preset::Simulation)
                     .map_or_else(String::new, |preset| {
                         format!(" · {} handling", crate::menu::preset_name(preset))
                     });
+                match balance.changed().count() {
+                    0 => {}
+                    1 => handled.push_str(" · 1 balance change"),
+                    changes => handled.push_str(&format!(" · {changes} balance changes")),
+                }
                 let label = if fallback {
                     format!(
                         "Offline bot match, not online · {} · {fighters} fighters{handled}",
@@ -853,7 +865,9 @@ impl App {
                         }
                     )
                 };
-                self.start_match(Game::bot_match(map, fighters, handling, mode), label);
+                let mut game = Game::bot_match(map, fighters, handling, mode);
+                game.set_balance(balance);
+                self.start_match(game, label);
             }
             Some(Choice::PlayOnline { bots }) => {
                 let host = self.public_host.clone().unwrap_or_else(crate::public::host);
@@ -953,6 +967,7 @@ impl App {
                         name.as_deref(),
                     )));
                     self.start_match(game, joining.label());
+                    self.hosting = crate::private::Hosting::of(&joining);
                     self.menu.private_settled();
                     self.private_match = true;
                 }
@@ -1026,6 +1041,7 @@ impl App {
         self.lookup = None;
         self.menu.online_settled();
         self.private_match = false;
+        self.hosting = None;
         self.private_request = None;
         self.menu.private_settled();
         self.builder = None;
@@ -1070,6 +1086,7 @@ impl App {
         self.combat = Default::default();
         self.overlay = Overlay::default();
         self.panel = crate::tuning::Panel::default();
+        self.balance = crate::balance::Panel::default();
         self.selection = Selection::default();
         self.repair_menu = RepairMenu::default();
         self.shown = HudText::default();
@@ -1141,9 +1158,108 @@ impl App {
         self.panel.open = !self.panel.open;
         self.panel.notice = None;
         if self.panel.open {
-            self.controls.release_all();
-            self.capture(false);
-            self.captured = false;
+            self.balance.open = false;
+            self.free_pointer();
+        }
+    }
+
+    /// The pointer is the person's, to click a panel over the match.
+    fn free_pointer(&mut self) {
+        self.controls.release_all();
+        self.capture(false);
+        self.captured = false;
+    }
+
+    /// Opens or closes the balance panel ([`crate::balance`]) over a match; opening it frees the
+    /// pointer to click it.
+    fn toggle_balance(&mut self) {
+        if self.game.is_none() || self.builder.is_some() {
+            return;
+        }
+        self.balance.open = !self.balance.open;
+        self.balance.notice = None;
+        if self.balance.open {
+            self.panel.open = false;
+            self.free_pointer();
+        }
+    }
+
+    /// Whether the person hosts the match playing: one in this process, or a private match they
+    /// made. Its balance is theirs to change.
+    fn hosts(&self) -> bool {
+        self.hosting.is_some() || self.game.as_ref().is_some_and(Game::in_process)
+    }
+
+    /// The balance the panel shows: the match's, or what its host has just asked for.
+    fn shown_balance(&self) -> Option<shooter_sim::balance::Balance> {
+        let wanted = self
+            .hosting
+            .as_ref()
+            .and_then(crate::private::Hosting::wanted);
+        wanted.or_else(|| self.game.as_ref().and_then(Game::balance))
+    }
+
+    /// The balance panel's item under the pointer, while it is open and the pointer free.
+    fn balance_target(&self) -> Option<crate::balance::Target> {
+        if !self.balance.open || self.captured || self.builder.is_some() {
+            return None;
+        }
+        let (width, height) = self.gpu.as_ref()?.size();
+        self.balance
+            .target(width, height, self.pointer_pixels(), self.hosts())
+    }
+
+    /// The Balance button beside Leave, for who hosts the match, while the pointer is free.
+    fn balance_button(&self) -> Option<crate::menu::Rect> {
+        self.leave_button().filter(|_| self.hosts())?;
+        let (width, height) = self.gpu.as_ref()?.size();
+        Some(crate::balance::open_button(width, height))
+    }
+
+    fn on_balance(&self) -> bool {
+        self.balance_button()
+            .is_some_and(|rect| rect.contains_pixels(self.pointer_pixels()))
+    }
+
+    /// Does what a click where the pointer is asks of the balance panel or its button; whether it
+    /// was on either. A new balance is played by everyone in the match, and kept for the next
+    /// one the person hosts.
+    fn balance_click(&mut self) -> bool {
+        let Some(target) = self.balance_target() else {
+            let opens = self.on_balance();
+            if opens {
+                self.toggle_balance();
+            }
+            return opens;
+        };
+        match target {
+            crate::balance::Target::Close => self.balance.open = false,
+            crate::balance::Target::Tab(tab) => self.balance.tab = tab,
+            _ => {
+                let shown = self.shown_balance();
+                let Some(next) = shown.and_then(|shown| crate::balance::changed(target, shown))
+                else {
+                    return true;
+                };
+                self.balance.notice = None;
+                if let Some(hosting) = &mut self.hosting {
+                    hosting.set(next);
+                } else if let Some(game) = &mut self.game {
+                    game.set_balance(next);
+                }
+                self.menu.set_balance(next);
+            }
+        }
+        true
+    }
+
+    /// Sends the host what the person changed of their private match's balance.
+    fn follow_hosting(&mut self) {
+        let played = self.game.as_ref().and_then(Game::balance);
+        if let Some(hosting) = &mut self.hosting
+            && let Err(reason) = hosting.follow(played)
+        {
+            self.balance.notice = Some(format!("Not changed: {reason}"));
         }
     }
 
@@ -1311,6 +1427,7 @@ impl App {
             public_match: false,
             private_request: None,
             private_match: false,
+            hosting: None,
             public_host: None,
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
@@ -1328,6 +1445,7 @@ impl App {
             shown: HudText::default(),
             board: false,
             panel: crate::tuning::Panel::default(),
+            balance: crate::balance::Panel::default(),
             effects: None,
             actors: None,
             robots: None,
@@ -1511,7 +1629,29 @@ impl App {
             self.sync_wield(true);
         } else if code == KeyCode::F7 {
             self.toggle_panel();
+        } else if code == KeyCode::F8 {
+            self.toggle_balance();
         }
+    }
+
+    /// Clicks the balance panel's `target` in an offscreen app, as a person would; whether it
+    /// was there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn click_balance(&mut self, target: crate::balance::Target) -> bool {
+        let Some((width, height)) = self.gpu.as_ref().map(|gpu| gpu.size()) else {
+            return false;
+        };
+        let Some(at) = self.balance.at(width, height, target) else {
+            return false;
+        };
+        self.cursor = at;
+        self.balance_target() == Some(target) && self.balance_click()
+    }
+
+    /// The balance the match playing plays.
+    #[must_use]
+    pub fn match_balance(&self) -> Option<shooter_sim::balance::Balance> {
+        self.game.as_ref().and_then(Game::balance)
     }
 
     /// Where the handling panel's `target` is while it is open (an offscreen app's frame
@@ -2401,8 +2541,13 @@ impl App {
         let elapsed_ms = (now - self.started).as_secs_f64() * 1_000.0;
         self.sounds
             .tick(tick.report, moved, &tick.events, local, elapsed_ms);
+        let balance = self
+            .game
+            .as_ref()
+            .and_then(Game::balance)
+            .unwrap_or_default();
         if let Some((me, tick)) = self.game.as_ref().and_then(Game::local_fighter) {
-            self.sounds.reloads(me, tick, elapsed_ms);
+            self.sounds.reloads(me, &balance, tick, elapsed_ms);
             if me.resupply.is_some() {
                 self.sounds.resupplying(elapsed_ms);
             }
@@ -2580,6 +2725,7 @@ impl App {
 
         self.follow_online();
         self.follow_private();
+        self.follow_hosting();
         let pads = self.poll_pads();
         self.controls.poll_pads(&pads);
         let arm = self
@@ -2777,7 +2923,7 @@ impl App {
         let destruct = me.filter(|me| me.alive).and_then(|me| {
             let charge =
                 shooter_sim::destruct::Charge::of(&me.build, &me.parts, me.energy, me.fuel);
-            Some((me.destruct_in?, charge.damage()))
+            Some((me.destruct_in?, snapshot?.balance.destruct(charge)))
         });
         // Alive, not counting down and stranded: the hint that names the self-destruct (#182).
         let stranded = me.is_some_and(|me| {
@@ -3183,7 +3329,10 @@ impl App {
         if let (Some(gpu), Some(arena), Some(view)) = (&mut self.gpu, &mut self.arena, detail) {
             arena.follow(&mut gpu.world, view);
         }
-        let vitals = game.local_fighter().map(|(me, tick)| Vitals::of(me, tick));
+        let balance = game.balance().unwrap_or_default();
+        let vitals = game
+            .local_fighter()
+            .map(|(me, tick)| Vitals::balanced(me, tick, &balance));
         if let Some(robots) = &mut self.robots {
             robots.unseen = local.filter(|_| first_person && sweep.is_none());
         }
@@ -3404,6 +3553,10 @@ impl App {
                 (!game.in_process() && game.slots() == Some(1))
                     .then_some("Waiting for other players")
             });
+        // The balance panel, and the button that opens it for who hosts the match.
+        let balance_button = self.balance_button().map(|rect| (rect, self.on_balance()));
+        let balance_shown = self.shown_balance().filter(|_| self.balance.open);
+        let balance_mine = self.hosts();
         // The handling panel over a match in this process (shooter#223).
         let tuning = game
             .handling()
@@ -3572,6 +3725,15 @@ impl App {
         ));
         if let Some(handling) = tuning {
             ui.extend(self.panel.items(width, height, handling, pointer));
+        }
+        if let Some((rect, lit)) = balance_button {
+            ui.extend(crate::balance::open_button_items(rect, height, lit));
+        }
+        if let Some(balance) = &balance_shown {
+            ui.extend(
+                self.balance
+                    .items(width, height, balance, balance_mine, pointer),
+            );
         }
         if let Some(view) = orbit {
             ui = view.overlay;
@@ -3878,6 +4040,8 @@ impl ApplicationHandler<GpuReady> for App {
                 }
                 if self.on_leave() {
                     self.back_to_menu(None);
+                } else {
+                    self.balance_click();
                 }
             }
             WindowEvent::ModifiersChanged(modifiers) => {
@@ -3966,6 +4130,14 @@ impl ApplicationHandler<GpuReady> for App {
                     self.builder_action(action);
                 }
             }
+            // The balance panel's buttons while it is open, and the one that opens it.
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if self.balance_target().is_some() || self.on_balance() => {
+                self.balance_click();
+            }
             // The handling panel's buttons while it is open (shooter#223).
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
@@ -4018,6 +4190,13 @@ impl ApplicationHandler<GpuReady> for App {
                 if code == KeyCode::F7 {
                     if event.state == ElementState::Pressed && !event.repeat {
                         self.toggle_panel();
+                    }
+                    return;
+                }
+                // F8: the balance panel, for whoever hosts the match to change its numbers.
+                if code == KeyCode::F8 {
+                    if event.state == ElementState::Pressed && !event.repeat {
+                        self.toggle_balance();
                     }
                     return;
                 }

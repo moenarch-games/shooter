@@ -397,6 +397,7 @@ mod tests {
             phase: Phase::Playing { ends_at: None },
             frag_limit: 0,
             handling: shooter_sim::handling::Handling::SIMULATION,
+            balance: shooter_sim::balance::Balance::STANDARD,
             control: None,
             fighters: Vec::new(),
             rockets: Vec::new(),

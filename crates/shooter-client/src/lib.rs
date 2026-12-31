@@ -7,6 +7,7 @@
 pub mod app;
 pub mod arena_art;
 pub mod audio;
+pub mod balance;
 pub mod builder;
 pub mod camera;
 pub mod controls;

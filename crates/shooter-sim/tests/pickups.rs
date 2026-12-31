@@ -71,6 +71,7 @@ fn duel(pads: Vec<ModulePad>) -> Session {
         intermission_ticks: 60,
         respawn_ticks: 30,
         handling: shooter_sim::handling::Handling::SIMULATION,
+        balance: shooter_sim::balance::Balance::STANDARD,
         mode: shooter_sim::Mode::Deathmatch,
     };
     let mut session = Session::with_rules(duel_arena(pads), rules).unwrap();
