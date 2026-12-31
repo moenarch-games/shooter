@@ -789,18 +789,20 @@ indexes its drum in reverse during a refill. On a long arm, the feeder rises fro
 the chassis, the acid tank docks nozzle down and the bazooka extends vertically
 over a hatch one cell behind the rotor. The wrist supports the bazooka at its grip.
 
-Acid is a liquid ([physics-engine's fluids](https://github.com/moritzbrantner/physics-engine/blob/main/docs/fluids.md)) ([capture](docs/captures/acid/ramp.jpg)),
-and a simple one: a droplet of a quarter of a litre a tick, thrown at 7.8 m/s, so a jet needs half a
-second over four metres and reaches about six on level ground. Where a droplet lands it joins a puddle
-8 mm deep and up to 80 cm wide; what a full one cannot hold lies down beside it. Puddles run down walls
-and ramps and empty at the foot or over an edge. A robot a droplet hits takes the damage where it
+Acid is a liquid ([physics-engine's fluids](https://github.com/moritzbrantner/physics-engine/blob/main/docs/fluids.md)) ([capture](docs/captures/acid/views.jpg)),
+and a simple one: a droplet of a litre a tick, thrown at 7.8 m/s, so a jet needs half a second over
+four metres and reaches about six on level ground. Where a droplet lands it joins a puddle 12 mm deep
+and up to 1.4 m wide; what a full one cannot hold lies down beside it, so a tank covers about 25 m².
+Puddles run down walls and ramps, leave them wet for two seconds, and empty at the foot or over an
+edge. How fast is one number, `VISCOSITY` in `shooter_sim::acid` (m²/s; higher is thicker): at 5e-4,
+five times olive oil's, 0.9 m/s down a wall. A robot a droplet hits takes the damage where it
 arrives, on the part it meets, and the droplet drips to the ground there. Every half second
 every part standing in acid takes 8 damage: the feet and wheels in it, a tracked robot's low hull,
-not a hull above it and nothing in a jump. Several puddles do not multiply damage. The shooter and
-teammates are immune. Acid is there for eleven seconds and dries up over the last two; a match
-holds up to 128 puddles. The host decides what is hurt. Each client runs the same liquid from the
-jets it is shown, to draw it, and adds puddles it missed from the host's list (the newest 96
-in a snapshot; wire 59, replay format 50).
+not a hull above it, nothing in a jump and nothing behind a wall from the puddle. Several puddles do
+not multiply damage. The shooter and teammates are immune. Acid is there for eleven seconds and dries
+up over the last two; a match holds up to 128 puddles. The host decides what is hurt. Each client runs
+the same liquid from the jets it is shown, to draw it, and adds puddles it missed from the host's list
+(the newest 96 in a snapshot; wire 60, replay format 51).
 
 Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns
 to put the reload port behind the rotor, with both slots on the same mounting face.

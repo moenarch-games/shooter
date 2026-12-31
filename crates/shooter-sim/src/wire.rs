@@ -46,6 +46,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 60: the acid sprayer throws four times as much, thicker acid, in wider and deeper puddles; the
+/// clients run the same liquid as the host.
 /// 59: acid is a liquid ([`crate::acid`]): a sprayer's beam is its jet's first metre, not where
 /// it lands, and `acid` lists its puddles.
 /// 58: an input says whether it is played in first person and no longer holds resupply. Robots
@@ -111,7 +113,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 59;
+pub const WIRE_VERSION: u8 = 60;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;

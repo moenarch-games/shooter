@@ -4,7 +4,7 @@
 //! game-audio footsteps and gunfire, render-engine weapon lights and particles over the shared
 //! `shooter-sim` simulation.
 
-mod acid;
+pub mod acid;
 pub mod app;
 pub mod arena_art;
 pub mod audio;

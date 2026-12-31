@@ -4656,7 +4656,9 @@ impl Session {
                 for (index, at) in
                     parts.in_pool(pool.at, pool.normal, pool.radius, crate::acid::DEPTH_UNITS)
                 {
-                    if bites.iter().all(|(_, blow)| blow.index != index) {
+                    if bites.iter().all(|(_, blow)| blow.index != index)
+                        && crate::acid::reaches(&self.world, pool.at, pool.normal, at)
+                    {
                         bites.push((
                             owner,
                             Blow {
