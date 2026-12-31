@@ -96,6 +96,15 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   and each knob a step down or up, played by everyone in the match from the next tick (orange:
   not the simulation's value), and **Save as Custom**, which keeps it with the preferences and
   adds a fourth choice, Custom, here. A hosted match's handling is the host's.
+  **Balance** (here and under Private Match) opens the numbers of the matches you host, each in
+  percent of the shipped one with what that makes of it beside it: every weapon's damage, time
+  between shots and energy, and the match's part health, move speed, jump, generators, resupply,
+  field repair, self-destruct, respawn wait and pickup pads (`shooter_sim::balance`). They are kept with the
+  preferences and the next match you start or create has them. In such a match **F8**, or the Balance
+  button beside Leave while the mouse is free, opens the same numbers over it
+  ([capture](docs/captures/balance/panel.jpg)): a change plays for everyone in it, friends and bots
+  too, from the next tick. In a friend's or a public match F8 only shows them. Closing
+  the client or the page gives up the say over a private match.
   **Mode** (#59) picks what Start plays: **Deathmatch** (the default, everyone against
   everyone) or **Control Point**, the first team and objective mode (Atlas D2.i59.1): the slots
   form two teams alternating by slot (even slots Blue, odd Red; you are Blue), at most six each;

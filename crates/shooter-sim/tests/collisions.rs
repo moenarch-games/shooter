@@ -65,6 +65,7 @@ fn match_of(builds: &[Assembly], wall: bool) -> Session {
         intermission_ticks: 60,
         respawn_ticks: 600,
         handling: shooter_sim::handling::Handling::SIMULATION,
+        balance: shooter_sim::balance::Balance::STANDARD,
         mode: shooter_sim::Mode::Deathmatch,
     };
     let mut session = Session::with_rules(arena(wall), rules).unwrap();
@@ -471,6 +472,7 @@ mod interactions {
             intermission_ticks: 60,
             respawn_ticks: 600,
             handling: shooter_sim::handling::Handling::SIMULATION,
+            balance: shooter_sim::balance::Balance::STANDARD,
             mode: shooter_sim::Mode::Deathmatch,
         };
         let mut session = Session::with_rules(arena, rules).unwrap();

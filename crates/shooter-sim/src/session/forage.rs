@@ -3,6 +3,7 @@
 use super::{
     Fighter, Item, MagneticTarget, Pilot, Session, Weapon, energy, salvage, slot_of, whole,
 };
+use crate::balance::Balance;
 use crate::bots::{Bot, LOOT_HEIGHT_UNITS, Loot, Way};
 use crate::physics::Vec3i;
 use crate::pickups::ArenaModule;
@@ -25,7 +26,7 @@ const ITEM_FROM_POINT_UNITS: i64 = 500;
 
 impl Fighter {
     /// Whether its stores can pay for a shot of a copy of `weapon` it has.
-    pub(super) fn powers(&self, weapon: Weapon) -> bool {
+    pub(super) fn powers(&self, weapon: Weapon, balance: &Balance) -> bool {
         let held = match weapon.resource() {
             energy::Resource::Electricity => self.energy,
             energy::Resource::Fuel => self.fuel,
@@ -33,7 +34,7 @@ impl Fighter {
         self.parts
             .instances(&self.build)
             .filter(|copy| copy.weapon == weapon)
-            .any(|copy| self.tuning(copy).energy(weapon) <= held)
+            .any(|copy| self.balanced_tuning(copy, balance).energy(weapon) <= held)
     }
 }
 
@@ -158,7 +159,11 @@ impl Session {
         if CAST_UNITS.contains(&distance)
             && bot.casting(item.id)
             && let Some(module) = fighter.parts.first(&fighter.build, Weapon::Grapple)
-            && fighter.tuning(module).energy(Weapon::Grapple) * 2 <= fighter.energy
+            && fighter
+                .balanced_tuning(module, &self.rules.balance)
+                .energy(Weapon::Grapple)
+                * 2
+                <= fighter.energy
             && self.in_line(fighter, item.at)
         {
             return Some(Way::Hook {

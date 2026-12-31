@@ -6,7 +6,8 @@
 //! with the same certificate, at `GET <prefix>/status` (`https://moenarch.com:4433/shooter/status`
 //! on the public host), readable from any page (`Access-Control-Allow-Origin: *`: it is public
 //! and read-only). The same listener makes and looks up private rooms (shooter#157,
-//! [`crate::private`]): `POST <prefix>/private?map=<map>&slots=<n>[&bots=1]` and
+//! [`crate::private`]): `POST <prefix>/private?map=<map>&slots=<n>[&bots=1][&balance=<text>]`,
+//! `POST <prefix>/private/<code>/balance?key=<key>&balance=<text>` and
 //! `GET <prefix>/private/<code>`. One request per connection; anything else is a 404 or 405.
 
 use crate::private::{RoomError, Rooms};
@@ -286,7 +287,8 @@ fn json_string(text: &str) -> String {
 
 /// The answer to `request`: the listing (made only when asked for) at `<prefix>/status`; with
 /// `rooms`, a new private room at `POST <prefix>/private?map=<map>&slots=<n>[&bots=1]` (refused to a page
-/// whose origin is not in `origins`, unless that is empty) and a room's state at
+/// whose origin is not in `origins`, unless that is empty), a new balance for the holder of its key
+/// at `POST <prefix>/private/<code>/balance?key=<key>&balance=<text>` and a room's state at
 /// `GET <prefix>/private/<code>`; else an error.
 pub async fn answer(
     prefix: &str,
@@ -298,22 +300,40 @@ pub async fn answer(
     let prefix = prefix.trim_end_matches('/');
     let path = request.path.strip_prefix(prefix).unwrap_or_default();
     let method = request.method.as_str();
-    let room = |result: Result<crate::private::Room, RoomError>, created: bool| match result {
-        Ok(room) => Response {
-            status: if created { "201 Created" } else { "200 OK" },
-            body: room.json(),
-        },
-        Err(error) => Response::error(
+    let refused = |error: RoomError| {
+        Response::error(
             match error {
                 RoomError::Invalid(_) => "400 Bad Request",
                 RoomError::AtCapacity => "503 Service Unavailable",
                 RoomError::Unknown => "404 Not Found",
                 RoomError::Closed => "410 Gone",
+                RoomError::Forbidden => "403 Forbidden",
                 RoomError::Host(_) => "500 Internal Server Error",
             },
             &error.to_string(),
-        ),
+        )
     };
+    let room = |result: Result<crate::private::Room, RoomError>, created: bool| match result {
+        Ok(room) => Response {
+            status: if created { "201 Created" } else { "200 OK" },
+            body: room.json(),
+        },
+        Err(error) => refused(error),
+    };
+    if let ("POST", Some(code), Some(rooms)) = (
+        method,
+        path.strip_prefix("/private/")
+            .and_then(|rest| rest.strip_suffix("/balance")),
+        rooms,
+    ) {
+        return match rooms.adjust(code, request.query("key"), request.query("balance")) {
+            Ok(balance) => Response {
+                status: "200 OK",
+                body: format!("{{\"balance\":\"{}\"}}", balance.text()),
+            },
+            Err(error) => refused(error),
+        };
+    }
     match (method, path, rooms) {
         ("GET", "/status", _) => Response {
             status: "200 OK",
@@ -338,6 +358,7 @@ pub async fn answer(
                         request.query("map"),
                         request.query("slots"),
                         request.query("bots") == "1",
+                        request.query("balance"),
                         Instant::now(),
                     )
                     .await,
@@ -593,6 +614,26 @@ mod tests {
         );
         refused(
             ask_rooms("GET /shooter/private/AB2C-D3EF HTTP/1.1\r\n", some, &[]).await,
+            "404 Not Found",
+            "no private match has this code",
+        );
+        refused(
+            ask_rooms(
+                "POST /shooter/private?map=proving-cell&slots=4&balance=luck:200 HTTP/1.1\r\n",
+                some,
+                &[],
+            )
+            .await,
+            "400 Bad Request",
+            "is not a balance number",
+        );
+        refused(
+            ask_rooms(
+                "POST /shooter/private/AB2C-D3EF/balance?key=x&balance= HTTP/1.1\r\n",
+                some,
+                &[],
+            )
+            .await,
             "404 Not Found",
             "no private match has this code",
         );
