@@ -666,14 +666,15 @@ async function graphicsSettings(touch) {
 /**
  * shooter#74 in a match (Settings → Controls, the control layout, the touch buttons): on the
  * warden (`?loadout=warden`, its roof turret on a rotor), jump rebound to J and precision aim to
- * Z in Settings → Controls play in a practice match; Z zooms and holds the layout's tracking
- * button, so the turret tracks (the input sent says so); the middle button fires the all-guns
- * group; the pointer lock survives a window resize, the drawn size follows it; Escape frees the
+ * Z in Settings → Controls play in a practice match; Z zooms and holds the layout's aim button,
+ * and the turret tracks the view with it and without (the input sent says so, shooter#374); the
+ * middle button fires the all-guns group; the pointer lock survives a window resize, the drawn size follows it; Escape frees the
  * pointer, Leave and a second Start play the rebound keys again. Then on an emulated phone
- * (`?touch=1`, touch input) the AIM button toggles precision aim and tracking and ALL held fires
- * every gun.
+ * (`?touch=1`, touch input) the AIM button toggles precision aim and ALL held fires every gun.
  */
 async function controlsInMatch() {
+  // Guns track from the hip too (shooter#374): only the zoom and the layout's aim button (4) end.
+  const hip = (s) => !s.aim && s.zoom < 0.05 && (s.buttons & 4) === 0 && s.sent.tracking;
   // The preceding menu keeps submitting frames even after leaving the match.
   // Release that device before asking the same adapter to start the controls run.
   await page.context().close();
@@ -737,7 +738,7 @@ async function controlsInMatch() {
   await page.waitForTimeout(500);
   await shoot("match-rebound-aim");
   await page.keyboard.up("KeyZ");
-  state = await until((s) => !s.aim && !s.sent.tracking, "letting go of Z stops tracking");
+  state = await until(hip, "letting go of Z ends the zoom, and the turret still tracks");
   await page.mouse.down({ button: "middle" });
   state = await until((s) => s.sent.triggers >= 2, "the middle button fires the all-guns group");
   await page.mouse.up({ button: "middle" });
@@ -790,11 +791,11 @@ async function controlsInMatch() {
   };
   const aim = await centre("#touch .aim");
   await page.touchscreen.tap(aim.x, aim.y);
-  state = await until((s) => s.aim && s.zoom > 0.95 && s.sent.tracking, "AIM toggles precision aim on: the turret tracks");
+  state = await until((s) => s.aim && s.zoom > 0.95 && (s.buttons & 4) !== 0 && s.sent.tracking, "AIM toggles precision aim on: the turret tracks");
   await page.waitForTimeout(300);
   await shoot("touch-aim");
   await page.touchscreen.tap(aim.x, aim.y);
-  state = await until((s) => !s.aim && !s.sent.tracking, "AIM again toggles it off");
+  state = await until(hip, "AIM again toggles it off, and the turret still tracks");
   // ALL held: a finger down on it (CDP touch events), then lifted.
   const all = await centre("#touch .all-guns");
   const cdp = await page.context().newCDPSession(page);

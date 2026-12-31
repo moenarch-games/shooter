@@ -226,7 +226,7 @@ export async function play(page, origin, options, drain, host, sampling) {
     await phase("first-fire");
     if (phone) {
       await button("#touch .aim");
-      await until(() => window.shooterMenu.sent.tracking);
+      await until(() => window.shooterMenu.aim);
     }
     await page.evaluate(() => window.shooterTrace.expectInput("inputToShotMs", frame => frame.shots > 0));
     if (phone) {
