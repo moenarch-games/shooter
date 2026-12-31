@@ -1,6 +1,6 @@
-//! The recorded sounds (release `shooter-sounds`, `scripts/fetch-robot-kit.sh` puts it in
-//! `target/sound-kit`): every cue Shooter plays has recorded clips, each a playable file with a
-//! generated tone behind it, and the Credits page names every pack they come from.
+//! The recorded sounds (`assets/kits/sounds`): every cue Shooter plays has recorded clips, each a
+//! playable file with a generated tone behind it, and the Credits page names every pack they come
+//! from.
 
 use game_audio::{ClipId, ClipSource};
 use serde_json::Value as Json;

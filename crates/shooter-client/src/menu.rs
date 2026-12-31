@@ -526,8 +526,8 @@ const CARD_GAP: f32 = 20.0;
 const ROW_HEIGHT: f32 = 36.0;
 const FIELD_HEIGHT: f32 = 44.0;
 
-/// The packs the pinned `shooter-sounds` clips are made of and their authors, all CC0-1.0, as
-/// the release's descriptor names them.
+/// The packs the sound kit's clips are made of and their authors, all CC0-1.0, as the kit's
+/// descriptor names them.
 pub const SOUND_CREDITS: [(&str, &str); 7] = [
     ("Sci-Fi Sounds", "Kenney (www.kenney.nl)"),
     ("Impact Sounds", "Kenney (www.kenney.nl)"),

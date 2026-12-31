@@ -2,7 +2,6 @@
 //! (`shooter_client::robots`) at a third-person gameplay scale, for review:
 //!
 //! ```text
-//! scripts/fetch-robot-kit.sh
 //! cargo run -p shooter-client --release --example robot_gallery -- <directory>
 //! ```
 //!

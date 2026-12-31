@@ -1,10 +1,10 @@
-//! Arenas built from asset-tooling's arena kit (release `shooter-arena`, pinned in
-//! `assets/arena-kit.pin.json`; Atlas D5.i46.1): a map lists kit module [`Placement`]s (a module,
+//! Arenas built from the arena kit (`kits/arena.ts`, committed in `assets/kits/arena`; Atlas
+//! D5.i46.1): a map lists kit module [`Placement`]s (a module,
 //! where its origin sits, a quarter-turn yaw and its intact or broken variant), and the
 //! simulation derives its authoritative [`Piece`]s from the modules' collision proxies.
 //!
 //! The proxies come from the kit's descriptor through a checked-in table ([`modules`], written by
-//! `scripts/gen-arena-kit.py`; `shooter-client`'s `arena` test checks it against the pinned kit),
+//! `scripts/gen-arena-kit.py`; `shooter-client`'s `arena` test checks it against the kit),
 //! so the simulation reads no files and stays deterministic. The clients draw each placement's
 //! kit mesh at the same place, so what a fighter sees is what it collides with.
 //!

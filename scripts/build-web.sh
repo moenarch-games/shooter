@@ -1,9 +1,8 @@
 #!/usr/bin/env bash
 # Builds the browser client into web/dist: the client crate for wasm32 (WebGPU with a shared WebGL 2 fallback), bound with the
-# wasm-bindgen CLI, and the pinned kits' release tars beside it in web/dist/robot-kit/kit.tar,
-# web/dist/weapon-kit/kit.tar, web/dist/locomotion-kit/kit.tar, web/dist/arena-kit/kit.tar and
-# web/dist/sound-kit/kit.tar
-# (scripts/fetch-robot-kit.sh).
+# wasm-bindgen CLI, and the kits of assets/kits beside it, one archive each: web/dist/kits/robot.kit.tar,
+# weapons.kit.tar, locomotion.kit.tar, arena.kit.tar and sounds.kit.tar
+# (scripts/pack-kits.sh).
 # The CLI must match the wasm-bindgen
 # version in Cargo.lock.
 set -euo pipefail
@@ -39,12 +38,7 @@ cp web/index.html web/motion.js web/textures.js web/texture-worker.js web/dist/
 scripts/fetch-webgl.sh
 mkdir -p web/dist/fonts
 cp crates/shooter-client/assets/fonts/BarlowSemiCondensed-SemiBold.ttf crates/shooter-client/assets/fonts/OFL.txt web/dist/fonts/
-# The pinned kits' tars beside the page: the client fetches robot-kit/kit.tar,
-# weapon-kit/kit.tar, locomotion-kit/kit.tar, arena-kit/kit.tar and sound-kit/kit.tar (one request a kit,
-# shooter#85) and checks them against their pins.
-scripts/fetch-robot-kit.sh
-for kit in robot-kit weapon-kit locomotion-kit arena-kit sound-kit; do
-  mkdir -p "web/dist/$kit"
-  cp "target/$kit/kit.tar" "web/dist/$kit/kit.tar"
-done
+# The kits beside the page, one archive each: the client fetches kits/robot.kit.tar and its like (one request a kit,
+# shooter#85) and checks each archive's manifest against the one it was built with.
+scripts/pack-kits.sh web/dist/kits
 echo "web/dist is ready: serve it with any static server, e.g. python3 -m http.server -d web/dist"

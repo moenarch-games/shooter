@@ -4,7 +4,6 @@
 //! along its routes, for review:
 //!
 //! ```text
-//! scripts/fetch-robot-kit.sh
 //! cargo run -p shooter-client --release --example arena_views -- [<map> [<directory> [broken]]]
 //! ```
 //!

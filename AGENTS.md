@@ -40,10 +40,9 @@ It is deterministic, and native and `wasm32` agree bit for bit: integer yaw and 
 
 ## Checks
 
-1. `scripts/fetch-robot-kit.sh` once, and after a kit's pin changes: the client and its tests read the kits.
-2. Before a push: `cargo fmt --all`, and `cargo check -p <crate>` for the crates you touched.
-3. See the requested thing work once. For a picture, one of the examples in `docs/COMMANDS.md` draws it offscreen.
-4. A failing test, or the one you are working on, runs by name: `cargo test -p shooter-sim --test <file> --locked <name>`.
-5. CI runs the rest on every pull request, and all four jobs must pass: `lint` (fmt, Clippy), `test` (the full suite), `build` (the native build, and native against `wasm32` tick by tick on every map) and `wasm`. Do not run the suite or the hash comparison here first. A new push cancels the run before it.
+1. Before a push: `cargo fmt --all`, and `cargo check -p <crate>` for the crates you touched.
+2. See the requested thing work once. For a picture, one of the examples in `docs/COMMANDS.md` draws it offscreen.
+3. A failing test, or the one you are working on, runs by name: `cargo test -p shooter-sim --test <file> --locked <name>`.
+4. CI runs the rest on every pull request, and all four jobs must pass: `lint` (fmt, Clippy), `test` (the full suite), `build` (the native build, and native against `wasm32` tick by tick on every map) and `wasm`. Do not run the suite or the hash comparison here first. A new push cancels the run before it.
 
 One issue, one branch, one pull request. Take the simplest option where a choice is open, and list it in the pull request.

@@ -11,7 +11,7 @@ on:
       - "scripts/build-web.sh"
       - "scripts/fetch-webgl.sh"
       - "scripts/stage-webgl.mjs"
-      - "scripts/fetch-robot-kit.sh"
+      - "scripts/pack-kits.sh"
       - "assets/**"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -43,7 +43,6 @@ jobs:
         Cargo.lock
         rust-toolchain.toml
         scripts/build-web.sh
-        assets/*.pin.json
       # The prebuilt wasm-bindgen CLI matching Cargo.lock.
       setup_command: |
         version="$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/version = |"/, ""); print }' Cargo.lock)"

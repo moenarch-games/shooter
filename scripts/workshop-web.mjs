@@ -123,7 +123,7 @@ try {
   console.log("Startup transfers (ms from navigation)", startup);
   const expected = [
     "/shooter_client_bg.wasm",
-    ...["arena", "robot", "weapon", "locomotion"].map((kit) => `/${kit}-kit/kit.tar`),
+    ...["arena", "robot", "weapons", "locomotion"].map((kit) => `/kits/${kit}.kit.tar`),
   ];
   for (const file of expected) {
     const requests = startup.filter((entry) => entry.file === file);

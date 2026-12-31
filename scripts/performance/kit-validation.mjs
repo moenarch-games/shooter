@@ -1,32 +1,36 @@
-// Exercise the shipped JS/WASM loader and its error path with real release kits.
+// Exercise the shipped JS/WASM loader and its error path with the kits the page ships.
 import assert from "node:assert/strict";
-import { stat } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
 import { graphicsArgs } from "./browser.mjs";
 import { serve } from "./serve.mjs";
 
 const root = path.resolve("web/dist");
-const kits = ["robot", "weapon", "locomotion", "arena"];
-const size = async (kit) => (await stat(path.join(root, kit + "-kit/kit.tar"))).size;
-const archives = await Promise.all(kits.map(size));
-// Fetched once the game draws, so its digest may come after the checks.
-const sounds = await size("sound");
+/** Where `name`'s contents start in the ustar archive `tar`. */
+const contents = (tar, name) => {
+  for (let at = 0; at + 512 <= tar.length;) {
+    const header = tar.subarray(at, at + 512);
+    const size = parseInt(header.subarray(124, 136).toString("latin1"), 8) || 0;
+    if (header.subarray(0, header.indexOf(0)).toString("latin1") === name) return at + 512;
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  throw new Error(`${name} is not in the archive`);
+};
 const browser = await chromium.launch({ args: graphicsArgs("webgpu", false) });
 const server = await serve(root);
 try {
-  for (const mode of ["normal", "short-mip", "unavailable", "reject", "wrong-archive", "wrong-file", "corrupt"]) {
+  for (const mode of ["normal", "short-mip", "unavailable", "reject", "wrong-file", "corrupt"]) {
     const page = await browser.newPage();
     try {
       if (mode === "corrupt") {
-        await page.route("**/arena-kit/kit.tar", async (route) => {
+        await page.route("**/kits/arena.kit.tar", async (route) => {
           const response = await route.fetch();
           const body = await response.body();
-          body[body.length - 1] ^= 1;
+          body[contents(body, "manifest.json")] ^= 1;
           await route.fulfill({ response, body });
         });
       }
-      await page.addInitScript(({ mode, archives, sounds }) => {
+      await page.addInitScript(({ mode }) => {
         if (mode === "short-mip") {
           window.Worker = class extends Worker {
             constructor(url, options) {
@@ -57,31 +61,26 @@ try {
           if (algorithm !== "SHA-256") return digest(algorithm, bytes);
           window.sizes.push(bytes.byteLength);
           if (mode === "reject") throw new Error("test blocked Web Crypto");
-          const archive = bytes.byteLength === sounds || archives.includes(bytes.byteLength);
-          if ((mode === "wrong-archive" && archive) || (mode === "wrong-file" && !archive)) {
-            return new ArrayBuffer(32);
-          }
+          if (mode === "wrong-file") return new ArrayBuffer(32);
           return digest(algorithm, bytes);
         };
-      }, { mode, archives, sounds });
+      }, { mode });
       const logs = [];
       page.on("console", (message) => logs.push(message.text()));
-      const result = page.waitForEvent("console", (message) => mode.startsWith("wrong-") || mode === "corrupt"
-        ? message.text().includes("has SHA-256")
+      const result = page.waitForEvent("console", (message) => mode === "wrong-file" || mode === "corrupt"
+        ? message.text().includes("SHA-256")
         : logs.filter((line) => line.startsWith("robot kits:")).length === 2);
       const query = mode === "short-mip" ? "?renderer=webgl2" : "";
       await page.goto(`http://127.0.0.1:${server.address().port}/${query}`);
       const message = (await result).text();
       if (mode === "corrupt") {
-        assert.match(message, /arena-kit\/kit\.tar has SHA-256 [a-f0-9]{64}, pinned/);
-      } else if (mode.startsWith("wrong-")) {
+        assert.match(message, /arena kit: the manifest's SHA-256 is [a-f0-9]{64}, pinned/);
+      } else if (mode === "wrong-file") {
         assert.match(message, /has SHA-256 0{64}, pinned/);
-        assert.equal(message.includes("/kit.tar"), mode === "wrong-archive");
       } else if (mode !== "unavailable") {
         const sizes = await page.evaluate(() => window.sizes);
-        for (const size of archives) assert.ok(sizes.includes(size), `missing archive digest for ${size} bytes`);
-        assert.ok(sizes.some((size) => size !== sounds && !archives.includes(size)), "expected individual file digests");
-        assert.ok(!logs.some((line) => line.includes("has SHA-256")));
+        assert.ok(sizes.length > 0, "expected individual file digests");
+        assert.ok(!logs.some((line) => line.includes("SHA-256")));
       }
       if (mode === "short-mip") {
         await page.waitForFunction(() => window.ready);
