@@ -137,7 +137,7 @@ pub fn locals(
     let mut reach = None;
     match weapon {
         Weapon::EnergyRifle => play(rig, "fire", since, &mut locals),
-        Weapon::PumpGun | Weapon::AcidSprayer => {}
+        Weapon::PumpGun | Weapon::AcidSprayer | Weapon::OilSprayer => {}
         Weapon::Shotgun => play(rig, "fire", since, &mut locals),
         Weapon::Laser | Weapon::Flamethrower if since < CONTINUOUS_SECONDS => {
             let clip = if weapon == Weapon::Laser {

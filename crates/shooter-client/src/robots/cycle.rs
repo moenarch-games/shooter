@@ -116,8 +116,26 @@ impl Cycle {
             clips,
         }
     }
+
+    /// The acid sprayer with oil in its tank: what is green on it is amber.
+    fn with_oil(mut self) -> Self {
+        let amber = |c: Vec3| {
+            if c.y > 1.25 * c.x.max(c.z) {
+                Vec3::new(c.y, 0.36 * c.y, 0.03 * c.y)
+            } else {
+                c
+            }
+        };
+        for (mesh, emissive) in &mut self.meshes {
+            *emissive = amber(*emissive);
+            for color in &mut mesh.colors {
+                *color = amber(color.truncate()).extend(color.w);
+            }
+        }
+        self
+    }
 }
-static CYCLES: LazyLock<[Cycle; 6]> = LazyLock::new(|| {
+static CYCLES: LazyLock<[Cycle; 7]> = LazyLock::new(|| {
     macro_rules! clip {
         ($weapon:ident, $file:literal) => {
             Cycle::read(
@@ -131,6 +149,7 @@ static CYCLES: LazyLock<[Cycle; 6]> = LazyLock::new(|| {
         clip!(Shotgun, "double.cycle"),
         clip!(PumpGun, "pump.cycle"),
         clip!(AcidSprayer, "acid.cycle"),
+        clip!(OilSprayer, "acid.cycle").with_oil(),
         clip!(RocketLauncher, "bazooka.cycle"),
         clip!(RailGun, "rail.cycle"),
         clip!(Grapple, "grapple.cycle"),
@@ -157,11 +176,16 @@ pub(super) fn sample(
     let Kind::Weapon(weapon) = part.kind else {
         return None;
     };
-    let cycle = CYCLES.iter().find(|c| c.weapon == weapon)?;
     let since = state.since_shot(shooter_sim::Instance {
         part: part.id,
         weapon,
     });
+    let cycle = CYCLES.iter().find(|c| c.weapon == weapon)?;
+    // The oil sprayer moves as the acid sprayer does.
+    let weapon = match weapon {
+        Weapon::OilSprayer => Weapon::AcidSprayer,
+        weapon => weapon,
+    };
     let (clip, phase) = match (weapon, parts.loads.get(part.id)) {
         (Weapon::PumpGun, Load::Refilling { missing, left }) => (
             usize::from(missing) * 2 - 1,
@@ -170,7 +194,7 @@ pub(super) fn sample(
         (Weapon::PumpGun, Load::Drum(n)) => (usize::from(n - 1) * 2, since / part.refire),
         (Weapon::PumpGun, _) => (1, 1.),
         (Weapon::AcidSprayer, Load::Flushing(left)) => (1, 1. - f32::from(left.min(300)) / 300.),
-        (Weapon::AcidSprayer, Load::Acid(spent)) => (0, f32::from(spent) / 300.),
+        (Weapon::AcidSprayer, Load::Tank(spent)) => (0, f32::from(spent) / 300.),
         (Weapon::AcidSprayer, _) => (0, 0.),
         (Weapon::Shotgun, _) if parts.shells == Some(0) => (0, 1.),
         (Weapon::Grapple, _) if state.hook.is_some() => (0, (memory.hook_for / 0.75).min(0.26)),
@@ -253,6 +277,7 @@ pub(super) struct Placement {
     pub deck: Option<Mat4>,
     pub hook: Option<Vec3>,
     pub highlight: Option<MaterialId>,
+    pub tint: Vec3,
 }
 impl Mounted {
     pub fn pieces(&self) -> impl Iterator<Item = (InstanceId, &'static MeshData)> + '_ {
@@ -280,7 +305,7 @@ impl Mounted {
         let cycle = &CYCLES[self.index];
         let rest = match cycle.weapon {
             Weapon::PumpGun => cycle.clips[1].last().unwrap(),
-            Weapon::AcidSprayer => &cycle.clips[0][0],
+            Weapon::AcidSprayer | Weapon::OilSprayer => &cycle.clips[0][0],
             _ => cycle.clips[0].last().unwrap(),
         };
         self.draw(
@@ -300,6 +325,7 @@ impl Mounted {
                 deck: None,
                 hook: None,
                 highlight: None,
+                tint: Vec3::ONE,
             },
         );
     }
@@ -356,7 +382,9 @@ impl Mounted {
             if let Some(material) = placement.highlight {
                 instance.material = material;
             }
-            levels.bounds.place(world, id, instance, placement.view);
+            levels
+                .bounds
+                .place_tinted(world, id, instance, placement.view, placement.tint);
         }
     }
 }
@@ -389,7 +417,7 @@ mod tests {
         for cycle in CYCLES.iter() {
             let expected = match cycle.weapon {
                 Weapon::PumpGun => 16,
-                Weapon::AcidSprayer => 2,
+                Weapon::AcidSprayer | Weapon::OilSprayer => 2,
                 _ => 1,
             };
             assert_eq!(cycle.clips.len(), expected);

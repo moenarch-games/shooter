@@ -400,14 +400,14 @@ fn acid_spreads_on_the_floor_eats_who_stands_in_it_and_dries_up() {
     let mut session = duel(BETA.validate(&build).unwrap(), STANDARD, None);
     session.stand(1, [0., 0., 600.]).unwrap();
     assert_eq!(fire_for(&mut session, &[10], Weapon::AcidSprayer, 40), 40);
-    assert!(session.snapshot().acid.len() < 5, "most of it still flies");
+    assert!(session.snapshot().pools.len() < 5, "most of it still flies");
     for _ in 0..90 {
         step(&mut session, &[]);
     }
     let snap = session.snapshot();
-    assert!(snap.acid.len() > 1, "{:?}", snap.acid);
+    assert!(snap.pools.len() > 1, "{:?}", snap.pools);
     assert_eq!(decode_snapshot(&encode_snapshot(&snap)).unwrap(), snap);
-    let pool = snap.acid[0];
+    let pool = snap.pools[0];
     assert!(pool.normal[1] > 0.99);
     session.stand(1, pool.at).unwrap();
     let before = session.fighters[1].parts;
@@ -416,10 +416,10 @@ fn acid_spreads_on_the_floor_eats_who_stands_in_it_and_dries_up() {
     }
     assert_ne!(session.fighters[1].parts, before);
     session.stand(1, [0., 0., 600.]).unwrap();
-    for _ in 0..shooter_sim::acid::LIFE_TICKS {
+    for _ in 0..shooter_sim::liquid::Fluid::Acid.life_ticks() {
         step(&mut session, &[]);
     }
-    assert!(session.snapshot().acid.is_empty());
+    assert!(session.snapshot().pools.is_empty());
 }
 
 #[test]
@@ -528,7 +528,167 @@ fn an_acid_stream_eats_the_part_it_hits() {
     let feet = session.fighters[1].center();
     let near = |at: [f32; 3]| (at[0] - feet[0]).hypot(at[2] - feet[2]) < 150.0;
     assert!(
-        session.snapshot().acid.iter().any(|pool| near(pool.at)),
+        session.snapshot().pools.iter().any(|pool| near(pool.at)),
         "it drips"
     );
+}
+
+/// `STANDARD` with the oil sprayer (10) and a flamethrower (7).
+fn oiler() -> Assembly {
+    use shooter_sim::robot::parts::{FLAMETHROWER, OIL_SPRAYER};
+    let mut build = STANDARD.candidate();
+    for (id, gun) in [(10, OIL_SPRAYER), (7, FLAMETHROWER)] {
+        build.parts.iter_mut().find(|p| p.id == id).unwrap().kind = gun.id.0;
+    }
+    BETA.validate(&build).unwrap()
+}
+
+/// How far B coasts once it lets go of a run.
+fn coasts(session: &mut Session) -> f32 {
+    let run = Intent {
+        forward: 1,
+        yaw: 32_768,
+        ..Intent::IDLE
+    };
+    for _ in 0..40 {
+        step(session, &[Intent::IDLE, run]);
+    }
+    let let_go = session.fighters[1].feet();
+    for _ in 0..90 {
+        step(
+            session,
+            &[
+                Intent::IDLE,
+                Intent {
+                    yaw: 32_768,
+                    ..Intent::IDLE
+                },
+            ],
+        );
+    }
+    let feet = session.fighters[1].feet();
+    (feet[0] - let_go[0]).hypot(feet[2] - let_go[2])
+}
+
+#[test]
+fn a_robot_slides_on_oil() {
+    let mut dry = duel(oiler(), STANDARD, None);
+    dry.stand(1, [0.0, 0.0, 300.0]).unwrap();
+    let mut oiled = duel(oiler(), STANDARD, None);
+    // Oil from B's feet to where it runs.
+    oiled.stand(1, [800.0, 0.0, 0.0]).unwrap();
+    for tick in 0..240 {
+        #[allow(clippy::cast_precision_loss)]
+        let at = [0.0, 0.0, 250.0 - tick as f32 * 2.5];
+        let (yaw, pitch) = aim::at(Some(&oiled.world), oiled.fighters[0].eye(), at);
+        let spray = Intent {
+            yaw,
+            pitch,
+            triggers: std::iter::once(PartId(10)).collect(),
+            ..Intent::IDLE
+        };
+        step(&mut oiled, &[spray]);
+    }
+    for _ in 0..60 {
+        step(&mut oiled, &[]);
+    }
+    assert!(oiled.pools.len() > 4, "{:?}", oiled.pools);
+    oiled.stand(1, [0.0, 0.0, 300.0]).unwrap();
+    let (dry, slid) = (coasts(&mut dry), coasts(&mut oiled));
+    assert!(dry < 40.0, "it stops on a dry floor: {dry}");
+    assert!(slid > dry + 60.0, "{slid} after {dry}");
+    let health = |session: &Session| session.fighters[1].parts.health().to_vec();
+    assert_eq!(
+        health(&oiled),
+        shooter_sim::damage::PartDamage::fresh(&STANDARD).health(),
+        "oil alone hurts nobody"
+    );
+}
+
+#[test]
+fn oil_catches_fire_burns_who_stands_in_it_and_is_gone() {
+    let mut session = duel(oiler(), STANDARD, None);
+    // Five metres off, within the flame's reach.
+    let target = [0.0, 0.0, -100.0];
+    let (yaw, pitch) = aim::at(Some(&session.world), session.fighters[0].eye(), target);
+    let spray = Intent {
+        yaw,
+        pitch,
+        triggers: std::iter::once(PartId(10)).collect(),
+        ..Intent::IDLE
+    };
+    let looks = Intent {
+        triggers: Triggers::default(),
+        ..spray
+    };
+    for tick in 0..200 {
+        // The gun points there before it sprays.
+        step(&mut session, &[if tick < 20 { looks } else { spray }]);
+    }
+    for _ in 0..60 {
+        step(&mut session, &[]);
+    }
+    let puddles = session.pools.len();
+    assert!(puddles > 2, "{:?}", session.pools);
+    assert!(session.pools.iter().all(|pool| !pool.burning));
+    let whole = session.fighters[1].parts.health().to_vec();
+    let flame = Intent {
+        triggers: std::iter::once(PartId(7)).collect(),
+        ..spray
+    };
+    let mut most = 0;
+    for tick in 0..200 {
+        if tick == 60 {
+            // The flame itself is out by now.
+            session.stand(1, target).unwrap();
+        }
+        step(
+            &mut session,
+            if tick < 40 {
+                std::slice::from_ref(&flame)
+            } else {
+                &[]
+            },
+        );
+        most = most.max(session.pools.iter().filter(|pool| pool.burning).count());
+    }
+    assert_eq!(most, puddles, "it runs through all of it");
+    assert_ne!(session.fighters[1].parts.health(), whole, "it burns");
+    // Every client reads the fire.
+    let snapshot = session.snapshot();
+    let bytes = encode_snapshot(&snapshot);
+    assert_eq!(decode_snapshot(&bytes).unwrap().pools, snapshot.pools);
+    for _ in 0..240 {
+        step(&mut session, &[]);
+    }
+    assert!(session.pools.is_empty(), "burnt away: {:?}", session.pools);
+}
+
+#[test]
+fn a_fixed_sprayer_hits_the_spot_under_the_reticle() {
+    // Near and far, up close to its feet and off its mount's way.
+    for target in [
+        [0.0, 0.0, -420.0],
+        [150.0, 0.0, -300.0],
+        [-60.0, 0.0, 300.0],
+    ] {
+        let mut session = duel(oiler(), STANDARD, None);
+        for tick in 0..40 {
+            let (yaw, pitch) = aim::at(Some(&session.world), session.fighters[0].eye(), target);
+            let intent = Intent {
+                yaw,
+                pitch,
+                triggers: (tick == 39).then_some(PartId(10)).into_iter().collect(),
+                ..Intent::IDLE
+            };
+            step(&mut session, &[intent]);
+        }
+        for _ in 0..90 {
+            step(&mut session, &[]);
+        }
+        assert_eq!(session.pools.len(), 1, "one droplet");
+        let at = session.pools[0].at;
+        let off = (at[0] - target[0]).hypot(at[2] - target[2]);
+        assert!(off < 12.0, "{at:?} for {target:?}");
+    }
 }

@@ -845,6 +845,7 @@ fn every_weapon_has_its_states_channels_and_muzzle_in_the_kit() {
             | Weapon::Shotgun
             | Weapon::PumpGun
             | Weapon::AcidSprayer
+            | Weapon::OilSprayer
             | Weapon::Flamethrower => &["fire"],
             Weapon::Laser => &["beam"],
             Weapon::RailGun => &["fire", "charge"],
@@ -1504,6 +1505,7 @@ fn a_lost_wheel_lies_at_rest_and_a_damaged_one_draws_its_damaged_look() {
             shells: None,
             detached: &detached,
             damaged: &damaged,
+            corroded: None,
             frames: Some(&frames),
         },
     );

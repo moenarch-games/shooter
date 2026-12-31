@@ -188,6 +188,7 @@ fn shoot(
             frames: frames.as_ref(),
             detached: &[],
             damaged: &[],
+            corroded: None,
         },
         highlight: None,
     };

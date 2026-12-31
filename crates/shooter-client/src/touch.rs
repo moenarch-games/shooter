@@ -37,7 +37,7 @@ pub mod bit {
 
 /// The actions the buttons hold, by bit: each pressed through whatever key or button it is
 /// bound to now ([`crate::controls::Controls::press_action`], shooter#74).
-const ACTIONS: [(u32, &str); 20] = {
+const ACTIONS: [(u32, &str); 21] = {
     use crate::controls::{
         AIM, COLLECT, CROUCH, GRAPPLE, JUMP, MELEE, NEXT, PREVIOUS, REPAIR, SALVAGE, SELECT,
         SELF_DESTRUCT, SPRINT,
@@ -63,6 +63,7 @@ const ACTIONS: [(u32, &str); 20] = {
         (bit::SELECT << 5, SELECT[5]),
         (bit::SELECT << 6, SELECT[6]),
         (bit::SELECT << 7, SELECT[7]),
+        (bit::SELECT << 8, SELECT[8]),
     ]
 };
 

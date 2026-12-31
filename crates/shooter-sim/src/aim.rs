@@ -28,7 +28,8 @@
 //! gun therefore fires only where its mount points, and a gun on a turret reaches further only
 //! as its joints really turn it: a joint bound to track the aim ([`track`]) is told the servo
 //! angle, within its limits, that turns the gun it carries toward the target, and gets there at
-//! its servo's speed on the pool's energy.
+//! its servo's speed on the pool's energy. A sprayer's nozzle swivels: its jet always goes to the target
+//! (owner, 2026-12-31).
 //!
 //! The reticle covers the intended target, and for each gun marks whether its shot lands on it,
 //! is blocked short of it, or cannot reach it and where it lands instead ([`Shot::lands`]).
@@ -148,7 +149,7 @@ pub const CONVERGENCE_ANGLE: u16 = 1_820;
 /// (the long barrel, on the weapon's `mod-muzzle` anchor) the mod's. From the pinned
 /// `shooter-weapons` kit (`assets/weapon-kit.pin.json`); `cargo test -p shooter-client --test
 /// robots` holds it against the kit. The blade has none.
-pub const MUZZLE_ANCHORS_MM: [(Weapon, Option<ModId>, [i32; 3]); 12] = [
+pub const MUZZLE_ANCHORS_MM: [(Weapon, Option<ModId>, [i32; 3]); 13] = [
     (Weapon::EnergyRifle, None, [0, 310, 0]),
     (Weapon::EnergyRifle, Some(LONG_BARREL), [0, 400, 0]),
     (Weapon::RailGun, None, [0, 310, -100]),
@@ -158,6 +159,7 @@ pub const MUZZLE_ANCHORS_MM: [(Weapon, Option<ModId>, [i32; 3]); 12] = [
     (Weapon::Shotgun, None, [0, 362, 0]),
     (Weapon::PumpGun, None, [0, 362, 0]),
     (Weapon::AcidSprayer, None, [0, 362, 0]),
+    (Weapon::OilSprayer, None, [0, 362, 0]),
     (Weapon::Laser, None, [0, 295, 0]),
     (Weapon::Laser, Some(LONG_BARREL), [0, 385, 0]),
     (Weapon::Flamethrower, None, [-12, 366, 0]),
@@ -384,6 +386,9 @@ pub struct Muzzle {
     /// on the target only within [`CONVERGENCE_COS`] of it ([`aimed`]). `None` turns freely
     /// toward the target: the grapple module's hook (its own contract, shooter#104).
     pub axis: Option<[f32; 3]>,
+    /// A sprayer's nozzle: it turns freely toward the target, too, whatever way the gun points,
+    /// for its jet lands where it is aimed ([`crate::liquid`]).
+    pub swivels: bool,
 }
 
 /// The muzzle of the weapon copy `instance` of `build` in `parts` (its connected parts where
@@ -417,6 +422,7 @@ pub fn muzzle(build: &Assembly, parts: &Hitboxes, instance: Instance) -> Option<
             mount: part.center,
             at,
             axis: weapon.gun().then_some(part.axes[weapon.barrel()]),
+            swivels: weapon.swivels(),
         })
     })
 }
@@ -431,6 +437,7 @@ pub fn hilt(build: &Assembly, parts: &Hitboxes, blade: Instance, eye: [f32; 3]) 
             mount: eye,
             at: part.center,
             axis: None,
+            swivels: false,
         })
     })
 }
@@ -633,18 +640,19 @@ pub fn aim_for_muzzles<'a>(
         let ((yaw, pitch), reach) = match muzzle.axis {
             // A gun converges on the target only within its cone about its mount; past it the shot
             // flies along the mount (Atlas D2.i123.8).
-            Some(axis) => {
+            Some(axis) if !muzzle.swivels => {
                 if converges(axis, toward) {
                     (angles(toward).unwrap_or((yaw, pitch)), Reach::Target)
                 } else {
                     (angles(axis).unwrap_or((yaw, pitch)), Reach::Mount)
                 }
             }
-            // The grapple's hook turns freely toward a target ahead, else along the aim.
-            None if dot(toward, forward) > 1.0 => {
+            // The grapple's hook and a sprayer's nozzle turn freely toward a target ahead, else
+            // along the aim.
+            _ if dot(toward, forward) > 1.0 => {
                 (angles(toward).unwrap_or((yaw, pitch)), Reach::Target)
             }
-            None => ((yaw, pitch), Reach::Target),
+            _ => ((yaw, pitch), Reach::Target),
         };
         Shot {
             target,
@@ -999,6 +1007,7 @@ mod tests {
                 mount: [x, 100., 0.],
                 at: [x, 100., 40.],
                 axis: Some([0., 0., 1.]),
+                swivels: false,
             })
         };
         let left = aim(gun(50.));

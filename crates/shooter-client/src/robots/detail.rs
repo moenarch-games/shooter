@@ -151,10 +151,6 @@ impl Bounds {
         .intersects_view(camera)
     }
 
-    pub fn place(self, world: &mut World, id: InstanceId, instance: Instance, view: Option<View>) {
-        self.place_tinted(world, id, instance, view, Vec3::ONE);
-    }
-
     pub fn place_tinted(
         self,
         world: &mut World,

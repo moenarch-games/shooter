@@ -80,6 +80,8 @@
     { "code": 65, "key": "weapon.shotgun", "name": "SHOTGUN", "label": "Double barrel", "kind": "weapon.shotgun", "cells": [1, 1, 2], "sockets": "none", "feeds": "shells", "magazine": { "ammo": "shells", "capacity": 16 }, "mass": 15, "points": 15, "health": 60 },
     { "code": 68, "key": "weapon.pump-gun", "name": "PUMP_GUN","asset":{"key":"weapon.shotgun"}, "label": "Pump gun", "kind": "weapon.pump-gun", "cells": [1, 1, 2], "sockets": "none", "feeds": "shells", "magazine": { "ammo": "shells", "capacity": 16 }, "mass": 15, "points": 15, "health": 60 },
     { "code": 69, "key": "weapon.acid-sprayer", "name": "ACID_SPRAYER","asset":{"key":"weapon.shotgun"}, "label": "Acid sprayer", "kind": "weapon.acid-sprayer", "cells": [1, 1, 2], "sockets": "none", "mass": 15, "points": 15, "health": 60 },
+    { "code": 71, "key": "weapon.oil-sprayer", "name": "OIL_SPRAYER","asset":{"key":"weapon.shotgun"}, "label": "Oil sprayer", "kind": "weapon.oil-sprayer", "cells": [1, 1, 2], "sockets": "none", "mass": 15, "points": 10, "health": 60,
+      "note": "The acid sprayer's tank filled with oil (owner, 2026-12-31): robots slide on it and it burns once fire reaches it. Its numbers are in liquid.rs." },
     { "code": 66, "key": "weapon.laser", "name": "LASER", "label": "Laser", "kind": "weapon.laser", "cells": [1, 1, 2], "sockets": "none", "mass": 14, "points": 15, "health": 60 },
     { "code": 67, "key": "weapon.flamethrower", "name": "FLAMETHROWER", "label": "Flamethrower", "kind": "weapon.flamethrower", "cells": [1, 1, 2], "sockets": "none", "mass": 18, "points": 15, "health": 60 }
   ],
@@ -96,10 +98,10 @@
     { "code": 5, "key": "mod.efficiency-coil", "name": "EFFICIENCY_COIL", "fits": ["energy-rifle", "rail-gun", "rocket-launcher", "shotgun"], "heavy": false, "mass": 6, "points": 5,
       "tuning": { "damage": 100, "refire": 125, "range": 100, "energy": 60 },
       "note": "Shots cost 60 % of the energy but charge a quarter slower: sustained fire on less. Code 4 was the heat sink (shooter#51), removed with heat (shooter#72); it stays retired, so an old build naming it is an unknown mod." },
-    { "code": 6, "key": "mod.reflex", "name": "REFLEX", "fits": ["energy-rifle", "rail-gun", "laser", "shotgun", "pump-gun", "rocket-launcher", "acid-sprayer", "flamethrower"], "heavy": false, "mass": 1, "points": 2,
+    { "code": 6, "key": "mod.reflex", "name": "REFLEX", "fits": ["energy-rifle", "rail-gun", "laser", "shotgun", "pump-gun", "rocket-launcher", "acid-sprayer", "oil-sprayer", "flamethrower"], "heavy": false, "mass": 1, "points": 2,
       "tuning": { "damage": 100, "refire": 100, "range": 100, "energy": 100 },
       "note": "Digital reflex sight with 1.5x magnification in single-weapon mode." },
-    { "code": 7, "key": "mod.survey", "name": "SURVEY", "fits": ["energy-rifle", "rail-gun", "laser", "shotgun", "pump-gun", "rocket-launcher", "acid-sprayer", "flamethrower"], "heavy": false, "mass": 2, "points": 4,
+    { "code": 7, "key": "mod.survey", "name": "SURVEY", "fits": ["energy-rifle", "rail-gun", "laser", "shotgun", "pump-gun", "rocket-launcher", "acid-sprayer", "oil-sprayer", "flamethrower"], "heavy": false, "mass": 2, "points": 4,
       "tuning": { "damage": 100, "refire": 100, "range": 100, "energy": 100 },
       "note": "Digital survey scope with 4x magnification in single-weapon mode." }
   ]

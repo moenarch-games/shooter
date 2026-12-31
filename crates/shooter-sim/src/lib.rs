@@ -6,7 +6,6 @@
 //! [`physics`].
 
 pub mod accuracy;
-pub mod acid;
 pub mod aim;
 pub mod ammo;
 pub mod arena;
@@ -25,6 +24,7 @@ pub mod fixed;
 pub mod grapple;
 mod halls;
 pub mod handling;
+pub mod liquid;
 pub mod machinery;
 pub mod maps;
 pub mod mechanics;

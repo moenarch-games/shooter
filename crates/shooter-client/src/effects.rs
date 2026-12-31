@@ -15,6 +15,7 @@ mod flight;
 mod laser;
 
 use crate::gfx::{EmitterId, World};
+use crate::liquid::LiquidView;
 use crate::ordnance::Flying;
 use crate::robots::Muzzle;
 use crate::scene::{METRES_PER_UNIT, gun_pose};
@@ -24,8 +25,11 @@ use render_engine::particles::{
     ShapeDimension, Spawner, Value,
 };
 use render_engine::scene::PointLight;
+use shooter_sim::damage::Hitboxes;
+use shooter_sim::liquid::{Fluid, Pool};
+use shooter_sim::weapons::Delivery;
 use shooter_sim::wire::{PelletState, RocketState};
-use shooter_sim::{Event, TICK_HZ, Weapon};
+use shooter_sim::{Event, MapId, TICK_HZ, Weapon, physics};
 
 /// Rockets trail exhaust from this many ticks after launch (about 1.2 m out), so that it never
 /// fills the shooter's view.
@@ -49,6 +53,7 @@ pub const fn tint(weapon: Weapon) -> Vec3 {
         Weapon::PumpGun | Weapon::Shotgun => Vec3::new(1.0, 0.85, 0.3),
         Weapon::Laser => Vec3::new(1.0, 0.018, 0.095),
         Weapon::AcidSprayer => Vec3::new(0.39, 0.83, 0.095),
+        Weapon::OilSprayer => Vec3::new(0.42, 0.25, 0.07),
         Weapon::Flamethrower => Vec3::new(1.0, 0.4, 0.05),
     }
 }
@@ -174,6 +179,86 @@ fn trail(color: Vec3, capacity: u32, seed: u32, size: f32, life: f32) -> Emitter
     }
 }
 
+/// The vapour acid gives off where it eats.
+fn vapour() -> Emitter {
+    let colour = Vec4::new;
+    Emitter {
+        accel: Vec3::Y * 0.5,
+        size_over_life: Some(Gradient::new(vec![
+            (0.0, Vec2::splat(0.04)),
+            (0.3, Vec2::splat(0.13)),
+            (1.0, Vec2::splat(0.32)),
+        ])),
+        color_over_life: Some(ColorOverLife {
+            gradient: Gradient::new(vec![
+                (0.0, colour(0.62, 0.85, 0.30, 0.0)),
+                (0.12, colour(0.66, 0.82, 0.42, 0.34)),
+                (0.5, colour(0.62, 0.68, 0.52, 0.18)),
+                (1.0, colour(0.6, 0.62, 0.58, 0.0)),
+            ]),
+            blend: ColorBlend::Overwrite,
+        }),
+        blend: ParticleBlend::Alpha,
+        ..burst_emitter(
+            1_024,
+            71,
+            vec![
+                InitModifier::PositionSphere {
+                    center: Vec3::ZERO,
+                    radius: 0.03,
+                    dimension: ShapeDimension::Volume,
+                },
+                InitModifier::Velocity(Value::Uniform {
+                    min: Vec3::new(-0.12, 0.15, -0.12),
+                    max: Vec3::new(0.12, 0.5, 0.12),
+                }),
+                InitModifier::Lifetime(Value::Uniform { min: 0.5, max: 1.1 }),
+            ],
+        )
+    }
+}
+
+/// The fire on burning oil.
+fn blaze() -> Emitter {
+    Emitter {
+        accel: Vec3::Y * 1.6,
+        depth_fade: 0.12,
+        size_over_life: Some(Gradient::new(vec![
+            (0.0, Vec2::splat(0.12)),
+            (0.35, Vec2::splat(0.34)),
+            (1.0, Vec2::splat(0.08)),
+        ])),
+        color_over_life: Some(ColorOverLife {
+            gradient: Gradient::new(vec![
+                (0.0, Vec4::new(0.9, 0.3, 0.05, 0.0)),
+                (0.12, Vec4::new(1.5, 0.52, 0.08, 0.5)),
+                (0.55, Vec4::new(0.8, 0.17, 0.015, 0.32)),
+                (1.0, Vec4::new(0.12, 0.02, 0.004, 0.0)),
+            ]),
+            blend: ColorBlend::Overwrite,
+        }),
+        ..burst_emitter(
+            2_048,
+            83,
+            vec![
+                InitModifier::PositionSphere {
+                    center: Vec3::Y * 0.05,
+                    radius: 0.12,
+                    dimension: ShapeDimension::Volume,
+                },
+                InitModifier::Velocity(Value::Uniform {
+                    min: Vec3::new(-0.2, 0.4, -0.2),
+                    max: Vec3::new(0.2, 1.1, 0.2),
+                }),
+                InitModifier::Lifetime(Value::Uniform {
+                    min: 0.35,
+                    max: 0.8,
+                }),
+            ],
+        )
+    }
+}
+
 /// A short-lived point light.
 #[derive(Clone, Copy, Debug)]
 struct Flash {
@@ -189,7 +274,8 @@ const WEAPONS: usize = Weapon::ALL.len();
 
 pub struct Effects {
     rail: laser::Beams,
-    pub acid: crate::acid::AcidView,
+    /// The acid and the oil, by [`Fluid`].
+    liquids: [LiquidView; 2],
     beams: laser::Beams,
     tracers: laser::Beams,
     shot: laser::Beams,
@@ -201,6 +287,10 @@ pub struct Effects {
     trail: [EmitterId; WEAPONS],
     impact: EmitterId,
     flame: EmitterId,
+    vapour: EmitterId,
+    blaze: EmitterId,
+    /// Which burning spot flares up next.
+    flare: usize,
     blasts: blast::Blasts,
     flight: flight::Flight,
     /// This tick's rockets: the muzzle each left (metres) and which way.
@@ -228,6 +318,7 @@ const TRAIL: [(f32, f32, f32); WEAPONS] = [
     (0.1, 0.04, 0.035),
     (1.0, 0.05, 0.1),
     (0.6, 0.03, 0.08),
+    (0.055, 0.046, 0.055),
     (0.055, 0.046, 0.055),
 ];
 
@@ -294,7 +385,7 @@ impl Effects {
         });
         Self {
             rail: laser::Beams::rail(world),
-            acid: crate::acid::AcidView::new(world),
+            liquids: Fluid::ALL.map(|fluid| LiquidView::new(world, fluid)),
             beams: laser::Beams::new(world),
             tracers: laser::Beams::tracers(world),
             shot: laser::Beams::shot(world),
@@ -311,6 +402,9 @@ impl Effects {
                 [2.0, 7.0],
             )),
             flame: world.add_emitter(&flame(61)),
+            vapour: world.add_soft_emitter(&vapour(), &blast::puff()),
+            blaze: world.add_soft_emitter(&blaze(), &blast::puff()),
+            flare: 0,
             blasts: blast::Blasts::new(world),
             flight: flight::Flight::default(),
             launched: Vec::new(),
@@ -364,7 +458,9 @@ impl Effects {
         self.flares.finish_tick(world);
         self.shot.finish_tick(world);
         self.streaks.clear();
-        self.acid.clear(world);
+        for liquid in &mut self.liquids {
+            liquid.clear(world);
+        }
         self.decals.clear(world);
         self.blasts.clear(world);
         self.flight = flight::Flight::default();
@@ -494,8 +590,8 @@ impl Effects {
                 } => {
                     let end = units(end);
                     let muzzle = self.muzzle_of(from);
-                    if weapon == Weapon::AcidSprayer {
-                        self.acid.spray(firing, muzzle, end - units(from));
+                    if let Delivery::Liquid(fluid) = weapon.delivery() {
+                        self.liquids[fluid as usize].spray(firing, muzzle, end - units(from));
                         continue;
                     }
                     if weapon == Weapon::RailGun {
@@ -697,6 +793,51 @@ impl Effects {
         self.blasts.blast(world, at, reach, against);
     }
 
+    /// A tick of the liquids over `arena` (`map`'s) and `robots`, after [`Self::play`].
+    pub fn flow(
+        &mut self,
+        arena: &physics::World,
+        map: Option<MapId>,
+        robots: &[Option<Hitboxes>],
+    ) {
+        for liquid in &mut self.liquids {
+            liquid.flow(arena, map, robots);
+        }
+    }
+
+    /// Meshes the liquids as they are now, after a look at the host's `pools`, with the acid that
+    /// sticks to `robots`, and has the oil that burns flare up.
+    pub fn draw_liquids(
+        &mut self,
+        world: &mut World,
+        arena: &physics::World,
+        pools: &[Pool],
+        robots: &[crate::robots::Drawn],
+    ) {
+        /// Flares a tick at most, and how many spots share one.
+        const FLARES: usize = 24;
+        const SHARE: usize = 13;
+        let [acid, oil] = &mut self.liquids;
+        let clinging = (robots.iter()).flat_map(|robot| robot.clinging.acid.iter().copied());
+        acid.draw(world, arena, pools, clinging);
+        oil.draw(world, arena, pools, []);
+        let spots = oil.flames.len();
+        for _ in 0..spots.div_ceil(SHARE).min(FLARES) {
+            // A stride with no pattern to it, over all of them in time.
+            self.flare = (self.flare + 61) % 100_003;
+            let at = oil.flames[self.flare % spots];
+            world.burst(self.blaze, 1, Mat4::from_translation(at));
+        }
+    }
+
+    /// A wisp of vapour at each of `points` (metres), where acid eats
+    /// ([`crate::robots::corrosion::Clinging`]).
+    pub fn fizz<'a>(&mut self, world: &mut World, points: impl IntoIterator<Item = &'a Vec3>) {
+        for &point in points {
+            world.burst(self.vapour, 1, Mat4::from_translation(point));
+        }
+    }
+
     /// Runs what moves between ticks on, `seconds` after the last frame.
     pub fn run(&mut self, world: &mut World, seconds: f32) {
         self.blasts.run(world, seconds);
@@ -717,6 +858,15 @@ impl Effects {
         }
         self.flashes.retain(|flash| flash.age < flash.life);
         let rocket_color = tint(Weapon::RocketLauncher);
+        // Three lights at most for all the burning oil, each flickering on its own.
+        let flames = &self.liquids[Fluid::Oil as usize].flames;
+        let blazes = (0..flames.len().div_ceil(40).min(3)).map(|k| {
+            #[allow(clippy::cast_precision_loss)]
+            let flicker = 0.8 + 0.2 * ((self.flare * (k + 1)) as f32 * 0.013).sin();
+            let at = flames[flames.len() * (2 * k + 1) / 6 % flames.len()];
+            let color = Vec3::new(1.0, 0.42, 0.1);
+            (at + Vec3::Y * 0.5, color, 120_000.0 * flicker, 6.0)
+        });
         self.flashes
             .iter()
             .map(|flash| {
@@ -742,6 +892,7 @@ impl Effects {
                     6.0,
                 ))
             }))
+            .chain(blazes)
             .map(|(position, color, intensity, range)| PointLight {
                 position,
                 color,
