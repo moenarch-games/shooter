@@ -75,10 +75,10 @@ impl LiquidView {
             },
             // Engine oil: nearly black where it is deep, amber at its rim, and a mirror.
             Fluid::Oil => WaterMaterial {
-                absorption: Vec3::new(38.0, 70.0, 150.0),
-                scattering: Vec3::new(0.035, 0.018, 0.004),
+                absorption: Vec3::new(120.0, 190.0, 320.0),
+                scattering: Vec3::new(0.02, 0.011, 0.003),
                 glow: Vec3::ZERO,
-                ripple_strength: 0.05,
+                ripple_strength: 0.0,
                 perceptual_roughness: 0.04,
                 ..WaterMaterial::liquid()
             },
@@ -192,16 +192,18 @@ impl LiquidView {
         for laid in &mut self.laid {
             laid.seen = false;
         }
+        // Acid seethes, oil lies smooth.
+        let uneven = if self.fluid == Fluid::Acid { 0.5 } else { 0.0 };
         for puddle in spill.puddles() {
             let laid = lay(&mut self.laid, arena, &puddle);
             let depth = puddle.depth.min(DEEPEST) * puddle.left * BODY * METRES_PER_UNIT;
-            let foam = 0.6 * (1.0 - 0.5 * puddle.age).clamp(0.0, 1.0);
+            let foam = 1.2 * uneven * (1.0 - 0.5 * puddle.age).clamp(0.0, 1.0);
             let middle = Vec3::from(puddle.pool.at);
             self.blobs
                 .extend(laid.spots.iter().zip(0_u32..).map(|(&(at, normal), k)| {
                     // It swells towards its middle, and lies unevenly.
                     let out = Vec3::from(at).distance(middle) / puddle.pool.radius.max(1.0);
-                    let swell = 1.25 - 0.55 * out * out + 0.5 * (chance(puddle.id, k) - 0.5);
+                    let swell = 1.25 - 0.55 * out * out + uneven * (chance(puddle.id, k) - 0.5);
                     film(at, normal, depth * swell, foam)
                 }));
             if puddle.pool.burning {

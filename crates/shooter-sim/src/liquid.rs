@@ -282,7 +282,8 @@ impl Spill {
             if let Some((fraction, splash)) = met(d.id, d.tag, d.position) {
                 d.position =
                     vector([0, 1, 2].map(|i| splash.origin[i] + splash.translation[i] * fraction));
-                d.velocity = d.velocity * -0.08;
+                // It runs off there and does not splash back.
+                d.velocity = d.velocity * -0.02;
                 d.tag |= SPENT;
                 splashes.push(splash);
             }

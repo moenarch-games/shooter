@@ -663,3 +663,32 @@ fn oil_catches_fire_burns_who_stands_in_it_and_is_gone() {
     }
     assert!(session.pools.is_empty(), "burnt away: {:?}", session.pools);
 }
+
+#[test]
+fn a_fixed_sprayer_hits_the_spot_under_the_reticle() {
+    // Near and far, up close to its feet and off its mount's way.
+    for target in [
+        [0.0, 0.0, -420.0],
+        [150.0, 0.0, -300.0],
+        [-60.0, 0.0, 300.0],
+    ] {
+        let mut session = duel(oiler(), STANDARD, None);
+        for tick in 0..40 {
+            let (yaw, pitch) = aim::at(Some(&session.world), session.fighters[0].eye(), target);
+            let intent = Intent {
+                yaw,
+                pitch,
+                triggers: (tick == 39).then_some(PartId(10)).into_iter().collect(),
+                ..Intent::IDLE
+            };
+            step(&mut session, &[intent]);
+        }
+        for _ in 0..90 {
+            step(&mut session, &[]);
+        }
+        assert_eq!(session.pools.len(), 1, "one droplet");
+        let at = session.pools[0].at;
+        let off = (at[0] - target[0]).hypot(at[2] - target[2]);
+        assert!(off < 12.0, "{at:?} for {target:?}");
+    }
+}

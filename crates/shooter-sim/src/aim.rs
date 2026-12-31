@@ -28,7 +28,8 @@
 //! gun therefore fires only where its mount points, and a gun on a turret reaches further only
 //! as its joints really turn it: a joint bound to track the aim ([`track`]) is told the servo
 //! angle, within its limits, that turns the gun it carries toward the target, and gets there at
-//! its servo's speed on the pool's energy.
+//! its servo's speed on the pool's energy. A sprayer's nozzle swivels: its jet always goes to the target
+//! (owner, 2026-12-31).
 //!
 //! The reticle covers the intended target, and for each gun marks whether its shot lands on it,
 //! is blocked short of it, or cannot reach it and where it lands instead ([`Shot::lands`]).
@@ -38,7 +39,7 @@ use crate::damage::Hitboxes;
 use crate::physics::{BodyId, World};
 use crate::robot::{Assembly, BETA, Joint, Kind, LONG_BARREL, ModId, PartId};
 use crate::trig::{self, TRIG_ONE};
-use crate::weapons::{self, Instance, MAX_PITCH, Trace, Weapon};
+use crate::weapons::{self, Delivery, Instance, MAX_PITCH, Trace, Weapon};
 
 /// Workshop assemblies use ordinary joints, so their geometry, damage and bindings
 /// survive a save or a snapshot without an additional type on the wire.
@@ -383,7 +384,8 @@ pub struct Muzzle {
     /// The way its barrel points as mounted (a unit vector: the part's own +Z, out of the face
     /// it is mounted on, turned with every joint that carries it), for a gun: its shots converge
     /// on the target only within [`CONVERGENCE_COS`] of it ([`aimed`]). `None` turns freely
-    /// toward the target: the grapple module's hook (its own contract, shooter#104).
+    /// toward the target: the grapple module's hook (its own contract, shooter#104) and a
+    /// sprayer's nozzle, whose jet lands where it is aimed ([`crate::liquid`]).
     pub axis: Option<[f32; 3]>,
 }
 
@@ -417,7 +419,8 @@ pub fn muzzle(build: &Assembly, parts: &Hitboxes, instance: Instance) -> Option<
         Some(Muzzle {
             mount: part.center,
             at,
-            axis: weapon.gun().then_some(part.axes[weapon.barrel()]),
+            axis: (weapon.gun() && !matches!(weapon.delivery(), Delivery::Liquid(_)))
+                .then_some(part.axes[weapon.barrel()]),
         })
     })
 }

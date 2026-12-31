@@ -794,7 +794,8 @@ over a hatch one cell behind the rotor. The wrist supports the bazooka at its gr
 
 Acid is a liquid ([physics-engine's fluids](https://github.com/moritzbrantner/physics-engine/blob/main/docs/fluids.md)) ([capture](docs/captures/acid/views.jpg)),
 and a simple one: a droplet of a litre a tick, thrown at 16 m/s in the arc that comes down exactly
-where its barrel points, up to twelve metres off (half a second over eight metres). It does not scatter;
+under the reticle, up to twelve metres off (half a second over eight metres), however its gun is mounted. It
+does not scatter;
 past twelve metres it falls short. Where a droplet lands it joins a puddle 12 mm deep
 and up to 1.4 m wide; what a full one cannot hold lies down at its rim, so a pool grows outwards from
 there in one piece.

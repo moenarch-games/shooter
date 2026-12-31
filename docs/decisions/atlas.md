@@ -1413,7 +1413,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   60 litres a second (was 15) at unchanged damage a second, puddles up to 1.4 m wide, and
   `liquid::Fluid::viscosity`, which sets how fast the acid runs, spreads and drains.
   "Too much splatter, for gameplay sake, the acid should [land] exactly where you target" (owner, 2026-12-31;
-  wire 61, replay format 52): the jet does not scatter and its launch is solved to come down where the barrel
+  wire 61, replay format 52): the jet does not scatter, its nozzle swivels (exempt from D2.i123.8's cone) and its launch is solved to come down where the reticle
   points, up to twelve metres off.
 - **Oil** (owner, 2026-12-31: "Also do oil"): a sprayer like the acid's. Robots slide on oil, everyone alike,
   and fire lights it and runs through the pool. Provisional: what it does and the numbers.

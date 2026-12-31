@@ -116,8 +116,26 @@ impl Cycle {
             clips,
         }
     }
+
+    /// The acid sprayer with oil in its tank: what is green on it is amber.
+    fn with_oil(mut self) -> Self {
+        let amber = |c: Vec3| {
+            if c.y > 1.25 * c.x.max(c.z) {
+                Vec3::new(c.y, 0.36 * c.y, 0.03 * c.y)
+            } else {
+                c
+            }
+        };
+        for (mesh, emissive) in &mut self.meshes {
+            *emissive = amber(*emissive);
+            for color in &mut mesh.colors {
+                *color = amber(color.truncate()).extend(color.w);
+            }
+        }
+        self
+    }
 }
-static CYCLES: LazyLock<[Cycle; 6]> = LazyLock::new(|| {
+static CYCLES: LazyLock<[Cycle; 7]> = LazyLock::new(|| {
     macro_rules! clip {
         ($weapon:ident, $file:literal) => {
             Cycle::read(
@@ -131,6 +149,7 @@ static CYCLES: LazyLock<[Cycle; 6]> = LazyLock::new(|| {
         clip!(Shotgun, "double.cycle"),
         clip!(PumpGun, "pump.cycle"),
         clip!(AcidSprayer, "acid.cycle"),
+        clip!(OilSprayer, "acid.cycle").with_oil(),
         clip!(RocketLauncher, "bazooka.cycle"),
         clip!(RailGun, "rail.cycle"),
         clip!(Grapple, "grapple.cycle"),
@@ -161,8 +180,12 @@ pub(super) fn sample(
         part: part.id,
         weapon,
     });
-    let weapon = drawn_as(weapon);
     let cycle = CYCLES.iter().find(|c| c.weapon == weapon)?;
+    // The oil sprayer moves as the acid sprayer does.
+    let weapon = match weapon {
+        Weapon::OilSprayer => Weapon::AcidSprayer,
+        weapon => weapon,
+    };
     let (clip, phase) = match (weapon, parts.loads.get(part.id)) {
         (Weapon::PumpGun, Load::Refilling { missing, left }) => (
             usize::from(missing) * 2 - 1,
@@ -210,18 +233,8 @@ pub(super) fn sample(
         blend,
     })
 }
-/// The oil sprayer is the acid sprayer with oil in its tank.
-const fn drawn_as(weapon: Weapon) -> Weapon {
-    match weapon {
-        Weapon::OilSprayer => Weapon::AcidSprayer,
-        weapon => weapon,
-    }
-}
 pub(super) fn index(kind: Kind) -> Option<usize> {
-    let Kind::Weapon(weapon) = kind else {
-        return None;
-    };
-    CYCLES.iter().position(|c| c.weapon == drawn_as(weapon))
+    CYCLES.iter().position(|c| kind == Kind::Weapon(c.weapon))
 }
 
 pub(super) struct Library(Vec<Vec<(Instance, Levels)>>);
@@ -292,7 +305,7 @@ impl Mounted {
         let cycle = &CYCLES[self.index];
         let rest = match cycle.weapon {
             Weapon::PumpGun => cycle.clips[1].last().unwrap(),
-            Weapon::AcidSprayer => &cycle.clips[0][0],
+            Weapon::AcidSprayer | Weapon::OilSprayer => &cycle.clips[0][0],
             _ => cycle.clips[0].last().unwrap(),
         };
         self.draw(
@@ -404,7 +417,7 @@ mod tests {
         for cycle in CYCLES.iter() {
             let expected = match cycle.weapon {
                 Weapon::PumpGun => 16,
-                Weapon::AcidSprayer => 2,
+                Weapon::AcidSprayer | Weapon::OilSprayer => 2,
                 _ => 1,
             };
             assert_eq!(cycle.clips.len(), expected);

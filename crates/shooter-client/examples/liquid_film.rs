@@ -32,6 +32,12 @@ fn text(error: impl ToString) -> String {
     error.to_string()
 }
 
+/// Ticks a frame: 1, or what `EVERY` says, for a quick look on a slow renderer.
+fn every() -> u32 {
+    let every = std::env::var("EVERY").ok();
+    every.and_then(|every| every.parse().ok()).unwrap_or(1)
+}
+
 struct Film {
     child: Child,
 }
@@ -40,7 +46,12 @@ impl Film {
     fn new(path: &Path) -> Res<Self> {
         let child = Command::new("ffmpeg")
             .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba"])
-            .args(["-s", &format!("{}x{}", SIZE.0, SIZE.1), "-r", "60"])
+            .args([
+                "-s",
+                &format!("{}x{}", SIZE.0, SIZE.1),
+                "-r",
+                &(60 / every()).to_string(),
+            ])
             .args(["-i", "-", "-c:v", "libx264", "-preset", "veryfast"])
             .args(["-crf", "14", "-pix_fmt", "yuv420p"])
             .arg(path)
@@ -115,8 +126,10 @@ fn pour(name: &str, dir: &Path) -> Res<()> {
         acid.draw(&mut gpu.world, &world, &[], []);
         let forward = (look - eye).normalize();
         let mut frame = scene::frame(eye, forward, Vec::new(), &lighting);
-        gpu.render(&mut frame, &[], 1)?;
-        film.add(&mut gpu)?;
+        if u32::from(tick) % every() == 0 {
+            gpu.render(&mut frame, &[], every())?;
+            film.add(&mut gpu)?;
+        }
     }
     film.end()
 }
@@ -439,6 +452,7 @@ fn fight(name: &str, dir: &Path) -> Res<()> {
                         frames: frames.as_ref(),
                         detached: off,
                         damaged: worn,
+                        corroded: corrosion.slot(*slot),
                         ..PartStates::default()
                     },
                 },
@@ -477,7 +491,7 @@ fn fight(name: &str, dir: &Path) -> Res<()> {
             (5.2 + 0.7 * near, 4.0 - 1.1 * near, 0.25 + 0.55 * ease)
         } else if name == "oil" {
             // The strip, then who runs onto it.
-            (x.clamp(4.6, 5.8), 4.4 - 1.2 * ease, 0.25 + 0.3 * ease)
+            (x.clamp(5.6, 6.2), 4.0 - 0.8 * ease, 0.45 + 0.3 * ease)
         } else {
             (x + 0.3 - 0.25 * ease, 3.1 - 0.4 * ease, 0.3 + 0.5 * ease)
         };
@@ -490,8 +504,10 @@ fn fight(name: &str, dir: &Path) -> Res<()> {
         let lights = effects.lights(DT, &[], &[]);
         let mut frame = scene::frame(eye, (look - eye).normalize(), lights, &lighting);
         frame.camera.fov_y = 0.72;
-        gpu.render(&mut frame, &[], 1)?;
-        film.add(&mut gpu)?;
+        if tick % every() == 0 {
+            gpu.render(&mut frame, &[], every())?;
+            film.add(&mut gpu)?;
+        }
 
         let mut now = String::new();
         let alive = session.fighters[1].alive();

@@ -224,16 +224,16 @@ fn blaze() -> Emitter {
         accel: Vec3::Y * 1.6,
         depth_fade: 0.12,
         size_over_life: Some(Gradient::new(vec![
-            (0.0, Vec2::splat(0.16)),
-            (0.35, Vec2::splat(0.42)),
-            (1.0, Vec2::splat(0.12)),
+            (0.0, Vec2::splat(0.12)),
+            (0.35, Vec2::splat(0.34)),
+            (1.0, Vec2::splat(0.08)),
         ])),
         color_over_life: Some(ColorOverLife {
             gradient: Gradient::new(vec![
-                (0.0, Vec4::new(2.2, 0.9, 0.2, 0.0)),
-                (0.12, Vec4::new(5.0, 2.2, 0.45, 0.75)),
-                (0.55, Vec4::new(3.0, 0.75, 0.08, 0.5)),
-                (1.0, Vec4::new(0.35, 0.06, 0.01, 0.0)),
+                (0.0, Vec4::new(0.9, 0.3, 0.05, 0.0)),
+                (0.12, Vec4::new(1.5, 0.52, 0.08, 0.5)),
+                (0.55, Vec4::new(0.8, 0.17, 0.015, 0.32)),
+                (1.0, Vec4::new(0.12, 0.02, 0.004, 0.0)),
             ]),
             blend: ColorBlend::Overwrite,
         }),
@@ -815,8 +815,8 @@ impl Effects {
         robots: &[crate::robots::Drawn],
     ) {
         /// Flares a tick at most, and how many spots share one.
-        const FLARES: usize = 28;
-        const SHARE: usize = 8;
+        const FLARES: usize = 24;
+        const SHARE: usize = 13;
         let [acid, oil] = &mut self.liquids;
         let clinging = (robots.iter()).flat_map(|robot| robot.clinging.acid.iter().copied());
         acid.draw(world, arena, pools, clinging);
@@ -865,7 +865,7 @@ impl Effects {
             let flicker = 0.8 + 0.2 * ((self.flare * (k + 1)) as f32 * 0.013).sin();
             let at = flames[flames.len() * (2 * k + 1) / 6 % flames.len()];
             let color = Vec3::new(1.0, 0.42, 0.1);
-            (at + Vec3::Y * 0.5, color, 260_000.0 * flicker, 6.0)
+            (at + Vec3::Y * 0.5, color, 120_000.0 * flicker, 6.0)
         });
         self.flashes
             .iter()
