@@ -8,7 +8,9 @@ What only Shooter uses and is built with [asset-tooling](https://github.com/mori
 
 The recipes are in `recipes/`, the finished models in `../assets/kits/<name>`. The client embeds them, so nobody needs Blender to build or play the game.
 
-The older models have their own scripts: robots and guns `../scripts/bake-models.sh`, stations `../scripts/station-models.sh`, halls `../scripts/pack-halls.py`. The robot, weapon, locomotion, arena and sound kits are releases of asset-tooling (`../assets/*.pin.json`).
+The older models have their own scripts: robots and guns `../scripts/bake-models.sh`, stations `../scripts/station-models.sh`, halls `../scripts/pack-halls.py`.
+
+The finished robot, weapons, locomotion, arena and sound kits are in `../assets/kits/{robot,weapons,locomotion,arena,sounds}` as well, where the client and `../scripts/pack-kits.sh` read them. Their recipes are still in asset-tooling (`scripts/build-combat-robot.ts`, `build-shooter-weapons.ts`, `build-robot-locomotion.ts`, `build-shooter-arena.ts`, `build-shooter-sounds.ts`) until #394 moves them here: until then, build one there with `--out <directory>` and replace its folder here with the contents of `<directory>/bundle`, `<directory>/export.ref.json` and `<directory>/lineage.json`, then run `../scripts/gen-arena-kit.py` if it was the arena.
 
 ## Changing a model
 

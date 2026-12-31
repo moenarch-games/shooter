@@ -1,27 +1,21 @@
-//! The arena kit (release `shooter-arena`, `scripts/fetch-robot-kit.sh` puts it in
-//! `target/arena-kit`): the simulation's checked-in collision table (`shooter_sim::arena_kit`,
-//! written by `scripts/gen-arena-kit.py`) is the pinned kit's descriptor, the kit decodes for
-//! every module the table names, the browser's tar holds the same files, and every module of a
-//! kit-built map is drawn inside the placement box its collision is derived in.
+//! The arena kit (`assets/kits/arena`): the simulation's checked-in collision table
+//! (`shooter_sim::arena_kit`, written by `scripts/gen-arena-kit.py`) is the kit's descriptor, the
+//! kit decodes for every module the table names, the page's archive holds the same files, and
+//! every module of a kit-built map is drawn inside the placement box its collision is derived in.
 
 use serde_json::Value as Json;
 use shooter_client::arena_art::transform;
-use shooter_client::robots::kit::{Bundle, Plan, pinned_manifest, pinned_tar, sha256};
+use shooter_client::robots::kit::{Bundle, Plan, pinned_manifest, sha256};
 use shooter_client::robots::load;
 use shooter_sim::MapId;
 use shooter_sim::arena_kit::{Module, Proxy, Shape, modules::KIT_MANIFEST_SHA256};
 use shooter_sim::physics::RampRise;
 
 fn read(path: &std::path::Path) -> Vec<u8> {
-    std::fs::read(path).unwrap_or_else(|error| {
-        panic!(
-            "{}: {error} (fetch the kits with scripts/fetch-robot-kit.sh)",
-            path.display()
-        )
-    })
+    std::fs::read(path).unwrap_or_else(|error| panic!("{}: {error}", path.display()))
 }
 
-/// The pinned kit's descriptor (`arena-descriptor`, attached to `arena.floor`).
+/// The kit's descriptor (`arena-descriptor`, attached to `arena.floor`).
 fn descriptor() -> Json {
     let directory = load::directory(Bundle::Arena);
     let manifest = read(&directory.join("manifest.json"));
@@ -81,7 +75,7 @@ fn proxies(list: &Json) -> Vec<Proxy> {
 }
 
 #[test]
-fn the_collision_table_is_the_pinned_kits_descriptor() {
+fn the_collision_table_is_the_kits_descriptor() {
     assert_eq!(KIT_MANIFEST_SHA256, pinned_manifest(Bundle::Arena));
     let descriptor = descriptor();
     assert_eq!(descriptor["schema"], "arena-kit-descriptor-v1");
@@ -148,11 +142,15 @@ fn the_arena_kit_decodes_every_module_and_the_browser_tar_holds_it() {
     let (low, high) = xs.fold((f32::MAX, f32::MIN), |(lo, hi), x| (lo.min(x), hi.max(x)));
     assert!(low < -0.9 && high > 0.9, "{low} {high}");
 
-    // What the browser does with `arena-kit/kit.tar`, natively.
-    let directory = load::directory(Bundle::Arena);
-    let tar = read(&directory.join("kit.tar"));
+    // What the browser does with `kits/arena.kit.tar`, natively: packed as
+    // `scripts/build-web.sh` packs it, in a folder of this test's own.
+    let archives = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("arena");
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/pack-kits.sh");
+    let packed = std::process::Command::new(script).arg(&archives).status();
+    assert!(packed.expect("scripts/pack-kits.sh runs").success());
+    let tar = read(&archives.join("arena.kit.tar"));
     assert!(tar.len() < load::MAX_TAR_BYTES);
-    assert_eq!(sha256(&tar), pinned_tar(Bundle::Arena));
     let mut entries = load::untar(&tar).unwrap();
     let plan = Plan::of(Bundle::Arena, &entries.remove("manifest.json").unwrap()).unwrap();
     let (mut total, mut files) = (0, load::Files::new());

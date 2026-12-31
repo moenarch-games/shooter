@@ -1,5 +1,5 @@
-//! Field repair (shooter#61) drawn offscreen through the client's own path, with the pinned kits
-//! (`scripts/fetch-robot-kit.sh`): the practice match's mechanic (a repair module on its back)
+//! Field repair (shooter#61) drawn offscreen through the client's own path, with the kits of
+//! `assets/kits`: the practice match's mechanic (a repair module on its back)
 //! with its leg and rifle worn, first with the quick repair menu open (the leg under the cursor,
 //! lit on the robot), then while it repairs the leg, then with the repair paused by a hit.
 //! Writes PPM images to the directory given (default `target/repair-views`):

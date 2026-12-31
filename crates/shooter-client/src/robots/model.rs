@@ -4,8 +4,8 @@
 //! each weapon's mod on the anchor of the weapon it sits on, and each wheel's and track's axle
 //! where the simulation turns it ([`Roll`]).
 //!
-//! The kits' glTF frame ([asset-tooling `docs/combat-robot-kit.md`, `docs/shooter-weapons.md`,
-//! `docs/robot-locomotion.md`], socket-grid convention): a part's own x, y and z are glTF +X, −Z
+//! The kits' glTF frame (`kits/robot.md`, `kits/weapons.md`, `kits/locomotion.md`,
+//! socket-grid convention): a part's own x, y and z are glTF +X, −Z
 //! and +Y, and the glTF origin is the mount anchor, the centre of the mount face's first cell.
 //! The simulation places a part by its cuboid's minimum corner, so a kit mesh is drawn at
 //! `corner · rotation · fit · anchor · axes` (`fit` lays a stand-in mesh into its part's cuboid,

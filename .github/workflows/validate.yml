@@ -64,9 +64,6 @@ jobs:
           tool: nextest
       - name: Test the scripts
         run: node --test scripts/*.test.mjs scripts/performance/*.test.mjs
-      # The robot kit tests read the pinned asset-tooling releases, robot parts and weapons.
-      - name: Fetch the kits
-        run: scripts/fetch-robot-kit.sh
       # nextest runs the tests of all binaries side by side, cargo test one binary after the other.
       # The online tests stay in one process under cargo test: they share out the ports by its ID.
       - name: Test

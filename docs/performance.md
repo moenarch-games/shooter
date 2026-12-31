@@ -87,7 +87,7 @@ match such as `battle` still loads all clips together. Compare frame times
 in separate runs without probes, including the menu and the first frame
 that advances the simulation.
 
-The recorded clips come after the tones (`sound-kit/kit.tar`, 1.5 MB, asked for once the page
+The recorded clips come after the tones (`kits/sounds.kit.tar`, 1.5 MB, asked for once the page
 draws). The browser decodes them off the main thread, one request a frame, in the menu and in a
 match alike.
 
@@ -671,12 +671,13 @@ Use `--boundary` alone to inspect a failing build or a new upload path.
 ### Check kit validation at startup
 
 Run `heavy --gpu node scripts/performance/kit-validation.mjs` after the Pages build.
-The client uses Web Crypto for each archive and selected files of at least 32 KiB.
-Smaller files and manifests use the local SHA-256 implementation. Both paths use
-the same pinned hashes. The browser check covers a missing API, rejected calls,
-mismatched archive and file digests, a damaged arena download, and a truncated
-worker mip that makes WebGL decode just that map locally. Add a new
-kit's directory prefix to the test's `kits` list when adding a release archive.
+The client uses Web Crypto for selected files of at least 32 KiB. Smaller files
+and manifests use the local SHA-256 implementation. Each manifest is checked
+against the hash the client was built with, each file against its manifest. The
+browser check covers a missing API, rejected calls, a mismatched file digest, a
+damaged arena manifest, and a truncated worker mip that makes WebGL decode just
+that map locally. Add a new kit's name to the test's `kits` list when adding a
+kit.
 
 Use `--cpu 4 --phone --graphics potato startup` on each renderer for separate
 timing runs. Compare navigation to `assetsReadyMs` and the duration of long tasks
@@ -839,7 +840,7 @@ The client's build enforces this. It stops when a model in `art/models` was neve
 baked or changed since its bake, and when a piece has more than 1,800 triangles for
 a metre of its longest side, plus 400. Art read as exported (pickups, halls) is
 held to the same budget. The limits apply to every asset, so don't raise them for
-one. asset-tooling's kits have their own budgets in its release files.
+one. The kits in `kits/` have their own budgets in their build scripts.
 
 - `crates/model-shapes` is step 1 and step 3, `scripts/bake-models.py` step 2.
 - Lights on guns read a strip by their first texture coordinates and shine by

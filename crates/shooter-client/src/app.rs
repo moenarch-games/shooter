@@ -49,8 +49,8 @@ pub type GpuReady = Result<Gpu, String>;
 #[cfg(target_arch = "wasm32")]
 type KitInbox = std::rc::Rc<std::cell::RefCell<Option<Result<robots::load::Prepared, String>>>>;
 
-/// Where the browser fetches the kits: `robot-kit/`, `weapon-kit/`, `locomotion-kit/` and
-/// `arena-kit/` beside the page (`scripts/build-web.sh`).
+/// Where the browser fetches the kits: `kits/<name>.kit.tar` under this, beside the page
+/// (`scripts/build-web.sh`).
 #[cfg(target_arch = "wasm32")]
 const KIT_URL: &str = "";
 

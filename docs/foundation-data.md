@@ -33,7 +33,7 @@ real players.
    | --- | --- | --- |
    | `game-server` | The log in game-server's replay format, cut after `--to`, plus a `key=value` `.txt` manifest. It always starts at tick 0: the shooter's snapshot is not a restorable baseline | game-server's replay codec and runtime tests (`tests/fixtures/shooter/`) |
    | `physics` | JSON (`shooter/physics-window/v2`): arena boxes and ramps, gravity, and for each tick `--from..=--to` every fighter's intent, its mechanical robot's root body after the tick (`root`: centre of mass, principal frame, velocity and angular velocity, exact; `null` without a robot, shooter#73), and the position, velocity and ground contact after it | a physics-engine A/B scenario of the robots' root bodies |
-   | `render` | JSON (`shooter/render-frame/v2`, shooter#180): one frame at `--to`. It has the map, the pinned kits' releases and tar SHA-256s, the camera at a person's eye, the arena's collision pieces and pads, its kit module placements (kit key, origin, quarter turns, broken or not), every living fighter with each connected part's catalog key, kit model, fit, mod and world cuboid (centre, orientation, half extents; legs and tracks by their first body), rockets in flight, and the last 6 ticks of shots, beams, explosions and hits | a render-engine scene |
+   | `render` | JSON (`shooter/render-frame/v3`, shooter#180): one frame at `--to`. It has the map, the kits' names and manifest SHA-256s, the camera at a person's eye, the arena's collision pieces and pads, its kit module placements (kit key, origin, quarter turns, broken or not), every living fighter with each connected part's catalog key, kit model, fit, mod and world cuboid (centre, orientation, half extents; legs and tracks by their first body), rockets in flight, and the last 6 ticks of shots, beams, explosions and hits | a render-engine scene |
 
 4. **Hand it over:** open a PR on the foundation with the fixture and a test, or file an issue
    with the command when the foundation has no format for it yet.
@@ -96,7 +96,7 @@ cargo run --release -p shooter-server --bin shooter-replay -- verify dm.shrp
 cargo run --release -p shooter-server --bin shooter-replay -- promote dm.shrp --target game-server --to 1200 -o deathmatch-v1.replay
 cargo run --release -p shooter-server --bin shooter-replay -- promote dm.shrp --target physics --from 300 --to 420 -o window.json
 cargo run --release -p shooter-server --bin shooter-replay -- promote dm.shrp --target render --to 900 -o frame.json
-for m in assembly-works proving-cell drydock; do  # the committed kit-built frames (shooter#180)
+for m in assembly-works proving-cell drydock; do  # the committed kit-built frames (shooter#180; those in the repository are v2, which named each kit's release and tar)
   cargo run --release -p shooter-server --bin shooter-replay -- record --map $m --ticks 1200 -o $m.shrp
   cargo run --release -p shooter-server --bin shooter-replay -- promote $m.shrp --target render --to 1200 -o docs/foundation-data/render-frames/$m.json
 done

@@ -1,23 +1,18 @@
-//! The recorded CC0 clips: asset-tooling's `shooter-sounds` release (shooter#357), pinned like the
-//! drawn kits (`assets/sound-kit.pin.json`) and fetched with them by `scripts/fetch-robot-kit.sh`.
-//! The native client reads `target/sound-kit` (or `$SHOOTER_SOUND_KIT`); the browser fetches
-//! `sound-kit/kit.tar` beside the page in one request.
+//! The recorded CC0 clips: the `sounds` kit (shooter#357), built by `kits/sounds.ts` and committed
+//! in `assets/kits/sounds` like the drawn kits. The native client reads that folder (or
+//! `$SHOOTER_SOUND_KIT`); the browser fetches `kits/sounds.kit.tar` beside the page in one request.
 //!
-//! The release holds its own game-audio manifest. [`Catalog::with_clips`] puts its clips on
+//! The kit holds its own game-audio manifest. [`Catalog::with_clips`] puts its clips on
 //! Shooter's cues, each keeping its generated tone for a clip that does not load.
 
-use crate::robots::kit::sha256;
+use crate::robots::kit::{ref_sha256, sha256};
 use game_audio::{ClipId, ClipSource, SoundManifest};
 use serde_json::Value as Json;
 
-const PIN: &str = include_str!("../../../assets/sound-kit.pin.json");
+/// Names the SHA-256 of the manifest this client was built with.
+const EXPORT_REF: &str = include_str!("../../../assets/kits/sounds/export.ref.json");
 
-fn pinned(field: &str) -> String {
-    let pin: Json = serde_json::from_str(PIN).expect("the sound kit's pin is JSON");
-    pin[field].as_str().expect("a pin field").to_owned()
-}
-
-/// The release's sound manifest, from its bundle manifest `bundle` and the bundle files `read`
+/// The kit's sound manifest, from its bundle manifest `bundle` and the bundle files `read`
 /// returns. Clip URLs are bundle paths.
 fn sounds(
     bundle: &[u8],
@@ -29,11 +24,11 @@ fn sounds(
             Ok(())
         } else {
             Err(format!(
-                "sound kit: {name} has SHA-256 {hash}, pinned {pin} (refetch with scripts/fetch-robot-kit.sh)"
+                "sound kit: {name} has SHA-256 {hash}, pinned {pin}"
             ))
         }
     };
-    checked("manifest.json", bundle, &pinned("manifestSha256"))?;
+    checked("manifest.json", bundle, &ref_sha256(EXPORT_REF))?;
     let bundle: Json =
         serde_json::from_slice(bundle).map_err(|error| format!("sound kit: manifest: {error}"))?;
     let entry = bundle["assets"]
@@ -52,14 +47,14 @@ fn sounds(
     SoundManifest::from_json(json).map_err(|error| format!("sound kit: {error}"))
 }
 
-/// `$SHOOTER_SOUND_KIT`, else the workspace's `target/sound-kit`. Clip URLs are relative to it.
+/// `$SHOOTER_SOUND_KIT`, else the workspace's `assets/kits/sounds`. Clip URLs are relative to it.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn directory() -> std::path::PathBuf {
-    crate::robots::load::kit_directory("SHOOTER_SOUND_KIT", "sound-kit")
+    crate::robots::load::kit_directory("SHOOTER_SOUND_KIT", "sounds")
 }
 
-/// The release's sound manifest in [`directory`].
+/// The kit's sound manifest in [`directory`].
 ///
 /// # Errors
 ///
@@ -69,25 +64,20 @@ pub fn read() -> Result<SoundManifest, String> {
     let directory = directory();
     let file = |path: &str| {
         let path = directory.join(path);
-        std::fs::read(&path).map_err(|error| {
-            format!(
-                "sound kit: {}: {error} (fetch it with scripts/fetch-robot-kit.sh)",
-                path.display()
-            )
-        })
+        std::fs::read(&path).map_err(|error| format!("sound kit: {}: {error}", path.display()))
     };
     sounds(&file("manifest.json")?, file)
 }
 
-/// Fetches the release's tar and puts each clip behind a blob URL, named in the manifest in place
+/// Fetches the kit's archive and puts each clip behind a blob URL, named in the manifest in place
 /// of its bundle path. The caller revokes them ([`revoke`]) once every clip is requested.
 ///
 /// # Errors
 ///
-/// If the tar does not arrive or is not the pinned one.
+/// If the archive does not arrive or its manifest is not the pinned one.
 #[cfg(target_arch = "wasm32")]
 pub async fn fetch() -> Result<SoundManifest, String> {
-    let mut files = crate::robots::load::archive("sound-kit/kit.tar", &pinned("sha256")).await?;
+    let mut files = crate::robots::load::archive("kits/sounds.kit.tar").await?;
     let mut take = |path: &str| {
         files
             .remove(path)

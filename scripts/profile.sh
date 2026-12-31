@@ -49,7 +49,6 @@ capture_process() {
 }
 
 if [[ "$lane" != web ]]; then
-  scripts/fetch-robot-kit.sh
   cargo build --release --locked -p shooter-server --bin shooter-replay -p shooter-client --bin shooter-client
   capture_process bot-match
   # The top hotspots as Markdown; bundle/hotspots.json has more, with call paths.

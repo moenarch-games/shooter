@@ -12,7 +12,6 @@
 //! writes the frame:
 //!
 //! ```text
-//! scripts/fetch-robot-kit.sh
 //! cargo run -p shooter-client --release --example menu_views -- [<directory>]
 //! ```
 //!
