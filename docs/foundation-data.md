@@ -40,9 +40,11 @@ real players.
 5. **Profile:** `scripts/profile.sh [OUT] [native|web|all]` captures runtime-profiler scenarios
    (default all). The native lane has two.
    `profiles/bot-match.yaml` is the first 4000 ticks (about 67 s) of the match without a window; the script
-   also records the same match whole (20000 ticks) as a replay. It collects `process` only: since
-   the mechanical robots (#73) `native-perf`'s report exceeds its 8 MiB safety limit at any
-   match length (runtime-profiler#151); the sampled hotspots come back when that is fixed. `profiles/native-client.yaml` runs
+   also records the same match whole (20000 ticks) as a replay. It collects `process` and
+   `native-perf`: the bundle's `hotspots.json` holds the sampled CPU hotspots with call paths, and
+   the script writes the top ones to `bot-match/hotspots.md`. The report is longer than the
+   profiler keeps, so the hotspots are marked as truncated. `native-perf` needs `perf` and
+   `kernel.perf_event_paranoid` at 2 or lower. `profiles/native-client.yaml` runs
    `shooter-client --frames 600`: the native client draws 600 frames (10 s) of a practice match
    (on the default map; `--map <id>` picks another, and the summary line names it)
    offscreen at 1280x720, one tick per frame, with the local fighter played by the replays'
@@ -110,6 +112,6 @@ node scripts/capture-web.mjs docs/captures/53 proving-cell:120:browser-match-tes
 | game-server | 20 s deathmatch replay fixture with a codec and runtime-shape test: [game-server#84](https://github.com/moritzbrantner/game-server/pull/84) |
 | physics-engine | Accepted as the `shooter_window` A/B scenario ([physics-engine#558](https://github.com/moritzbrantner/physics-engine/issues/558)). Its window: `record --seed 33 --ticks 720`, then `promote --target physics --from 580 --to 699` (a rocket blast lifts slot 0 at tick 610, slot 3 launches off a jump pad at tick 634). Recorded from the six-slot match on the 9-spawn greybox; since the 12-slot default (#50) the same command records a different match, and since the greybox yard became the default map (#82) it records on the yard unless given `--map greybox` |
 | render-engine | Proposed as a scene fixture: [render-engine#105](https://github.com/moritzbrantner/render-engine/issues/105). Since shooter#180 the real kit-built frames for [render-engine#231](https://github.com/moritzbrantner/render-engine/issues/231)'s consumer evidence are in `docs/foundation-data/render-frames/`: the Assembly Works, Proving Cell and Drydock at 12 slots, tick 1200 of `record --map <id> --ticks 1200` (default seed), 240–727 module placements and 82–96 robot parts each, on the kits the pins name |
-| runtime-profiler | Pinned at `2110e16` (the `;` in Rust symbols fix, [runtime-profiler#149](https://github.com/moritzbrantner/runtime-profiler/issues/149)). Both the bot match and the native client stay on `process`: their perf reports (the mechanical robots' physics, and lavapipe and wgpu stacks) exceed the profiler's 8 MiB limit ([runtime-profiler#151](https://github.com/moritzbrantner/runtime-profiler/issues/151)) |
+| runtime-profiler | Pinned at `4b22291`, which keeps the start of a perf report over 8 MiB instead of failing ([runtime-profiler#151](https://github.com/moritzbrantner/runtime-profiler/issues/151)). The bot match collects `native-perf` hotspots. The native client stays on `process`: it draws for minutes on all cores with lavapipe, and `perf` stores the stack of every sample |
 
 Profiling the browser client is [#28](https://github.com/moenarch-games/shooter/issues/28).

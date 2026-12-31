@@ -2,15 +2,16 @@
 # Profiles the shooter with runtime-profiler. Usage: scripts/profile.sh [OUT] [native|web|all]
 # (default target/profile, all). Writes into OUT:
 #   bot-match/      native: the scripted bot match without a window (profiles/bot-match.yaml):
-#                   bundle/, summary.txt and the same
-#                   match as a replay, bot-match.shrp
+#                   bundle/ (with native-perf's CPU hotspots), hotspots.md, summary.txt and the
+#                   same match as a replay, bot-match.shrp
 #   native-client/  native: the native client drawing a scripted practice match offscreen
 #                   (profiles/native-client.yaml): bundle/ and summary.txt with frame times
 #   web-client/     web: the browser client's profile run in headless Chromium
 #                   (profiles/web-client.yaml): bundle/, summary.txt and frames.json
 # CI publishes OUT as an artifact; nothing gates on the numbers. See docs/foundation-data.md.
 # The native client takes any wgpu adapter (WGPU_FORCE_FALLBACK_ADAPTER=1 picks lavapipe, as CI
-# has). The web lane builds web/dist and needs Node, `bun install` and Playwright's Chromium.
+# has). The bot match's hotspots need `perf` and kernel.perf_event_paranoid at 2 or lower.
+# The web lane builds web/dist and needs Node, `bun install` and Playwright's Chromium.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,7 +25,7 @@ case "$lane" in
     ;;
 esac
 # runtime-profiler's public CLI asset for this source revision (its main at the time of pinning).
-profiler_rev=2110e16091e95304639e1fd618a3c70e610c0579
+profiler_rev=4b2229103afc3022323b34fb37b607fd16e54133
 profiler="target/runtime-profiler-$profiler_rev"
 
 if [[ ! -x "$profiler" ]]; then
@@ -51,6 +52,8 @@ if [[ "$lane" != web ]]; then
   scripts/fetch-robot-kit.sh
   cargo build --release --locked -p shooter-server --bin shooter-replay -p shooter-client --bin shooter-client
   capture_process bot-match
+  # The top hotspots as Markdown; bundle/hotspots.json has more, with call paths.
+  "$profiler" render-agent-guidance --bundle "$out/bot-match/bundle" --output "$out/bot-match/hotspots.md"
   target/release/shooter-replay record --ticks 20000 -o "$out/bot-match/bot-match.shrp" |
     tee -a "$out/bot-match/summary.txt"
 
