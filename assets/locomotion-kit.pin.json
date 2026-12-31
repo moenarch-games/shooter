@@ -1,7 +1,0 @@
-{
-  "release": "shooter-robot-locomotion",
-  "tar": "https://github.com/moritzbrantner/asset-tooling/releases/download/shooter-robot-locomotion/shooter-robot-locomotion.kit.tar",
-  "sha256": "38138baf97d7551cc6b2ca12ee7ca24a43af7cbcb18cbb57b2b051347be2c78a",
-  "manifestSha256": "28371d89c36f5dcd38dcc3403561d10aac9ae34af4b66245d499d873acb320ed",
-  "assetTooling": "2f40f600210751239bc9e0f13758a2c3daa0b5a7"
-}

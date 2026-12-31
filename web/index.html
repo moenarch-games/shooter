@@ -11,12 +11,12 @@
     <meta name="theme-color" content="#10131a" />
     <title>shooter</title>
     <!-- Start the module and all four kits together. Match fetch's credentials mode so
-         wasm-bindgen and the pinned kit loader consume these responses directly. -->
+         wasm-bindgen and the kit loader consume these responses directly. -->
     <link rel="preload" as="fetch" crossorigin href="./shooter_client_bg.wasm" fetchpriority="high" />
-    <link rel="preload" as="fetch" crossorigin href="./arena-kit/kit.tar" />
-    <link rel="preload" as="fetch" crossorigin href="./robot-kit/kit.tar" />
-    <link rel="preload" as="fetch" crossorigin href="./weapon-kit/kit.tar" />
-    <link rel="preload" as="fetch" crossorigin href="./locomotion-kit/kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./kits/arena.kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./kits/robot.kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./kits/weapons.kit.tar" />
+    <link rel="preload" as="fetch" crossorigin href="./kits/locomotion.kit.tar" />
     <script type="importmap">
       {"imports":{"three":"./three/build/three.module.js","three/addons/":"./three/examples/jsm/"}}
     </script>

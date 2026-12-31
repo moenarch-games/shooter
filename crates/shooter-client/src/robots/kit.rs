@@ -1,20 +1,20 @@
-//! The asset-tooling kits the fighters are drawn from (Atlas D5.i46.1): the robot part kit
-//! (release `shooter-combat-robot`), the weapons kit (release `shooter-weapons`, the eight
-//! weapons and four mods) and the locomotion kit (release `shooter-robot-locomotion`, the wheel
-//! and the track). Which bundle files the clients read, their content pins and size bounds, and
+//! The kits the fighters are drawn from (Atlas D5.i46.1), built with asset-tooling by `kits/` and
+//! committed in `assets/kits/`: the robot part kit (`robot`), the weapons kit (`weapons`, the
+//! eight weapons and four mods) and the locomotion kit (`locomotion`, the wheel and the track).
+//! Which bundle files the clients read, their content pins and size bounds, and
 //! the decoding of their glTF scenes (meshes, skins, clips), KTX2 (Basis Universal) textures and
 //! the socket-grid descriptors (the weapons' anchors, glow channels and states; the wheels' and
 //! tracks' axles and roll clip) into render-engine data. Both clients read the same files through
 //! [`Plan`] and [`decode`]: natively from a directory, in the browser over HTTP
-//! (`crate::robots::load`). The arena kit (release `shooter-arena`, [`Bundle::Arena`]) is read the
+//! (`crate::robots::load`). The arena kit (`arena`, [`Bundle::Arena`]) is read the
 //! same way in a load of its own, for the kit-built maps (`crate::arena_art`): its modules' intact
 //! and broken looks, a module's static mesh nodes baked into one mesh.
 //!
-//! **Pins.** The releases are rolling, so the shooter pins each ([`Bundle::pin_json`],
-//! `assets/*-kit.pin.json`): the tar's SHA-256 (checked by `scripts/fetch-robot-kit.sh`) and the
-//! bundle manifest's (checked here). A manifest pins every scene, resource and attachment by
-//! SHA-256 and length; a file that differs is refused, as is anything over [`MAX_FILE_BYTES`] or
-//! a load over [`MAX_TOTAL_BYTES`].
+//! **Pins.** A client is built with each kit's `export.ref.json` ([`Bundle::export_ref`]), which
+//! names the SHA-256 of the kit's manifest, and reads no other manifest: a page whose archives
+//! are of another build says so instead of drawing the wrong parts. A manifest pins every scene,
+//! resource and attachment by SHA-256 and length; a file that differs is refused, as is anything
+//! over [`MAX_FILE_BYTES`] or a load over [`MAX_TOTAL_BYTES`].
 //!
 //! **IDs.** Kit entries are keyed by the simulation's part and mod keys
 //! (`shooter_sim::robot::parts`, `BETA.mods`). Every kit key must be a catalog part or mod of
@@ -61,45 +61,45 @@ pub const DESCRIPTOR: &str = "socket-grid-descriptor";
 /// `schemas/socket-grid-kit-descriptor-v3.schema.json`: v2 plus each part's `locomotion` block).
 pub const LOCOMOTION_SCHEMA: &str = "socket-grid-kit-descriptor-v3";
 
-/// One pinned asset-tooling release the clients draw from.
+/// One kit of `assets/kits/` the clients draw from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Bundle {
-    /// `shooter-combat-robot`: the robot parts but the wheels and tracks.
+    /// `robot`: the robot parts but the wheels and tracks.
     Robot,
-    /// `shooter-weapons`: the weapons and their mods.
+    /// `weapons`: the weapons and their mods.
     Weapons,
-    /// `shooter-robot-locomotion`: the wheel and the track.
+    /// `locomotion`: the wheel and the track.
     Locomotion,
-    /// `shooter-arena`: the arena modules the kit-built maps are drawn from (`crate::arena_art`).
+    /// `arena`: the arena modules the kit-built maps are drawn from (`crate::arena_art`).
     Arena,
 }
 
 impl Bundle {
-    /// Every pinned kit.
+    /// Every drawn kit.
     pub const ALL: [Self; 4] = [Self::Robot, Self::Weapons, Self::Locomotion, Self::Arena];
     /// The kits the fighters are drawn from: one load, [`crate::robots::Robots`].
     pub const FIGHTERS: [Self; 3] = [Self::Robot, Self::Weapons, Self::Locomotion];
 
-    /// Its pin (`assets/robot-kit.pin.json`, `assets/weapon-kit.pin.json`,
-    /// `assets/locomotion-kit.pin.json`).
+    /// Its `export.ref.json` (`assets/kits/<name>/export.ref.json`), which names the SHA-256 of
+    /// the manifest this client was built with.
     #[must_use]
-    pub const fn pin_json(self) -> &'static str {
+    pub const fn export_ref(self) -> &'static str {
         match self {
-            Self::Robot => include_str!("../../../../assets/robot-kit.pin.json"),
-            Self::Weapons => include_str!("../../../../assets/weapon-kit.pin.json"),
-            Self::Locomotion => include_str!("../../../../assets/locomotion-kit.pin.json"),
-            Self::Arena => include_str!("../../../../assets/arena-kit.pin.json"),
+            Self::Robot => include_str!("../../../../assets/kits/robot/export.ref.json"),
+            Self::Weapons => include_str!("../../../../assets/kits/weapons/export.ref.json"),
+            Self::Locomotion => include_str!("../../../../assets/kits/locomotion/export.ref.json"),
+            Self::Arena => include_str!("../../../../assets/kits/arena/export.ref.json"),
         }
     }
 
-    /// The directory it is fetched into (`target/…` natively, beside the page in the browser).
+    /// Its name: its folder in `assets/kits/`, and `kits/<name>.kit.tar` beside the page.
     #[must_use]
-    pub const fn directory(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
-            Self::Robot => "robot-kit",
-            Self::Weapons => "weapon-kit",
-            Self::Locomotion => "locomotion-kit",
-            Self::Arena => "arena-kit",
+            Self::Robot => "robot",
+            Self::Weapons => "weapons",
+            Self::Locomotion => "locomotion",
+            Self::Arena => "arena",
         }
     }
 
@@ -174,32 +174,27 @@ pub fn stand_in(key: &str) -> Mat4 {
     }
 }
 
-/// `bundle`'s pinned manifest SHA-256 (hex).
+/// `bundle`'s pinned manifest SHA-256 (hex): the one its `export.ref.json` names.
 ///
 /// # Panics
 ///
-/// If the pin file is malformed (it is checked in by hand; the tests read it).
+/// As [`ref_sha256`].
 #[must_use]
 pub fn pinned_manifest(bundle: Bundle) -> String {
-    let pin: Json = serde_json::from_str(bundle.pin_json()).expect("a kit pin is JSON");
-    pin["manifestSha256"]
-        .as_str()
-        .expect("the pin names the manifest's SHA-256")
-        .to_owned()
+    ref_sha256(bundle.export_ref())
 }
 
-/// `bundle`'s pinned release tar SHA-256 (hex): the browser fetches the tar
-/// (`crate::robots::load`).
+/// The manifest SHA-256 (hex) that a kit's `export.ref.json` names.
 ///
 /// # Panics
 ///
-/// As [`pinned_manifest`].
+/// If the file is malformed (the kit's build writes it; the tests read it).
 #[must_use]
-pub fn pinned_tar(bundle: Bundle) -> String {
-    let pin: Json = serde_json::from_str(bundle.pin_json()).expect("a kit pin is JSON");
-    pin["sha256"]
+pub fn ref_sha256(export_ref: &str) -> String {
+    let json: Json = serde_json::from_str(export_ref).expect("a kit's export.ref.json is JSON");
+    json["sha256"]
         .as_str()
-        .expect("the pin names the tar's SHA-256")
+        .expect("export.ref.json names the manifest's SHA-256")
         .to_owned()
 }
 
@@ -290,14 +285,14 @@ impl Plan {
     ///
     /// As [`Plan::of`].
     pub fn checked(bundle: Bundle, manifest: &[u8], pin: &str) -> Result<Self, String> {
-        let name = bundle.directory();
+        let name = bundle.name();
         if manifest.len() > MAX_FILE_BYTES {
             return Err(format!("{name}: the manifest is too large"));
         }
         let hash = sha256(manifest);
         if hash != pin {
             return Err(format!(
-                "{name}: the manifest's SHA-256 is {hash}, pinned {pin} (refetch the kits with scripts/fetch-robot-kit.sh)"
+                "{name} kit: the manifest's SHA-256 is {hash}, pinned {pin} (this build was made with another assets/kits/{name}; rebuild it, a page with scripts/build-web.sh)"
             ));
         }
         let json: Json = serde_json::from_slice(manifest)
@@ -1760,7 +1755,6 @@ mod tests {
         assert!(!Bundle::Locomotion.holds("robot.leg"));
         for bundle in Bundle::ALL {
             assert_eq!(pinned_manifest(bundle).len(), 64);
-            assert_eq!(pinned_tar(bundle).len(), 64);
         }
     }
 

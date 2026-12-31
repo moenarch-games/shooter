@@ -1,5 +1,5 @@
 //! The robot builder (shooter#57, shooter#124) drawn offscreen through the client's own path,
-//! with the pinned kits (`scripts/fetch-robot-kit.sh`): the bench before the match, a part in
+//! with the kits of `assets/kits`: the bench before the match, a part in
 //! hand previewed on a socket it fits, snapping on a crowded face, a part in hand turned about
 //! each axis, a placement the rules refuse for a taken cell, a placement on a turned parent, a
 //! part selected again after placing, a selected weapon, the rail rack with its long rail

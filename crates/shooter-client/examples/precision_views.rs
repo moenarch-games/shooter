@@ -1,5 +1,5 @@
 //! Precision aim (shooter#132) drawn offscreen through the client's own camera, reticle and
-//! scope, with the pinned kits (`scripts/fetch-robot-kit.sh`), on an open floor with a tall wall
+//! scope, with the kits of `assets/kits`, on an open floor with a tall wall
 //! 15 m ahead:
 //!
 //! - `side-wall.ppm` and `corner.ppm` check alternative shoulder framing.

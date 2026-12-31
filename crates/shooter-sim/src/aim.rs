@@ -146,8 +146,8 @@ pub const CONVERGENCE_ANGLE: u16 = 1_820;
 
 /// Each weapon's muzzle in its glTF part frame (millimetres; the weapons kit's descriptor
 /// `anchors[]`: `muzzle`), and with a mod that has its own muzzle
-/// (the long barrel, on the weapon's `mod-muzzle` anchor) the mod's. From the pinned
-/// `shooter-weapons` kit (`assets/weapon-kit.pin.json`); `cargo test -p shooter-client --test
+/// (the long barrel, on the weapon's `mod-muzzle` anchor) the mod's. From the
+/// `weapons` kit (`assets/kits/weapons`); `cargo test -p shooter-client --test
 /// robots` holds it against the kit. The blade has none.
 pub const MUZZLE_ANCHORS_MM: [(Weapon, Option<ModId>, [i32; 3]); 13] = [
     (Weapon::EnergyRifle, None, [0, 310, 0]),

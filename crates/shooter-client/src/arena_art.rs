@@ -1,5 +1,5 @@
-//! The kit-built arenas drawn from asset-tooling's arena kit (release `shooter-arena`, pinned in
-//! `assets/arena-kit.pin.json`): every module's intact and broken mesh and the kit's one
+//! The kit-built arenas drawn from the arena kit (`kits/arena.ts`, committed in
+//! `assets/kits/arena`): every module's intact and broken mesh and the kit's one
 //! material uploaded once ([`ArenaArt::new`]), then an arena's placements
 //! (`shooter_sim::Arena::placements`, from which the simulation derives its collision) drawn as
 //! instances of them where the simulation puts them, and its floor laid with the kit's 2 m floor
