@@ -510,6 +510,7 @@ impl Reticle {
                 mount: shift(muzzle.mount),
                 at: shift(muzzle.at),
                 axis: muzzle.axis,
+                swivels: muzzle.swivels,
             })
         };
         let others = || aiming.others.iter().map(|(slot, parts)| (*slot, parts));
@@ -1023,6 +1024,7 @@ mod tests {
             mount: [0.0, 110.0, 10.0],
             at: [0.0, 110.0, 25.0],
             axis: Some([0.0, 0.0, 1.0]),
+            swivels: false,
         };
         let enemy = [0.0, 90.0, 1_000.0];
         let build = shooter_sim::Assembly::default();
@@ -1208,6 +1210,7 @@ mod tests {
             mount: [0.0, 110.0, 10.0],
             at: [0.0, 110.0, 25.0],
             axis: Some([0.0, 0.0, 1.0]),
+            swivels: false,
         };
         // The reticle 6 m up the wall 10 m ahead: 30° above the gun's mount.
         let (yaw, pitch) = aim::at(Some(&world), eye, [0.0, 700.0, 1_000.0]);

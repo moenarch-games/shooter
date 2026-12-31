@@ -230,6 +230,12 @@ impl Weapon {
         }
     }
 
+    /// Whether its muzzle turns freely toward the target ([`crate::aim::Muzzle::swivels`]).
+    #[must_use]
+    pub const fn swivels(self) -> bool {
+        matches!(self.delivery(), Delivery::Liquid(_))
+    }
+
     /// Whether it fires every tick the trigger is held (a beam or a flame, not single shots).
     #[must_use]
     pub const fn continuous(self) -> bool {

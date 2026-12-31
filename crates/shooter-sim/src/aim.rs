@@ -39,7 +39,7 @@ use crate::damage::Hitboxes;
 use crate::physics::{BodyId, World};
 use crate::robot::{Assembly, BETA, Joint, Kind, LONG_BARREL, ModId, PartId};
 use crate::trig::{self, TRIG_ONE};
-use crate::weapons::{self, Delivery, Instance, MAX_PITCH, Trace, Weapon};
+use crate::weapons::{self, Instance, MAX_PITCH, Trace, Weapon};
 
 /// Workshop assemblies use ordinary joints, so their geometry, damage and bindings
 /// survive a save or a snapshot without an additional type on the wire.
@@ -384,9 +384,11 @@ pub struct Muzzle {
     /// The way its barrel points as mounted (a unit vector: the part's own +Z, out of the face
     /// it is mounted on, turned with every joint that carries it), for a gun: its shots converge
     /// on the target only within [`CONVERGENCE_COS`] of it ([`aimed`]). `None` turns freely
-    /// toward the target: the grapple module's hook (its own contract, shooter#104) and a
-    /// sprayer's nozzle, whose jet lands where it is aimed ([`crate::liquid`]).
+    /// toward the target: the grapple module's hook (its own contract, shooter#104).
     pub axis: Option<[f32; 3]>,
+    /// A sprayer's nozzle: it turns freely toward the target, too, whatever way the gun points,
+    /// for its jet lands where it is aimed ([`crate::liquid`]).
+    pub swivels: bool,
 }
 
 /// The muzzle of the weapon copy `instance` of `build` in `parts` (its connected parts where
@@ -419,8 +421,8 @@ pub fn muzzle(build: &Assembly, parts: &Hitboxes, instance: Instance) -> Option<
         Some(Muzzle {
             mount: part.center,
             at,
-            axis: (weapon.gun() && !matches!(weapon.delivery(), Delivery::Liquid(_)))
-                .then_some(part.axes[weapon.barrel()]),
+            axis: weapon.gun().then_some(part.axes[weapon.barrel()]),
+            swivels: weapon.swivels(),
         })
     })
 }
@@ -435,6 +437,7 @@ pub fn hilt(build: &Assembly, parts: &Hitboxes, blade: Instance, eye: [f32; 3]) 
             mount: eye,
             at: part.center,
             axis: None,
+            swivels: false,
         })
     })
 }
@@ -637,18 +640,19 @@ pub fn aim_for_muzzles<'a>(
         let ((yaw, pitch), reach) = match muzzle.axis {
             // A gun converges on the target only within its cone about its mount; past it the shot
             // flies along the mount (Atlas D2.i123.8).
-            Some(axis) => {
+            Some(axis) if !muzzle.swivels => {
                 if converges(axis, toward) {
                     (angles(toward).unwrap_or((yaw, pitch)), Reach::Target)
                 } else {
                     (angles(axis).unwrap_or((yaw, pitch)), Reach::Mount)
                 }
             }
-            // The grapple's hook turns freely toward a target ahead, else along the aim.
-            None if dot(toward, forward) > 1.0 => {
+            // The grapple's hook and a sprayer's nozzle turn freely toward a target ahead, else
+            // along the aim.
+            _ if dot(toward, forward) > 1.0 => {
                 (angles(toward).unwrap_or((yaw, pitch)), Reach::Target)
             }
-            None => ((yaw, pitch), Reach::Target),
+            _ => ((yaw, pitch), Reach::Target),
         };
         Shot {
             target,
@@ -1003,6 +1007,7 @@ mod tests {
                 mount: [x, 100., 0.],
                 at: [x, 100., 40.],
                 axis: Some([0., 0., 1.]),
+                swivels: false,
             })
         };
         let left = aim(gun(50.));

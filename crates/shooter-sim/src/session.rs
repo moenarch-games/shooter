@@ -4100,6 +4100,7 @@ impl Session {
                             mount: from,
                             at: from,
                             axis: me.muzzle(instance).and_then(|muzzle| muzzle.axis),
+                            swivels: weapon.swivels(),
                         };
                         // Strayed as its own shot strayed, as the host strays it (shooter#133).
                         let (yaw, pitch) = me
