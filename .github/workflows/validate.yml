@@ -103,6 +103,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the browser client
         run: cargo check -p shooter-client --lib --target wasm32-unknown-unknown --locked
+      # Pages builds with it: moving the engine pin can need another WebGL 2 package.
+      - name: Check the WebGL 2 package against the engine
+        run: scripts/fetch-webgl.sh
 
   merge-ready:
     name: merge-ready
