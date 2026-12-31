@@ -242,7 +242,7 @@ const WEAPONS: usize = Weapon::ALL.len();
 
 pub struct Effects {
     rail: laser::Beams,
-    pub(crate) acid: crate::acid::AcidView,
+    pub acid: crate::acid::AcidView,
     beams: laser::Beams,
     tracers: laser::Beams,
     shot: laser::Beams,

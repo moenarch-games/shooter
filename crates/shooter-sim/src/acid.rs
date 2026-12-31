@@ -19,12 +19,15 @@ const DRYING: f32 = 2.0;
 /// How fast it leaves the nozzle, units a second: it reaches about six metres on level ground.
 const SPEED: f32 = 783.0;
 const DT: f64 = 1.0 / 60.0;
-/// A droplet: cubic metres, and as a ball (units).
-const DROPLET: f32 = 0.000_25;
-pub const DROPLET_UNITS: f32 = 3.9;
+/// How thick it is, m²/s: the higher, the slower it runs, spreads and drains. Water has 1e-6, olive
+/// oil 1e-4, honey 7e-3; at 5e-4 it runs down a wall at 0.9 m/s.
+const VISCOSITY: f32 = 5e-4;
+/// A droplet, one a tick: cubic metres (60 litres a second), and as a ball (units).
+const DROPLET: f32 = 0.001;
+pub const DROPLET_UNITS: f32 = 6.2;
 /// Metres deep that it lies, and from the middle of the widest puddle to its rim.
-const FILM: f32 = 0.008;
-const WIDEST: f32 = 0.4;
+const FILM: f32 = 0.012;
+const WIDEST: f32 = 0.7;
 /// The most puddles, past which the oldest go: four sprayers at it without a pause.
 const PUDDLES: usize = 128;
 /// How high above it a part is still in it (units).
@@ -63,6 +66,7 @@ pub struct Splash {
 /// A droplet in the air, to draw (units).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drop {
+    pub id: u32,
     pub position: [f32; 3],
     /// Units a second.
     pub velocity: [f32; 3],
@@ -84,8 +88,11 @@ pub struct Pool {
 pub struct Puddle {
     pub id: u32,
     pub pool: Pool,
-    /// How deep it stands (units).
+    /// How it slides (units a second), and how deep it stands (units).
+    pub velocity: [f32; 3],
     pub depth: f32,
+    /// Seconds since the newest of it left the nozzle.
+    pub age: f32,
     /// 1, falling to 0 as it dries up.
     pub left: f32,
 }
@@ -107,7 +114,7 @@ impl Acid {
     #[must_use]
     pub fn new(world: &World) -> Self {
         let config = LiquidConfig {
-            friction: 10.0,
+            viscosity: VISCOSITY,
             film: FILM,
             widest: WIDEST,
             lasts: LIFE,
@@ -148,7 +155,7 @@ impl Acid {
             position: vector(from),
             velocity: vector(direction.map(|d| d * SPEED)),
             radius: 2.0,
-            spread: 0.02,
+            spread: 0.012,
             rate: 60.0,
             volume: DROPLET,
             tag: slot as u32 & 0xff,
@@ -270,7 +277,7 @@ impl Acid {
         for pool in pools {
             let near = |p: Vector| {
                 let gap: f32 = (0..3).map(|i| (array(p)[i] - pool.at[i]).powi(2)).sum();
-                gap < (200.0 * WIDEST).powi(2)
+                gap < (140.0 * WIDEST).powi(2)
             };
             if self.liquid.puddles().iter().any(|p| near(p.point))
                 || self.liquid.droplets().iter().any(|d| near(d.position))
@@ -293,6 +300,7 @@ impl Acid {
     /// Every droplet in the air, to draw.
     pub fn drops(&self) -> impl Iterator<Item = Drop> {
         self.liquid.droplets().iter().map(|d| Drop {
+            id: d.id,
             position: array(d.position),
             velocity: array(d.velocity),
             owner: owner(d.tag),
@@ -309,22 +317,74 @@ impl Acid {
                 normal: array(p.normal),
                 radius: p.radius,
             },
+            velocity: array(p.velocity),
             depth: p.depth,
+            age: p.age,
             left: left(p.age),
         })
     }
 }
 
+/// Whether nothing of the arena stands between a puddle's middle `at` and `to`, along the surface
+/// of `normal`: a puddle is a disc, and a wall thinner than it holds it in.
+#[must_use]
+pub fn reaches(world: &World, at: [f32; 3], normal: [f32; 3], to: [f32; 3]) -> bool {
+    let (at, normal) = (vector(at), vector(normal));
+    let way = vector(to) - at;
+    let way = way - normal * way.dot(normal);
+    if way.length() < 1.0 {
+        return true;
+    }
+    let ray = RayCast::new(at + normal * 3.0, way);
+    (world.engine())
+        .cast_ray_first(ray, crate::physics::scenery_filter())
+        .is_ok_and(|hit| hit.is_none())
+}
+
 /// The arena's surface at `at`, looked at from above it along `normal`, and its own normal there;
 /// `None` past an edge or inside a wall. A puddle is a disc, the arena under it may not be.
-#[must_use]
-pub fn surface(world: &World, at: [f32; 3], normal: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
+fn surface(world: &World, at: [f32; 3], normal: [f32; 3]) -> Option<([f32; 3], [f32; 3])> {
     let (at, normal) = (vector(at), vector(normal));
     let ray = RayCast::new(at + normal * 4.0, normal * -8.0);
     let hit = (world.engine())
         .cast_ray_first(ray, crate::physics::scenery_filter())
         .ok()??;
     (!hit.starts_overlapping).then(|| (array(hit.point), array(hit.normal)))
+}
+
+/// Where acid that spreads over the arena from a puddle's middle `at`, on a surface of `normal`,
+/// to `to` lies, and the arena's normal there: at the foot of a wall or slope it runs out over the
+/// floor. `None` past an edge or a wall it would have to climb.
+#[must_use]
+pub fn spreads(
+    world: &World,
+    at: [f32; 3],
+    normal: [f32; 3],
+    to: [f32; 3],
+) -> Option<([f32; 3], [f32; 3])> {
+    let (from, up) = (vector(at) + vector(normal) * 3.0, vector(normal));
+    let way = vector(to) - vector(at);
+    let way = way - up * way.dot(up);
+    if way.length() < 1.0 {
+        return surface(world, to, normal);
+    }
+    let filter = crate::physics::scenery_filter();
+    let Some(hit) = (world.engine())
+        .cast_ray_first(RayCast::new(from, way), filter)
+        .ok()?
+    else {
+        return surface(world, to, normal);
+    };
+    // Turned about the crease: what ran along it still does, the rest runs away from the foot.
+    let rest = way * (1.0 - hit.fraction);
+    let away = (up - hit.normal * up.dot(hit.normal)).unit();
+    let across = rest.dot(hit.normal) / away.dot(up).max(1e-3);
+    let along = rest - hit.normal * rest.dot(hit.normal);
+    let along = along - away * along.dot(away) + away * across.abs();
+    if hit.starts_overlapping || along.1 > 0.05 * rest.length() {
+        return None;
+    }
+    surface(world, array(hit.point + along), array(hit.normal))
 }
 
 #[cfg(test)]
@@ -352,10 +412,10 @@ mod tests {
         }
         assert_eq!(acid.drops().count(), 0, "all on the floor");
         let pools = acid.pools();
-        // 15 litres 8 mm deep: 1.9 m², where √(2 · 1.5 m / g) at 7.83 m/s ends, 4.3 m away.
-        assert!((4..13).contains(&pools.len()), "{pools:?}");
+        // 60 litres 12 mm deep: 5 m², about where √(2 · 1.5 m / g) at 7.83 m/s ends, 4.3 m away.
+        assert!((3..10).contains(&pools.len()), "{pools:?}");
         for pool in &pools {
-            assert!((330.0..530.0).contains(&pool.at[2]), "{pool:?}");
+            assert!((180.0..680.0).contains(&pool.at[2]), "{pool:?}");
             assert!(pool.radius > 5.0 && pool.at[1].abs() < 0.1, "{pool:?}");
         }
         for _ in 0..LIFE_TICKS {
@@ -396,6 +456,29 @@ mod tests {
     }
 
     #[test]
+    fn a_puddle_folds_at_the_foot_of_a_wall_and_does_not_go_through_or_up_it() {
+        let mut world = floor();
+        // A wall 20 cm thick, 1 m high, its face at x = 100.
+        world
+            .add_body(RigidBody::fixed(
+                BodyId(2),
+                Vec3i::new(110, 50, 0),
+                Vec3i::new(10, 50, 300),
+            ))
+            .unwrap();
+        let (up, face) = ([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]);
+        let low = [100.0, 20.0, 0.0];
+        // 50 down the wall from 20 above the floor: 30 out over it.
+        let (at, normal) = spreads(&world, low, face, [100.0, -30.0, 10.0]).unwrap();
+        assert!(normal[1] > 0.99 && at[1].abs() < 0.1, "{at:?} {normal:?}");
+        assert!((60.0..75.0).contains(&at[0]), "{at:?}");
+        let beside = [80.0, 0.0, 0.0];
+        assert_eq!(spreads(&world, beside, up, [140.0, 0.0, 0.0]), None);
+        assert!(!reaches(&world, beside, up, [140.0, 0.0, 0.0]));
+        assert!(reaches(&world, beside, up, [40.0, 0.0, 0.0]));
+    }
+
+    #[test]
     fn a_client_that_joins_finds_the_pools() {
         let world = floor();
         let mut host = Acid::new(&world);
@@ -411,7 +494,7 @@ mod tests {
         let (there, here) = (host.pools(), late.pools());
         assert!(!here.is_empty());
         for pool in &there {
-            let near = |p: &Pool| libm::hypotf(p.at[0] - pool.at[0], p.at[2] - pool.at[2]) < 90.0;
+            let near = |p: &Pool| libm::hypotf(p.at[0] - pool.at[0], p.at[2] - pool.at[2]) < 98.0;
             assert!(here.iter().any(near), "{pool:?} in {here:?}");
         }
         // What it has it is not given twice.
