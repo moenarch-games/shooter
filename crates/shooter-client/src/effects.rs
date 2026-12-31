@@ -174,6 +174,45 @@ fn trail(color: Vec3, capacity: u32, seed: u32, size: f32, life: f32) -> Emitter
     }
 }
 
+/// The vapour acid gives off where it eats.
+fn vapour() -> Emitter {
+    let colour = Vec4::new;
+    Emitter {
+        accel: Vec3::Y * 0.5,
+        size_over_life: Some(Gradient::new(vec![
+            (0.0, Vec2::splat(0.04)),
+            (0.3, Vec2::splat(0.13)),
+            (1.0, Vec2::splat(0.32)),
+        ])),
+        color_over_life: Some(ColorOverLife {
+            gradient: Gradient::new(vec![
+                (0.0, colour(0.62, 0.85, 0.30, 0.0)),
+                (0.12, colour(0.66, 0.82, 0.42, 0.34)),
+                (0.5, colour(0.62, 0.68, 0.52, 0.18)),
+                (1.0, colour(0.6, 0.62, 0.58, 0.0)),
+            ]),
+            blend: ColorBlend::Overwrite,
+        }),
+        blend: ParticleBlend::Alpha,
+        ..burst_emitter(
+            1_024,
+            71,
+            vec![
+                InitModifier::PositionSphere {
+                    center: Vec3::ZERO,
+                    radius: 0.03,
+                    dimension: ShapeDimension::Volume,
+                },
+                InitModifier::Velocity(Value::Uniform {
+                    min: Vec3::new(-0.12, 0.15, -0.12),
+                    max: Vec3::new(0.12, 0.5, 0.12),
+                }),
+                InitModifier::Lifetime(Value::Uniform { min: 0.5, max: 1.1 }),
+            ],
+        )
+    }
+}
+
 /// A short-lived point light.
 #[derive(Clone, Copy, Debug)]
 struct Flash {
@@ -201,6 +240,7 @@ pub struct Effects {
     trail: [EmitterId; WEAPONS],
     impact: EmitterId,
     flame: EmitterId,
+    vapour: EmitterId,
     blasts: blast::Blasts,
     flight: flight::Flight,
     /// This tick's rockets: the muzzle each left (metres) and which way.
@@ -311,6 +351,7 @@ impl Effects {
                 [2.0, 7.0],
             )),
             flame: world.add_emitter(&flame(61)),
+            vapour: world.add_soft_emitter(&vapour(), &blast::puff()),
             blasts: blast::Blasts::new(world),
             flight: flight::Flight::default(),
             launched: Vec::new(),
@@ -695,6 +736,14 @@ impl Effects {
         let face = self.decals.nearest_face(at, 1.0);
         let against = face.map(|(spot, normal, _)| (spot, normal));
         self.blasts.blast(world, at, reach, against);
+    }
+
+    /// A wisp of vapour at each of `points` (metres), where acid eats
+    /// ([`crate::robots::corrosion::Clinging`]).
+    pub fn fizz<'a>(&mut self, world: &mut World, points: impl IntoIterator<Item = &'a Vec3>) {
+        for &point in points {
+            world.burst(self.vapour, 1, Mat4::from_translation(point));
+        }
     }
 
     /// Runs what moves between ticks on, `seconds` after the last frame.

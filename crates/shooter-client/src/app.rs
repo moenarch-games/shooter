@@ -214,6 +214,8 @@ pub struct App {
     arena_inbox: KitInbox,
     /// Shots and deaths per slot, for the robots' poses.
     tracker: Tracker,
+    /// What acid has done to each fighter's parts, to draw.
+    corrosion: robots::corrosion::Corrosion,
     /// This frame's ticks' events, rockets and pellets, whose effects start once the robots are
     /// posed (shots are drawn from their weapons' muzzles).
     pending: Vec<Pending>,
@@ -457,6 +459,7 @@ impl App {
             #[cfg(target_arch = "wasm32")]
             arena_inbox: fetch_kit(&[robots::kit::Bundle::Arena]),
             tracker: Tracker::default(),
+            corrosion: Default::default(),
             pending: Vec::new(),
             glows: vec![0.0; usize::from(u8::MAX)],
             swings: vec![f32::INFINITY; usize::from(u8::MAX)],
@@ -1072,6 +1075,7 @@ impl App {
         self.shown = HudText::default();
         self.board = false;
         self.tracker = Tracker::default();
+        self.corrosion = Default::default();
         self.pending.clear();
         self.glows.fill(0.0);
         self.swings.fill(f32::INFINITY);
@@ -1330,6 +1334,7 @@ impl App {
             kit_status: Some(KIT_LOADING.to_owned()),
             arena_art: None,
             tracker: Tracker::default(),
+            corrosion: Default::default(),
             pending: Vec::new(),
             glows: vec![0.0; usize::from(u8::MAX)],
             swings: vec![f32::INFINITY; usize::from(u8::MAX)],
@@ -2429,6 +2434,8 @@ impl App {
         }
         self.tracker
             .tick(&tick.events, local, tick.report.volley.shots(), seconds);
+        let world = self.game.as_ref().and_then(Game::world);
+        self.corrosion.tick(&tick.events, world, seconds);
         if tick
             .report
             .volley
@@ -2889,6 +2896,7 @@ impl App {
             let frame = robots::track::rest_frame(&me.build, at, forward);
             self.tracker
                 .parts(me.slot, &me.build, &me.parts, frame, game.world());
+            self.corrosion.parts(me.slot, &me.build, &me.parts);
             if view.center.is_some() {
                 let moved = Vec3::from(self.center) - Vec3::from(self.previous_center);
                 let (fired, tube) = self.tracker.fired(me.slot);
@@ -2962,6 +2970,7 @@ impl App {
                     frame,
                     game.world(),
                 );
+                (self.corrosion).parts(fighter.slot, &fighter.build, &fighter.parts);
                 let (fired, tube) = self.tracker.fired(fighter.slot);
                 robot_views.push(RobotView {
                     slot: fighter.slot,
@@ -3128,6 +3137,7 @@ impl App {
                     frames: frames.as_ref(),
                     detached,
                     damaged,
+                    corroded: self.corrosion.slot(view.slot),
                 },
                 ..*view
             })
@@ -3244,6 +3254,8 @@ impl App {
                 snapshot.map_or(&[], |s| s.scenery.as_slice()),
                 self.pending.iter().flat_map(|tick| &tick.events),
             );
+            let fizz = drawn.iter().flat_map(|robot| &robot.clinging.fizz);
+            effects.fizz(&mut gpu.world, fizz);
             let ticks = self.pending.len();
             // The robots as the newest snapshot has them: what acid meets.
             let robots: Vec<_> = snapshot
@@ -3261,6 +3273,7 @@ impl App {
                     })
                 })
                 .collect();
+            self.corrosion.drawn();
             for tick in self.pending.drain(..) {
                 effects.play(&mut gpu.world, &tick.events, muzzle);
                 if let Some(arena) = game.world() {
@@ -3273,7 +3286,10 @@ impl App {
                 && let Some(arena) = game.world()
             {
                 let pools = snapshot.map_or(&[][..], |s| s.acid.as_slice());
-                effects.acid.draw(&mut gpu.world, arena, pools);
+                let clinging = drawn
+                    .iter()
+                    .flat_map(|robot| robot.clinging.acid.iter().copied());
+                effects.acid.draw(&mut gpu.world, arena, pools, clinging);
             }
         }
         for robot in &drawn {

@@ -27,6 +27,7 @@ use shooter_sim::{MapId, Mode, Session};
 use std::fmt;
 
 const MAGIC: &[u8; 4] = b"SHRP";
+/// 52: wire-61 rules: acid lands where it is aimed.
 /// 51: wire-60 rules: more and thicker acid.
 /// 50: wire-59 rules: acid is a liquid.
 /// 49: wire-58 inputs and rules: the view, standing refills, contact speed, blades, acid, bounds.
@@ -98,7 +99,7 @@ const MAGIC: &[u8; 4] = b"SHRP";
 /// robot's part healths, part hits and detachments); 7 carried wire 12 (shared energy charge,
 /// batteries, no heat), 6 wire 11 (robot builds as socket-grid component trees), 5 wire 10
 /// (module pickups), 4 wire 9 (robot builds with weapon mods).
-const FORMAT: u8 = 51;
+const FORMAT: u8 = 52;
 /// The magic, the format byte, the seed and the slot count; the map and the handling follow.
 const HEADER_BYTES: usize = MAGIC.len() + 1 + 8 + 1;
 /// The handling's knobs in the header, each a u16 big-endian in [`Handling::NAMES`]' order

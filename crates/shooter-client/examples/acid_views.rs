@@ -93,7 +93,7 @@ fn main() -> Result<(), String> {
             let start = std::time::Instant::now();
             acid.flow(&world, Some(place.map), &[]);
             let run = start.elapsed();
-            acid.draw(&mut gpu.world, &world, &[]);
+            acid.draw(&mut gpu.world, &world, &[], []);
             took[0].push(run);
             took[1].push(start.elapsed() - run);
             if SEEN.contains(&tick) {

@@ -3,6 +3,7 @@
 //! its weapons' mods, rebuilt when its build changes and posed every frame ([`super::pose`]).
 
 mod cursor;
+use super::corrosion::{Clinging, Coat, Surface};
 use super::detail::{self, Levels};
 use super::kit::{Bundle, KitData, KitMaterial};
 use super::model::Model;
@@ -75,6 +76,8 @@ pub struct Drawn {
     pub blades: Vec<(PartId, Vec3)>,
     /// Its attached weapons' muzzles, where their shots are drawn from.
     pub muzzles: Vec<Muzzle>,
+    /// The acid on it.
+    pub clinging: Clinging,
 }
 
 struct SlotRobot {
@@ -93,6 +96,7 @@ struct SlotRobot {
     paint: Vec3,
     /// Its weapons' transitions, from its first frame.
     memory: Option<Memory>,
+    coat: Coat,
 }
 
 /// A drop location is on the floor, while a weapon's origin is its mount.
@@ -233,6 +237,8 @@ pub struct Robots {
     dock_meshes: super::dock::Meshes,
     kit: KitData,
     meshes: Vec<Levels>,
+    /// Where acid clings to each of them.
+    surfaces: Vec<Surface>,
     shells: HashMap<String, Levels>,
     shell_material: usize,
     finishes: Finishes,
@@ -397,6 +403,10 @@ impl Robots {
         let dock_meshes = super::dock::Meshes::upload(world, &mut panels)?;
         // Electric and combustion builds share each size's two castings.
         // Flat chassis already use the small model turned on its side.
+        let castings: HashMap<String, Surface> = (panels.iter())
+            .filter(|(key, _)| key.starts_with("robot.chassis."))
+            .map(|(key, mesh)| (key.clone(), Surface::of(mesh)))
+            .collect();
         let mut shells: HashMap<_, _> = panels
             .into_iter()
             .map(|(key, mesh)| {
@@ -417,12 +427,14 @@ impl Robots {
         }
         kit.entries.extend(damaged);
         let mut meshes = Vec::with_capacity(kit.entries.len());
+        let mut surfaces = Vec::with_capacity(kit.entries.len());
         for entry in &mut kit.entries {
             let mesh = if entry.key.starts_with("robot.chassis.") {
                 let mut key = entry.key.replace(".combustion.", ".");
                 if entry.variant == "damaged" {
                     key.push_str(".damaged");
                 }
+                surfaces.push(castings.get(&key).cloned().unwrap_or_default());
                 *shells
                     .get(&key)
                     .ok_or_else(|| format!("missing chassis mesh {key}"))?
@@ -433,6 +445,7 @@ impl Robots {
                     _ => entry.key.clone(),
                 };
                 let mesh = Levels::upload(world, &key, &entry.mesh);
+                surfaces.push(Surface::of(&entry.mesh));
                 if entry.variant != super::kit::VARIANTS[0]
                     || !shooter_sim::robot::BETA.parts.iter().any(|part| {
                         part.asset.key == entry.key
@@ -478,6 +491,7 @@ impl Robots {
             shells,
             shell_material,
             meshes,
+            surfaces,
             finishes: Finishes {
                 sources: materials,
                 painted,
@@ -723,6 +737,7 @@ impl Robots {
             mods,
             paint: colourway(slot),
             memory: None,
+            coat: Coat::default(),
         }
     }
 
@@ -793,7 +808,22 @@ impl Robots {
                 .memory
                 .get_or_insert_with(|| Memory::settled(&view.state));
             memory.advance(&view.state, seconds);
-            let posed = pose::pose(&robot.model, &self.kit, &view.state, &view.parts, memory);
+            let mut posed = pose::pose(&robot.model, &self.kit, &view.state, &view.parts, memory);
+            let corroded = view.parts.corroded;
+            if let Some(corroded) = corroded {
+                corroded.sag(&robot.model, &mut posed);
+            }
+            let mut clinging = robot.coat.advance(
+                corroded,
+                &robot.model,
+                &posed.parts,
+                |part| &self.surfaces[robot.model.parts[part].entry],
+                seconds,
+            );
+            if world.unseen {
+                clinging = Clinging::default();
+            }
+            let eaten = |id| corroded.map_or(Vec3::ONE, |corroded| corroded.tint(id));
             let highlight = |id| {
                 if ghost == Some((view.slot, id)) {
                     Some(self.ghost_material)
@@ -833,7 +863,7 @@ impl Robots {
                 } else {
                     None
                 };
-                own.map_or_else(
+                let (material, tint) = own.map_or_else(
                     || {
                         let index = part.material;
                         (
@@ -842,7 +872,8 @@ impl Robots {
                         )
                     },
                     |material| (material, Vec3::ONE),
-                )
+                );
+                (material, tint * eaten(id))
             };
             let mut magnet = None;
             for (((part, posed_part), (instance, skin)), cycle) in robot
@@ -903,6 +934,7 @@ impl Robots {
                             deck,
                             hook: hook.map(|(at, _)| at),
                             highlight: highlight(part.id),
+                            tint: eaten(part.id),
                         },
                     );
                     continue;
@@ -945,6 +977,9 @@ impl Robots {
                     .place_tinted(world, *instance, placed, detail, tint);
             }
             for &(host, shell) in &robot.shells {
+                let under = (robot.instances.iter().zip(&robot.model.parts))
+                    .find(|((instance, _), _)| *instance == host)
+                    .map_or(Vec3::ONE, |(_, part)| eaten(part.id));
                 let host = world.instance(host);
                 let mut placed = world.instance(shell);
                 placed.world_from_local = host.world_from_local;
@@ -956,7 +991,7 @@ impl Robots {
                 } else {
                     let index = self.shell_material;
                     placed.material = finishes.get(world, index, placed.skin.is_some(), glow);
-                    finishes.tint(index, paint, glow)
+                    finishes.tint(index, paint, glow) * under
                 };
                 world.set_instance_visible(shell, placed, true, tint);
             }
@@ -991,6 +1026,7 @@ impl Robots {
                     .map(|(part, posed)| (part.id, posed.world_from_local.w_axis.truncate()))
                     .collect(),
                 muzzles: posed.muzzles,
+                clinging,
             });
         }
         world.unseen = false;

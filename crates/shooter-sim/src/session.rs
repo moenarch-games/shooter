@@ -1282,6 +1282,21 @@ const ACID_SPLASH_DAMAGE: i32 = 1;
 /// What acid on the ground takes from every part in it, each half second (provisional).
 const ACID_POOL_DAMAGE: i32 = 8;
 
+/// The way an acid sprayer's jet leaves `from` to land where its own line along the Q16
+/// `direction` first meets something ([`crate::acid::launch`]).
+fn lob<'a>(
+    world: &World,
+    from: [f32; 3],
+    direction: [i32; 3],
+    owner: BodyId,
+    fighters: impl IntoIterator<Item = (usize, &'a Hitboxes)>,
+) -> [f32; 3] {
+    let scenery = |body| slot_of(body).is_none();
+    let reach = crate::acid::REACH_UNITS;
+    let sight = aim::sight(world, from, direction, reach, owner, scenery, fighters);
+    crate::acid::launch(from, sight.end).unwrap_or_else(|| aim::unit(direction))
+}
+
 /// The jet an acid sprayer at `from` throws along the unit `direction`: its first metre. The
 /// rest is the liquid's ([`crate::acid`]).
 fn jet(from: [f32; 3], direction: [f32; 3]) -> Event {
@@ -4177,7 +4192,10 @@ impl Session {
                                     struck: flame.hit.is_some(),
                                 })
                             }
-                            Delivery::Acid => Some(jet(from, aim::unit(aimed))),
+                            Delivery::Acid => {
+                                let way = lob(&self.world, from, aimed, owner, fighters());
+                                Some(jet(from, way))
+                            }
                             _ => None,
                         };
                     }
@@ -4393,7 +4411,11 @@ impl Session {
                     }));
                 }
             }
-            Delivery::Acid => self.spray(slot, from, direction)?,
+            Delivery::Acid => {
+                let others = seen.iter().map(|(other, _, parts)| (*other, parts));
+                let way = lob(&self.world, from, direction, body, others);
+                self.spray(slot, from, way)?;
+            }
             // Still igniting: the muzzle glows, nothing burns yet.
             Delivery::Flame { .. } if !self.fighters[slot].arsenal.ignited() => {}
             Delivery::Flame { damage } => self.burn(slot, weapon, from, direction, damage)?,
@@ -4599,9 +4621,8 @@ impl Session {
         &mut self,
         slot: usize,
         from: [f32; 3],
-        direction: [i32; 3],
+        direction: [f32; 3],
     ) -> Result<(), PhysicsError> {
-        let direction = aim::unit(direction);
         self.events.push(jet(from, direction));
         self.acid
             .as_mut()

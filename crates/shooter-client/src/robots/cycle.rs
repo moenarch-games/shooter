@@ -253,6 +253,7 @@ pub(super) struct Placement {
     pub deck: Option<Mat4>,
     pub hook: Option<Vec3>,
     pub highlight: Option<MaterialId>,
+    pub tint: Vec3,
 }
 impl Mounted {
     pub fn pieces(&self) -> impl Iterator<Item = (InstanceId, &'static MeshData)> + '_ {
@@ -300,6 +301,7 @@ impl Mounted {
                 deck: None,
                 hook: None,
                 highlight: None,
+                tint: Vec3::ONE,
             },
         );
     }
@@ -356,7 +358,9 @@ impl Mounted {
             if let Some(material) = placement.highlight {
                 instance.material = material;
             }
-            levels.bounds.place(world, id, instance, placement.view);
+            levels
+                .bounds
+                .place_tinted(world, id, instance, placement.view, placement.tint);
         }
     }
 }

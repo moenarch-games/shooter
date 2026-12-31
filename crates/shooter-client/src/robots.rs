@@ -5,8 +5,10 @@
 //! ([`model`]), posed every frame where the simulation has its mechanical robot's bodies
 //! ([`frames`], [`pose`]; its weapons' states and glow channels in [`weapon`]) and drawn in
 //! render-engine's world ([`draw`]). Every catalog part is a kit model; a legged robot moving
-//! sideways steps in place, as its simulated legs do (shooter#54).
+//! sideways steps in place, as its simulated legs do (shooter#54). What acid does to its parts is
+//! [`corrosion`].
 
+pub mod corrosion;
 pub(crate) mod cycle;
 mod cycle_data;
 pub(crate) mod detail;

@@ -257,6 +257,8 @@ pub struct PartStates<'a> {
     pub detached: &'a [(PartId, Mat4)],
     /// Parts drawn in their damaged variant, where the kit has one.
     pub damaged: &'a [PartId],
+    /// What acid has done to its parts.
+    pub corroded: Option<&'a super::corrosion::Corroded>,
 }
 
 /// One part as drawn this frame.

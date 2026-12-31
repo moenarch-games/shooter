@@ -16,8 +16,12 @@ pub const LIFE_TICKS: u32 = 660;
 /// Seconds of that, and the last ones, in which it dries up.
 const LIFE: f32 = 11.0;
 const DRYING: f32 = 2.0;
-/// How fast it leaves the nozzle, units a second: it reaches about six metres on level ground.
-const SPEED: f32 = 783.0;
+/// How fast it leaves the nozzle, units a second.
+const SPEED: f32 = 1_600.0;
+/// How far off it still lands where the sprayer aims ([`launch`]), units; past that it falls short.
+pub const REACH_UNITS: i32 = 1_200;
+/// Units a second, each second.
+const GRAVITY: f32 = 981.0;
 const DT: f64 = 1.0 / 60.0;
 /// How thick it is, m²/s: the higher, the slower it runs, spreads and drains. Water has 1e-6, olive
 /// oil 1e-4, honey 7e-3; at 5e-4 it runs down a wall at 0.9 m/s.
@@ -66,7 +70,6 @@ pub struct Splash {
 /// A droplet in the air, to draw (units).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Drop {
-    pub id: u32,
     pub position: [f32; 3],
     /// Units a second.
     pub velocity: [f32; 3],
@@ -154,8 +157,8 @@ impl Acid {
         let nozzle = Nozzle {
             position: vector(from),
             velocity: vector(direction.map(|d| d * SPEED)),
-            radius: 2.0,
-            spread: 0.012,
+            radius: 0.0,
+            spread: 0.0,
             rate: 60.0,
             volume: DROPLET,
             tag: slot as u32 & 0xff,
@@ -300,7 +303,6 @@ impl Acid {
     /// Every droplet in the air, to draw.
     pub fn drops(&self) -> impl Iterator<Item = Drop> {
         self.liquid.droplets().iter().map(|d| Drop {
-            id: d.id,
             position: array(d.position),
             velocity: array(d.velocity),
             owner: owner(d.tag),
@@ -323,6 +325,24 @@ impl Acid {
             left: left(p.age),
         })
     }
+}
+
+/// The unit direction in which a jet leaves `from` to come down on `to`, by the flatter of its two
+/// ways; `None` when it cannot get that far.
+#[must_use]
+pub fn launch(from: [f32; 3], to: [f32; 3]) -> Option<[f32; 3]> {
+    let [x, y, z] = [0, 1, 2].map(|i| to[i] - from[i]);
+    let far = x * x + z * z;
+    let speed = SPEED * SPEED;
+    let left = speed * speed - GRAVITY * (GRAVITY * far + 2.0 * y * speed);
+    if left < 0.0 || far + y * y < 1.0 {
+        return None;
+    }
+    let up = (GRAVITY * far + 2.0 * y * speed) / (speed + libm::sqrtf(left));
+    // Straight up or down there is no way across to rise over.
+    let up = if far < 1.0 { y } else { up };
+    let length = libm::sqrtf(far + up * up);
+    Some([x / length, up / length, z / length])
 }
 
 /// Whether nothing of the arena stands between a puddle's middle `at` and `to`, along the surface
@@ -402,8 +422,10 @@ mod tests {
     fn a_stream_lands_spreads_and_dries_up() {
         let world = floor();
         let mut acid = Acid::new(&world);
+        let from = [0.0, 150.0, 0.0];
+        let way = launch(from, [0.0, 0.0, 800.0]).unwrap();
         for _ in 0..60 {
-            acid.spray(0, [0.0, 150.0, 0.0], [0.0, 0.0, 1.0]).unwrap();
+            acid.spray(0, from, way).unwrap();
             acid.step(&world, &[]).unwrap();
         }
         assert!(acid.drops().count() > 20, "some still fly");
@@ -412,16 +434,44 @@ mod tests {
         }
         assert_eq!(acid.drops().count(), 0, "all on the floor");
         let pools = acid.pools();
-        // 60 litres 12 mm deep: 5 m², about where √(2 · 1.5 m / g) at 7.83 m/s ends, 4.3 m away.
+        // 60 litres 12 mm deep: 5 m² about where it was aimed.
         assert!((3..10).contains(&pools.len()), "{pools:?}");
         for pool in &pools {
-            assert!((180.0..680.0).contains(&pool.at[2]), "{pool:?}");
+            assert!((550.0..1_050.0).contains(&pool.at[2]), "{pool:?}");
             assert!(pool.radius > 5.0 && pool.at[1].abs() < 0.1, "{pool:?}");
         }
         for _ in 0..LIFE_TICKS {
             acid.step(&world, &[]).unwrap();
         }
         assert!(acid.is_empty());
+    }
+
+    #[test]
+    fn it_lands_exactly_where_it_is_aimed() {
+        let from = [0.0, 150.0, 0.0];
+        #[allow(clippy::cast_precision_loss)]
+        let reach = REACH_UNITS as f32;
+        for to in [
+            [0.0, 0.0, 150.0],
+            [400.0, 0.0, -500.0],
+            [-300.0, 0.0, 1_100.0],
+        ] {
+            let world = floor();
+            let mut acid = Acid::new(&world);
+            acid.spray(0, from, launch(from, to).unwrap()).unwrap();
+            for _ in 0..90 {
+                acid.step(&world, &[]).unwrap();
+            }
+            let pools = acid.pools();
+            assert_eq!(pools.len(), 1);
+            for (at, to) in pools[0].at.iter().zip(to) {
+                assert!((at - to).abs() < 2.0, "{:?} for {to}", pools[0]);
+            }
+        }
+        // In the air: a wall, a target straight overhead, one out of reach.
+        assert!(launch(from, [0.0, 700.0, reach - 200.0]).is_some());
+        assert!(launch(from, [0.0, 550.0, 0.0]).unwrap()[1] > 0.999);
+        assert_eq!(launch(from, [0.0, 150.0, 9_000.0]), None);
     }
 
     #[test]

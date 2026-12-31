@@ -7,7 +7,7 @@ use render_engine::fluid::{Blob, LiquidSurface, LiquidSurfaceConfig, Lying};
 use render_engine::glam::Vec3;
 use render_engine::material::WaterMaterial;
 use shooter_sim::MapId;
-use shooter_sim::acid::{Acid, DROPLET_UNITS, Drop, Pool, Puddle, spreads};
+use shooter_sim::acid::{Acid, DROPLET_UNITS, Pool, Puddle, spreads};
 use shooter_sim::damage::Hitboxes;
 use shooter_sim::physics;
 
@@ -131,8 +131,14 @@ impl AcidView {
     }
 
     /// Meshes the acid as it is now on `arena`, after a look at the host's `pools` for what it
-    /// lacks.
-    pub fn draw(&mut self, world: &mut World, arena: &physics::World, pools: &[Pool]) {
+    /// lacks; `clinging` is what sticks to the robots ([`crate::robots::Drawn::clinging`]).
+    pub fn draw(
+        &mut self,
+        world: &mut World,
+        arena: &physics::World,
+        pools: &[Pool],
+        clinging: impl IntoIterator<Item = Blob>,
+    ) {
         let Some((_, acid)) = &mut self.liquid else {
             return;
         };
@@ -153,7 +159,6 @@ impl AcidView {
             };
             self.flying.push((drop.owner, drop.age, blob));
             self.blobs.push(blob);
-            self.blobs.extend(strays(&drop, &blob));
         }
         (self.flying).sort_unstable_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)));
         for pair in self.flying.windows(2) {
@@ -202,6 +207,7 @@ impl AcidView {
             film(wet.at, wet.normal, WET_DEPTH * left, 0.0)
         }));
         self.laid.retain(|laid| laid.seen);
+        self.blobs.extend(clinging);
         self.surface.update(&mut world.world, &self.blobs);
     }
 }
@@ -228,22 +234,6 @@ fn film(at: [f32; 3], normal: [f32; 3], depth: f32, foam: f32) -> Blob {
 fn chance(a: u32, b: u32) -> f32 {
     let n = (a.wrapping_mul(0x9e37_79b9) ^ b.wrapping_mul(0x85eb_ca6b)).wrapping_mul(0xc2b2_ae35);
     ((n ^ (n >> 15)) >> 8) as f32 / 16_777_216.0
-}
-
-/// The small drops that fly beside `drop`, further from it the longer it has flown: only drawn.
-fn strays(drop: &Drop, blob: &Blob) -> [Blob; 2] {
-    let (u, v) = (blob.velocity.normalize_or(Vec3::Y)).any_orthonormal_pair();
-    [0, 3].map(|k| {
-        let turn = chance(drop.id, k) * std::f32::consts::TAU;
-        let speed = 0.15 + 0.6 * chance(drop.id, k + 1);
-        let side = (u * turn.cos() + v * turn.sin()) * speed;
-        Blob {
-            position: blob.position + side * drop.age.min(1.0),
-            radius: blob.radius * (0.15 + 0.25 * chance(drop.id, k + 2)),
-            velocity: blob.velocity + side,
-            ..*blob
-        }
-    })
 }
 
 /// `puddle`'s blobs, in a sunflower's spiral out to its rim, where `arena` is under them: a

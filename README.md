@@ -792,8 +792,9 @@ the chassis, the acid tank docks nozzle down and the bazooka extends vertically
 over a hatch one cell behind the rotor. The wrist supports the bazooka at its grip.
 
 Acid is a liquid ([physics-engine's fluids](https://github.com/moritzbrantner/physics-engine/blob/main/docs/fluids.md)) ([capture](docs/captures/acid/views.jpg)),
-and a simple one: a droplet of a litre a tick, thrown at 7.8 m/s, so a jet needs half a second over
-four metres and reaches about six on level ground. Where a droplet lands it joins a puddle 12 mm deep
+and a simple one: a droplet of a litre a tick, thrown at 16 m/s in the arc that comes down exactly
+where its barrel points, up to twelve metres off (half a second over eight metres). It does not scatter;
+past twelve metres it falls short. Where a droplet lands it joins a puddle 12 mm deep
 and up to 1.4 m wide; what a full one cannot hold lies down beside it, so a tank covers about 25 m².
 Puddles run down walls and ramps, leave them wet for two seconds, and empty at the foot or over an
 edge. How fast is one number, `VISCOSITY` in `shooter_sim::acid` (m²/s; higher is thicker): at 5e-4,
@@ -804,7 +805,12 @@ not a hull above it, nothing in a jump and nothing behind a wall from the puddle
 not multiply damage. The shooter and teammates are immune. Acid is there for eleven seconds and dries
 up over the last two; a match holds up to 128 puddles. The host decides what is hurt. Each client runs
 the same liquid from the jets it is shown, to draw it, and adds puddles it missed from the host's list
-(the newest 96 in a snapshot; wire 60, replay format 51).
+(the newest 96 in a snapshot; wire 61, replay format 52).
+
+Acid shows on the robot it eats: it clings to the part it hits, runs down it and drips off, the part
+gives off vapour and darkens with the health acid took (repair cleans it), and a part acid destroys sags
+and melts into the ground in 2.6 seconds. A robot killed by acid slumps to a heap. This is drawn from the
+host's hits and decides nothing (`shooter_client::robots::corrosion`).
 
 Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns
 to put the reload port behind the rotor, with both slots on the same mounting face.
