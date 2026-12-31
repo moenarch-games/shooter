@@ -4,6 +4,7 @@ export function renderQueue(worker, measure = false) {
   let pending = 0;
   let ready = false;
   let emitters = 0;
+  let sheets = 0;
   let requested = false;
   let calls = [];
   let buffers = [];
@@ -44,6 +45,12 @@ export function renderQueue(worker, measure = false) {
       // preceding edits while WASM prepares the next one.
       enqueue("upload", ...args);
       send(false);
+    },
+    sheet(width, height, pixels) {
+      // Wasm hands over a copy of its own.
+      buffers.push(pixels.buffer);
+      enqueue("add_sheet", width, height, pixels);
+      return sheets++;
     },
     emitter(description) {
       enqueue("add_emitter", description);

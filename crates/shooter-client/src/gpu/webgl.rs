@@ -1,7 +1,12 @@
 //! Browser bridge to render-engine's WorldMirror and ParticleEmitter.
 //! The mirror owns the scene. The page paints UI items over it in frame pixels.
-use crate::{gfx::World, prefs::Graphics, ui::Item};
+use crate::{
+    gfx::{Sheet, World},
+    prefs::Graphics,
+    ui::Item,
+};
 use render_engine::{
+    material::TextureData,
     particles::{ColorBlend, Emitter, InitModifier, Orient, ParticleBlend, ShapeDimension, Value},
     scene::Scene,
 };
@@ -15,6 +20,7 @@ extern "C" {
     pub fn render_busy(drain: bool) -> bool;
     pub fn standard_pending() -> bool;
     pub fn grade(temperature: f32, saturation: f32, highlights: f32);
+    fn add_sheet(width: u32, height: u32, pixels: Vec<u8>) -> u32;
     fn add_emitter(description: &str) -> u32;
     pub fn burst(id: u32, count: u32, transform: &[f32]);
     #[wasm_bindgen(catch)]
@@ -62,8 +68,13 @@ fn mapped<T>(value: Value<T>, encode: impl Fn(T) -> Json) -> Json {
     }
 }
 
+/// The page keeps `picture` (sRGB) for the emitters that play it.
+pub fn sheet(picture: &TextureData) -> u32 {
+    add_sheet(picture.width, picture.height, picture.levels[0].clone())
+}
+
 // Shipped effects use burst-only emitters with overwrite colour gradients.
-pub fn emitter(e: &Emitter, sprite: Option<&[u8]>) -> u32 {
+pub fn emitter(e: &Emitter, sprite: Option<&[u8]>, sheet: Option<Sheet>) -> u32 {
     let init: Vec<_> = e.init.iter().map(|&modifier| match modifier {
         InitModifier::PositionSphere { center, radius, dimension } => {
             let dimension = if dimension == ShapeDimension::Volume { "volume" } else { "surface" };
@@ -108,7 +119,8 @@ pub fn emitter(e: &Emitter, sprite: Option<&[u8]>) -> u32 {
         "accel":e.accel.to_array(),"roundness":e.roundness,"depthFade":e.depth_fade,
         "orient":if e.orient==Orient::AlongVelocity {"alongVelocity"}else{"cameraPlane"},
         "blend":if e.blend==ParticleBlend::Alpha {"alpha"}else{"add"},
-        "sizeOverLife":sizes,"colorOverLife":colors,"sprite":sprite
+        "sizeOverLife":sizes,"colorOverLife":colors,"sprite":sprite,
+        "sheet":sheet.map(|s| json!({"id":s.id,"grid":s.grid.to_array(),"frames":s.frames}))
     }).to_string())
 }
 

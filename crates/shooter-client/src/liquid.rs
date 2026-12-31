@@ -9,7 +9,7 @@ use render_engine::glam::Vec3;
 use render_engine::material::WaterMaterial;
 use shooter_sim::MapId;
 use shooter_sim::damage::Hitboxes;
-use shooter_sim::liquid::{DROPLET_UNITS, Fluid, Pool, Puddle, Spill, spreads};
+use shooter_sim::liquid::{DROPLET_UNITS, Drop, Fluid, Pool, Puddle, Spill, spreads};
 use shooter_sim::physics;
 
 /// Ticks between looks at the host's pools for acid missed here.
@@ -42,7 +42,33 @@ pub struct LiquidView {
     wet: Vec<Wet>,
     /// Where oil burns now (metres), some twenty centimetres apart.
     pub flames: Vec<Vec3>,
+    /// Where droplets struck something since the last look, and which way they flew (metres).
+    pub struck: Vec<(Vec3, Vec3)>,
+    /// What has dried up or burnt away since.
+    pub dried: Vec<Lies>,
     ticks: u32,
+    /// Ticks flowed so far.
+    clock: u32,
+}
+
+/// A pool as it lies (metres).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lies {
+    pub at: Vec3,
+    pub normal: Vec3,
+    pub radius: f32,
+    pub burning: bool,
+}
+
+impl Lies {
+    fn of(pool: &Pool) -> Self {
+        Self {
+            at: Vec3::from(pool.at) * METRES_PER_UNIT,
+            normal: pool.normal.into(),
+            radius: pool.radius * METRES_PER_UNIT,
+            burning: pool.burning,
+        }
+    }
 }
 
 /// What a puddle that slid on left behind (units), for `ticks` more.
@@ -65,21 +91,28 @@ struct Laid {
 impl LiquidView {
     pub fn new(world: &mut World, fluid: Fluid) -> Self {
         let material = match fluid {
+            // Bright veins and bursting bubbles over a murky green deep.
             Fluid::Acid => WaterMaterial {
-                absorption: Vec3::new(60.0, 12.0, 110.0),
-                scattering: Vec3::new(0.17, 0.52, 0.02),
-                glow: Vec3::new(230.0, 760.0, 12.0),
-                ripple_strength: 0.12,
-                perceptual_roughness: 0.09,
+                absorption: Vec3::new(75.0, 20.0, 130.0),
+                scattering: Vec3::new(0.12, 0.4, 0.012),
+                glow: Vec3::new(165.0, 620.0, 6.0),
+                foam: 0.45,
+                ripple_strength: 0.16,
+                perceptual_roughness: 0.05,
+                bubbles: 0.6,
+                bubble_size: 0.13,
+                marbling: 0.85,
                 ..WaterMaterial::liquid()
             },
-            // Engine oil: nearly black where it is deep, amber at its rim, and a mirror.
+            // Engine oil: nearly black where it is deep, amber at its rim, and a mirror with a
+            // rainbow on it.
             Fluid::Oil => WaterMaterial {
                 absorption: Vec3::new(120.0, 190.0, 320.0),
                 scattering: Vec3::new(0.02, 0.011, 0.003),
                 glow: Vec3::ZERO,
-                ripple_strength: 0.0,
+                ripple_strength: 0.02,
                 perceptual_roughness: 0.04,
+                sheen: 0.6,
                 ..WaterMaterial::liquid()
             },
         };
@@ -100,7 +133,10 @@ impl LiquidView {
             laid: Vec::new(),
             wet: Vec::new(),
             flames: Vec::new(),
+            struck: Vec::new(),
+            dried: Vec::new(),
             ticks: 0,
+            clock: 0,
         }
     }
 
@@ -109,6 +145,8 @@ impl LiquidView {
         self.laid.clear();
         self.wet.clear();
         self.sprays.clear();
+        self.struck.clear();
+        self.dried.clear();
         self.surface.clear(&mut world.world);
     }
 
@@ -125,6 +163,7 @@ impl LiquidView {
         robots: &[Option<Hitboxes>],
     ) {
         self.ticks = self.ticks.wrapping_add(1);
+        self.clock = self.clock.wrapping_add(1);
         self.wet.retain_mut(|wet| {
             wet.ticks -= 1;
             wet.ticks > 0
@@ -142,10 +181,18 @@ impl LiquidView {
                 crate::log(&error.to_string());
             }
         }
+        let before: Vec<Drop> = spill.drops().collect();
         if let Err(error) = spill.step(arena, robots) {
             crate::log(&error.to_string());
             spill.clear();
         }
+        let after: Vec<Drop> = spill.drops().collect();
+        self.struck.extend(strikes(&before, &after));
+    }
+
+    /// The pools as last drawn.
+    pub fn pools(&self) -> impl Iterator<Item = Lies> {
+        self.laid.iter().map(|laid| Lies::of(&laid.pool))
     }
 
     /// Meshes the liquid as it is now on `arena`, after a look at the host's `pools` for what it
@@ -170,12 +217,20 @@ impl LiquidView {
         self.blobs.clear();
         self.flying.clear();
         for drop in spill.drops() {
+            // A pump's stream: it comes in pulses, and carries froth along.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let left = self.clock.wrapping_sub((drop.age * 60.0).round() as u32);
+            let pulse = 0.6 * chance(left / 4, 3) + 0.4 * chance(left, 5);
             let blob = Blob {
                 position: metres(drop.position),
-                radius: DROPLET_UNITS * METRES_PER_UNIT,
+                radius: DROPLET_UNITS * METRES_PER_UNIT * (0.82 + 0.34 * pulse),
                 velocity: metres(drop.velocity),
                 lying: None,
-                foam: 0.0,
+                foam: if self.fluid == Fluid::Acid {
+                    (1.6 * pulse - 0.6).max(0.0)
+                } else {
+                    0.0
+                },
             };
             self.flying.push((drop.owner, drop.age, blob));
             self.blobs.push(blob);
@@ -231,10 +286,40 @@ impl LiquidView {
             let left = wet.ticks as f32 / WET_TICKS as f32;
             film(wet.at, wet.normal, WET_DEPTH * left, 0.0)
         }));
+        let gone = self.laid.iter().filter(|laid| !laid.seen);
+        let gone: Vec<Lies> = gone.map(|laid| Lies::of(&laid.pool)).collect();
         self.laid.retain(|laid| laid.seen);
+        // One that ran into another has not dried.
+        let left = &self.laid;
+        self.dried.extend(gone.into_iter().filter(|dry| {
+            let under =
+                |l: &Laid| Lies::of(&l.pool).at.distance(dry.at) < l.pool.radius * METRES_PER_UNIT;
+            !left.iter().any(under)
+        }));
         self.blobs.extend(clinging);
         self.surface.update(&mut world.world, &self.blobs);
     }
+}
+
+/// Where droplets of `before` met something in the tick to `after`, and which way they flew: they
+/// are gone, or thrown back.
+fn strikes(before: &[Drop], after: &[Drop]) -> Vec<(Vec3, Vec3)> {
+    const TICK: f32 = 1.0 / 60.0;
+    let on = |drop: &&Drop| {
+        !after.iter().any(|next| {
+            next.owner == drop.owner
+                && (next.age - drop.age - TICK).abs() < 0.3 * TICK
+                && Vec3::from(next.velocity).dot(drop.velocity.into())
+                    > 0.5 * Vec3::from(drop.velocity).length_squared()
+        })
+    };
+    let struck = before.iter().filter(on).map(|drop| {
+        let velocity = Vec3::from(drop.velocity) * METRES_PER_UNIT;
+        // About half way through the tick.
+        let at = Vec3::from(drop.position) * METRES_PER_UNIT + velocity * (0.5 * TICK);
+        (at, velocity)
+    });
+    struck.collect()
 }
 
 /// Liquid `depth` metres deep about `at` (units).
@@ -282,6 +367,7 @@ fn lay<'a>(laid: &'a mut Vec<Laid>, arena: &physics::World, puddle: &Puddle) -> 
     });
     let laid = &mut laid[index];
     laid.seen = true;
+    laid.pool.burning = pool.burning;
     if (laid.pool.radius - pool.radius).abs() < 0.5 && at.distance(laid.pool.at.into()) < 0.5 {
         return laid;
     }
@@ -340,6 +426,27 @@ mod tests {
             lying: None,
             foam: 0.0,
         }
+    }
+
+    #[test]
+    fn a_droplet_strikes_where_it_ends_or_is_thrown_back() {
+        let fly = |x: f32, age: f32, speed: f32| Drop {
+            position: [x, 100.0, 0.0],
+            velocity: [speed, 0.0, 0.0],
+            owner: 1,
+            age,
+        };
+        let tick = 1.0 / 60.0;
+        let before = [
+            fly(0.0, 0.1, 600.0),
+            fly(50.0, 0.2, 600.0),
+            fly(90.0, 0.3, 600.0),
+        ];
+        let after = [fly(10.0, 0.1 + tick, 600.0), fly(95.0, 0.3 + tick, -12.0)];
+        let struck = strikes(&before, &after);
+        let at: Vec<f32> = struck.iter().map(|(at, _)| at.x).collect();
+        assert_eq!(at.len(), 2, "{struck:?}");
+        assert!((at[0] - 0.55).abs() < 1e-3 && (at[1] - 0.95).abs() < 1e-3);
     }
 
     #[test]

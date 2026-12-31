@@ -33,11 +33,11 @@ const CANDIDATES: u32 = 384;
 const GOBS: usize = 40;
 const LIFE: f32 = 2.4;
 const SMALL: f32 = 0.034;
-const LARGE: f32 = 0.06;
+const LARGE: f32 = 0.075;
 /// Metres a second a gob runs down a part.
 const RUNS: f32 = 0.32;
 /// Puffs of vapour a second from each gob, and from one robot at most.
-const FIZZ: f32 = 2.2;
+const FIZZ: f32 = 2.6;
 const MOST_FIZZ: f32 = 26.0;
 
 /// What acid has done to every fighter, by slot.

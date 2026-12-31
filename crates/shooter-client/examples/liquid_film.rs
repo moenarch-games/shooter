@@ -7,11 +7,9 @@ use render_engine::glam::Vec3;
 use shooter_client::arena_art::ArenaArt;
 use shooter_client::effects::Effects;
 use shooter_client::gpu::Gpu;
-use shooter_client::liquid::LiquidView;
 use shooter_client::robots::{self, Frames, PartStates, RobotState, RobotView, Robots, track};
 use shooter_client::scene::{self, Lighting, METRES_PER_UNIT};
 use shooter_sim::damage::Hitboxes;
-use shooter_sim::liquid::Fluid;
 use shooter_sim::physics::Vec3i;
 use shooter_sim::robot::{Assembly, BETA, Kind, LOADOUTS, PartId};
 use shooter_sim::scenarios::AcidScene;
@@ -113,19 +111,34 @@ fn pour(name: &str, dir: &Path) -> Res<()> {
     scene::build_map(&mut gpu.world, map, &arena, Some(&art));
     let lighting = Lighting::of(map);
     gpu.set_lighting(lighting);
-    let mut acid = LiquidView::new(&mut gpu.world, Fluid::Acid);
+    let mut effects = Effects::new(&mut gpu.world);
+    effects.enter(&mut gpu.world, arena);
     let mut film = Film::new(&dir.join(format!("{name}.mp4")))?;
-    for tick in 0u16..420 {
+    let units = |at: Vec3| (at / METRES_PER_UNIT).to_array();
+    // On the floor until it has dried up and left its mark.
+    let ticks = if name == "floor" { 1_080 } else { 420 };
+    for tick in 0u16..ticks {
+        let mut events = Vec::new();
         if (15..200).contains(&tick) {
             let swing = 0.22 * (f32::from(tick) / 24.0).sin();
             let way = aim - nozzle;
             let side = way.cross(Vec3::Y).normalize() * (swing * way.length());
-            acid.spray(0, nozzle, way + side);
+            events.push(Event::Beam {
+                weapon: Weapon::AcidSprayer,
+                from: units(nozzle),
+                end: units(aim + side),
+                normal: [0.0, 1.0, 0.0],
+                struck: false,
+            });
         }
-        acid.flow(&world, Some(map), &[]);
-        acid.draw(&mut gpu.world, &world, &[], []);
+        effects.mark(&mut gpu.world, DT, &[], events.iter());
+        effects.play(&mut gpu.world, &events, |_, _| None);
+        effects.flow(&world, Some(map), &[]);
+        effects.draw_liquids(&mut gpu.world, &world, &[], &[]);
+        effects.run(&mut gpu.world, DT);
+        let lights = effects.lights(DT, &[], &[]);
         let forward = (look - eye).normalize();
-        let mut frame = scene::frame(eye, forward, Vec::new(), &lighting);
+        let mut frame = scene::frame(eye, forward, lights, &lighting);
         if u32::from(tick) % every() == 0 {
             gpu.render(&mut frame, &[], every())?;
             film.add(&mut gpu)?;

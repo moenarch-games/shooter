@@ -46,7 +46,7 @@ export async function initialize(canvas, hud) {
   lane = {
     three, engine, world, particles, renderer, luts, mirror, scene,
     paintHud: hudPainter(hud.getContext("2d"), mirror),
-    camera: new three.PerspectiveCamera(), emitters: [],
+    camera: new three.PerspectiveCamera(), emitters: [], sheets: [],
     lightSlots: pointLightSlots(three),
     profiling: new URLSearchParams(location.search).has("frames"),
   };
@@ -72,9 +72,26 @@ export function spriteTexture(three, sprite) {
   return texture;
 }
 
+// The frames of played particles: colour and how much of it.
+export function add_sheet(width, height, pixels) {
+  if (remote) return remote.sheet(width, height, pixels);
+  const { three } = lane;
+  const texture = new three.DataTexture(new Uint8Array(pixels), width, height);
+  texture.colorSpace = three.SRGBColorSpace;
+  texture.magFilter = three.LinearFilter;
+  texture.minFilter = three.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.needsUpdate = true;
+  return lane.sheets.push(texture) - 1;
+}
+
 export function add_emitter(description) {
   if (remote) return remote.emitter(description);
-  const { sprite, ...emitting } = JSON.parse(description);
+  const { sprite, sheet, ...emitting } = JSON.parse(description);
+  if (sheet) {
+    const { id, ...flipbook } = sheet;
+    emitting.texture = { texture: lane.sheets[id], mapping: "modulate", flipbook };
+  }
   if (sprite) emitting.texture = { texture: spriteTexture(lane.three, sprite), mapping: "modulateOpacityFromR" };
   const emitter = new lane.particles.ParticleEmitter(emitting);
   lane.scene.add(emitter);
