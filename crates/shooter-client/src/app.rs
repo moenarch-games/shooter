@@ -1035,7 +1035,7 @@ impl App {
         self.show_active();
         if let Some(gpu) = &mut self.gpu {
             if let Some(actors) = &mut self.actors {
-                actors.update(&mut gpu.world, &[], &[], &[], &[], None, 0.0);
+                actors.update(&mut gpu.world, &[], &[], &[], &[], None);
                 if let Some(map) = self.drawn {
                     actors.lay(&mut gpu.world, map, map.arena_template());
                 }
@@ -3573,6 +3573,7 @@ impl App {
             }
         }
         if let Some(actors) = &mut self.actors {
+            actors.tick(seconds);
             actors.update(
                 &mut gpu.world,
                 &fighters,
@@ -3580,7 +3581,6 @@ impl App {
                 &modules,
                 &packs,
                 reticle,
-                seconds,
             );
             if let (Some(snapshot), Some(map)) = (game.snapshot(), self.drawn) {
                 actors.pads(&mut gpu.world, map.arena_template(), &snapshot.pickups);

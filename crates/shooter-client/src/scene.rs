@@ -636,9 +636,14 @@ impl Actors {
         self.ordnance.zone(world, control, self.sign_height, eye);
     }
 
-    /// Places everything for this frame, `seconds` after the last. `reticle` is the reticle and its
-    /// blocked marker ([`camera::Reticle`]), while the local fighter is alive; `modules` the
-    /// modules lying on their pads (each pad's centre, metres), `packs` the ammunition lying about.
+    /// Lets `seconds` pass for what turns, pulses and flickers.
+    pub fn tick(&mut self, seconds: f32) {
+        self.ordnance.tick(seconds);
+    }
+
+    /// Places everything for this frame. `reticle` is the reticle and its blocked marker
+    /// ([`camera::Reticle`]), while the local fighter is alive; `modules` the modules lying on
+    /// their pads (each pad's centre, metres), `packs` the ammunition lying about.
     pub fn update(
         &mut self,
         world: &mut World,
@@ -647,9 +652,7 @@ impl Actors {
         modules: &[(Vec3, ArenaModule)],
         packs: &[(Vec3, Rounds)],
         reticle: Option<camera::Reticle>,
-        seconds: f32,
     ) {
-        self.ordnance.tick(seconds);
         self.ordnance.rockets(world, rockets);
         self.ordnance.packs(world, packs);
         let eye = |view: &FighterView| Some(view.center? + Vec3::Y * view.eye_above_center);
@@ -1123,7 +1126,7 @@ mod tests {
             rope: None,
             blade: None,
         };
-        actors.update(&mut world, &[robot; 12], &[], &[], &[], None, 0.0);
+        actors.update(&mut world, &[robot; 12], &[], &[], &[], None);
         assert_eq!(actors.fighters.len(), 12);
         for fighter in &actors.fighters {
             assert!(!world.is_drawn(fighter.body));
@@ -1134,7 +1137,7 @@ mod tests {
             robot: false,
             ..robot
         };
-        actors.update(&mut world, &[plain], &[], &[], &[], None, 0.0);
+        actors.update(&mut world, &[plain], &[], &[], &[], None);
         assert!(world.is_drawn(actors.fighters[0].body));
         assert!(world.is_drawn(actors.fighters[0].gun));
     }
@@ -1195,12 +1198,12 @@ mod tests {
             rope: None,
             blade: None,
         };
-        actors.update(&mut world, &[fighter], &[], &[], &[], None, 0.0);
+        actors.update(&mut world, &[fighter], &[], &[], &[], None);
         world.world.mirror_changes(&[]);
         fighter.glow = 1.0;
         for (robot, expected) in [(true, 0), (false, 1), (false, 0)] {
             fighter.robot = robot;
-            actors.update(&mut world, &[fighter], &[], &[], &[], None, 0.0);
+            actors.update(&mut world, &[fighter], &[], &[], &[], None);
             let changes = world.world.mirror_changes(&[]);
             let commands: Vec<serde_json::Value> = serde_json::from_str(&changes.commands).unwrap();
             assert!(!commands.iter().any(|c| c["op"] == "material"));

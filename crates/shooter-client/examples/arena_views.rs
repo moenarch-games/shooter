@@ -252,7 +252,7 @@ fn main() -> Result<(), String> {
         .collect();
     let mut actors = shooter_client::scene::Actors::new(&mut gpu.world);
     actors.lay(&mut gpu.world, map, &arena);
-    actors.update(&mut gpu.world, &[], &[], &modules, &[], None, 0.0);
+    actors.update(&mut gpu.world, &[], &[], &modules, &[], None);
     // `broken`: every damageable placeable drawn as the host draws it once it breaks.
     let scenery = Scenery::of(&arena);
     if broken {

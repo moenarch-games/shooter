@@ -66,15 +66,9 @@ impl Stage {
 
     fn actors(&mut self, fighters: &[FighterView], seconds: f32) {
         let flying = self.effects.flying(1.0);
-        self.actors.update(
-            &mut self.gpu.world,
-            fighters,
-            &flying,
-            &[],
-            &[],
-            None,
-            seconds,
-        );
+        self.actors.tick(seconds);
+        self.actors
+            .update(&mut self.gpu.world, fighters, &flying, &[], &[], None);
     }
 }
 
@@ -235,7 +229,7 @@ fn main() -> Result<(), String> {
     ];
     stage
         .actors
-        .update(&mut stage.gpu.world, &[], &[], &[], &heaps, None, TICK);
+        .update(&mut stage.gpu.world, &[], &[], &[], &heaps, None);
     stage.shoot(
         "packs",
         away + Vec3::new(0.0, 1.5, 2.6),
@@ -305,7 +299,7 @@ fn main() -> Result<(), String> {
         stage.actors.pads(world, &arena, &[state]);
         let modules = [(at, ArenaModule::RailCapacitor)];
         let lying = if ready_in == 0 { &modules[..] } else { &[] };
-        stage.actors.update(world, &[], &[], lying, &[], None, TICK);
+        stage.actors.update(world, &[], &[], lying, &[], None);
         stage.shoot(name, at + Vec3::new(1.1, 1.5, 2.3), at + Vec3::Y * 0.25, 0)?;
         stage.shoot(
             &format!("{name}-far"),
