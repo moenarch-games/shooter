@@ -16,7 +16,7 @@ physics-engine = { git = "https://github.com/moritzbrantner/physics-engine", rev
 # The simulation's transcendental functions (`shooter_sim::physics`): pure Rust, so native and
 # `wasm32` builds compute them bit for bit alike (std's go to each platform's C library; shooter#120).
 libm = "0.2.16"
-render-engine = { git = "https://github.com/moritzbrantner/render-engine.git", rev = "b0febf4f081e91fa9ded4aa54699291f690eb689" }
+render-engine = { git = "https://github.com/moritzbrantner/render-engine.git", rev = "32c28420c022d8e8287c4fd5a7c8e89623d692da" }
 input-bindings-core = { git = "https://github.com/moritzbrantner/input-bindings.git", rev = "561002ee94ab062f59c0d72dbca35b58734524dd" }
 game-audio = { git = "https://github.com/moritzbrantner/game-audio.git", rev = "b16dc0e39d8e4dc21412fd8d6f4b652a49ad0a63" }
 # Default features off here: native crates enable `transport` (the host and wtransport), the
