@@ -6,7 +6,6 @@
 //! second of frames (p50 / p95 / max), and writes the opened Workshop's frame:
 //!
 //! ```text
-//! scripts/fetch-robot-kit.sh
 //! cargo run -p shooter-client --release --example workshop_entry -- [<directory>] [<entries>]
 //! ```
 //!

@@ -1,11 +1,11 @@
-//! Reading the pinned kits ([`Bundle::ALL`]; the fighters' three in one load, the arena kit in
-//! another): natively from directories (`scripts/fetch-robot-kit.sh` puts them in
-//! `target/robot-kit`, `target/weapon-kit`, `target/locomotion-kit` and `target/arena-kit`;
-//! `SHOOTER_ROBOT_KIT`, `SHOOTER_WEAPON_KIT`, `SHOOTER_LOCOMOTION_KIT` and `SHOOTER_ARENA_KIT` name
-//! others), in the browser over HTTP as each kit's release tar, `robot-kit/kit.tar`,
-//! `weapon-kit/kit.tar`, `locomotion-kit/kit.tar` and `arena-kit/kit.tar` beside the page
-//! (`scripts/build-web.sh` copies them into `web/dist`), checked against its pinned SHA-256 and
-//! read in memory ([`untar`]). One request a kit: Chromium's WebGPU on SwiftShader refuses
+//! Reading the kits ([`Bundle::ALL`]; the fighters' three in one load, the arena kit in
+//! another): natively from their folders in the repository, `assets/kits/robot`,
+//! `assets/kits/weapons`, `assets/kits/locomotion` and `assets/kits/arena` (`SHOOTER_ROBOT_KIT`,
+//! `SHOOTER_WEAPON_KIT`, `SHOOTER_LOCOMOTION_KIT` and `SHOOTER_ARENA_KIT` name others), in the
+//! browser over HTTP as one archive a kit, `kits/robot.kit.tar`, `kits/weapons.kit.tar`,
+//! `kits/locomotion.kit.tar` and `kits/arena.kit.tar` beside the page (`scripts/pack-kits.sh`
+//! packs the folders, `scripts/build-web.sh` puts the archives into `web/dist`), read in memory
+//! ([`untar`]). One request a kit: Chromium's WebGPU on SwiftShader refuses
 //! buffers mapped at creation (every mesh upload) once a page has made many requests
 //! (shooter#85). Both read each manifest, then exactly the files its [`Plan`] lists, each bounded
 //! by [`MAX_FILE_BYTES`] (and in the browser by [`FETCH_TIMEOUT_MS`] and [`MAX_TAR_BYTES`]), the
@@ -16,9 +16,9 @@ use std::collections::HashMap;
 
 /// How long the browser waits for one kit's tar (milliseconds).
 pub const FETCH_TIMEOUT_MS: u32 = 30_000;
-/// The most one kit's release tar may hold (each is about 2 MB).
+/// The most one kit's archive may hold (the largest, the arena's, is about 5 MB).
 pub const MAX_TAR_BYTES: usize = 16 << 20;
-/// The most files one kit's tar may hold (each has under a hundred).
+/// The most files one kit's archive may hold (the arena's has under two hundred).
 pub const MAX_TAR_ENTRIES: usize = 1_024;
 
 /// The files of one load, by bundle path (the kits' paths do not collide: resources are named
@@ -51,7 +51,7 @@ fn finish_prepared(
     Ok(kit)
 }
 
-/// The regular files of the ustar archive `tar` (a kit's release tar), by path, each at most
+/// The regular files of the ustar archive `tar` (a kit's archive), by path, each at most
 /// [`MAX_FILE_BYTES`] and at most [`MAX_TAR_ENTRIES`] of them.
 ///
 /// # Errors
@@ -141,8 +141,8 @@ pub fn take(
 }
 
 /// The native directory of `bundle`: `$SHOOTER_ROBOT_KIT` / `$SHOOTER_WEAPON_KIT` /
-/// `$SHOOTER_LOCOMOTION_KIT` / `$SHOOTER_ARENA_KIT`, else the workspace's `target/robot-kit` /
-/// `target/weapon-kit` / `target/locomotion-kit` / `target/arena-kit`.
+/// `$SHOOTER_LOCOMOTION_KIT` / `$SHOOTER_ARENA_KIT`, else the workspace's `assets/kits/robot` /
+/// `assets/kits/weapons` / `assets/kits/locomotion` / `assets/kits/arena`.
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn directory(bundle: Bundle) -> std::path::PathBuf {
@@ -152,10 +152,10 @@ pub fn directory(bundle: Bundle) -> std::path::PathBuf {
         Bundle::Locomotion => "SHOOTER_LOCOMOTION_KIT",
         Bundle::Arena => "SHOOTER_ARENA_KIT",
     };
-    kit_directory(variable, bundle.directory())
+    kit_directory(variable, bundle.name())
 }
 
-/// `$variable`, else the workspace's `target/name`.
+/// `$variable`, else the workspace's `assets/kits/name`.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn kit_directory(variable: &str, name: &str) -> std::path::PathBuf {
     std::env::var_os(variable).map_or_else(
@@ -163,7 +163,8 @@ pub(crate) fn kit_directory(variable: &str, name: &str) -> std::path::PathBuf {
             std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("..")
                 .join("..")
-                .join("target")
+                .join("assets")
+                .join("kits")
                 .join(name)
         },
         std::path::PathBuf::from,
@@ -172,12 +173,7 @@ pub(crate) fn kit_directory(variable: &str, name: &str) -> std::path::PathBuf {
 
 #[cfg(not(target_arch = "wasm32"))]
 fn read_bounded(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let fail = |error: std::io::Error| {
-        format!(
-            "robot kit: {}: {error} (fetch the kits with scripts/fetch-robot-kit.sh)",
-            path.display()
-        )
-    };
+    let fail = |error: std::io::Error| format!("robot kit: {}: {error}", path.display());
     let length = std::fs::metadata(path).map_err(fail)?.len();
     if usize::try_from(length).map_or(true, |length| length > MAX_FILE_BYTES) {
         return Err(format!("robot kit: {} is too large", path.display()));
@@ -233,7 +229,7 @@ pub fn read_from(directories: &[(Bundle, std::path::PathBuf)]) -> Result<KitData
 #[cfg(target_arch = "wasm32")]
 mod web {
     use super::{Bundle, FETCH_TIMEOUT_MS, Files, MAX_TAR_BYTES, Plan, take, untar};
-    use crate::robots::kit::{digest_hex, pinned_tar, sha256};
+    use crate::robots::kit::{digest_hex, sha256};
     use wasm_bindgen::JsCast;
     use wasm_bindgen_futures::JsFuture;
 
@@ -293,28 +289,22 @@ mod web {
         Ok(bytes)
     }
 
-    /// The files of the release tar at `url`, checked against its pinned SHA-256.
-    pub(crate) async fn archive(url: &str, pin: &str) -> Result<Files, String> {
-        let tar = body(url).await?;
-        let hash = digest(&tar).await;
-        if hash != pin {
-            return Err(format!(
-                "kit: {url} has SHA-256 {hash}, pinned {pin} (rebuild with scripts/build-web.sh)"
-            ));
-        }
-        untar(&tar)
+    /// The files of the kit archive at `url`. Its manifest is checked against the build's pin by
+    /// whoever reads it, and every file against the manifest.
+    pub(crate) async fn archive(url: &str) -> Result<Files, String> {
+        untar(&body(url).await?)
     }
 
-    /// Fetches each kit's release tar from `base` (a URL ending in `/`, or empty for the page's
-    /// directory) and its kit directory, checks it against its pin and takes the files its
-    /// manifest's plan lists: `bundles`, one load.
+    /// Fetches each kit's archive, `kits/<name>.kit.tar` under `base` (a URL ending in `/`, or
+    /// empty for the page's directory), checks its manifest against the build's pin and takes
+    /// the files the manifest's plan lists: `bundles`, one load.
     pub async fn fetch(base: &str, bundles: &[Bundle]) -> Result<(Vec<Plan>, Files), String> {
         let mut plans = Vec::new();
         let mut files = Files::new();
         let mut total = 0;
         for &bundle in bundles {
-            let url = format!("{base}{}/kit.tar", bundle.directory());
-            let mut entries = archive(&url, &pinned_tar(bundle)).await?;
+            let url = format!("{base}kits/{}.kit.tar", bundle.name());
+            let mut entries = archive(&url).await?;
             let manifest = entries
                 .remove("manifest.json")
                 .ok_or_else(|| format!("robot kit: {url} has no manifest"))?;

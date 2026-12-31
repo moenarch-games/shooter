@@ -9,7 +9,7 @@ direction (Atlas D1.i46.1, D2.i46.\*, tracker #45): a third-person arena shooter
 robots, about 12 slots and three arenas. The third-person camera, the robot build schema and
 the 12 slots are in, both clients open on a main menu (#154), the robot builder opens from it
 (the Robot Workshop), before a directly started match and between lives, the fighters
-are drawn as their robot builds from asset-tooling's robot,
+are drawn as their robot builds from the game's robot,
 weapons and locomotion kits, and the small, medium and large arenas are built from its arena
 kit. The beta's acceptance (#63) collects the evidence for each of its steps in
 [docs/captures/63](docs/captures/63/README.md); still open there: the owner's visual review of
@@ -47,7 +47,7 @@ weapons.
 | Positional gunfire and impacts, native and Web Audio | game-audio |
 | Mouse, keyboard, gamepad, pointer lock | input-bindings |
 | Authoritative matches, lag-compensated hits, WebTransport | game-server |
-| Arena kit, weapons, character | asset-tooling (beta kits: moritzbrantner/asset-tooling#593, #594, #595) |
+| Arena kit, weapons, character | the game's own kits (`kits/`, `assets/kits/`), built with asset-tooling |
 | Frame and tick traces | runtime-profiler |
 
 ## Play
@@ -59,8 +59,8 @@ person holds, online only where the players choose them. A kill scores a frag; d
 farthest from everyone else. A round ends at 15 frags or after 5 minutes, the scores show for 8 s
 and a fresh round starts. A fighter is its robot build with per-part health (below, **Part
 damage**): destroying its root chassis is the kill. Each fighter is drawn as its robot build (below, **Robot
-models**), its weapons and mods from asset-tooling's weapons kit; the sounds are placeholders
-until asset-tooling delivers them.
+models**), its weapons and mods from the weapons kit; the sounds are recordings from the sound
+kit (below, **Sounds**).
 
 **Main menu** (`shooter_client::menu`, Atlas D2.i154.1, #154). The native client without
 arguments and the browser build (Pages) without a query open on a menu drawn with the client's
@@ -199,7 +199,7 @@ to turn; a tap there turns it where the browser allows it.
 
 **Pages build and startup.** `scripts/build-web.sh --pages` omits WebAssembly debug names.
 Leave off `--pages` to keep function names for profiling. The Pages workflow caches Cargo
-dependencies, compiled crates and the pinned kits, then deploys the tested `web/dist` artifact.
+dependencies and compiled crates, then deploys the tested `web/dist` artifact.
 Changes confined to the server crate skip the browser build.
 
 The page preloads the WebAssembly module and the four kit archives together. The client
@@ -445,7 +445,6 @@ and KTX-Software 4.4.2 (`toktx`). In this checkout run
 "$ASSET_TOOLING_BLENDER" -b --factory-startup --python-exit-code 1 \
   -P scripts/hall-layouts.py -- ../asset-tooling target/hall-source
 python3 scripts/pack-halls.py target/hall-source
-scripts/fetch-robot-kit.sh
 cargo test --locked --release -p shooter-sim --test maps --test combat -- hall_ --include-ignored
 cargo test --locked --release -p shooter-sim --test machinery -- --include-ignored
 cargo test --locked -p shooter-client --lib halls
@@ -479,16 +478,16 @@ and the simulation derives the map's collision pieces from the modules' collisio
 blocks for walkable and blocked boxes, ramps turned with their yaw, nothing for the floor plates
 and the jump pad's footprint, neighbouring boxes that meet over a whole face fused into one piece
 (a wall of fifteen modules is one box, with no seams to snag on), destruction candidates kept as
-pieces of their own. The proxies come from the pinned kit's descriptor through a checked-in table
-(`scripts/gen-arena-kit.py` writes it, a client test checks it against the pinned kit), so the
+pieces of their own. The proxies come from the kit's descriptor through a checked-in table
+(`scripts/gen-arena-kit.py` writes it, a client test checks it against the kit), so the
 simulation reads no files. Both clients draw each placement's kit mesh where the simulation puts
 it and lay the floor with the kit's 2 m plates; until the kit is read a kit-built map waits, and
 if it cannot be read the map is drawn as boxes with a note in the HUD. The greybox maps have no
 placements; the clients fill each of their pieces with the kit's module nearest to its shape, and
 the pieces stay what counts. The small and the large arena use the same path.
-`cargo test -p shooter-client --test arena` checks the table against the pinned kit, the kit's
+`cargo test -p shooter-client --test arena` checks the table against the kit, the kit's
 decoding and that every placed module is drawn inside the box its collision comes from;
-`scripts/gen-arena-kit.py` rewrites the table after a pin bump; `cargo run -p shooter-client
+`scripts/gen-arena-kit.py` rewrites the table after the arena kit is rebuilt; `cargo run -p shooter-client
 --release --example arena_views -- assembly-works DIR` (or `proving-cell`, `drydock`) renders a map's overview and route views
 offscreen.
 
@@ -536,9 +535,8 @@ replays; `physics` checks rays and robot support on broken cover.
 every placeable broken ([docs/captures/60](docs/captures/60)).
 
 ```sh
-scripts/fetch-robot-kit.sh                 # the pinned robot, weapons, locomotion, arena and sound kits into target/*-kit
 cargo run -p shooter-client --release      # native window, practice
-scripts/build-web.sh                       # browser build (and the kit) into web/dist (WebGPU and WebGL 2)
+scripts/build-web.sh                       # browser build (and the kits) into web/dist (WebGPU and WebGL 2)
 python3 -m http.server -d web/dist
 ```
 
@@ -1469,25 +1467,24 @@ all of it leaves the chassis on the ground without powered movement. Snapshots c
 motion, joint poses, lost parts and gait clock so clients can resume prediction.
 
 **Sounds** (`shooter_client::sound_kit`, #357). Weapons, impacts, steps and reloads play the CC0
-recordings of asset-tooling's `shooter-sounds` release, pinned by SHA-256
-(`assets/sound-kit.pin.json`) and fetched with the other kits into `target/sound-kit`
-(`$SHOOTER_SOUND_KIT` names another). A cue with several recordings plays them in turn. The cues,
+recordings of the sound kit (`assets/kits/sounds`, built by `kits/sounds.ts`; `$SHOOTER_SOUND_KIT`
+names another folder). A cue with several recordings plays them in turn. The cues,
 their priorities, cooldowns and voice limits are `audio.rs`'s, each with a generated tone: the
 tones play while the browser fetches the recordings, when the kit cannot be loaded, and in place of
 any recording that does not decode. Settings → Credits names who recorded them.
 
 **Robot models** (`shooter_client::robots`, #54). Both clients draw every fighter as its validated
-build from three asset-tooling kits: `shooter-combat-robot` (the chassis, beams, hinge, rotor,
+build from three of the game's kits (`kits/`): `robot` (the chassis, beams, hinge, rotor,
 sensor, battery, the armor plate and its damaged look, and the rigged leg with its walk clips),
-`shooter-weapons` (the eight weapons, rigged with their states and glow channels, and the four
-mods) and `shooter-robot-locomotion` (the wheel and the track, each with its `roll` clip and a
-damaged look). Each release is pinned by SHA-256 (`assets/robot-kit.pin.json`,
-`assets/weapon-kit.pin.json`, `assets/locomotion-kit.pin.json`); `scripts/fetch-robot-kit.sh`
-fetches them into `target/robot-kit`, `target/weapon-kit` and `target/locomotion-kit` for the
-native client (`$SHOOTER_ROBOT_KIT`, `$SHOOTER_WEAPON_KIT` and `$SHOOTER_LOCOMOTION_KIT` name
-others) and `scripts/build-web.sh` puts each kit's release tar in `web/dist`, which the browser
-fetches in one request a kit and reads in memory. Every file is checked against the bundles' pins
-and bounds (4 MiB a file, 8 MiB a load, 16 MiB and 30 s a tar in the browser), every kit key must
+`weapons` (the eight weapons, rigged with their states and glow channels, and the four
+mods) and `locomotion` (the wheel and the track, each with its `roll` clip and a
+damaged look). The finished kits are committed in `assets/kits/robot`, `assets/kits/weapons` and
+`assets/kits/locomotion`, where the native client reads them (`$SHOOTER_ROBOT_KIT`,
+`$SHOOTER_WEAPON_KIT` and `$SHOOTER_LOCOMOTION_KIT` name other folders); `scripts/build-web.sh`
+packs each into `web/dist/kits/<name>.kit.tar` (`scripts/pack-kits.sh`), which the browser
+fetches in one request a kit and reads in memory. The client is built with the SHA-256 of each
+kit's manifest (its `export.ref.json`); the manifest is checked against it and every file against
+the manifest and bounds (4 MiB a file, 8 MiB a load, 16 MiB and 30 s a tar in the browser), every kit key must
 be a catalog part or mod of that kit and every catalog part and mod must be in a kit; otherwise
 the load fails, the HUD says why and the fighters stay boxes. The repair module, the mount rails, the
 adapter, the fuel tank, the generator, the engine and the combustion chassis have their own models

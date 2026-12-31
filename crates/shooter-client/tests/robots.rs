@@ -1,7 +1,7 @@
-//! The robot, weapons and locomotion kits as the clients draw them, against the pinned
-//! asset-tooling releases in `target/robot-kit`, `target/weapon-kit` and `target/locomotion-kit`
-//! (or `$SHOOTER_ROBOT_KIT`, `$SHOOTER_WEAPON_KIT`, `$SHOOTER_LOCOMOTION_KIT`; fetch them with
-//! `scripts/fetch-robot-kit.sh`): they decode within their bounds, every loadout and mechanics
+//! The robot, weapons and locomotion kits as the clients draw them, against the kits in
+//! `assets/kits/robot`, `assets/kits/weapons` and `assets/kits/locomotion` (or
+//! `$SHOOTER_ROBOT_KIT`, `$SHOOTER_WEAPON_KIT`, `$SHOOTER_LOCOMOTION_KIT`): they decode within
+//! their bounds, every loadout and mechanics
 //! fixture maps onto kit entries, the parts sit inside the cuboids the simulation places, mods sit
 //! on their weapons' anchors, wheels and tracks on the simulation's axles rolling as it turns
 //! them, every part on the body the simulation's mechanics have it on (legs striding, joints
@@ -28,9 +28,8 @@ use std::sync::OnceLock;
 fn kit() -> &'static KitData {
     static KIT: OnceLock<KitData> = OnceLock::new();
     KIT.get_or_init(|| {
-        load::read().unwrap_or_else(|error| {
-            panic!("{error}\n(the robot kit tests need scripts/fetch-robot-kit.sh first)")
-        })
+        load::read()
+            .unwrap_or_else(|error| panic!("{error}\n(the robot kit tests read assets/kits)"))
     })
 }
 
@@ -1213,20 +1212,33 @@ fn weapon_states_follow_the_shots_hook_and_blade() {
     assert!(swung[wrist].rotation.angle_between(away[wrist].rotation) > 0.5);
 }
 
+/// The archives the page fetches, packed as `scripts/build-web.sh` packs them
+/// (`scripts/pack-kits.sh`), in a folder of this test's own.
+fn packed(test: &str) -> std::path::PathBuf {
+    let out = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join(test);
+    let script =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/pack-kits.sh");
+    let status = std::process::Command::new(script)
+        .arg(&out)
+        .status()
+        .expect("scripts/pack-kits.sh runs");
+    assert!(status.success());
+    out
+}
+
 #[test]
-fn the_browser_reads_each_kit_from_its_pinned_tar() {
-    // What the browser does with `robot-kit/kit.tar` and `weapon-kit/kit.tar`, natively.
+fn the_browser_reads_each_kit_from_its_archive() {
+    // What the browser does with `kits/robot.kit.tar` and its like, natively.
+    let archives = packed("robots");
+    let archive = |bundle: Bundle| {
+        std::fs::read(archives.join(format!("{}.kit.tar", bundle.name()))).expect("packed")
+    };
     let mut total = 0;
     let mut files = load::Files::new();
     let mut plans = Vec::new();
     for bundle in Bundle::FIGHTERS {
-        let directory = load::directory(bundle);
-        let tar = std::fs::read(directory.join("kit.tar")).expect("fetched with its tar");
+        let tar = archive(bundle);
         assert!(tar.len() < load::MAX_TAR_BYTES);
-        assert_eq!(
-            shooter_client::robots::kit::sha256(&tar),
-            shooter_client::robots::kit::pinned_tar(bundle)
-        );
         let mut entries = load::untar(&tar).unwrap();
         let plan = Plan::of(bundle, &entries.remove("manifest.json").unwrap()).unwrap();
         load::take(&plan, &mut entries, &mut total, &mut files).unwrap();
@@ -1241,7 +1253,7 @@ fn the_browser_reads_each_kit_from_its_pinned_tar() {
     );
     // Anything but a plain archive of regular files is refused.
     assert!(load::untar(&[7; 1024]).is_err());
-    let mut tar = std::fs::read(load::directory(Bundle::Weapons).join("kit.tar")).unwrap();
+    let mut tar = archive(Bundle::Weapons);
     tar[156] = b'2';
     assert!(load::untar(&tar).unwrap_err().contains("regular file"));
 }

@@ -9,7 +9,7 @@
 //!   tick every fighter's intent, its mechanical robot's root body (exact, shooter#73) and the
 //!   position, velocity and ground contact after it (physics-engine's consumer fixtures are JSON
 //!   in `tests/fixtures`).
-//! - [`render`]: JSON for one frame (`shooter/render-frame/v2`): the map and the pinned kits, the
+//! - [`render`]: JSON for one frame (`shooter/render-frame/v3`): the map and the kits with their manifests, the
 //!   arena pieces, jump pads and kit module placements, every fighter's pose and each of its parts'
 //!   kit model and world cuboid (shooter#180), the
 //!   rockets in flight, a camera at the first person's eye, and the shots, beams and explosions
@@ -107,38 +107,43 @@ fn floats(v: [f32; 3]) -> String {
     format!("[{},{},{}]", v[0], v[1], v[2])
 }
 
-/// The kit releases the frame's models come from: each pinned asset-tooling bundle's release and
-/// tar SHA-256 (`assets/*.pin.json`), so a renderer loads the same models the shooter draws.
-const KIT_PINS: [(&str, &str); 4] = [
-    ("robot", include_str!("../../../assets/robot-kit.pin.json")),
+/// The kits the frame's models come from: each kit of `assets/kits/` by its name and the SHA-256
+/// of its manifest (`export.ref.json`), so a renderer loads the same models the shooter draws.
+const KIT_REFS: [(&str, &str); 4] = [
+    (
+        "robot",
+        include_str!("../../../assets/kits/robot/export.ref.json"),
+    ),
     (
         "weapons",
-        include_str!("../../../assets/weapon-kit.pin.json"),
+        include_str!("../../../assets/kits/weapons/export.ref.json"),
     ),
     (
         "locomotion",
-        include_str!("../../../assets/locomotion-kit.pin.json"),
+        include_str!("../../../assets/kits/locomotion/export.ref.json"),
     ),
-    ("arena", include_str!("../../../assets/arena-kit.pin.json")),
+    (
+        "arena",
+        include_str!("../../../assets/kits/arena/export.ref.json"),
+    ),
 ];
 
-/// A string field of a pin's JSON (the pins are flat objects of strings).
-fn pin_field<'a>(pin: &'a str, field: &str) -> &'a str {
+/// A string field of a flat JSON object.
+fn string_field<'a>(json: &'a str, field: &str) -> &'a str {
     let key = format!("\"{field}\"");
-    pin.split_once(&key)
+    json.split_once(&key)
         .and_then(|(_, rest)| rest.split_once('"'))
         .and_then(|(_, rest)| rest.split_once('"'))
         .map_or("", |(value, _)| value)
 }
 
 fn kits() -> String {
-    let kits: Vec<String> = KIT_PINS
+    let kits: Vec<String> = KIT_REFS
         .iter()
-        .map(|(name, pin)| {
+        .map(|(name, export_ref)| {
             format!(
-                "{{\"kit\":\"{name}\",\"release\":\"{}\",\"tar_sha256\":\"{}\"}}",
-                pin_field(pin, "release"),
-                pin_field(pin, "sha256")
+                "{{\"kit\":\"{name}\",\"manifest_sha256\":\"{}\"}}",
+                string_field(export_ref, "sha256")
             )
         })
         .collect();
@@ -478,7 +483,7 @@ pub fn render(replay: &Replay, at: u64, source: &str) -> Result<String, Error> {
     let arena = arena.unwrap_or_default();
     let placed = placed.unwrap_or_else(|| "[]".to_owned());
     Ok(format!(
-        "{{\"schema\":\"shooter/render-frame/v2\",\"source\":\"{source}\",\"map\":\"{}\",\"kits\":{},\"tick\":{at},\"units\":\"centimetres, y up; yaw is integer trig (65536 per turn, 0 faces +Z, toward +X)\",\"character_half_extents\":{},\"camera\":{camera},\"arena\":{arena},\"placements\":{placed},\"fighters\":[{fighters}],\"rockets\":[{rockets}],\"effects\":[{}]}}\n",
+        "{{\"schema\":\"shooter/render-frame/v3\",\"source\":\"{source}\",\"map\":\"{}\",\"kits\":{},\"tick\":{at},\"units\":\"centimetres, y up; yaw is integer trig (65536 per turn, 0 faces +Z, toward +X)\",\"character_half_extents\":{},\"camera\":{camera},\"arena\":{arena},\"placements\":{placed},\"fighters\":[{fighters}],\"rockets\":[{rockets}],\"effects\":[{}]}}\n",
         replay.map.as_str(),
         kits(),
         units(PLAYER_HALF_EXTENTS),
@@ -517,15 +522,16 @@ mod tests {
         assert!(render.contains("\"tick\":200"));
         assert!(render.contains("\"camera\":{\"slot\":"));
         // Every living fighter carries its robot's parts, each with its kit model and pose, and
-        // the kits' pins name the models' releases (shooter#180).
-        assert!(render.contains("\"schema\":\"shooter/render-frame/v2\""));
+        // the kits are named with their manifests (shooter#180).
+        assert!(render.contains("\"schema\":\"shooter/render-frame/v3\""));
         assert_eq!(
             render.matches("\"parts\":[{").count(),
             render.matches("\"chassis_health\":").count()
         );
         assert!(render.contains("\"model\":\"robot.chassis"));
         assert!(
-            render.contains("\"kit\":\"arena\",\"release\":\"shooter-arena\",\"tar_sha256\":\"")
+            render.contains("\"kit\":\"arena\",\"manifest_sha256\":\"")
+                && !render.contains("\"manifest_sha256\":\"\"")
         );
     }
 
