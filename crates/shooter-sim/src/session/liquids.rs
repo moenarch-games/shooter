@@ -14,8 +14,8 @@ use crate::weapons::{self, Weapon};
 const ACID_SPLASH_DAMAGE: i32 = 1;
 /// What acid on the ground, and burning oil, take from every part in it, each half second
 /// (provisional).
-const ACID_POOL_DAMAGE: i32 = 8;
-const OIL_FIRE_DAMAGE: i32 = 6;
+pub const ACID_POOL_DAMAGE: i32 = 8;
+pub const OIL_FIRE_DAMAGE: i32 = 6;
 /// How near its end a laser lights oil (units).
 const LASER_LIGHTS_UNITS: f32 = 10.0;
 

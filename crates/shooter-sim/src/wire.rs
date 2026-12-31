@@ -18,6 +18,7 @@
 //! The in-process practice match builds the same [`Snapshot`], so both modes draw through one
 //! path.
 
+use crate::balance::Balance;
 use crate::bindings::{
     Binding, Bindings, MAX_BINDINGS, MAX_GROUP, MAX_MOTORS, Mode, Motors, Output, Source, Target,
 };
@@ -46,6 +47,8 @@ use crate::session::{Event, Fighter, Phase, Pilot, Session};
 use crate::weapons::{Cooldowns, Instance, Select, Triggers, Weapon};
 use std::fmt;
 
+/// 62: snapshots carry the numbers the host changed after the handling: a count, then each one's place
+/// (u8) and percentage (u16).
 /// 61: a sprayer lands its jet where it is aimed, up to twelve metres off, and there is one for oil:
 /// `pools` lists acid and oil, and which oil burns; robots slide on oil.
 /// 60: the acid sprayer throws four times as much, thicker acid, in wider and deeper puddles; the
@@ -115,7 +118,7 @@ use std::fmt;
 /// (shooter#104); 20: snapshots carry the physical debris (shooter#75); 19: inputs carry a
 /// repair order, snapshots each fighter's repair and repairable parts (shooter#61); 18 added
 /// the dropped modules (shooter#62), 17 the placeables (shooter#60).
-pub const WIRE_VERSION: u8 = 61;
+pub const WIRE_VERSION: u8 = 62;
 const NONE: u8 = u8::MAX;
 /// An input's repair byte for [`Order::Stop`] (any other but [`NONE`] is a part ID to start on).
 const REPAIR_STOP: u8 = u8::MAX - 1;
@@ -266,6 +269,8 @@ pub struct Snapshot {
     pub frag_limit: i32,
     /// The match's handling (shooter#223): a client predicts with it.
     pub handling: crate::handling::Handling,
+    /// The numbers the host changed ([`crate::balance`]): a client predicts with them.
+    pub balance: Balance,
     /// The control point in a control-point match (shooter#59): what the HUD and the world's
     /// zone show.
     pub control: Option<crate::control::ControlPoint>,
@@ -399,6 +404,7 @@ impl Session {
             phase: self.phase,
             frag_limit: self.rules.frag_limit,
             handling: self.rules.handling,
+            balance: self.rules.balance,
             control: self.control,
             fighters: self
                 .fighters
@@ -1437,6 +1443,12 @@ pub fn encode_snapshot(snapshot: &Snapshot) -> Vec<u8> {
     for knob in snapshot.handling.values() {
         out.u16(knob);
     }
+    let changed = snapshot.balance.encoded();
+    out.u8(count(changed.len()));
+    for (index, percent) in changed {
+        out.u8(index);
+        out.u16(percent);
+    }
     encode_control(&mut out, snapshot.control.as_ref());
     out.u8(count(snapshot.fighters.len()));
     for fighter in snapshot.fighters.iter().take(usize::from(u8::MAX)) {
@@ -1658,6 +1670,12 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         *knob = input.u16()?;
     }
     let handling = Handling::from_values(knobs);
+    let mut balance = Balance::STANDARD;
+    for _ in 0..input.u8()? {
+        balance = balance
+            .decoded(input.u8()?, input.u16()?)
+            .ok_or(WireError::Malformed("unknown balance number"))?;
+    }
     let control = decode_control(&mut input)?;
     let fighters = (0..input.u8()?)
         .map(|_| {
@@ -1971,6 +1989,7 @@ pub fn decode_snapshot(bytes: &[u8]) -> Result<Snapshot, WireError> {
         phase,
         frag_limit,
         handling,
+        balance,
         control,
         fighters,
         rockets,

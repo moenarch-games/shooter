@@ -70,8 +70,12 @@ its own, on the same HTTPS listener as the match list (`shooter_server::private`
 A code is 8 symbols of `23456789abcdefghjkmnpqrstuvwxyz` (about 40 bits from the operating
 system's random source), shown as `XXXX-XXXX` and typed in any case. It is the room's only
 admission: anyone holding it (or the invitation link `https://moenarch-games.github.io/shooter/?room=XXXX-XXXX`,
-natively `shooter-client --room XXXX-XXXX`) joins until the room is full. The creator has no role
-after creating it. A room closes once no person has held a slot in it for 5 minutes (from its
+natively `shooter-client --room XXXX-XXXX`) joins until the room is full. Whoever made it hosts it: the
+answer to its creation also has a `"key"`, and
+`POST <prefix>/private/<code>/balance?key=<key>&balance=<text>` changes the match's numbers from its next
+tick (`403` for another key, `400` for a text that does not read). The text is
+`shooter_sim::balance`'s, `rail_gun.damage:80,respawn:50` (percent of the shipped number; what it does
+not name is as shipped), and creation takes one too (`&balance=`). Nobody else has a role. A room closes once no person has held a slot in it for 5 minutes (from its
 creation too) or when the host restarts; codes are never reused.
 
 Bounds on the shared host: at most `SHOOTER_PRIVATE_ROOMS` (4) rooms at once, each about as heavy

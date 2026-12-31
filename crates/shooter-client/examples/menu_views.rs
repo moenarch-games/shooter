@@ -420,6 +420,52 @@ fn main() -> Result<(), String> {
         )?;
     }
 
+    // The balance (`shooter_client::balance`): F8 changes the match's numbers at once, and the
+    // menu's Balance page has them for the next match.
+    {
+        use shooter_client::balance::{Tab, Target};
+        use shooter_sim::Weapon;
+        use shooter_sim::balance::{General, Knob, Stat};
+        let rail = Knob::Weapon(Weapon::RailGun, Stat::Damage);
+        let respawn = Knob::General(General::Respawn);
+        run.app.press(KeyCode::F8);
+        run.frames(2)?;
+        for target in [
+            Target::Up(rail),
+            Target::Up(rail),
+            Target::Down(Knob::Weapon(Weapon::Laser, Stat::Damage)),
+        ] {
+            let clicked = run.app.click_balance(target);
+            run.check(clicked, "the balance panel takes a click")?;
+            run.frames(2)?;
+        }
+        run.check(
+            run.app.match_balance().map(|balance| balance.get(rail)) == Some(120),
+            "the match plays the rail gun's new damage at once",
+        )?;
+        run.shoot("balance-panel")?;
+        let leave = run.app.leave_at().ok_or("no Leave button")?;
+        run.app.click(leave.x, leave.y);
+        run.frames(2)?;
+        run.click("Practice")?;
+        run.shoot("practice-balance")?;
+        run.click("Balance")?;
+        run.click(&format!("Balance:{}", Target::Tab(Tab::Match).name()))?;
+        run.click(&format!("Balance:{}", Target::Down(respawn).name()))?;
+        run.check(
+            run.menu()?["balance"] == "rail_gun.damage:120,laser.damage:95,respawn:95",
+            "the Balance page keeps the match's numbers and changes them",
+        )?;
+        run.shoot("balance-page")?;
+        run.click("Back")?;
+        run.click("Start")?;
+        run.frames(2)?;
+        run.check(
+            run.app.match_balance().map(|balance| balance.get(respawn)) == Some(95),
+            "and the next match starts with them",
+        )?;
+    }
+
     // The Workshop's active build (shooter#155): the stalker loadout on the bench, saved as
     // SCOUT and made active with Done, all without a match or a connection.
     let leave = run.app.leave_at().ok_or("no Leave button")?;

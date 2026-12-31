@@ -161,6 +161,7 @@ fn duel_rules() -> Rules {
         intermission_ticks: 60,
         respawn_ticks: 30,
         handling: shooter_sim::handling::Handling::SIMULATION,
+        balance: shooter_sim::balance::Balance::STANDARD,
         mode: shooter_sim::Mode::Deathmatch,
     }
 }

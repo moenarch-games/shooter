@@ -10,20 +10,24 @@
 //! code closes only once the host confirms it retired or no longer runs the match, and any other
 //! answer is retried next sweep); game-server's sessions, reconnect and the match's authoritative
 //! map and slots ([`MatchSpec`]) do the rest. The host's HTTPS listener ([`crate::status`]) serves
-//! `POST <prefix>/private?map=<map>&slots=<n>[&bots=1]` (create) and `GET <prefix>/private/<code>` (look up).
+//! `POST <prefix>/private?map=<map>&slots=<n>[&bots=1][&balance=<text>]` (create),
+//! `GET <prefix>/private/<code>` (look up) and
+//! `POST <prefix>/private/<code>/balance?key=<key>&balance=<text>`: whoever made the room gets its key
+//! with it, and may change the match's balance ([`shooter_sim::balance`]) while it is played.
 //!
 //! A room is unlisted, not access-controlled: its code is the only admission. Codes are
 //! [`CODE_LENGTH`] symbols of [`ALPHABET`] (about 40 bits) from the operating system's random
 //! source; a room never appears in the match list, and an unknown code is answered like any route
 //! the host does not serve. At most a configured number of rooms run at once.
 
-use crate::{DeathmatchHost, MatchSpec, seed_of};
+use crate::{DeathmatchHost, Dial, MatchSpec, seed_of};
 use game_server::{LiveHostError, LiveMatchHost, MatchId, MatchRuntime};
+use shooter_sim::balance::Balance;
 use shooter_sim::handling::Handling;
 use shooter_sim::{MapId, Mode};
 use std::collections::{BTreeMap, VecDeque};
 use std::ops::RangeInclusive;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The symbols of a room code: digits and lower-case letters without look-alikes (0, 1, i, l, o).
@@ -109,9 +113,17 @@ pub fn fresh_code() -> Result<String, String> {
     Ok(code)
 }
 
+/// A fresh room key: three codes' symbols, about 120 bits.
+fn fresh_key() -> Result<String, String> {
+    Ok(fresh_code()? + &fresh_code()? + &fresh_code()?)
+}
+
 /// A room as the host reports it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Room {
+    /// Only in the answer to who made it: what proves it when they change the match's balance
+    /// ([`Rooms::adjust`]).
+    pub key: Option<String>,
     pub code: String,
     pub map: MapId,
     pub slots: u8,
@@ -124,11 +136,16 @@ pub struct Room {
 }
 
 impl Room {
-    /// As JSON: `{"code","map","slots","people","bots","open"}` (codes and map IDs need no escaping).
+    /// As JSON: `{"code","map","slots","people","bots","open"}`, and `"key"` for its maker (codes,
+    /// keys and map IDs need no escaping).
     #[must_use]
     pub fn json(&self) -> String {
+        let key = self
+            .key
+            .as_ref()
+            .map_or_else(String::new, |key| format!(",\"key\":\"{key}\""));
         format!(
-            "{{\"code\":\"{}\",\"map\":\"{}\",\"slots\":{},\"people\":{},\"bots\":{},\"open\":{}}}",
+            "{{\"code\":\"{}\",\"map\":\"{}\",\"slots\":{},\"people\":{},\"bots\":{},\"open\":{}{key}}}",
             self.code,
             self.map.as_str(),
             self.slots,
@@ -150,6 +167,8 @@ pub enum RoomError {
     Unknown,
     /// The room has closed.
     Closed,
+    /// Only the person who made the room may do this ([`Room::key`]).
+    Forbidden,
     /// The host could not place the match.
     Host(String),
 }
@@ -161,6 +180,7 @@ impl std::fmt::Display for RoomError {
             Self::AtCapacity => formatter.write_str("every private room is taken, try again later"),
             Self::Unknown => formatter.write_str("no private match has this code"),
             Self::Closed => formatter.write_str("this private match has closed"),
+            Self::Forbidden => formatter.write_str("only the match's host may change its balance"),
             Self::Host(why) => write!(formatter, "the host could not make the match: {why}"),
         }
     }
@@ -170,6 +190,9 @@ struct Open {
     spec: MatchSpec,
     /// Since when no person has held a slot; none while someone does.
     idle_since: Option<Instant>,
+    /// What its maker changes the balance with, and where the match takes it from.
+    key: String,
+    dial: Dial,
     /// The host has placed its match (it is counted from before then).
     placed: bool,
 }
@@ -188,7 +211,25 @@ struct State {
     closed: VecDeque<String>,
 }
 
+/// `typed` as a room code, or the refusal that says it is none.
+fn room_code(typed: &str) -> Result<String, RoomError> {
+    normalise(typed).ok_or_else(|| {
+        RoomError::Invalid(format!(
+            "{typed:?} is not a room code ({CODE_LENGTH} letters and digits)"
+        ))
+    })
+}
+
 impl State {
+    /// The open room `code`.
+    fn open(&self, code: &str) -> Result<&Open, RoomError> {
+        match self.rooms.get(code) {
+            Some(open) => Ok(open),
+            None if self.closed.iter().any(|closed| closed == code) => Err(RoomError::Closed),
+            None => Err(RoomError::Unknown),
+        }
+    }
+
     fn close(&mut self, code: &str) {
         self.rooms.remove(code);
         self.closed.push_back(code.to_owned());
@@ -231,9 +272,7 @@ impl Rooms {
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Makes a room on `map` with `slots` slots (as a request's query gives them) at `now`, `bots`
@@ -248,8 +287,10 @@ impl Rooms {
         map: &str,
         slots: &str,
         bots: bool,
+        balance: &str,
         now: Instant,
     ) -> Result<Room, RoomError> {
+        let balance = Balance::parse(balance).map_err(RoomError::Invalid)?;
         let map: MapId = map.parse().map_err(|_| {
             RoomError::Invalid(format!(
                 "{map:?} is not an arena for private matches (proving-cell, assembly-works, drydock, split, cargo, helix, terminal, foundry)"
@@ -269,6 +310,8 @@ impl Rooms {
                     range.end()
                 ))
             })?;
+        let key = fresh_key().map_err(RoomError::Host)?;
+        let dial = Dial::default();
         // The room is counted before it is placed, so concurrent requests cannot pass the cap.
         let code = {
             let mut state = self.state();
@@ -295,12 +338,14 @@ impl Rooms {
                 Open {
                     spec,
                     idle_since: Some(now),
+                    key: key.clone(),
+                    dial: Arc::clone(&dial),
                     placed: false,
                 },
             );
             code
         };
-        let placed = self.place(&code, map, slots, bots).await;
+        let placed = self.place(&code, map, slots, bots, balance, dial).await;
         if let Err(error) = placed {
             self.state().rooms.remove(&code);
             return Err(error);
@@ -315,16 +360,45 @@ impl Rooms {
             people: 0,
             bots,
             open: true,
+            key: Some(key),
         })
     }
 
-    async fn place(&self, code: &str, map: MapId, slots: u8, bots: bool) -> Result<(), RoomError> {
+    /// The match of the room `typed` names plays `balance` ([`Balance::text`]) from its next
+    /// tick, for whoever holds the room's `key`.
+    ///
+    /// # Errors
+    ///
+    /// If `typed` is not a code, no room has it (or had it and closed), `key` is not its key or
+    /// `balance` does not read.
+    pub fn adjust(&self, typed: &str, key: &str, balance: &str) -> Result<Balance, RoomError> {
+        let code = room_code(typed)?;
+        let state = self.state();
+        let open = state.open(&code)?;
+        if open.key != key {
+            return Err(RoomError::Forbidden);
+        }
+        let balance = Balance::parse(balance).map_err(RoomError::Invalid)?;
+        *open.dial.lock().unwrap_or_else(PoisonError::into_inner) = Some(balance);
+        Ok(balance)
+    }
+
+    async fn place(
+        &self,
+        code: &str,
+        map: MapId,
+        slots: u8,
+        bots: bool,
+        balance: Balance,
+        dial: Dial,
+    ) -> Result<(), RoomError> {
         let id = route_id(code);
         let simulation = DeathmatchHost::new(map, slots, seed_of(&id))
             .and_then(|simulation| simulation.with_bots(bots))
             .and_then(DeathmatchHost::with_bot_presets)
             .map_err(|error| RoomError::Host(error.to_string()))?
-            .with_handling(self.handling);
+            .with_handling(self.handling)
+            .with_dial(balance, dial);
         let route = MatchId::new(id).map_err(|error| RoomError::Host(error.to_string()))?;
         self.host
             .place(
@@ -344,19 +418,8 @@ impl Rooms {
     ///
     /// If `typed` is not a code, or no room has it (or had it and closed).
     pub async fn find(&self, typed: &str) -> Result<Room, RoomError> {
-        let code = normalise(typed).ok_or_else(|| {
-            RoomError::Invalid(format!(
-                "{typed:?} is not a room code ({CODE_LENGTH} letters and digits)"
-            ))
-        })?;
-        let spec = {
-            let state = self.state();
-            match state.rooms.get(&code) {
-                Some(open) => open.spec.clone(),
-                None if state.closed.contains(&code) => return Err(RoomError::Closed),
-                None => return Err(RoomError::Unknown),
-            }
-        };
+        let code = room_code(typed)?;
+        let spec = self.state().open(&code)?.spec.clone();
         let status = self
             .host
             .statuses()
@@ -372,6 +435,7 @@ impl Rooms {
             people,
             bots: spec.bots,
             open: !status.draining && !status.frozen && people < usize::from(spec.slots),
+            key: None,
         })
     }
 
@@ -515,6 +579,8 @@ mod tests {
             Open {
                 spec,
                 idle_since: Some(created),
+                key: fresh_key().unwrap(),
+                dial: Dial::default(),
                 placed: true,
             },
         );
@@ -528,7 +594,7 @@ mod tests {
         assert_eq!(rooms.find(&code).await.unwrap().people, 0);
         assert_eq!(
             rooms
-                .create("proving-cell", "2", false, later)
+                .create("proving-cell", "2", false, "", later)
                 .await
                 .unwrap_err(),
             RoomError::AtCapacity,

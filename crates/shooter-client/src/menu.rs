@@ -30,6 +30,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
+use crate::balance;
 use crate::controls::{REBINDABLE, Stroke};
 use crate::gfx::{TextureId, World};
 use crate::overlay::palette::{GRAPHITE, MUTED, ORANGE, PALE, RED, SHADOW, STEEL};
@@ -40,6 +41,7 @@ use crate::ui::Item;
 use render_engine::glam::{Vec2, Vec4};
 use render_engine::material::{Sampler, TextureData};
 use render_engine::wgpu;
+use shooter_sim::balance::Balance;
 use shooter_sim::handling::{Handling, Preset};
 use shooter_sim::session::DEATHMATCH_SLOTS;
 use shooter_sim::{MapId, Mode};
@@ -251,6 +253,9 @@ pub enum Screen {
     /// Private Match (shooter#157): Practice's arenas and fighters, created on the public host, or
     /// a room code to join.
     Private,
+    /// The numbers of the matches the person hosts ([`crate::balance`]), from Practice and Private
+    /// Match.
+    Balance,
 }
 
 /// A clickable item.
@@ -281,6 +286,9 @@ pub enum Target {
     Map(usize),
     Fewer,
     More,
+    /// Practice and Private Match: the Balance page ([`crate::balance`]), and an item on it.
+    Balance,
+    BalanceItem(balance::Target),
     /// A handling preset for the match, by its index in [`Preset::ALL`] (shooter#223).
     Handling(usize),
     /// The Custom handling saved from the handling panel ([`crate::tuning`]).
@@ -321,6 +329,7 @@ impl Target {
             Self::Rebind(index) => format!("Rebind:{}", REBINDABLE[index]),
             Self::Handling(index) => format!("Handling:{}", Preset::ALL[index].as_str()),
             Self::Mode(index) => format!("Mode:{}", Mode::ALL[index].as_str()),
+            Self::BalanceItem(target) => format!("Balance:{}", target.name()),
             other => format!("{other:?}"),
         }
     }
@@ -352,6 +361,8 @@ pub enum Choice {
         handling: Handling,
         /// The match's mode (shooter#59): Play Online's is always a deathmatch.
         mode: Mode,
+        /// The numbers the person changed ([`crate::balance`]).
+        balance: Balance,
     },
     /// The robot builder, no match.
     Workshop,
@@ -602,6 +613,9 @@ pub struct Menu {
     /// The action the Controls page waits for a key or button for, by its index in
     /// [`REBINDABLE`].
     capturing: Option<usize>,
+    /// The Balance page's page, and the page it was opened from.
+    balance_tab: balance::Tab,
+    balance_from: Screen,
 }
 
 impl Menu {
@@ -637,6 +651,24 @@ impl Menu {
             size: (1280, 720),
             pressed: None,
             capturing: None,
+            balance_tab: balance::Tab::default(),
+            balance_from: Screen::Practice,
+        }
+    }
+
+    /// The person changed the numbers of the matches they host: kept for the next one.
+    pub fn set_balance(&mut self, balance: Balance) {
+        self.prefs.balance = balance;
+        self.save();
+    }
+
+    /// Where the Balance page's numbers are.
+    fn balance_place(&self) -> balance::Place {
+        let left = self.left();
+        balance::Place {
+            left,
+            top: 100.0,
+            width: (self.width() - 2.0 * left).min(balance::WIDTH),
         }
     }
 
@@ -644,7 +676,7 @@ impl Menu {
     #[must_use]
     pub fn backdrop(&self) -> MapId {
         match self.screen {
-            Screen::Practice | Screen::Private => PRACTICE_MAPS[self.selected],
+            Screen::Practice | Screen::Private | Screen::Balance => PRACTICE_MAPS[self.selected],
             Screen::Main
             | Screen::Online
             | Screen::Settings
@@ -871,6 +903,21 @@ impl Menu {
                 let y = bottom + 54.0;
                 targets.push((Rect::new(left, y, 48.0, 48.0), Target::Fewer));
                 targets.push((Rect::new(left + 150.0, y, 48.0, 48.0), Target::More));
+                // The numbers the match starts with, beside the count (beside Start if that is
+                // there).
+                targets.push((
+                    if width >= CARDS {
+                        Rect::new(left + 616.0, y - 4.0, 200.0, 56.0)
+                    } else {
+                        Rect::new(
+                            left + 214.0,
+                            y,
+                            (width - 2.0 * left - 214.0).min(200.0),
+                            48.0,
+                        )
+                    },
+                    Target::Balance,
+                ));
                 let start = if width >= CARDS {
                     Rect::new(left + 240.0, y - 4.0, 360.0, 56.0)
                 } else {
@@ -975,6 +1022,15 @@ impl Menu {
                 targets
             }
             Screen::Credits => vec![(self.back(), Target::Back)],
+            Screen::Balance => {
+                let mut targets = vec![(self.back(), Target::Back)];
+                targets.extend(
+                    balance::layout(self.balance_place(), self.balance_tab, true)
+                        .into_iter()
+                        .map(|(rect, target)| (rect, Target::BalanceItem(target))),
+                );
+                targets
+            }
             Screen::Controls => {
                 let mut targets = vec![(self.back(), Target::Back)];
                 targets.extend(
@@ -1201,7 +1257,7 @@ impl Menu {
                 Screen::Practice => self.act(Target::Start),
                 Screen::Private if self.code.is_empty() => self.act(Target::CreatePrivate),
                 Screen::Private => self.act(Target::JoinPrivate),
-                Screen::Settings | Screen::Controls | Screen::Credits => None,
+                Screen::Settings | Screen::Controls | Screen::Credits | Screen::Balance => None,
             },
             KeyCode::ArrowLeft if self.practising() => {
                 self.act(Target::Map(self.selected.saturating_sub(1)))
@@ -1244,6 +1300,7 @@ impl Menu {
                     fighters: PLAY_ONLINE_FIGHTERS,
                     fallback: true,
                     handling: self.prefs.match_handling(),
+                    balance: self.prefs.balance,
                     mode: Mode::Deathmatch,
                 });
             }
@@ -1262,6 +1319,7 @@ impl Menu {
                     map: PRACTICE_MAPS[self.selected],
                     fighters: self.fighters(),
                     bots: self.bots,
+                    balance: self.prefs.balance,
                 }));
             }
             Target::Code => self.edit(Field::Code),
@@ -1293,7 +1351,18 @@ impl Menu {
             Target::Back if matches!(self.screen, Screen::Controls | Screen::Credits) => {
                 self.open(Screen::Settings);
             }
+            Target::Back if self.screen == Screen::Balance => self.open(self.balance_from),
             Target::Back => self.open(Screen::Main),
+            Target::Balance => {
+                self.balance_from = self.screen;
+                self.open(Screen::Balance);
+            }
+            Target::BalanceItem(balance::Target::Tab(tab)) => self.balance_tab = tab,
+            Target::BalanceItem(target) => {
+                if let Some(balance) = balance::changed(target, self.prefs.balance) {
+                    self.set_balance(balance);
+                }
+            }
             Target::Map(index) => self.selected = index.min(PRACTICE_MAPS.len() - 1),
             Target::Fewer | Target::More => {
                 let info = infos[self.selected];
@@ -1311,6 +1380,7 @@ impl Menu {
                     fighters: self.fighters(),
                     fallback: false,
                     handling: self.prefs.match_handling(),
+                    balance: self.prefs.balance,
                     mode: self.prefs.mode,
                 });
             }
@@ -1517,6 +1587,7 @@ impl Menu {
                 self.prefs.handling.as_str()
             },
             "mode": self.prefs.mode.as_str(),
+            "balance": self.prefs.balance.text(),
             "advanced": self.advanced,
             "keys": REBINDABLE
                 .iter()
@@ -1567,6 +1638,7 @@ impl Menu {
             Screen::Settings => self.draw_settings(&mut painter, hovered),
             Screen::Controls => self.draw_controls(&mut painter, hovered),
             Screen::Credits => self.draw_credits(&mut painter, hovered),
+            Screen::Balance => self.draw_balance(&mut painter, hovered),
         }
         let left = self.left();
         let bottom = 720.0 - 40.0;
@@ -1853,6 +1925,13 @@ impl Menu {
                     painter.text(left, rect.y + 58.0, 1.8, &line, srgb(MUTED, 1.0));
                 }
                 Target::More => button(painter, *rect, "+", hovered == Some(*target), false),
+                Target::Balance => {
+                    let label = match self.prefs.balance.changed().count() {
+                        0 => "Balance".to_owned(),
+                        changed => format!("Balance · {changed}"),
+                    };
+                    button(painter, *rect, &label, hovered == Some(*target), false);
+                }
                 Target::Handling(index) => {
                     let preset = Preset::ALL[*index];
                     if *index == 0 {
@@ -2158,6 +2237,32 @@ impl Menu {
         }
     }
 
+    /// The Balance page ([`crate::balance`]): the numbers of the matches the person hosts.
+    fn draw_balance(&self, painter: &mut Painter, hovered: Option<Target>) {
+        let place = self.balance_place();
+        self.shade(painter, place.width);
+        self.header(painter, hovered, "Balance");
+        painter.text(
+            self.back().x + self.back().width + 24.0,
+            70.0,
+            1.6,
+            "For Practice and private matches you create",
+            srgb(MUTED, 1.0),
+        );
+        let on = match hovered {
+            Some(Target::BalanceItem(target)) => Some(target),
+            _ => None,
+        };
+        balance::draw(
+            painter,
+            place,
+            self.balance_tab,
+            &self.prefs.balance,
+            on,
+            true,
+        );
+    }
+
     /// Settings' Credits page: the recordings the sounds are made of, then the kits and the font.
     fn draw_credits(&self, painter: &mut Painter, hovered: Option<Target>) {
         self.shade(painter, 480.0);
@@ -2461,6 +2566,7 @@ mod tests {
                 fighters: 12,
                 fallback: true,
                 handling: Handling::SIMULATION,
+                balance: Balance::STANDARD,
                 mode: Mode::Deathmatch,
             })
         );
@@ -2567,7 +2673,12 @@ mod tests {
         for width in [405, 760, 960, 1220, 1280, 1920] {
             let mut menu = menu();
             menu.frame(width, 720, None, None);
-            for screen in [Screen::Online, Screen::Practice, Screen::Private] {
+            for screen in [
+                Screen::Online,
+                Screen::Practice,
+                Screen::Private,
+                Screen::Balance,
+            ] {
                 menu.screen = screen;
                 for (rect, target) in menu.targets() {
                     assert!(
@@ -2625,6 +2736,7 @@ mod tests {
                     fighters: info.most - 1,
                     fallback: false,
                     handling: Handling::SIMULATION,
+                    balance: Balance::STANDARD,
                     mode: Mode::Deathmatch,
                 })
             );
@@ -2722,7 +2834,8 @@ mod tests {
             Some(Choice::Private(Ask::Create {
                 map: MapId::ProvingCell,
                 fighters: 2,
-                bots: false
+                bots: false,
+                balance: Balance::STANDARD,
             }))
         );
         assert_eq!(menu.private(), &Online::Finding);
@@ -2736,6 +2849,22 @@ mod tests {
         assert!(matches!(
             click(&mut menu, Target::CreatePrivate),
             Some(Choice::Private(Ask::Create { bots: true, .. }))
+        ));
+        // The host's numbers go with it, and Back leads here again.
+        menu.private_settled();
+        let knob = shooter_sim::balance::Knob::General(shooter_sim::balance::General::Respawn);
+        click(&mut menu, Target::Balance);
+        assert_eq!(menu.screen, Screen::Balance);
+        let tab = balance::Target::Tab(balance::Tab::Match);
+        click(&mut menu, Target::BalanceItem(tab));
+        click(&mut menu, Target::BalanceItem(balance::Target::Up(knob)));
+        click(&mut menu, Target::Back);
+        assert_eq!(menu.screen, Screen::Private);
+        let tuned = Balance::STANDARD.with(knob, 110);
+        assert_eq!(Prefs::load(menu.store.as_ref()).balance, tuned);
+        assert!(matches!(
+            click(&mut menu, Target::CreatePrivate),
+            Some(Choice::Private(Ask::Create { balance, .. })) if balance == tuned
         ));
         menu.private_failed("every private match the host allows is in use");
         assert_eq!(menu.screen, Screen::Private);

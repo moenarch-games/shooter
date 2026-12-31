@@ -11,6 +11,7 @@
 
 use crate::controls::Keymap;
 use shooter_sim::Mode;
+use shooter_sim::balance::Balance;
 use shooter_sim::handling::{Handling, Preset};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -191,6 +192,7 @@ const KEYS: &str = "keys";
 const HANDLING: &str = "handling";
 const CUSTOM_HANDLING: &str = "custom-handling";
 const MODE: &str = "mode";
+const BALANCE: &str = "balance";
 /// The `handling` key's value while the Custom handling is chosen.
 const CUSTOM: &str = "custom";
 
@@ -219,6 +221,8 @@ pub struct Prefs {
     pub custom_chosen: bool,
     /// The mode Practice's matches are played in (shooter#59).
     pub mode: Mode,
+    /// The numbers of the matches the person hosts ([`crate::balance`]), kept as their text.
+    pub balance: Balance,
 }
 
 impl Default for Prefs {
@@ -234,6 +238,7 @@ impl Default for Prefs {
             custom: None,
             custom_chosen: false,
             mode: Mode::Deathmatch,
+            balance: Balance::STANDARD,
         }
     }
 }
@@ -278,6 +283,10 @@ impl Prefs {
                 && store
                     .read(HANDLING)
                     .is_some_and(|name| name.trim() == CUSTOM),
+            balance: store
+                .read(BALANCE)
+                .and_then(|text| Balance::parse(&text).ok())
+                .unwrap_or_default(),
             mode: store
                 .read(MODE)
                 .and_then(|name| Mode::parse(name.trim()))
@@ -314,6 +323,8 @@ impl Prefs {
             MODE,
             (self.mode != Mode::Deathmatch).then_some(self.mode.as_str()),
         )?;
+        let balance = self.balance.text();
+        store.write(BALANCE, (!balance.is_empty()).then_some(balance.as_str()))?;
         let sensitivity = self.sensitivity.to_string();
         store.write(
             SENSITIVITY,
@@ -392,6 +403,7 @@ mod tests {
             .unwrap();
         assert_eq!(prefs.name.as_deref(), Some("Ada Lovelace"));
         assert_eq!(prefs.sensitivity, 130);
+        prefs.balance = Balance::parse("rail_gun.damage:80,respawn:50").unwrap();
         prefs.save(&store).unwrap();
         assert_eq!(Prefs::load(&store), prefs);
         // The name under the key `--name` and the page have always used.

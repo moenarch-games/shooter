@@ -11,6 +11,7 @@ pub mod ammo;
 pub mod arena;
 pub mod arena_kit;
 pub mod assembly_works;
+pub mod balance;
 pub mod bindings;
 pub mod bots;
 mod combat;

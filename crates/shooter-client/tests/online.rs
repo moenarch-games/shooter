@@ -8,6 +8,7 @@ use game_server::{BrowserRoutePrefix, MatchHostServer, MatchHostWebTransportConf
 use shooter_client::controls::Selection;
 use shooter_client::game::Game;
 use shooter_client::game::online::Online;
+use shooter_sim::balance::Balance;
 use shooter_sim::robot::{SKIRMISHER, STANDARD};
 use shooter_sim::{Controller, Instance, Intent, MapId, Select, Weapon};
 use std::path::PathBuf;
@@ -566,7 +567,8 @@ fn ask_host(
 /// or unknown code is refused, and once nobody has held a slot for the idle time it closes.
 #[test]
 fn a_private_match_is_made_joined_by_code_filled_and_closed() {
-    use shooter_client::private::{ALPHABET, Ask, display, normalise};
+    use shooter_client::private::{ALPHABET, Ask, Hosting, display, normalise};
+    use shooter_sim::balance::{General, Knob};
     assert_eq!(ALPHABET.as_bytes(), shooter_server::private::ALPHABET);
     let host = Host::hosting(
         6,
@@ -579,6 +581,7 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
         map: MapId::ProvingCell,
         fighters: 2,
         bots: false,
+        balance: Balance::STANDARD,
     };
     let made = ask_host(&base, &host.cert, &create).unwrap();
     assert!(made.created);
@@ -623,6 +626,27 @@ fn a_private_match_is_made_joined_by_code_filled_and_closed() {
         assert_eq!(game.map(), Some(MapId::ProvingCell));
         assert_eq!(game.snapshot().unwrap().fighters.len(), 2);
     }
+
+    // Who made it changes its balance while it is played, for both; nobody else can.
+    let knob = Knob::General(General::Respawn);
+    assert_eq!(games[0].balance(), Some(Balance::STANDARD));
+    assert!(Hosting::of(&found).is_none(), "a friend has no key");
+    let hosting = Hosting::of(&made).expect("its maker has the key");
+    let post =
+        |url: &str| shooter_client::public::native::request("POST", url, Some(&host.cert)).unwrap();
+    let tuned = Balance::STANDARD.with(knob, 50);
+    assert_eq!(post(&hosting.url(tuned)).0, 200);
+    let guess = hosting
+        .url(Balance::STANDARD)
+        .replace(made.key.as_deref().unwrap(), "guess");
+    assert_eq!(post(&guess).0, 403);
+    while Instant::now() < deadline && !games.iter().all(|game| game.balance() == Some(tuned)) {
+        for game in &mut games {
+            game.tick(Intent::IDLE).unwrap();
+        }
+        std::thread::sleep(Duration::from_millis(16));
+    }
+    assert_eq!(games.each_ref().map(Game::balance), [Some(tuned); 2]);
     assert_eq!(
         ask_host(&base, &host.cert, &join).unwrap_err(),
         format!(
@@ -701,6 +725,7 @@ fn idle_expiry_never_retires_a_room_someone_joined_since_the_sweep_looked() {
         map: MapId::ProvingCell,
         fighters: 2,
         bots: false,
+        balance: Balance::STANDARD,
     };
     let made = ask_host(&base, &host.cert, &create).unwrap();
     let code = made.room.code.clone();
