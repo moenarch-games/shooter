@@ -853,6 +853,9 @@ one. asset-tooling's kits have their own budgets in its release files.
 cargo test --locked -p shooter-client --lib baked_models -- --nocapture  # triangles as authored and as baked
 ```
 
+What the arena is fought with and over (rockets, ammunition, pads, the control
+point) is built by [`kits/ordnance.ts`](../kits/README.md) and embedded from `assets/kits`.
+
 The resupply stations are modelled in code, `scripts/station-models.py`, with an
 atlas of their own. `Part.solid` shapes are outline and drawn; `detail=True` lays
 bolts, stripes and lettering over them for the bake only. A map has up to twelve

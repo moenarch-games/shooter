@@ -7,7 +7,7 @@ use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
 pub use render_engine::material::AlphaMode;
 use render_engine::material::{TextureData, UvChannel};
 use render_engine::mesh::MeshData;
-use render_engine::particles::Emitter;
+use render_engine::particles::{Emitter, ParticleTexture, TextureMapping};
 use render_engine::world as engine;
 
 /// A mesh in a [`World`].
@@ -516,10 +516,39 @@ impl World {
     }
 
     pub fn add_emitter(&mut self, emitter: &Emitter) -> EmitterId {
+        self.emitter(emitter, None)
+    }
+
+    /// As [`Self::add_emitter`], each particle as thick as `sprite` (a square of alphas) says:
+    /// smoke and fire have no edge.
+    pub(crate) fn add_soft_emitter(&mut self, emitter: &Emitter, sprite: &[u8]) -> EmitterId {
+        self.emitter(emitter, Some(sprite))
+    }
+
+    fn emitter(&mut self, emitter: &Emitter, sprite: Option<&[u8]>) -> EmitterId {
         #[cfg(target_arch = "wasm32")]
         if self.world.is_mirrored() {
-            return EmitterId(crate::gpu::webgl::emitter(emitter));
+            return EmitterId(crate::gpu::webgl::emitter(emitter, sprite));
         }
+        let texture = sprite.map(|alphas| {
+            let edge = alphas.len().isqrt();
+            let texture = self.world.add_texture(&TextureData {
+                width: u32::try_from(edge).expect("small sprite"),
+                height: u32::try_from(edge).expect("small sprite"),
+                format: render_engine::wgpu::TextureFormat::Rgba8Unorm,
+                levels: vec![alphas.iter().flat_map(|a| [*a; 4]).collect()],
+                sampler: render_engine::material::Sampler::default(),
+            });
+            ParticleTexture {
+                texture,
+                mapping: TextureMapping::ModulateOpacityFromR,
+                flipbook: None,
+            }
+        });
+        let emitter = &Emitter {
+            texture: texture.or(emitter.texture),
+            ..emitter.clone()
+        };
         let id = self.world.add_emitter(emitter);
         EmitterId(self.emitters.insert(id))
     }

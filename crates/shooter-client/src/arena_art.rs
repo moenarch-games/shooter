@@ -6,8 +6,8 @@
 //! plates ([`ArenaArt::draw`]); each destruction candidate in the look the match's snapshot gives
 //! it, intact or the kit's broken variant ([`ArenaArt::show`]: the snapshot is the only word on it,
 //! shooter#60), and the kit's signs and banners hung on the perimeter ([`dressing`]). The greybox
-//! maps have no placements and keep their boxes
-//! (`crate::scene`).
+//! maps have no placements: each of their pieces is filled with the module nearest to it
+//! ([`ArenaArt::dress`]).
 
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, World};
 use crate::robots::draw::material;
@@ -15,10 +15,12 @@ use crate::robots::kit::KitData;
 use crate::scene::METRES_PER_UNIT;
 use render_engine::glam::{Mat4, Quat, Vec3, Vec4};
 use render_engine::mesh::MeshData;
-use shooter_sim::Arena;
 use shooter_sim::arena_kit::{Module, Placement, Turn, Variant};
+use shooter_sim::physics::RampRise;
 use shooter_sim::scenery::PlaceableState;
+use shooter_sim::{Arena, Piece};
 use std::collections::HashMap;
+use std::f32::consts::{FRAC_PI_2, PI};
 
 /// The floor plates' size (metres): the kit's 2 m grid.
 const FLOOR_TILE: f32 = 2.0;
@@ -230,19 +232,22 @@ impl ArenaArt {
             .collect()
     }
 
-    /// Retains `arena`'s floor plates and placed modules in `world`: they are drawn every frame.
-    /// Returns the placed modules, whose looks [`ArenaArt::show`] follows.
-    pub fn draw(&self, world: &mut World, arena: &Arena) -> Placed {
-        let (plate, plate_material) = self.meshes[&(Module::Floor, Variant::Intact)];
+    fn stand(&self, world: &mut World, module: Module, at: Mat4) -> InstanceId {
+        let (mesh, material) = self.meshes[&(module, Variant::Intact)];
+        world.add_instance(Instance {
+            mesh,
+            material,
+            world_from_local: at,
+            skin: None,
+        })
+    }
+
+    /// A square floor of the kit's plates, `half_size` units to each side of the middle.
+    fn floor(&self, world: &mut World, half_size: i32) -> Vec<InstanceId> {
         #[allow(clippy::cast_precision_loss)]
-        let half = arena.half_size as f32 * METRES_PER_UNIT;
+        let half = half_size as f32 * METRES_PER_UNIT;
         #[allow(clippy::cast_possible_truncation)]
-        let authored_floor = arena.placements.iter().any(|p| p.module == Module::Floor);
-        let tiles = if authored_floor {
-            0
-        } else {
-            (2.0 * half / FLOOR_TILE).round() as i32
-        };
+        let tiles = (2.0 * half / FLOOR_TILE).round() as i32;
         let mut plates = Vec::new();
         for row in 0..tiles {
             for column in 0..tiles {
@@ -252,14 +257,43 @@ impl ArenaArt {
                     0.0,
                     -half + (row as f32 + 0.5) * FLOOR_TILE,
                 );
-                plates.push(world.add_instance(Instance {
-                    mesh: plate,
-                    material: plate_material,
-                    world_from_local: Mat4::from_translation(center),
-                    skin: None,
-                }));
+                plates.push(self.stand(world, Module::Floor, Mat4::from_translation(center)));
             }
         }
+        plates
+    }
+
+    /// Retains a map that is only pieces (the greybox ones) in `world` in the kit's modules, each
+    /// piece filled by the module nearest to its shape ([`fitted`]). The pieces stay what counts.
+    pub fn dress(&self, world: &mut World, arena: &Arena) -> Placed {
+        let plates = self.floor(world, arena.half_size);
+        let mut dressing: Vec<_> = arena
+            .pieces
+            .iter()
+            .flat_map(|piece| fitted(*piece))
+            .map(|(module, at)| self.stand(world, module, at))
+            .collect();
+        for pad in &arena.pads {
+            let at = Mat4::from_translation(crate::scene::metres(pad.center));
+            dressing.push(self.stand(world, Module::JumpPad, at));
+        }
+        Placed {
+            plates,
+            driven: Vec::new(),
+            dressing,
+            authored: Vec::new(),
+        }
+    }
+
+    /// Retains `arena`'s floor plates and placed modules in `world`: they are drawn every frame.
+    /// Returns the placed modules, whose looks [`ArenaArt::show`] follows.
+    pub fn draw(&self, world: &mut World, arena: &Arena) -> Placed {
+        let authored_floor = arena.placements.iter().any(|p| p.module == Module::Floor);
+        let plates = if authored_floor {
+            Vec::new()
+        } else {
+            self.floor(world, arena.half_size)
+        };
         let placements = self.place(world, arena);
         // Generated halls already place signs on their own rectangular walls.
         let mut dressing: Vec<_> = if authored_floor {
@@ -268,15 +302,7 @@ impl ArenaArt {
             dressing(arena.half_size)
         }
         .iter()
-        .map(|placement| {
-            let (mesh, material) = self.look(placement);
-            world.add_instance(Instance {
-                mesh,
-                material,
-                world_from_local: transform(placement),
-                skin: None,
-            })
-        })
+        .map(|placement| self.stand(world, placement.module, transform(placement)))
         .collect();
         if authored_floor {
             let half = arena
@@ -321,6 +347,114 @@ impl ArenaArt {
             );
         }
     }
+}
+
+/// The kit's modules that fill `piece`, stretched to it: a wall takes wall panels of its height, a
+/// deck walkway plates, a ramp the ramp, a container the container, and any other block a stack of
+/// platform blocks.
+fn fitted(piece: Piece) -> Vec<(Module, Mat4)> {
+    let (center, half) = (
+        crate::scene::metres(piece.center()),
+        crate::scene::metres(piece.half()),
+    );
+    let foot = center - Vec3::Y * half.y;
+    let size = half * 2.0;
+    // Everything along the longer side is laid out along X, then turned.
+    let (turn, long, thick) = match piece {
+        Piece::Ramp { rises, .. } => match rises {
+            RampRise::NegZ => (0.0, size.x, size.z),
+            RampRise::PosZ => (PI, size.x, size.z),
+            RampRise::NegX => (FRAC_PI_2, size.z, size.x),
+            RampRise::PosX => (-FRAC_PI_2, size.z, size.x),
+        },
+        Piece::Block { .. } if size.z > size.x => (FRAC_PI_2, size.z, size.x),
+        Piece::Block { .. } => (0.0, size.x, size.z),
+    };
+    let ramp = matches!(piece, Piece::Ramp { .. });
+    let high = size.y;
+    let (module, stacked) = if ramp {
+        (
+            if high > 2.5 {
+                Module::RampTall
+            } else {
+                Module::Ramp
+            },
+            false,
+        )
+    } else if long < 1.0 && high < 1.0 {
+        (Module::Crate, false)
+    } else if high < 0.6 {
+        (Module::Walkway, false)
+    } else if long <= 1.3 {
+        let slim = high < 3.0;
+        (
+            if slim {
+                Module::Support
+            } else {
+                Module::Pillar
+            },
+            false,
+        )
+    } else if thick <= 1.0 {
+        let panel = match high {
+            h if h < 1.5 => Module::CoverLow,
+            h if h < 3.0 => Module::Barrier,
+            h if h < 4.5 => Module::Wall,
+            _ => Module::WallTall,
+        };
+        (panel, false)
+    } else if (long - 8.0).abs() < 0.1 && (thick - 3.0).abs() < 0.1 {
+        (Module::Container, false)
+    } else {
+        (Module::Platform, true)
+    };
+    let [min, max] = module.placement_box();
+    #[allow(clippy::cast_precision_loss)]
+    let whole = Vec3::from([0, 1, 2].map(|i| (max[i] - min[i]) as f32)) * METRES_PER_UNIT;
+    let count = |length: f32, one: f32| {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let count = (length / one).round().max(1.0) as u16;
+        count
+    };
+    // A walkway plate runs across its deck, its long side along it.
+    let across = if module == Module::Walkway {
+        whole.z
+    } else {
+        whole.x
+    };
+    let columns = count(long, across);
+    let rows = if stacked || module == Module::Walkway {
+        count(thick, if stacked { whole.z } else { whole.x })
+    } else {
+        1
+    };
+    let floors = if stacked { count(high, whole.y) } else { 1 };
+    let cell = Vec3::new(
+        long / f32::from(columns),
+        high / f32::from(floors),
+        thick / f32::from(rows),
+    );
+    let turned = Mat4::from_rotation_translation(Quat::from_rotation_y(turn), foot);
+    let mut placed = Vec::new();
+    for floor in 0..floors {
+        for row in 0..rows {
+            for column in 0..columns {
+                let at = Vec3::new(
+                    (f32::from(column) + 0.5) * cell.x - long / 2.0,
+                    f32::from(floor) * cell.y,
+                    (f32::from(row) + 0.5) * cell.z - thick / 2.0,
+                );
+                let fit = if module == Module::Walkway {
+                    Mat4::from_rotation_y(FRAC_PI_2)
+                        * Mat4::from_scale(Vec3::new(cell.z, cell.y, cell.x) / whole)
+                } else {
+                    Mat4::from_scale(cell / whole)
+                };
+                placed.push((module, turned * Mat4::from_translation(at) * fit));
+            }
+        }
+    }
+    placed
 }
 
 /// A kit-built arena's modules in the GPU's world ([`ArenaArt::draw`]): each placement's
@@ -413,6 +547,35 @@ mod tests {
                 (det.abs() > 1e-9 && u >= 0. && v >= 0. && u + v <= 1. && d > 0.).then_some(d)
             })
             .fold(f32::INFINITY, f32::min)
+    }
+
+    /// What is drawn for a greybox piece fills the piece and nothing beside it.
+    #[test]
+    fn dressed_pieces_fill_what_is_solid() {
+        for arena in [Arena::greybox(), Arena::greybox_yard()] {
+            for piece in &arena.pieces {
+                let placed = fitted(*piece);
+                let (mut low, mut high) = (Vec3::MAX, Vec3::MIN);
+                for (module, at) in &placed {
+                    let [min, max] = module.placement_box();
+                    for corner in 0..8 {
+                        let pick = |i: usize| if corner >> i & 1 == 0 { min[i] } else { max[i] };
+                        #[allow(clippy::cast_precision_loss)]
+                        let corner = Vec3::from([0, 1, 2].map(|i| pick(i) as f32));
+                        let corner = at.transform_point3(corner * METRES_PER_UNIT);
+                        low = low.min(corner);
+                        high = high.max(corner);
+                    }
+                }
+                let (center, half) = (
+                    crate::scene::metres(piece.center()),
+                    crate::scene::metres(piece.half()),
+                );
+                assert!(low.abs_diff_eq(center - half, 1e-3), "{piece:?}: {low}");
+                assert!(high.abs_diff_eq(center + half, 1e-3), "{piece:?}: {high}");
+                assert!(placed.len() <= 40, "{piece:?}: {}", placed.len());
+            }
+        }
     }
 
     /// The boxes lie just under what is drawn: never outside it, where they would shade it, and

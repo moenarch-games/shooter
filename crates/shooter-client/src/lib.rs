@@ -22,6 +22,7 @@ pub mod hud;
 pub mod interpolation;
 pub mod menu;
 pub mod net;
+pub mod ordnance;
 pub mod overlay;
 pub mod prefs;
 pub mod private;
