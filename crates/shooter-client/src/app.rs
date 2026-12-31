@@ -1059,12 +1059,13 @@ impl App {
                     actors.lay(&mut gpu.world, map, map.arena_template());
                 }
             }
-            // The arena as authored again, nothing broken.
+            // The arena as authored again, nothing broken, and all of it for the menu's camera.
             if let (Some(Ok(art)), Some(placed)) = (
                 &self.arena_art,
-                self.arena.as_ref().and_then(|arena| arena.placed.as_ref()),
+                self.arena.as_mut().and_then(|arena| arena.placed.as_mut()),
             ) {
                 art.show(&mut gpu.world, placed, &[]);
+                placed.follow(&mut gpu.world, None);
             }
         }
         #[cfg(target_arch = "wasm32")]

@@ -887,9 +887,10 @@ These counts include triangles the GPU clips or hides behind other surfaces.
 After 60 startup frames every scripted frame needs loaded kits and a
 positive count. For Potato on the emulated phone the Drydock `burst` and
 `battle` means must stay within 500,000 on WebGPU and 780,000 on WebGL 2.
-These limits leave room above the observed opening means of 470,134 and
-755,895. Other viewport sizes, presets and physical phones can select
-different levels of detail. Measure a new scripted journey on both backends
+On 31 December 2026 the `burst` and `battle` means were 595,464 and 594,334 on
+WebGL 2. On WebGPU, which the nightly run does not measure, they were 560,879
+and 555,618, over the limit. Other viewport sizes, presets and physical phones
+can select different levels of detail. Measure a new scripted journey on both backends
 before adding it to the budget in `scripts/performance/metrics.mjs`.
 
 Use the `battle` journey to compare the same 540 scripted frames after startup
@@ -943,6 +944,9 @@ the client tests each rigid part's transformed bounds against the sides of
 the camera view. It keeps the latest pose in Rust and restores the instance
 when it comes back into view. Test each moving piece independently, including
 the grapple magnet. Balanced and Standard keep offscreen casters for shadows.
+The arena's fixed modules are tested the same way, by the 8 m square they stand
+in ([cells.rs](../crates/shooter-client/src/arena_art/cells.rs)): on Drydock they
+are 720,000 triangles, most of them outside the view.
 
 For skinned parts, transform the mesh bounds by each joint and enclose the
 results in one box. This keeps blends between joints visible even when the

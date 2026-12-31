@@ -25,7 +25,7 @@ test("shader capacity covers the first firefight and never pads or drops active 
   const slots = pointLightSlots(three);
   const camera = new three.PerspectiveCamera();
   const lighting = {};
-  for (const [count, size] of [[0, 16], [1, 16], [8, 16], [9, 16], [16, 16], [17, 32], [64, 64], [65, 128], [129, 129], [0, 16]]) {
+  for (const [count, size] of [[0, 32], [1, 32], [20, 32], [32, 32], [33, 64], [64, 64], [65, 128], [129, 129], [0, 32]]) {
     const lights = Array.from({ length: count }, (_, i) => light([0, 0, -i - 1]));
     assert.deepEqual(slots(camera, lights, lighting), lights);
     assert.equal(lighting.pointLightCapacity, size);

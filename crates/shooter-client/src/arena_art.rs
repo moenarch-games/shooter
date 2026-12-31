@@ -10,6 +10,7 @@
 //! ([`ArenaArt::dress`]).
 
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, World};
+use crate::robots::detail::{Bounds, View};
 use crate::robots::draw::material;
 use crate::robots::kit::KitData;
 use crate::scene::METRES_PER_UNIT;
@@ -21,6 +22,8 @@ use shooter_sim::scenery::PlaceableState;
 use shooter_sim::{Arena, Piece};
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI};
+
+mod cells;
 
 /// The floor plates' size (metres): the kit's 2 m grid.
 const FLOOR_TILE: f32 = 2.0;
@@ -98,6 +101,8 @@ pub struct ArenaArt {
     /// Each module's mesh and material, by module and look.
     yard: crate::yard::Yard,
     meshes: HashMap<(Module, Variant), (MeshId, MaterialId)>,
+    /// How large each of those meshes is.
+    bounds: HashMap<MeshId, Bounds>,
 }
 
 /// Where `placement`'s module is drawn: its origin (metres) and its yaw about +Y, a quarter
@@ -124,12 +129,8 @@ impl ArenaArt {
             plates.push(id);
             driven.extend(part.drive.map(|drive| (id, part.instance, drive)));
         }
-        Placed {
-            plates,
-            driven,
-            dressing: Vec::new(),
-            authored: self.place(world, arena),
-        }
+        let authored = self.place(world, arena);
+        self.placed(world, plates, driven, Vec::new(), authored)
     }
 
     /// Retains `arena`'s resupply stations in `world` ([`crate::stations`]).
@@ -181,6 +182,7 @@ impl ArenaArt {
             .map(|kit| world.add_material(&material(kit, &textures)))
             .collect();
         let mut meshes = HashMap::new();
+        let mut bounds = HashMap::new();
         for module in Module::ALL {
             let looks = std::iter::once(Variant::Intact)
                 .chain(module.broken_proxies().map(|_| Variant::Broken));
@@ -190,11 +192,13 @@ impl ArenaArt {
                 })?;
                 let entry = &mut kit.entries[index];
                 let mesh = std::mem::take(&mut entry.mesh);
+                let size = Bounds::new(&mesh);
                 let boxes = shadow_boxes(module).filter(|_| variant == Variant::Intact);
                 let mesh = match boxes {
                     Some(boxes) => world.add_mesh_with_shadow_of(&mesh, &boxes),
                     None => world.add_mesh(&mesh),
                 };
+                bounds.insert(mesh, size);
                 meshes.insert((module, variant), (mesh, materials[entry.material]));
             }
         }
@@ -202,6 +206,7 @@ impl ArenaArt {
             halls: crate::halls::Halls::default(),
             stations: std::cell::OnceCell::new(),
             meshes,
+            bounds,
             yard: crate::yard::Yard::new(world),
         })
     }
@@ -230,6 +235,36 @@ impl ArenaArt {
                 (id, *placement)
             })
             .collect()
+    }
+
+    /// What stands in `world`, the modules among it in [`cells`] but for those a match can break
+    /// (few, and [`Self::show`] sets them every tick). A hall's own parts and the yard outside
+    /// are no modules and always drawn.
+    fn placed(
+        &self,
+        world: &World,
+        plates: Vec<InstanceId>,
+        driven: Vec<(InstanceId, Instance, crate::halls::Drive)>,
+        dressing: Vec<InstanceId>,
+        authored: Vec<(InstanceId, Placement)>,
+    ) -> Placed {
+        let fixed = authored
+            .iter()
+            .filter(|(_, placement)| !placement.destructible)
+            .map(|(id, _)| id);
+        let modules = plates.iter().chain(&dressing).chain(fixed);
+        let cells = cells::Cells::new(modules.filter_map(|&id| {
+            let instance = world.instance(id);
+            let bounds = self.bounds.get(&instance.mesh)?;
+            Some((id, bounds.limits(instance.world_from_local)))
+        }));
+        Placed {
+            plates,
+            driven,
+            dressing,
+            authored,
+            cells,
+        }
     }
 
     fn stand(&self, world: &mut World, module: Module, at: Mat4) -> InstanceId {
@@ -277,12 +312,7 @@ impl ArenaArt {
             let at = Mat4::from_translation(crate::scene::metres(pad.center));
             dressing.push(self.stand(world, Module::JumpPad, at));
         }
-        Placed {
-            plates,
-            driven: Vec::new(),
-            dressing,
-            authored: Vec::new(),
-        }
+        self.placed(world, plates, Vec::new(), dressing, Vec::new())
     }
 
     /// Retains `arena`'s floor plates and placed modules in `world`: they are drawn every frame.
@@ -314,12 +344,7 @@ impl ArenaArt {
                 });
             dressing.extend(self.yard.draw(world, half));
         }
-        Placed {
-            plates,
-            driven: Vec::new(),
-            dressing,
-            authored: placements,
-        }
+        self.placed(world, plates, Vec::new(), dressing, placements)
     }
 
     /// Brings the placed modules' looks to the match's word (a snapshot's
@@ -468,9 +493,16 @@ pub struct Placed {
     /// The signs' and banners' instances ([`dressing`]).
     dressing: Vec<InstanceId>,
     authored: Vec<(InstanceId, Placement)>,
+    cells: cells::Cells,
 }
 
 impl Placed {
+    /// Leaves out the modules outside `view` where that saves work ([`cells`]); all are drawn
+    /// without one.
+    pub(crate) fn follow(&mut self, world: &mut World, view: Option<View>) {
+        self.cells.follow(world, view);
+    }
+
     /// Every instance the arena's modules, floor plates and dressing have in the world.
     pub fn instances(&self) -> impl Iterator<Item = InstanceId> + '_ {
         self.plates

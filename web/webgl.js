@@ -114,13 +114,15 @@ export function stepEmitters(emitters, steps, dt, firstFrame) {
 }
 
 // Keep lights whose range touches the view, in draw order. Drydock reaches
-// nine visible lights on its first firefight. Reserve enough to cover that
-// burst with the shaders linked at startup, then grow in steps for larger fights.
+// twenty visible lights on its first firefight. Reserve enough to cover that
+// burst with the shaders linked at startup, then grow in steps for larger fights:
+// each step links every lit shader again. Shaders loop over the lights there are,
+// so spare slots only take up room in the uniform block.
 export function pointLightSlots(three) {
   const projection = new three.Matrix4();
   const view = new three.Frustum();
   const sphere = new three.Sphere();
-  const sizes = [16, 32, 64, 128];
+  const sizes = [32, 64, 128];
   return (camera, lights, lighting) => {
     projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     view.setFromProjectionMatrix(projection);

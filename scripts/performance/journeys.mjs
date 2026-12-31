@@ -13,7 +13,7 @@ export const journeys = {
   soak: { live: true, map: "drydock", cycles: 1, seconds: 900 },
   hosted: { live: true, cycles: 1 },
   idle: { map: "assembly-works", scene: "stand", frames: 180 },
-  // The ninth visible light used to force nine new program links at tick 79.
+  // Up to twenty visible lights: a light beyond the reserved slots links every lit program again.
   burst: { map: "drydock", frames: 90 },
   battle: { map: "drydock", frames: 600 },
   // Seed 1, scripted player 0 breaks assembly works cover by tick 556.
