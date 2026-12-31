@@ -241,8 +241,11 @@ pub struct DrawnArena {
 }
 
 impl DrawnArena {
-    /// Draws the stations' machines as coarsely as `view` leaves them small.
+    /// Draws the modules in `view`, and the stations' machines as coarsely as it leaves them small.
     pub(crate) fn follow(&mut self, world: &mut World, view: crate::robots::detail::View) {
+        if let Some(placed) = &mut self.placed {
+            placed.follow(world, Some(view));
+        }
         for machine in &mut self.machines {
             machine.follow(world, view);
         }

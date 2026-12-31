@@ -52,6 +52,16 @@ impl View {
         self
     }
 
+    /// Whether any of the box between `low` and `high` can be in view. Always, unless
+    /// [`Self::with_culling`].
+    pub(crate) fn sees(self, low: Vec3, high: Vec3) -> bool {
+        Bounds {
+            center: (low + high) * 0.5,
+            half: (high - low) * 0.5,
+        }
+        .intersects_view(self)
+    }
+
     pub(super) fn distant(self, slot: u8, center: Vec3, was_distant: bool) -> bool {
         Some(slot) != self.local && self.small(center, was_distant)
     }
@@ -75,7 +85,7 @@ impl View {
 
 /// A rigid part's local bounds. The compact mesh only removes vertices.
 #[derive(Clone, Copy)]
-pub(super) struct Bounds {
+pub(crate) struct Bounds {
     center: Vec3,
     half: Vec3,
 }
