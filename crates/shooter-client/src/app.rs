@@ -15,6 +15,7 @@ use crate::game::Game;
 use crate::gpu::Gpu;
 use crate::hud::{Hud, HudText};
 use crate::menu::{Choice, Menu, Previews};
+use crate::ordnance::{DECK, Rope};
 use crate::overlay::{Overlay, Vitals, repair_panel};
 use crate::prefs::PrefStore;
 use crate::repair_menu::RepairMenu;
@@ -165,8 +166,6 @@ pub struct App {
     drawn: Option<MapId>,
     /// The drawn map's resupply stations (shooter#129), for the prompt and their lights.
     stations: Vec<shooter_sim::resupply::Station>,
-    /// The control point's zone ring while a match has one (shooter#59).
-    zone_marker: Option<scene::ZoneMarker>,
     backdrop: Backdrop,
     /// Its instances; its kit-built modules drawn as the match's snapshots say they stand
     /// (broken or whole).
@@ -427,7 +426,6 @@ impl App {
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
             stations: Vec::new(),
-            zone_marker: None,
             backdrop: Backdrop::default(),
             arena: None,
             #[cfg(target_arch = "wasm32")]
@@ -1037,7 +1035,10 @@ impl App {
         self.show_active();
         if let Some(gpu) = &mut self.gpu {
             if let Some(actors) = &mut self.actors {
-                actors.update(&mut gpu.world, &[], &[], &[], &[], None);
+                actors.update(&mut gpu.world, &[], &[], &[], &[], None, 0.0);
+                if let Some(map) = self.drawn {
+                    actors.lay(&mut gpu.world, map, map.arena_template());
+                }
             }
             // The arena as authored again, nothing broken.
             if let (Some(Ok(art)), Some(placed)) = (
@@ -1310,7 +1311,6 @@ impl App {
             cursor: render_engine::glam::Vec2::ZERO,
             drawn: None,
             stations: Vec::new(),
-            zone_marker: None,
             backdrop: Backdrop::default(),
             arena: None,
             controls: Controls::new(),
@@ -1662,8 +1662,6 @@ impl App {
         if self.in_menu() {
             gpu.prime_menu_graphics();
         }
-        // A new world has no ring yet.
-        self.zone_marker = None;
         self.actors = Some(Actors::new(&mut gpu.world));
         // A new world has none of the old one's textures.
         self.pictures = None;
@@ -1756,8 +1754,7 @@ impl App {
         let Some(Err(error)) = &self.arena_art else {
             return None;
         };
-        (map.is_hall() || !map.arena_template().placements.is_empty())
-            .then(|| format!("{error}: the arena is drawn as boxes"))
+        Some(format!("{error}: {map} is drawn as boxes"))
     }
 
     /// Puts the match's arena into the GPU's world once both are there (a host may play each round
@@ -1772,8 +1769,8 @@ impl App {
         }
     }
 
-    /// Draws `map`'s arena in the GPU's world in place of the one there (for a kit-built map,
-    /// once the arena kit is read or has failed).
+    /// Draws `map`'s arena in the GPU's world in place of the one there, once the arena kit is read
+    /// or has failed.
     fn show_arena(&mut self, map: MapId) {
         if self.drawn == Some(map) {
             return;
@@ -1782,7 +1779,7 @@ impl App {
             return;
         };
         let arena = map.arena();
-        if (map.is_hall() || !arena.placements.is_empty()) && self.arena_art.is_none() {
+        if self.arena_art.is_none() {
             return;
         }
         if let Some(old) = self.arena.take() {
@@ -1790,12 +1787,15 @@ impl App {
         }
         let art = self.arena_art.as_ref().and_then(|art| art.as_ref().ok());
         self.arena = Some(scene::build_map(&mut gpu.world, map, &arena, art));
+        if let Some(actors) = &mut self.actors {
+            actors.lay(&mut gpu.world, map, &arena);
+        }
         warm_up(gpu);
         self.backdrop = Backdrop::of(map, &arena);
         self.drawn = Some(map);
         self.stations.clone_from(&arena.stations);
         if let Some(effects) = &mut self.effects {
-            effects.decals.arena(&mut gpu.world, arena);
+            effects.enter(&mut gpu.world, arena);
         }
     }
 
@@ -1836,8 +1836,10 @@ impl App {
         let Some(gpu) = &mut self.gpu else {
             return;
         };
-        // No zone ring under the menu (shooter#59).
-        self.zone_marker = scene::ZoneMarker::follow(self.zone_marker.take(), &mut gpu.world, None);
+        // The backdrop's pads, and no control point under the menu (shooter#59).
+        if let Some(actors) = &mut self.actors {
+            actors.zone(&mut gpu.world, None, Vec3::ZERO);
+        }
         if let Some(window) = &self.window {
             let size = window.inner_size();
             self.menu.resize(size.width, size.height);
@@ -2720,15 +2722,6 @@ impl App {
         if let Some(snapshot) = snapshot {
             self.tracker.debris(&snapshot.debris);
         }
-        let rockets: Vec<Vec3> = snapshot
-            .map(|snapshot| {
-                snapshot
-                    .rockets
-                    .iter()
-                    .map(|rocket| Vec3::from(rocket.position) * METRES_PER_UNIT)
-                    .collect()
-            })
-            .unwrap_or_default();
         // The modules lying on their pads (ready to take), and where dead carriers dropped them.
         #[allow(clippy::cast_precision_loss)]
         let ground = |center: Vec3i| {
@@ -2753,15 +2746,20 @@ impl App {
             })
             .collect();
         // The ammunition dead robots dropped (shooter#185) and the pads' boxes.
-        let ammo_boxes: Vec<Vec3> = snapshot
+        let packs: Vec<_> = snapshot
             .iter()
             .flat_map(|snapshot| {
                 let pads = snapshot
                     .pickups
                     .iter()
-                    .filter(|pickup| pickup.ready_in == 0 && matches!(pickup.item, Item::Ammo(_)));
-                let drops = snapshot.ammo_drops.iter().map(|drop| drop.at);
-                drops.chain(pads.map(|pickup| pickup.center)).map(ground)
+                    .filter_map(|pickup| match pickup.item {
+                        Item::Ammo(rounds) if pickup.ready_in == 0 => {
+                            Some((ground(pickup.center) + Vec3::Y * DECK, rounds))
+                        }
+                        _ => None,
+                    });
+                let drops = snapshot.ammo_drops.iter();
+                drops.map(|drop| (ground(drop.at), drop.rounds)).chain(pads)
             })
             .collect();
         let me = local.and_then(|slot| snapshot.and_then(|snapshot| snapshot.slot(slot)));
@@ -2877,7 +2875,7 @@ impl App {
                 swing: swing_progress(self.local_swing),
                 slot: me.slot,
                 robot: false,
-                grapple_from: None,
+                rope: None,
                 blade: None,
             })
             .into_iter()
@@ -2942,7 +2940,7 @@ impl App {
                 swing: swing_progress(self.swings[slot]),
                 slot: fighter.slot,
                 robot: false,
-                grapple_from: None,
+                rope: None,
                 blade: None,
             };
             if let Some(center) = drawn.filter(|_| fighter.alive) {
@@ -3240,7 +3238,7 @@ impl App {
                     .find(|muzzle| muzzle.weapon == weapon)
                     .copied()
             };
-            effects.decals.update(
+            effects.mark(
                 &mut gpu.world,
                 seconds,
                 snapshot.map_or(&[], |s| s.scenery.as_slice()),
@@ -3281,7 +3279,32 @@ impl App {
         for robot in &drawn {
             if let Some(view) = fighters.iter_mut().find(|view| view.slot == robot.slot) {
                 view.robot = true;
-                view.grapple_from = robot.grapple;
+                view.rope = robot.grapple.zip(robot.magnet).map(|(from, (to, reach))| {
+                    let hook = if Some(robot.slot) == local {
+                        game.local_fighter().and_then(|(me, _)| me.hook)
+                    } else {
+                        (snapshot.and_then(|s| s.slot(robot.slot))).and_then(|f| f.hook)
+                    };
+                    let bite = if reach >= 1.0 { 1.0 } else { 0.0 };
+                    // The simulation's rope is only as long as it was drawn in to.
+                    #[allow(clippy::cast_precision_loss)]
+                    let length = hook.map(|hook| {
+                        hook.length as f32 / shooter_sim::fixed::SUBUNITS_PER_UNIT as f32
+                            * METRES_PER_UNIT
+                    });
+                    let span = from.distance(to).max(0.1);
+                    let slack = match length.filter(|_| bite > 0.0) {
+                        Some(length) => (length / span - 1.0).clamp(0.0, 0.12),
+                        None => 0.02,
+                    };
+                    Rope {
+                        from,
+                        to,
+                        toward: to - from,
+                        slack,
+                        bite,
+                    }
+                });
                 // The swing leaves the blade the simulation swings, where it is mounted.
                 view.blade = snapshot
                     .and_then(|snapshot| snapshot.slot(robot.slot))
@@ -3314,6 +3337,11 @@ impl App {
             crate::hud::show(&text, &mut self.shown, window);
         }
 
+        let rockets = self
+            .effects
+            .as_ref()
+            .map(|effects| effects.flying(blend))
+            .unwrap_or_default();
         let mut point_lights = self
             .effects
             .as_mut()
@@ -3345,6 +3373,7 @@ impl App {
             .map_or(scene::Lighting::GREYBOX, scene::Lighting::of);
         let mut scene = scene::frame(pivot + view.offset, view.forward, point_lights, &lighting);
         scene.camera.fov_y = view.fov;
+        let view_offset = view.offset;
         // The drawn HUD: the held weapon (as predicted), the carried ones, chassis and energy.
         // And field repair: the quick menu, the repair under way or what there is to repair.
         let repair = game
@@ -3376,8 +3405,6 @@ impl App {
         let Some(gpu) = &mut self.gpu else {
             return true;
         };
-        self.zone_marker =
-            scene::ZoneMarker::follow(self.zone_marker.take(), &mut gpu.world, control.as_ref());
         let (width, height) = gpu.size();
         let mut ui = crate::overlay::sight(width, height, self.precision.zoom(), optic);
         self.overlay.aim = reticle
@@ -3551,9 +3578,17 @@ impl App {
                 &fighters,
                 &rockets,
                 &modules,
-                &ammo_boxes,
+                &packs,
                 reticle,
+                seconds,
             );
+            if let (Some(snapshot), Some(map)) = (game.snapshot(), self.drawn) {
+                actors.pads(&mut gpu.world, map.arena_template(), &snapshot.pickups);
+            }
+            actors.zone(&mut gpu.world, control.as_ref(), pivot + view_offset);
+        }
+        if let Some(effects) = &mut self.effects {
+            effects.run(&mut gpu.world, seconds);
         }
         gpu.set_lighting(lighting);
         #[cfg(target_arch = "wasm32")]

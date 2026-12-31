@@ -1802,7 +1802,7 @@ whether resupply locks movement or firing (Q2.i123.3).
   Per-map lighting (shooter#151, #152, #153; presentation only, nothing in the simulation):
   each kit-built map has its own light (`shooter_client::scene::Lighting`, by map ID) in the
   match, the menu's live view and the `arena_views` captures, on render-engine and the lite
-  renderer alike; the greybox maps keep the old one. The proving cell is a white key almost
+  renderer alike; the greybox maps, drawn in the arena kit since 2026-12-31, take the works'. The proving cell is a white key almost
   straight down, a warm-white fill and an amber sky over the open roof; the assembly works a
   blue-white sun, a steel-teal fill and sky and a thin cool haze past 20 m; the drydock a
   strong warm sun at 43°, a high bright blue sky and an atmospheric haze past 40 m (a quarter

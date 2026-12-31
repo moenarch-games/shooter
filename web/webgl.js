@@ -61,9 +61,22 @@ export function grade(temperature, saturation, highlights) {
   };
 }
 
+// A square of alphas: how thick a particle is from its middle out.
+export function spriteTexture(three, sprite) {
+  const edge = Math.sqrt(sprite.length);
+  const pixels = new Uint8Array(sprite.length * 4);
+  sprite.forEach((alpha, i) => pixels.fill(alpha, i * 4, i * 4 + 4));
+  const texture = new three.DataTexture(pixels, edge, edge);
+  texture.magFilter = texture.minFilter = three.LinearFilter;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 export function add_emitter(description) {
   if (remote) return remote.emitter(description);
-  const emitter = new lane.particles.ParticleEmitter(JSON.parse(description));
+  const { sprite, ...emitting } = JSON.parse(description);
+  if (sprite) emitting.texture = { texture: spriteTexture(lane.three, sprite), mapping: "modulateOpacityFromR" };
+  const emitter = new lane.particles.ParticleEmitter(emitting);
   lane.scene.add(emitter);
   return lane.emitters.push(emitter) - 1;
 }

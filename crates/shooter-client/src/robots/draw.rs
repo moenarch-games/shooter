@@ -69,6 +69,8 @@ pub struct Drawn {
     pub label: String,
     /// Where its grapple's cable starts (the launcher's muzzle).
     pub grapple: Option<Vec3>,
+    /// While its magnet is out: where that is, and how far of its way to what it holds (0 to 1).
+    pub magnet: Option<(Vec3, f32)>,
     /// Its attached blades and where they are mounted.
     pub blades: Vec<(PartId, Vec3)>,
     /// Its attached weapons' muzzles, where their shots are drawn from.
@@ -842,6 +844,7 @@ impl Robots {
                     |material| (material, Vec3::ONE),
                 )
             };
+            let mut magnet = None;
             for (((part, posed_part), (instance, skin)), cycle) in robot
                 .model
                 .parts
@@ -873,6 +876,22 @@ impl Robots {
                         .and_then(|elbow| robot.model.parts.iter().position(|p| p.id == elbow))
                         .filter(|_| !posed_part.detached)
                         .map(|index| posed.parts[index].world_from_local);
+                    let hook = memory
+                        .last_hook
+                        .filter(|_| view.state.hook.is_some() || memory.hook_for < 0.4)
+                        .map(|target| {
+                            let t = if view.state.hook.is_some() {
+                                (memory.hook_for * 60.
+                                    / f32::from(shooter_sim::grapple::LAUNCH_TICKS))
+                                .min(1.)
+                            } else {
+                                (1. - memory.hook_for / 0.4).max(0.)
+                            };
+                            (frame.transform_point3(Vec3::Y * 0.393).lerp(target, t), t)
+                        });
+                    if part.kind == shooter_sim::robot::Kind::Weapon(shooter_sim::Weapon::Grapple) {
+                        magnet = hook;
+                    }
                     cycle.draw(
                         world,
                         &self.cycles,
@@ -882,19 +901,7 @@ impl Robots {
                             view: detail,
                             frame,
                             deck,
-                            hook: memory
-                                .last_hook
-                                .filter(|_| view.state.hook.is_some() || memory.hook_for < 0.4)
-                                .map(|target| {
-                                    let t = if view.state.hook.is_some() {
-                                        (memory.hook_for * 60.
-                                            / f32::from(shooter_sim::grapple::LAUNCH_TICKS))
-                                        .min(1.)
-                                    } else {
-                                        (1. - memory.hook_for / 0.4).max(0.)
-                                    };
-                                    frame.transform_point3(Vec3::Y * 0.393).lerp(target, t)
-                                }),
+                            hook: hook.map(|(at, _)| at),
                             highlight: highlight(part.id),
                         },
                     );
@@ -968,6 +975,7 @@ impl Robots {
                 slot: view.slot,
                 label: posed.animation.label(),
                 grapple: posed.grapple,
+                magnet,
                 blades: robot
                     .model
                     .parts

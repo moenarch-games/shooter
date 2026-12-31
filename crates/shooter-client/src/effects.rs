@@ -1,6 +1,6 @@
 //! Weapon effects as render-engine lights and particles: muzzle flashes, beam trails, impact
-//! sparks, blade strikes, the laser's beam, flames and their ignition, shotgun pellet tracers,
-//! rocket exhaust and explosions, and a self-destruct's warning light and blast (shooter#131).
+//! sparks and grit, blade strikes, the laser's beam, flames and their ignition, shotgun pellet
+//! tracers, rockets' flight and smoke, explosions, and a self-destruct's warning light and blast (shooter#131).
 //! The simulation's [`Event`]s start them;
 //! they live on their own clock (presentation only, never fed back into the simulation). A
 //! ranged shot is drawn from where the simulation fired it: its weapon's authoritative muzzle
@@ -10,9 +10,12 @@
 //! ([`crate::robots::Muzzle`]; a fighter not drawn as a robot from the stand-in gun's barrel,
 //! [`gun_pose`]).
 
+pub(crate) mod blast;
+mod flight;
 mod laser;
 
 use crate::gfx::{EmitterId, World};
+use crate::ordnance::Flying;
 use crate::robots::Muzzle;
 use crate::scene::{METRES_PER_UNIT, gun_pose};
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
@@ -24,8 +27,12 @@ use render_engine::scene::PointLight;
 use shooter_sim::wire::{PelletState, RocketState};
 use shooter_sim::{Event, TICK_HZ, Weapon};
 
-/// Rockets trail exhaust from this many ticks after launch (about 1.6 m out).
-const EXHAUST_AFTER_TICKS: u32 = 4;
+/// Rockets trail exhaust from this many ticks after launch (about 1.2 m out), so that it never
+/// fills the shooter's view.
+const EXHAUST_AFTER_TICKS: u32 = 3;
+
+/// How far a rocket's blast is drawn to reach (metres).
+const BLAST_REACH: f32 = 3.0;
 
 /// A self-destruct's warning colour (shooter#131): a hot red.
 const WARNING: Vec3 = Vec3::new(1.0, 0.08, 0.04);
@@ -167,66 +174,6 @@ fn trail(color: Vec3, capacity: u32, seed: u32, size: f32, life: f32) -> Emitter
     }
 }
 
-fn fireball(seed: u32) -> Emitter {
-    Emitter {
-        accel: Vec3::new(0.0, 1.5, 0.0),
-        depth_fade: 0.3,
-        size_over_life: sizes(0.7, 0.25),
-        color_over_life: Some(ColorOverLife {
-            gradient: Gradient::new(vec![
-                (0.0, Vec4::new(8.0, 4.0, 1.2, 1.0)),
-                (0.4, Vec4::new(4.0, 1.2, 0.2, 0.8)),
-                (1.0, Vec4::new(0.6, 0.1, 0.0, 0.0)),
-            ]),
-            blend: ColorBlend::Overwrite,
-        }),
-        ..burst_emitter(
-            1_024,
-            seed,
-            vec![
-                InitModifier::PositionSphere {
-                    center: Vec3::ZERO,
-                    radius: 0.35,
-                    dimension: ShapeDimension::Volume,
-                },
-                InitModifier::VelocitySphere {
-                    center: Vec3::ZERO,
-                    speed: Value::Uniform { min: 2.0, max: 7.0 },
-                },
-                InitModifier::Lifetime(Value::Uniform { min: 0.3, max: 0.6 }),
-            ],
-        )
-    }
-}
-
-fn exhaust(seed: u32) -> Emitter {
-    Emitter {
-        accel: Vec3::new(0.0, 0.6, 0.0),
-        size_over_life: sizes(0.12, 0.45),
-        color_over_life: Some(ColorOverLife {
-            gradient: Gradient::new(vec![
-                (0.0, Vec4::new(3.0, 1.6, 0.5, 0.8)),
-                (0.15, Vec4::new(0.5, 0.5, 0.55, 0.5)),
-                (1.0, Vec4::new(0.4, 0.4, 0.45, 0.0)),
-            ]),
-            blend: ColorBlend::Overwrite,
-        }),
-        blend: ParticleBlend::Alpha,
-        depth_fade: 0.25,
-        ..burst_emitter(
-            1_024,
-            seed,
-            vec![
-                InitModifier::Velocity(Value::Uniform {
-                    min: Vec3::splat(-0.3),
-                    max: Vec3::splat(0.3),
-                }),
-                InitModifier::Lifetime(Value::Uniform { min: 0.5, max: 0.8 }),
-            ],
-        )
-    }
-}
-
 /// A short-lived point light.
 #[derive(Clone, Copy, Debug)]
 struct Flash {
@@ -249,13 +196,15 @@ pub struct Effects {
     /// Keep a short moving streak visible for three simulation ticks per segment.
     streaks: Vec<(Vec3, Vec3, u8)>,
     flares: laser::Beams,
-    pub(crate) decals: crate::decals::Decals,
+    decals: crate::decals::Decals,
     muzzle: [EmitterId; WEAPONS],
     trail: [EmitterId; WEAPONS],
     impact: EmitterId,
     flame: EmitterId,
-    fireball: EmitterId,
-    exhaust: EmitterId,
+    blasts: blast::Blasts,
+    flight: flight::Flight,
+    /// This tick's rockets: the muzzle each left (metres) and which way.
+    launched: Vec<(Vec3, Vec3)>,
     flashes: Vec<Flash>,
     /// This tick's shots: where each left (units, as the simulation fired it) and where it is
     /// drawn from (metres: there, or the grapple's launcher), so its beam starts there too.
@@ -362,11 +311,28 @@ impl Effects {
                 [2.0, 7.0],
             )),
             flame: world.add_emitter(&flame(61)),
-            fireball: world.add_emitter(&fireball(41)),
-            exhaust: world.add_emitter(&exhaust(51)),
+            blasts: blast::Blasts::new(world),
+            flight: flight::Flight::default(),
+            launched: Vec::new(),
             flashes: Vec::new(),
             shots: Vec::new(),
         }
+    }
+
+    /// The arena whose faces take the marks from now on.
+    pub fn enter(&mut self, world: &mut World, arena: shooter_sim::Arena) {
+        self.decals.arena(world, arena);
+    }
+
+    /// Marks what `events` hit, `seconds` after the last frame, on the arena as `scenery` has it.
+    pub fn mark<'a>(
+        &mut self,
+        world: &mut World,
+        seconds: f32,
+        scenery: &[shooter_sim::scenery::PlaceableState],
+        events: impl Iterator<Item = &'a Event>,
+    ) {
+        self.decals.update(world, seconds, scenery, events);
     }
 
     fn flash(&mut self, position: Vec3, color: Vec3, lumens: f32, range: f32, life: f32) {
@@ -400,6 +366,8 @@ impl Effects {
         self.streaks.clear();
         self.acid.clear(world);
         self.decals.clear(world);
+        self.blasts.clear(world);
+        self.flight = flight::Flight::default();
     }
 
     /// Starts the effects of a tick's events, each ranged shot from the simulation's muzzle, the
@@ -411,6 +379,7 @@ impl Effects {
         muzzle: impl Fn(u8, Weapon) -> Option<Muzzle>,
     ) {
         self.shots.clear();
+        self.launched.clear();
         // Whose shots the beams are.
         let mut firing = u8::MAX;
         for (at, event) in events.iter().enumerate() {
@@ -453,6 +422,10 @@ impl Effects {
                         units(from)
                     };
                     self.shots.push((from, muzzle));
+                    if weapon == Weapon::RocketLauncher {
+                        self.launched.push((muzzle, direction));
+                        self.blasts.launch(world, muzzle, direction);
+                    }
                     // Continuous weapons fire every tick: a light glow, not a flash.
                     let (count, lumens) = match weapon {
                         Weapon::EnergyRifle => {
@@ -530,6 +503,8 @@ impl Effects {
                     }
                     if weapon == Weapon::Laser {
                         self.beams.trace(world, muzzle, end);
+                    } else if weapon == Weapon::Grapple {
+                        // Its rope is drawn from the robot's own magnet ([`crate::ordnance::Rope`]).
                     } else if weapon == Weapon::EnergyRifle {
                         self.streaks.push((muzzle, end, 0));
                     } else {
@@ -552,6 +527,16 @@ impl Effects {
                             _ => 10,
                         };
                         world.burst(self.impact, count, facing(end + normal * 0.02, normal));
+                        if self.decals.on_arena(end, normal) {
+                            let heavy = match weapon {
+                                Weapon::RailGun => 1.0,
+                                Weapon::Laser => 0.0,
+                                _ => 0.2,
+                            };
+                            self.blasts.grit(world, end, normal, heavy);
+                        } else if weapon != Weapon::Laser {
+                            self.blasts.splinters(world, end, normal, count);
+                        }
                         // One light per beam tick would swamp the scene: the laser's spot glows
                         // dimly.
                         match weapon {
@@ -576,11 +561,15 @@ impl Effects {
                     self.tracer(world, from, end);
                     let normal = Vec3::from(normal);
                     world.burst(self.impact, 3, facing(end + normal * 0.02, normal));
+                    if self.decals.on_arena(end, normal) {
+                        self.blasts.grit(world, end, normal, 0.1);
+                    } else {
+                        self.blasts.splinters(world, end, normal, 3);
+                    }
                 }
                 Event::Exploded { at } => {
                     let at = units(at);
-                    world.burst(self.fireball, 140, Mat4::from_translation(at));
-                    world.burst(self.impact, 60, facing(at, Vec3::Y));
+                    self.blast(world, at, BLAST_REACH);
                     self.flash(at, Vec3::new(1.0, 0.55, 0.2), 3_000_000.0, 14.0, 0.4);
                 }
                 // A self-destruct (shooter#131): a fireball as large as its reach, or a puff of
@@ -592,13 +581,11 @@ impl Effects {
                     #[allow(clippy::cast_precision_loss)]
                     let reach = radius as f32 * METRES_PER_UNIT;
                     if damage > 0 {
-                        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                        let count = (60.0 + 60.0 * reach) as u32;
-                        world.burst(self.fireball, count, Mat4::from_translation(at));
-                        world.burst(self.impact, count / 2, facing(at, Vec3::Y));
+                        self.blast(world, at, reach);
                         self.flash(at, Vec3::new(1.0, 0.4, 0.15), 4_000_000.0, 6.0 * reach, 0.6);
                     } else {
                         world.burst(self.impact, 30, facing(at, Vec3::Y));
+                        self.blasts.grit(world, at, Vec3::Y, 1.0);
                         self.flash(at, Vec3::new(1.0, 0.3, 0.2), 300_000.0, 4.0, 0.2);
                     }
                 }
@@ -688,16 +675,31 @@ impl Effects {
         self.shot.finish_tick(world);
     }
 
-    /// Exhaust behind each rocket, once per simulation tick, from a few ticks out (so it never
-    /// fills the shooter's view).
+    /// A tick's rockets, after [`Self::play`]: each on its way, with smoke behind it.
     pub fn rockets(&mut self, world: &mut World, rockets: &[RocketState]) {
-        for rocket in rockets
-            .iter()
-            .filter(|rocket| rocket.age >= EXHAUST_AFTER_TICKS)
-        {
-            let at = units(rocket.position);
-            world.burst(self.exhaust, 3, Mat4::from_translation(at));
+        self.flight.tick(&self.launched, rockets);
+        for (from, to, age) in self.flight.stretches() {
+            if age >= EXHAUST_AFTER_TICKS {
+                self.blasts.exhaust(world, from, to);
+            }
         }
+    }
+
+    /// The rockets as drawn `blend` (0 to 1) of the way through the last tick.
+    #[must_use]
+    pub fn flying(&self, blend: f32) -> Vec<Flying> {
+        self.flight.at(blend)
+    }
+
+    fn blast(&mut self, world: &mut World, at: Vec3, reach: f32) {
+        let face = self.decals.nearest_face(at, 1.0);
+        let against = face.map(|(spot, normal, _)| (spot, normal));
+        self.blasts.blast(world, at, reach, against);
+    }
+
+    /// Runs what moves between ticks on, `seconds` after the last frame.
+    pub fn run(&mut self, world: &mut World, seconds: f32) {
+        self.blasts.run(world, seconds);
     }
 
     /// Ages the flashes by `seconds` and returns the lights to draw this frame, with one light
@@ -707,7 +709,7 @@ impl Effects {
     pub fn lights(
         &mut self,
         seconds: f32,
-        rockets: &[Vec3],
+        rockets: &[Flying],
         warnings: &[(Vec3, u32)],
     ) -> Vec<PointLight> {
         for flash in &mut self.flashes {
@@ -729,7 +731,7 @@ impl Effects {
             .chain(
                 rockets
                     .iter()
-                    .map(|position| (*position, rocket_color, 120_000.0, 5.0)),
+                    .map(|rocket| (rocket.at, rocket_color, 140_000.0, 6.0)),
             )
             .chain(warnings.iter().filter_map(|&(center, ticks)| {
                 let period = if ticks < u32::from(TICK_HZ) { 15 } else { 30 };

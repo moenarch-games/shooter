@@ -63,7 +63,7 @@ fn mapped<T>(value: Value<T>, encode: impl Fn(T) -> Json) -> Json {
 }
 
 // Shipped effects use burst-only emitters with overwrite colour gradients.
-pub fn emitter(e: &Emitter) -> u32 {
+pub fn emitter(e: &Emitter, sprite: Option<&[u8]>) -> u32 {
     let init: Vec<_> = e.init.iter().map(|&modifier| match modifier {
         InitModifier::PositionSphere { center, radius, dimension } => {
             let dimension = if dimension == ShapeDimension::Volume { "volume" } else { "surface" };
@@ -108,7 +108,7 @@ pub fn emitter(e: &Emitter) -> u32 {
         "accel":e.accel.to_array(),"roundness":e.roundness,"depthFade":e.depth_fade,
         "orient":if e.orient==Orient::AlongVelocity {"alongVelocity"}else{"cameraPlane"},
         "blend":if e.blend==ParticleBlend::Alpha {"alpha"}else{"add"},
-        "sizeOverLife":sizes,"colorOverLife":colors
+        "sizeOverLife":sizes,"colorOverLife":colors,"sprite":sprite
     }).to_string())
 }
 

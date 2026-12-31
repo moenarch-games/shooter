@@ -1,0 +1,34 @@
+{
+  "blenderVersion": "5.3.0",
+  "recipes": {
+    "kits/recipes/ordnance.py": "7cdea030355c931fd3dda1ca27fd2b196602d0bf61cc706f2d35614d75956d68"
+  },
+  "triangles": {
+    "blade": 144,
+    "blade.glow": 28,
+    "bullets": 805,
+    "bullets.glow": 48,
+    "cable": 360,
+    "cable.glow": 180,
+    "claw": 304,
+    "claw.glow": 12,
+    "pad": 1328,
+    "pad-tick.glow": 24,
+    "pad.glow": 302,
+    "point-post": 856,
+    "point-post.glow": 102,
+    "point-segment": 124,
+    "point-segment.glow": 96,
+    "rocket": 936,
+    "rocket.glow": 70,
+    "rockets": 840,
+    "rockets.glow": 48,
+    "shells": 1004,
+    "shells.glow": 24,
+    "sign-blue.glow": 92,
+    "sign-contested.glow": 48,
+    "sign-free.glow": 144,
+    "sign-red.glow": 44
+  },
+  "provenance": "original scripted geometry and paint"
+}

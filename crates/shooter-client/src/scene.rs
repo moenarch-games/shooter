@@ -1,6 +1,6 @@
 //! The arena as render-engine content: a kit-built map's modules (`crate::arena_art`), or a
 //! greybox map's one mesh per piece at its true size (so normals stay
-//! exact), a checkered floor for a sense of speed, glowing jump pads, the module pickups' pads, and the hall's lighting per map ([`Lighting`]);
+//! exact), a checkered floor for a sense of speed, glowing jump pads, and the hall's lighting per map ([`Lighting`]);
 //! and the [`Actors`] that move over it.
 
 use crate::arena_art::{ArenaArt, Placed};
@@ -8,6 +8,7 @@ use crate::camera::{self, basis};
 use crate::effects::tint;
 use crate::gfx::StandardMaterial;
 use crate::gfx::{Instance, InstanceId, MaterialId, MeshId, World};
+use crate::ordnance::{Flying, Ordnance, Rope, Swing, sign_height};
 use render_engine::glam::{Mat3, Mat4, Quat, Vec3, Vec4};
 use render_engine::grading::{ColorGrading, ColorGradingGlobal, ColorGradingSection};
 use render_engine::mesh::{MeshData, Shape};
@@ -15,10 +16,11 @@ use render_engine::scene::{
     Ambient, Camera, Fog, FogFalloff, PointLight, Scene, ShadowFilter, ShadowMapSizes, Sky, Sun,
     SunShadows, Tonemapping,
 };
+use shooter_sim::ammo::Rounds;
 use shooter_sim::physics::RampRise;
 use shooter_sim::physics::Vec3i;
-use shooter_sim::pickups::REACH_UNITS;
-use shooter_sim::{Arena, ArenaModule, MapId, Piece, Weapon};
+use shooter_sim::wire::PickupState;
+use shooter_sim::{Arena, ArenaModule, ControlPoint, MapId, Piece, Weapon};
 
 /// Simulation units (cm) to render metres.
 pub const METRES_PER_UNIT: f32 = 0.01;
@@ -131,22 +133,12 @@ const fn swapped(half: Vec3) -> Vec3 {
     Vec3::new(half.z, half.y, half.x)
 }
 
-/// The greybox jump pads' and module pads' plates (metres).
+/// The greybox jump pads' plates (metres).
 const PAD_THICKNESS: f32 = 0.02;
-
-/// A square plate reaching `reach` metres each way, flat on the floor. It lies within its own
-/// shadow's reach, so it casts none: every caster costs a draw in each sun cascade.
-fn floor_plate(world: &mut World, reach: f32) -> MeshId {
-    world.add_shadowless_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
-        reach * 2.0,
-        PAD_THICKNESS,
-        reach * 2.0,
-    ))))
-}
 
 /// Uploads the arena and retains its instances in `world`: they are drawn every frame. A
 /// kit-built map (one with placements) is drawn from the arena kit when `art` is there, else
-/// (the kit unavailable) and on the greybox maps as boxes; the module pads on every map.
+/// (the kit unavailable) as boxes. The module pads are the match's ([`Actors::lay`]).
 /// Returns the kit's placed modules, whose looks follow the match's destruction
 /// ([`ArenaArt::show`]); the boxes stand as the map authored them.
 pub fn build(world: &mut World, arena: &Arena, art: Option<&ArenaArt>) -> DrawnArena {
@@ -194,9 +186,10 @@ fn build_inner(
     hall: Option<MapId>,
 ) -> DrawnArena {
     let mut instances = Vec::new();
-    let placed = match art.filter(|_| !arena.placements.is_empty() || hall.is_some()) {
+    let placed = match art {
         Some(art) => Some(match hall {
             Some(id) => art.hall(world, id, arena),
+            None if arena.placements.is_empty() => art.dress(world, arena),
             None => art.draw(world, arena),
         }),
         None => {
@@ -204,7 +197,6 @@ fn build_inner(
             None
         }
     };
-    module_pads(world, arena, &mut instances);
     let machines = match art {
         Some(art) => art.stations(world, arena, &mut instances),
         None if !crate::stations::any(arena) => Vec::new(),
@@ -227,24 +219,7 @@ pub const fn station_tint(resource: shooter_sim::resupply::Resource) -> Vec3 {
     }
 }
 
-/// The control point's zone ring (shooter#59): glowing plates round its edge on its floor and
-/// posts among them, coloured by who has it (white empty, a team's colour held, orange
-/// contested), from the shared snapshot's [`shooter_sim::ControlPoint`].
-pub struct ZoneMarker {
-    zone: shooter_sim::control::Zone,
-    material: MaterialId,
-    holder: shooter_sim::control::Holder,
-    instances: Vec<InstanceId>,
-}
-
-/// The ring's plates and posts.
-const ZONE_SEGMENTS: usize = 36;
-const ZONE_POSTS_EVERY: usize = 6;
-const ZONE_POST_HEIGHT: f32 = 1.0;
-/// The ring's glow (cd/m²), dimmer than a station's lights.
-const ZONE_NITS: f32 = 1_500.0;
-
-/// The ring's colour while `holder` has the zone.
+/// The control point's colour (shooter#59) while `holder` has it.
 pub(crate) fn zone_tint(holder: shooter_sim::control::Holder) -> Vec3 {
     use shooter_sim::control::Holder;
     match holder {
@@ -252,96 +227,6 @@ pub(crate) fn zone_tint(holder: shooter_sim::control::Holder) -> Vec3 {
         Holder::Team(0) => Vec3::new(0.2, 0.5, 1.0),
         Holder::Team(_) => Vec3::new(1.0, 0.25, 0.18),
         Holder::Contested => Vec3::new(1.0, 0.55, 0.1),
-    }
-}
-
-impl ZoneMarker {
-    fn new(world: &mut World, control: &shooter_sim::ControlPoint) -> Self {
-        let zone = control.zone;
-        let material = world.add_material(&glowing(zone_tint(control.holder), ZONE_NITS));
-        let center = metres(zone.base);
-        #[allow(clippy::cast_precision_loss)]
-        let radius = zone.radius as f32 * METRES_PER_UNIT;
-        #[allow(clippy::cast_precision_loss)]
-        let length = std::f32::consts::TAU * radius / ZONE_SEGMENTS as f32 * 0.6;
-        let plate = world.add_shadowless_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
-            0.14,
-            PAD_THICKNESS,
-            length,
-        ))));
-        let post = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
-            0.08,
-            ZONE_POST_HEIGHT,
-            0.08,
-        ))));
-        let mut instances = Vec::new();
-        for index in 0..ZONE_SEGMENTS {
-            #[allow(clippy::cast_precision_loss)]
-            let angle = std::f32::consts::TAU * index as f32 / ZONE_SEGMENTS as f32;
-            let at = center + Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius);
-            // The plate lies along the ring (its long side tangent to it).
-            let turn = Quat::from_rotation_y(-angle);
-            instances.push(world.add_instance(Instance {
-                mesh: plate,
-                material,
-                world_from_local: Mat4::from_rotation_translation(
-                    turn,
-                    at + Vec3::Y * (PAD_THICKNESS / 2.0 + 0.01),
-                ),
-                skin: None,
-            }));
-            if index % ZONE_POSTS_EVERY == 0 {
-                instances.push(world.add_instance(Instance {
-                    mesh: post,
-                    material,
-                    world_from_local: Mat4::from_translation(
-                        at + Vec3::Y * (ZONE_POST_HEIGHT / 2.0),
-                    ),
-                    skin: None,
-                }));
-            }
-        }
-        Self {
-            zone,
-            material,
-            holder: control.holder,
-            instances,
-        }
-    }
-
-    /// The marker for `control` this frame, from last frame's `marker`: made when a match
-    /// with a control point starts, recoloured when its holder changes, taken out of `world`
-    /// when there is none.
-    #[must_use]
-    pub fn follow(
-        marker: Option<Self>,
-        world: &mut World,
-        control: Option<&shooter_sim::ControlPoint>,
-    ) -> Option<Self> {
-        match (marker, control) {
-            (Some(mut marker), Some(control)) if marker.zone == control.zone => {
-                if marker.holder != control.holder {
-                    marker.holder = control.holder;
-                    let color = glowing(zone_tint(control.holder), ZONE_NITS);
-                    world.set_material_colors(marker.material, color.base_color, color.emissive);
-                }
-                Some(marker)
-            }
-            (marker, control) => {
-                if let Some(marker) = marker {
-                    marker.remove(world);
-                }
-                control.map(|control| Self::new(world, control))
-            }
-        }
-    }
-
-    /// Takes the ring out of `world`.
-    pub fn remove(self, world: &mut World) {
-        for instance in self.instances {
-            world.remove_instance(instance);
-        }
-        world.remove_material(self.material);
     }
 }
 
@@ -453,30 +338,6 @@ fn greybox(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
     }
 }
 
-/// Module pickup pads, on every map.
-fn module_pads(world: &mut World, arena: &Arena, instances: &mut Vec<InstanceId>) {
-    // Module pickup pads: dark plates as wide as their reach, tinted by the module they
-    // are known for; what lies there now is drawn over the plate ([`Actors`]).
-    #[allow(clippy::cast_precision_loss)]
-    let reach = REACH_UNITS as f32 * METRES_PER_UNIT;
-    let plate = floor_plate(world, reach);
-    let mut finishes = std::collections::BTreeMap::new();
-    for pad in &arena.module_pads {
-        let material = *finishes.entry(pad.module()).or_insert_with(|| {
-            let rgb = module_tint(pad.module());
-            material(world, (rgb * 0.3).to_array(), 0.4)
-        });
-        instances.push(world.add_instance(Instance {
-            mesh: plate,
-            material,
-            world_from_local: Mat4::from_translation(
-                metres(pad.center) + Vec3::Y * (PAD_THICKNESS / 2.0),
-            ),
-            skin: None,
-        }));
-    }
-}
-
 /// A module pickup's colour: the weapon it boosts, or the grapple's green for movement.
 pub(crate) const fn module_tint(module: ArenaModule) -> Vec3 {
     match module {
@@ -522,18 +383,10 @@ fn pickup_geometry_matches_the_pad_and_has_an_active_light() {
         assert!(parts.iter().any(|(_, paint)| paint.emissive == Vec3::ZERO));
         for (mesh, _) in parts {
             assert!(!mesh.indices.is_empty());
-            assert!(
-                mesh.positions
-                    .iter()
-                    .all(|p| p.abs().max_element() < MODULE_HEIGHT)
-            );
+            assert!(mesh.positions.iter().all(|p| p.abs().max_element() < 0.55));
         }
     }
 }
-
-/// Height above the pad in metres.
-const MODULE_HEIGHT: f32 = 0.6;
-const AMMO_SIZE: f32 = 0.35;
 
 /// Where something moving is drawn hidden: under the floor.
 const HIDDEN: Mat4 = Mat4::from_cols(Vec4::X, Vec4::Y, Vec4::Z, Vec4::new(0.0, -100.0, 0.0, 1.0));
@@ -555,8 +408,6 @@ pub fn gun_pose(eye: Vec3, forward: Vec3) -> (Mat4, Vec3) {
 
 /// The energy blade's length (metres).
 const BLADE_LENGTH: f32 = 0.75;
-/// A swing sweeps from this far right of the view to as far left (radians).
-const SWING_ARC: f32 = 1.3;
 /// How long a drawn swing lasts (seconds).
 pub const SWING_SECONDS: f32 = 0.18;
 
@@ -565,28 +416,6 @@ pub const SWING_SECONDS: f32 = 0.18;
 #[allow(clippy::cast_precision_loss)]
 pub fn blade_length(edge: shooter_sim::melee::Edge) -> f32 {
     BLADE_LENGTH * edge.reach as f32 / shooter_sim::melee::BLADE.reach as f32
-}
-
-/// The blade `progress` (0..=1) through a swing looking along `forward` (metres): a flat slash from
-/// right to left, like the swing's arc in the simulation, at the height of `blade` (where it is
-/// mounted, and its length), or about `eye` for a fighter drawn without its robot.
-#[must_use]
-pub fn blade_pose(eye: Vec3, forward: Vec3, progress: f32, blade: Option<(Vec3, f32)>) -> Mat4 {
-    let (forward, right, up) = basis(forward);
-    let t = progress.clamp(0.0, 1.0);
-    let angle = SWING_ARC * (1.0 - 2.0 * t * t * (3.0 - 2.0 * t));
-    let (sine, cosine) = angle.sin_cos();
-    let direction = (forward * cosine + right * sine - up * 0.2).normalize_or(forward);
-    let (hilt, length) = blade.unwrap_or((
-        eye + forward * 0.1 + right * (0.12 * sine) - up * 0.22,
-        BLADE_LENGTH,
-    ));
-    let rotation = Quat::from_rotation_arc(Vec3::Z, direction);
-    Mat4::from_scale_rotation_translation(
-        Vec3::new(1.0, 1.0, length / BLADE_LENGTH),
-        rotation,
-        hilt + direction * (length / 2.0),
-    )
 }
 
 /// How far above its body centre a fighter's eye is drawn (metres).
@@ -616,24 +445,10 @@ pub struct FighterView {
     pub slot: u8,
     /// Drawn as its robot ([`crate::robots`]): no box body and no held gun box here.
     pub robot: bool,
-    /// Where its robot's grapple weapon is: the cable's start (else the held gun's barrel).
-    pub grapple_from: Option<Vec3>,
+    /// Its robot's grapple rope while the magnet is out.
+    pub rope: Option<Rope>,
     /// Where the blade its swings leave is mounted, and how long the drawn blade is (metres).
     pub blade: Option<(Vec3, f32)>,
-}
-
-/// A grapple cable's thickness (metres).
-const CABLE_WIDTH: f32 = 0.025;
-
-/// A unit-length cable stretched from `from` to `to` (metres).
-fn cable_pose(from: Vec3, to: Vec3) -> Mat4 {
-    let span = to - from;
-    let rotation = Quat::from_rotation_arc(Vec3::Z, span.normalize_or(Vec3::Z));
-    Mat4::from_scale_rotation_translation(
-        Vec3::new(1.0, 1.0, span.length().max(0.001)),
-        rotation,
-        from + span / 2.0,
-    )
 }
 
 fn fighter_material(health: f32, glow: f32) -> StandardMaterial {
@@ -648,44 +463,31 @@ fn fighter_material(health: f32, glow: f32) -> StandardMaterial {
     }
 }
 
-/// One fighter's instances: its body (coloured by health), its gun and its blade.
+/// One fighter's instances: its body (coloured by health) and its gun.
 struct FighterInstances {
     body: InstanceId,
     material: MaterialId,
     /// The health and hit glow already shown. Skip unchanged uniform writes.
     shown: Option<(f32, f32)>,
     gun: InstanceId,
-    blade: InstanceId,
 }
 
-/// The moving things drawn over the arena: every fighter (the local one too, seen from the
-/// third-person camera) with its gun, swung blade and grapple cable, the rockets, the modules lying on their pads, the reticle
-/// and its blocked marker
-/// (the HUD is screen overlay, [`crate::overlay`]). Placeholder primitives: a fighter drawn as
-/// its robot ([`crate::robots`]) shows no box body or held gun box here (its weapons are the
-/// weapons kit's); the swung blade's sweep still shows the simulation's arc for every fighter.
+/// The moving things drawn over the arena: every fighter's swung blade and grapple rope, the
+/// rockets, the modules on their pads and the pads, the ammunition lying about, the control point,
+/// the reticle and its blocked marker (the HUD is screen overlay, [`crate::overlay`]). The boxes
+/// for a body and a held gun stand in for a fighter not drawn as its robot ([`crate::robots`]),
+/// while the kits load.
 pub struct Actors {
     fighters: Vec<FighterInstances>,
     fighter_mesh: MeshId,
-    rocket_mesh: MeshId,
-    rocket_material: MaterialId,
-    rockets: Vec<InstanceId>,
+    ordnance: Ordnance,
+    /// How high over the floor the sign of a control point hangs here (metres).
+    sign_height: f32,
     gun_mesh: MeshId,
     gun_materials: [MaterialId; Weapon::ALL.len()],
-    blade_mesh: MeshId,
-    blade_material: MaterialId,
-    cable_mesh: MeshId,
-    cable_material: MaterialId,
-    /// Grapple cables, reused frame to frame (hidden when unused).
-    cables: Vec<InstanceId>,
-    ammo_mesh: MeshId,
     pickup_parts: [Vec<(MeshId, MaterialId)>; ArenaModule::ALL.len()],
     /// Modules on their pads, reused frame to frame (hidden when unused).
     modules: Vec<InstanceId>,
-    /// Dropped ammunition (shooter#185): small amber boxes, reused frame to frame (hidden when
-    /// unused).
-    ammo: Vec<InstanceId>,
-    ammo_material: MaterialId,
     reticle: InstanceId,
     /// Where the muzzle's shot really stops when cover beside the robot blocks it.
     blocked: InstanceId,
@@ -718,23 +520,11 @@ impl Actors {
     pub fn new(world: &mut World) -> Self {
         let fighter_mesh =
             world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(0.6, 1.8, 0.6))));
-        let rocket_mesh = world.add_mesh(&MeshData::shape(Shape::Sphere {
-            radius: 0.09,
-            sectors: 12,
-            stacks: 8,
-        }));
-        let rocket_material = world.add_material(&glowing(Vec3::new(1.0, 0.6, 0.2), 60_000.0));
         let gun_mesh = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
             0.045, 0.055, GUN_LENGTH,
         ))));
         let gun_materials =
             Weapon::ALL.map(|weapon| world.add_material(&glowing(tint(weapon), 1_200.0)));
-        let blade_mesh = world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
-            0.012,
-            0.05,
-            BLADE_LENGTH,
-        ))));
-        let blade_material = world.add_material(&glowing(tint(Weapon::EnergyBlade), 8_000.0));
         // The aim marks are a HUD drawn in the world: they cast no shadow.
         let marker_mesh = world.add_shadowless_mesh(&MeshData::shape(Shape::Sphere {
             radius: RETICLE_RADIUS,
@@ -769,21 +559,10 @@ impl Actors {
         Self {
             fighters: Vec::new(),
             fighter_mesh,
-            rocket_mesh,
-            rocket_material,
-            rockets: Vec::new(),
+            ordnance: Ordnance::new(world),
+            sign_height: sign_height(&Arena::greybox(), false),
             gun_mesh,
             gun_materials,
-            blade_mesh,
-            blade_material,
-            cable_mesh: world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::new(
-                CABLE_WIDTH,
-                CABLE_WIDTH,
-                1.0,
-            )))),
-            cable_material: world.add_material(&glowing(tint(Weapon::Grapple), 6_000.0)),
-            cables: Vec::new(),
-            ammo_mesh: world.add_mesh(&MeshData::shape(Shape::Cuboid(Vec3::splat(AMMO_SIZE)))),
             pickup_parts: ArenaModule::ALL.map(|module| {
                 pickup_meshes(module)
                     .into_iter()
@@ -791,8 +570,6 @@ impl Actors {
                     .collect()
             }),
             modules: Vec::new(),
-            ammo: Vec::new(),
-            ammo_material: world.add_material(&glowing(Vec3::new(1.0, 0.62, 0.12), 3_000.0)),
             reticle,
             blocked,
             gun_marks: Vec::new(),
@@ -842,43 +619,75 @@ impl Actors {
         );
     }
 
-    /// Places everything for this frame. `reticle` is the reticle and its blocked marker
-    /// ([`camera::Reticle`]), while the local fighter is alive; `modules` the modules lying on
-    /// their pads (each pad's centre, metres).
+    /// The pads of `arena`, everything on them ready, and room for its control point: before the
+    /// match there says more ([`Self::pads`]).
+    pub fn lay(&mut self, world: &mut World, map: MapId, arena: &Arena) {
+        self.ordnance.lay(world, arena);
+        self.sign_height = sign_height(arena, map.is_hall());
+    }
+
+    /// The pads as the match has them.
+    pub fn pads(&mut self, world: &mut World, arena: &Arena, states: &[PickupState]) {
+        self.ordnance.refresh(world, arena, states);
+    }
+
+    /// The match's control point, if it has one, as seen from `eye`.
+    pub fn zone(&mut self, world: &mut World, control: Option<&ControlPoint>, eye: Vec3) {
+        self.ordnance.zone(world, control, self.sign_height, eye);
+    }
+
+    /// Places everything for this frame, `seconds` after the last. `reticle` is the reticle and its
+    /// blocked marker ([`camera::Reticle`]), while the local fighter is alive; `modules` the
+    /// modules lying on their pads (each pad's centre, metres), `packs` the ammunition lying about.
     pub fn update(
         &mut self,
         world: &mut World,
         fighters: &[FighterView],
-        rockets: &[Vec3],
+        rockets: &[Flying],
         modules: &[(Vec3, ArenaModule)],
-        ammo: &[Vec3],
+        packs: &[(Vec3, Rounds)],
         reticle: Option<camera::Reticle>,
+        seconds: f32,
     ) {
-        let cables: Vec<(Vec3, Vec3)> = fighters
+        self.ordnance.tick(seconds);
+        self.ordnance.rockets(world, rockets);
+        self.ordnance.packs(world, packs);
+        let eye = |view: &FighterView| Some(view.center? + Vec3::Y * view.eye_above_center);
+        let ropes: Vec<Rope> = fighters
             .iter()
             .filter_map(|view| {
-                let fighter_eye = view.center? + Vec3::Y * view.eye_above_center;
-                let from = view
-                    .grapple_from
-                    .unwrap_or_else(|| gun_pose(fighter_eye, view.forward).1);
-                Some((from, view.hook?))
+                view.rope.or_else(|| {
+                    let (from, to) = (gun_pose(eye(view)?, view.forward).1, view.hook?);
+                    (!view.robot).then_some(Rope {
+                        from,
+                        to,
+                        toward: to - from,
+                        slack: 0.0,
+                        bite: 1.0,
+                    })
+                })
             })
             .collect();
-        while self.cables.len() < cables.len() {
-            let instance = world.add_instance(Instance {
-                mesh: self.cable_mesh,
-                material: self.cable_material,
-                world_from_local: HIDDEN,
-                skin: None,
-            });
-            self.cables.push(instance);
-        }
-        for (index, instance) in self.cables.iter().enumerate() {
-            let at = cables
-                .get(index)
-                .map_or(HIDDEN, |(from, to)| cable_pose(*from, *to));
-            Self::place(world, *instance, self.cable_mesh, self.cable_material, at);
-        }
+        self.ordnance.ropes(world, &ropes);
+        let swings: Vec<Swing> = fighters
+            .iter()
+            .filter_map(|view| {
+                let (hilt, length) = match view.blade {
+                    Some(blade) => blade,
+                    None => (
+                        eye(view)? + view.forward * 0.1 - Vec3::Y * 0.22,
+                        BLADE_LENGTH,
+                    ),
+                };
+                Some(Swing {
+                    hilt,
+                    forward: view.forward,
+                    length,
+                    progress: view.swing?,
+                })
+            })
+            .collect();
+        self.ordnance.swings(world, &swings);
         while self.fighters.len() < fighters.len() {
             let material = world.add_material(&fighter_material(1.0, 0.0));
             let body = world.add_instance(Instance {
@@ -893,18 +702,11 @@ impl Actors {
                 world_from_local: HIDDEN,
                 skin: None,
             });
-            let blade = world.add_instance(Instance {
-                mesh: self.blade_mesh,
-                material: self.blade_material,
-                world_from_local: HIDDEN,
-                skin: None,
-            });
             self.fighters.push(FighterInstances {
                 body,
                 material,
                 shown: None,
                 gun,
-                blade,
             });
         }
         for (index, instances) in self.fighters.iter_mut().enumerate() {
@@ -943,41 +745,14 @@ impl Actors {
                 instances.material,
                 body_at,
             );
-            // Through a swing the blade sweeps across the fighter's front and the gun is put
-            // away.
-            let swinging = view.and_then(|view| Some((view, view.swing?)));
-            let blade_at = swinging.map_or(HIDDEN, |(view, swing)| {
-                let fighter_eye = view.center.unwrap_or_default() + Vec3::Y * view.eye_above_center;
-                blade_pose(fighter_eye, view.forward, swing, view.blade)
-            });
-            let gun_at = if swinging.is_some() { HIDDEN } else { gun_at };
+            // Through a swing the gun is put away.
+            let swinging = view.is_some_and(|view| view.swing.is_some());
+            let gun_at = if swinging { HIDDEN } else { gun_at };
             Self::place_or_drop(world, instances.gun, self.gun_mesh, gun_material, gun_at);
-            Self::place(
-                world,
-                instances.blade,
-                self.blade_mesh,
-                self.blade_material,
-                blade_at,
-            );
-        }
-        while self.rockets.len() < rockets.len() {
-            let instance = world.add_instance(Instance {
-                mesh: self.rocket_mesh,
-                material: self.rocket_material,
-                world_from_local: HIDDEN,
-                skin: None,
-            });
-            self.rockets.push(instance);
-        }
-        for (index, instance) in self.rockets.iter().enumerate() {
-            let at = rockets
-                .get(index)
-                .map_or(HIDDEN, |at| Mat4::from_translation(*at));
-            Self::place(world, *instance, self.rocket_mesh, self.rocket_material, at);
         }
         let mut used = 0;
         for &(pad, module) in modules {
-            let at = Mat4::from_translation(pad + Vec3::Y * MODULE_HEIGHT);
+            let at = self.ordnance.hanging(pad);
             for &(mesh, material) in &self.pickup_parts[usize::from(module.tag())] {
                 if let Some(&instance) = self.modules.get(used) {
                     Self::place(world, instance, mesh, material, at);
@@ -995,21 +770,6 @@ impl Actors {
         let (mesh, material) = self.pickup_parts[0][0];
         for &instance in &self.modules[used..] {
             Self::place(world, instance, mesh, material, HIDDEN);
-        }
-        while self.ammo.len() < ammo.len() {
-            let instance = world.add_instance(Instance {
-                mesh: self.ammo_mesh,
-                material: self.ammo_material,
-                world_from_local: HIDDEN,
-                skin: None,
-            });
-            self.ammo.push(instance);
-        }
-        for (index, instance) in self.ammo.iter().enumerate() {
-            let at = ammo.get(index).map_or(HIDDEN, |at| {
-                Mat4::from_translation(*at + Vec3::Y * 0.12) * Mat4::from_scale(Vec3::splat(0.5))
-            });
-            Self::place(world, *instance, self.ammo_mesh, self.ammo_material, at);
         }
         for (instance, at) in [
             (self.reticle, reticle.as_ref().map(|reticle| reticle.at)),
@@ -1085,7 +845,7 @@ pub struct Lighting {
 }
 
 impl Lighting {
-    /// The greybox maps' light (and the builder's and the examples' benches): a high sun and
+    /// The builder's and the examples' benches: a high sun and
     /// a pale blue sky.
     pub const GREYBOX: Self = Self {
         clear_color: Vec3::new(0.35, 0.45, 0.6),
@@ -1169,13 +929,12 @@ impl Lighting {
         },
     };
 
-    /// `map`'s light: its own for a kit-built map, [`Lighting::GREYBOX`] for the greybox ones.
+    /// `map`'s light. The greybox maps are dressed as works and lit as such.
     #[must_use]
     pub const fn of(map: MapId) -> Self {
         match map {
-            MapId::Greybox | MapId::GreyboxYard => Self::GREYBOX,
             MapId::ProvingCell => Self::PROVING_CELL,
-            MapId::AssemblyWorks => Self::ASSEMBLY_WORKS,
+            MapId::AssemblyWorks | MapId::Greybox | MapId::GreyboxYard => Self::ASSEMBLY_WORKS,
             MapId::Helix => Self {
                 ambient_brightness: 4500.,
                 sun_direction: Vec3::new(0., -1., 0.35),
@@ -1342,56 +1101,9 @@ pub fn frame(
 
 #[cfg(test)]
 mod tests {
-    use super::{InstanceId, Lighting, World, frame};
+    use super::{Lighting, World, frame};
     use render_engine::glam::Vec3;
     use shooter_sim::MapId;
-
-    #[test]
-    fn changing_the_zone_holder_only_updates_the_marker_colors() {
-        use super::ZoneMarker;
-        use shooter_sim::control::{ControlPoint, Holder, zone_of};
-
-        let mut world = World::engine(render_engine::world::World::mirrored());
-        let mut point = ControlPoint::new(zone_of(None));
-        let marker = ZoneMarker::follow(None, &mut world, Some(&point));
-        world.world.mirror_changes(&[]);
-        point.holder = Holder::Team(0);
-        let marker = ZoneMarker::follow(marker, &mut world, Some(&point));
-        let changes = world.world.mirror_changes(&[]);
-        let commands: Vec<serde_json::Value> = serde_json::from_str(&changes.commands).unwrap();
-        assert_eq!(commands.len(), 1);
-        assert_eq!(commands[0]["op"], "materialColors");
-        assert_eq!(commands[0]["baseColor"], serde_json::json!([0.2, 0.5, 1]));
-        assert_eq!(commands[0]["emissive"], serde_json::json!([300, 750, 1500]));
-        let _unchanged = ZoneMarker::follow(marker, &mut world, Some(&point));
-        assert_eq!(world.world.mirror_changes(&[]).commands, "[]");
-    }
-
-    /// Batches the mirrored `world` draws: distinct (mesh, material) pairs of `instances`.
-    fn batches(world: &World, instances: &[InstanceId]) -> usize {
-        let pairs: std::collections::HashSet<_> = instances
-            .iter()
-            .map(|&id| {
-                let instance = world.instance(id);
-                (instance.mesh, instance.material)
-            })
-            .collect();
-        pairs.len()
-    }
-
-    #[test]
-    fn floor_plates_share_finishes_and_cast_no_shadow() {
-        let mut arena = MapId::Drydock.arena();
-        let mut world = World::engine(render_engine::world::World::mirrored());
-        arena.module_pads.extend_from_within(..);
-        let mut pads = Vec::new();
-        super::module_pads(&mut world, &arena, &mut pads);
-        let modules: std::collections::HashSet<_> =
-            arena.module_pads.iter().map(|pad| pad.module()).collect();
-        assert!(!pads.is_empty());
-        assert_eq!(batches(&world, &pads), modules.len());
-        assert!(pads.iter().all(|&pad| !world.casts_shadow(pad)));
-    }
 
     #[test]
     fn a_robots_stand_in_body_leaves_the_frame() {
@@ -1408,10 +1120,10 @@ mod tests {
             swing: None,
             slot: 0,
             robot: true,
-            grapple_from: None,
+            rope: None,
             blade: None,
         };
-        actors.update(&mut world, &[robot; 12], &[], &[], &[], None);
+        actors.update(&mut world, &[robot; 12], &[], &[], &[], None, 0.0);
         assert_eq!(actors.fighters.len(), 12);
         for fighter in &actors.fighters {
             assert!(!world.is_drawn(fighter.body));
@@ -1422,15 +1134,13 @@ mod tests {
             robot: false,
             ..robot
         };
-        actors.update(&mut world, &[plain], &[], &[], &[], None);
+        actors.update(&mut world, &[plain], &[], &[], &[], None, 0.0);
         assert!(world.is_drawn(actors.fighters[0].body));
         assert!(world.is_drawn(actors.fighters[0].gun));
     }
 
     #[test]
-    fn each_kit_map_has_its_own_light_and_the_greyboxes_keep_theirs() {
-        assert_eq!(Lighting::of(MapId::Greybox), Lighting::GREYBOX);
-        assert_eq!(Lighting::of(MapId::GreyboxYard), Lighting::GREYBOX);
+    fn each_kit_map_has_its_own_light() {
         let kit = [
             MapId::ProvingCell,
             MapId::AssemblyWorks,
@@ -1459,7 +1169,7 @@ mod tests {
         assert_eq!(scene.clear_color, lighting.clear_color);
         assert!(scene.fog.is_some());
         // The kit maps under the open sky (the renderer keeps the haze where it cannot draw
-        // it), the greybox ones under their clear colour.
+        // it), the workbench under its clear colour.
         assert!(scene.sky.is_some());
         let scene = frame(Vec3::ZERO, Vec3::NEG_Z, Vec::new(), &Lighting::GREYBOX);
         assert!(scene.fog.is_none());
@@ -1482,15 +1192,15 @@ mod tests {
             swing: None,
             slot: 0,
             robot: false,
-            grapple_from: None,
+            rope: None,
             blade: None,
         };
-        actors.update(&mut world, &[fighter], &[], &[], &[], None);
+        actors.update(&mut world, &[fighter], &[], &[], &[], None, 0.0);
         world.world.mirror_changes(&[]);
         fighter.glow = 1.0;
         for (robot, expected) in [(true, 0), (false, 1), (false, 0)] {
             fighter.robot = robot;
-            actors.update(&mut world, &[fighter], &[], &[], &[], None);
+            actors.update(&mut world, &[fighter], &[], &[], &[], None, 0.0);
             let changes = world.world.mirror_changes(&[]);
             let commands: Vec<serde_json::Value> = serde_json::from_str(&changes.commands).unwrap();
             assert!(!commands.iter().any(|c| c["op"] == "material"));

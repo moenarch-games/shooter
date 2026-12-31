@@ -81,7 +81,8 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   their size and capacity from `shooter_sim::maps`. Proving Cell and Helix take 2 to 6 fighters,
   Assembly Works 4 to 12, Drydock 8 to 12 and the remaining maps 4 to 8.
   Pick one and the count (you included; never beyond the map's spawn points) and Start. The
-  greybox maps are test fixtures, not on the menu: `--map` / `?map=` still plays them.
+  greybox maps are test fixtures, not on the menu: `--map` / `?map=` still plays them. They are
+  drawn in the arena kit's walls, decks and ramps.
   **Handling** (#223) picks how realistic the match moves, for everyone in it (bots too), and
   Play Offline's bot match uses the same choice (a public match plays its host's): **Simulation** (the default, the full physical
   handling), **Assisted** or **Arcade**. Arcade's legged robots walk a third faster
@@ -106,7 +107,7 @@ click on a touch screen. Nothing connects anywhere from it unless you ask:
   teammate's shots, swings and blasts do no damage; knockback still pushes); respawns are as in
   deathmatch. Bots head for the zone, hold it and fight only the other team. The HUD shows both
   teams' points with bars toward the target and who has the zone (Blue holds, Red holds,
-  contested), your team outlined, and the world draws the zone's ring and posts in the holder's
+  contested), your team outlined, and the world draws the zone's ring, posts and a sign over it (an open ring, a hexagon for Blue, a triangle for Red, crossed blades) in the holder's
   colour ([capture](docs/captures/59/control-point-hud.jpg), native); all of it from the match's
   snapshots (`shooter_sim::control`). The numbers are
   provisional. The choice is kept with the preferences; Play Online stays a deathmatch.
@@ -482,8 +483,9 @@ pieces of their own. The proxies come from the pinned kit's descriptor through a
 (`scripts/gen-arena-kit.py` writes it, a client test checks it against the pinned kit), so the
 simulation reads no files. Both clients draw each placement's kit mesh where the simulation puts
 it and lay the floor with the kit's 2 m plates; until the kit is read a kit-built map waits, and
-if it cannot be read the map is drawn as boxes with a note in the HUD. The greybox maps are
-unchanged. The small and the large arena use the same path.
+if it cannot be read the map is drawn as boxes with a note in the HUD. The greybox maps have no
+placements; the clients fill each of their pieces with the kit's module nearest to its shape, and
+the pieces stay what counts. The small and the large arena use the same path.
 `cargo test -p shooter-client --test arena` checks the table against the pinned kit, the kit's
 decoding and that every placed module is drawn inside the box its collision comes from;
 `scripts/gen-arena-kit.py` rewrites the table after a pin bump; `cargo run -p shooter-client
@@ -1172,7 +1174,8 @@ launcher carries 6 rockets, each shotgun 16 shells and each SMG 72 bullets; a ro
 on its type's one pool. A robot spawns full; a part lost takes its magazine's share; a fed shot
 needs a round left and takes it only when its energy is granted too, so a refused shot takes
 nothing; the wrong ammunition feeds nothing. A robot that dies drops the rounds it held where its
-feet were (an amber box, 30 s, at most 16, cleared at the round's end); any living robot in reach
+feet were (a rack of shells, two rockets in a frame, a can of bullets, one for each kind it held, each in its
+own light, 30 s, at most 16, cleared at the round's end); any living robot in reach
 takes what fits in its magazines, the nearest first, and what does not fit stays (its HUD says
 so). The weapon chips show the rounds left ("SHOTGUN (14)", red at none:
 [capture](docs/captures/185/)); bots switch away from an empty weapon. An arena's ammunition
@@ -1577,8 +1580,8 @@ its mods and never changes the build. Two provisional modules: the *rail capacit
 150% damage, 75% refire time and 150% energy a shot, stacking on a rail mod; 5 boosted shots)
 and *thrusters* (every jump leaves at 6.75 m/s instead of 4.2: a 2.3 m jump onto
 the platform; 6 boosted jumps, each costing 15 energy; without the energy a jump is a plain one
-and keeps its use). The first item in a pad's catalogue is the module it is known for, and gives its plate its
-colour. On the greybox the capacitor lies on the platform's south-east corner, the perch
+and keeps its use). The first item in a pad's catalogue is the module it is known for, and gives its pad its
+colour. While something lies there the pad beams; after that its twelve lamps come on one by one until the next. On the greybox the capacitor lies on the platform's south-east corner, the perch
 that sees the whole hall, and the thrusters in the open south-west quarter under its sightline;
 on the greybox yard the capacitor lies on the walkway's middle and thrusters on each platform;
 on the assembly works the capacitor lies on the gantry bridge's middle and thrusters on each crane
