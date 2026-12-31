@@ -34,6 +34,7 @@ mod stations;
 pub mod touch;
 mod trace;
 pub mod tuning;
+pub mod typing;
 pub mod ui;
 mod yard;
 
@@ -550,6 +551,7 @@ pub(crate) fn fail(message: &str) {
 
 #[cfg(target_arch = "wasm32")]
 pub(crate) mod web {
+    use wasm_bindgen::JsCast;
     use wasm_bindgen::prelude::wasm_bindgen;
 
     #[wasm_bindgen(start)]
@@ -671,13 +673,78 @@ pub(crate) mod web {
         }
     }
 
-    /// The page's prompt asking `question`, filled with `current`: what the person typed, or
-    /// none if they cancelled (a phone's keyboard types into it too).
-    pub fn prompt(question: &str, current: &str) -> Option<String> {
-        web_sys::window()?
-            .prompt_with_message_and_default(question, current)
+    /// The page's unseen input (`#typing`, [`crate::typing`]). `data-typing` says where it is:
+    /// `on`, or how the typing ended; without it nothing is typed.
+    fn typing_input() -> Option<web_sys::HtmlInputElement> {
+        document()?
+            .get_element_by_id("typing")?
+            .dyn_into::<web_sys::HtmlInputElement>()
             .ok()
-            .flatten()
+    }
+
+    /// The keys, and a phone's keyboard, type into the page's unseen input from now on: it starts
+    /// as `text` and lies over the field drawn at `over` (corner and size as shares
+    /// of the picture), so that the browser keeps the field in view. `label` names it for assistive
+    /// technology. Phones open their keyboard only while an event of the person's is handled.
+    pub fn type_into(label: &str, text: &str, over: [render_engine::glam::Vec2; 2]) {
+        let Some(input) = typing_input() else {
+            return;
+        };
+        let [corner, size] = over.map(|share| share * 100.0);
+        let _ = input.set_attribute(
+            "style",
+            &format!(
+                "left:{}%;top:{}%;width:{}%;height:{}%",
+                corner.x, corner.y, size.x, size.y
+            ),
+        );
+        let _ = input.set_attribute("aria-label", label);
+        let _ = input.set_attribute("maxlength", &crate::typing::MOST.to_string());
+        input.set_value(text);
+        let _ = input.set_attribute("data-typing", "on");
+        let _ = input.focus();
+        let _ = input.set_selection_range(u32::MAX, u32::MAX);
+    }
+
+    /// What the page's unseen input holds while it is typed into; how the typing ended is told
+    /// once.
+    pub fn typed() -> Option<crate::typing::Typed> {
+        use crate::typing::End;
+        let input = typing_input()?;
+        let end = match input.get_attribute("data-typing")?.as_str() {
+            "enter" => Some(End::Enter),
+            "escape" => Some(End::Escape),
+            "away" => Some(End::Away),
+            _ => None,
+        };
+        if end.is_some() {
+            let _ = input.remove_attribute("data-typing");
+        }
+        let text = input.value();
+        let caret = |unit: Result<Option<u32>, _>| unit.ok().flatten().unwrap_or(u32::MAX);
+        let selection = crate::typing::selection(
+            &text,
+            caret(input.selection_start()),
+            caret(input.selection_end()),
+        );
+        Some(crate::typing::Typed {
+            text,
+            selection,
+            end,
+        })
+    }
+
+    /// Nothing is typed any more: the keys are the game's again.
+    pub fn stop_typing() {
+        if let Some(input) = typing_input() {
+            let _ = input.remove_attribute("data-typing");
+        }
+        if let Some(canvas) = document()
+            .and_then(|document| document.query_selector("canvas").ok().flatten())
+            .and_then(|canvas| canvas.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let _ = canvas.focus();
+        }
     }
 
     /// `window.shooterBuilder = <json>`: what the open builder shows

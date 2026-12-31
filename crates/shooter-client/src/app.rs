@@ -2047,6 +2047,25 @@ impl App {
         self.look_input = LookInput::default();
     }
 
+    /// What the page's unseen input holds ([`crate::typing`]), into the field typed into. With
+    /// none (a match started meanwhile) the keys go back to the game.
+    #[cfg(target_arch = "wasm32")]
+    fn poll_typing(&mut self) {
+        let Some(typed) = crate::web::typed() else {
+            return;
+        };
+        let taken = if self.in_menu() {
+            self.menu.typed(typed)
+        } else if let Some(builder) = &mut self.builder {
+            builder.typed(&typed)
+        } else {
+            false
+        };
+        if !taken {
+            crate::web::stop_typing();
+        }
+    }
+
     /// The page's touch controls ([`crate::touch`]): their stick and buttons pressed and released
     /// as keys and the primary mouse button, their look pad's drag as mouse movement.
     #[cfg(target_arch = "wasm32")]
@@ -2547,6 +2566,8 @@ impl App {
         }
         #[cfg(target_arch = "wasm32")]
         self.poll_touch();
+        #[cfg(target_arch = "wasm32")]
+        self.poll_typing();
 
         self.follow_online();
         self.follow_private();
@@ -3721,6 +3742,16 @@ impl ApplicationHandler<GpuReady> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        // What was typed since the last frame counts before the click or key that follows it.
+        #[cfg(target_arch = "wasm32")]
+        if matches!(
+            event,
+            WindowEvent::MouseInput { .. }
+                | WindowEvent::Touch(_)
+                | WindowEvent::KeyboardInput { .. }
+        ) {
+            self.poll_typing();
+        }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(size) => {
