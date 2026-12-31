@@ -660,6 +660,19 @@ pub(crate) mod web {
         };
     }
 
+    /// Marks the page's body while the balance panel is open over a match (`data-balance`): the
+    /// page hides its click-to-play overlay, whose text would cover the panel's numbers.
+    pub fn show_balance(open: bool) {
+        let Some(body) = document().and_then(|document| document.body()) else {
+            return;
+        };
+        let _ = if open {
+            body.set_attribute("data-balance", "")
+        } else {
+            body.remove_attribute("data-balance")
+        };
+    }
+
     /// `window.shooterMenu = <json>`: what the menu, or the match or Workshop started from it,
     /// shows ([`crate::menu::Menu::readout`]), for scripted checks of the page (shooter#154).
     pub fn publish_menu(json: &str) {

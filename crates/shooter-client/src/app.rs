@@ -178,6 +178,9 @@ pub struct App {
     /// What the page shows (`data-menu` on its body while the menu or Workshop is open).
     #[cfg(target_arch = "wasm32")]
     page_menu: bool,
+    /// And `data-balance`, while the balance panel is open over a match.
+    #[cfg(target_arch = "wasm32")]
+    page_balance: bool,
     /// Queue the alternate preset behind the first browser menu draw.
     #[cfg(target_arch = "wasm32")]
     prime_after_menu: bool,
@@ -439,6 +442,8 @@ impl App {
             menu_readout: String::new(),
             #[cfg(target_arch = "wasm32")]
             page_menu: false,
+            #[cfg(target_arch = "wasm32")]
+            page_balance: false,
             #[cfg(target_arch = "wasm32")]
             prime_after_menu: false,
             controls: Controls::new(),
@@ -2742,6 +2747,11 @@ impl App {
         if self.page_menu != (self.game.is_none()) {
             self.page_menu = self.game.is_none();
             crate::web::show_menu(self.page_menu);
+        }
+        #[cfg(target_arch = "wasm32")]
+        if self.page_balance != self.balance.open {
+            self.page_balance = self.balance.open;
+            crate::web::show_balance(self.page_balance);
         }
         if self.in_menu() {
             self.menu_frame(seconds);
