@@ -18,12 +18,25 @@ use std::collections::VecDeque;
 const LIMIT: usize = 128;
 const LIFE: f32 = 18.0;
 /// Burns a blast leaves, and how wide one is (metres).
-const BURNS: usize = 20;
+const BURNS: usize = 48;
 const BURN_LIFE: f32 = 40.0;
 const BURN_RADIUS: f32 = 1.5;
 /// Spots still glowing, and how long the hottest take to cool.
 const HEATS: usize = 32;
 const HEAT_LIFE: f32 = 1.6;
+
+/// What liquids leave where they lay, and how long (seconds).
+const STAINS: usize = 32;
+const STAIN_LIFE: f32 = 30.0;
+
+/// What a liquid does to a surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stain {
+    /// Acid ate at it.
+    Etched,
+    /// Oil burnt on it.
+    Burnt,
+}
 
 /// Marks of one look, drawn together.
 struct Layer {
@@ -128,6 +141,7 @@ pub(crate) struct Decals {
     shots: Layer,
     burns: Layer,
     heat: Layer,
+    etched: Layer,
     surface: Option<(Arena, Scenery)>,
     broken: Vec<u16>,
     time: f32,
@@ -135,7 +149,8 @@ pub(crate) struct Decals {
 
 impl Decals {
     pub fn new(world: &mut World) -> Self {
-        let [shot, burn, glow] = [scorch(), burn(), glow()].map(|t| world.add_texture(&t));
+        let [shot, burn, glow, eaten] =
+            [scorch(), burn(), glow(), eaten()].map(|t| world.add_texture(&t));
         let painted = |texture| StandardMaterial {
             base_color_texture: Some(texture),
             perceptual_roughness: 0.94,
@@ -157,6 +172,7 @@ impl Decals {
                     },
                 )
             },
+            etched: Layer::new(world, STAINS, STAIN_LIFE, &painted(eaten)),
             surface: None,
             broken: Vec::new(),
             time: 0.0,
@@ -171,9 +187,29 @@ impl Decals {
     }
 
     pub fn clear(&mut self, world: &mut World) {
-        for layer in [&mut self.shots, &mut self.burns, &mut self.heat] {
+        for layer in [
+            &mut self.shots,
+            &mut self.burns,
+            &mut self.heat,
+            &mut self.etched,
+        ] {
             layer.clear(world);
         }
+    }
+
+    /// The `stain` of a pool `radius` metres wide to each side that lay at `at`.
+    pub fn stain(&mut self, world: &mut World, stain: Stain, at: Vec3, normal: Vec3, radius: f32) {
+        let on = self.nearest_face(at, 0.15);
+        let Some((spot, normal, room)) = on.filter(|(_, face, _)| face.dot(normal) > 0.99) else {
+            return;
+        };
+        let now = self.time;
+        let layer = match stain {
+            Stain::Etched => &mut self.etched,
+            Stain::Burnt => &mut self.burns,
+        };
+        layer.mark(laid(spot, normal, (1.25 * radius).min(room)), now);
+        layer.draw(world, now);
     }
 
     /// Whether a shot that met `at` (metres) met the arena there, not a robot.
@@ -201,6 +237,9 @@ impl Decals {
         let fallen = self.settle(state);
         let mut changed = [&mut self.shots, &mut self.burns, &mut self.heat]
             .map(|layer| layer.expire(now) || fallen);
+        if self.etched.expire(now) || fallen {
+            self.etched.draw(world, now);
+        }
         for event in events {
             if let Some((frame, hot)) = self.contact(event) {
                 self.shots.mark(frame, now);
@@ -243,7 +282,12 @@ impl Decals {
         self.broken.clear();
         self.broken.extend(broken());
         // Retire only marks whose supporting face disappeared.
-        for layer in [&mut self.shots, &mut self.burns, &mut self.heat] {
+        for layer in [
+            &mut self.shots,
+            &mut self.burns,
+            &mut self.heat,
+            &mut self.etched,
+        ] {
             layer.marks.retain(|(frame, _)| {
                 supported(
                     arena,
@@ -409,6 +453,31 @@ fn painted(edge: u16, pixel: impl Fn(Vec2, f32) -> ([u8; 3], f32)) -> TextureDat
         levels: vec![pixels],
         sampler: Default::default(),
     }
+}
+
+/// Where acid lay: bleached in blotches, pitted, and dark with what it dissolved along its rim.
+fn eaten() -> TextureData {
+    use crate::effects::blast::noise;
+    painted(192, |p, grit| {
+        let r = p.length();
+        let way = p.normalize_or_zero();
+        let edge = 0.62 + 0.3 * noise(way * 2.1 + 11.0, 9) - 0.1 * noise(way * 6.0 + 3.0, 13);
+        let blotch = 0.6 * noise(p * 3.2 + 5.0, 17) + 0.4 * noise(p * 8.0 + 9.0, 19);
+        let within = ((edge - r) / 0.12).clamp(0.0, 1.0);
+        let rim = 1.0 - ((r - edge + 0.1).abs() / 0.11).clamp(0.0, 1.0);
+        let pit = ((noise(p * 15.0 + 2.0, 23) - 0.62) * 6.0).clamp(0.0, 1.0);
+        let pale = (blotch * 1.5 - 0.25).clamp(0.0, 1.0) * (1.0 - rim) * (1.0 - pit);
+        let shade = |dark: f32, light: f32| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let value = (dark + (light - dark) * pale + 10.0 * grit) as u8;
+            value
+        };
+        let rgb = [shade(26.0, 122.0), shade(30.0, 128.0), shade(14.0, 72.0)];
+        (
+            rgb,
+            within * (0.45 + 0.35 * rim + 0.3 * pit + 0.15 * blotch),
+        )
+    })
 }
 
 /// What a blast leaves: soot in uneven tongues run outward from a bared middle.

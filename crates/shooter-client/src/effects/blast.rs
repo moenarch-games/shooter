@@ -1,13 +1,13 @@
 //! Fire, smoke and what flies off when something is hit or blows up.
 
+use super::fire::{Fire, Sheets, between, over_life};
 use super::{burst_emitter, facing, sparks};
 use crate::gfx::{AlphaMode, EmitterId, Instance, InstanceId, MaterialId, MeshId};
 use crate::gfx::{StandardMaterial, World};
 use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use render_engine::mesh::MeshData;
 use render_engine::particles::{
-    ColorBlend, ColorOverLife, Emitter, Gradient, InitModifier, Orient, ParticleBlend,
-    ShapeDimension, Value,
+    Emitter, Gradient, InitModifier, Orient, ParticleBlend, ShapeDimension, Value,
 };
 use std::f32::consts::TAU;
 
@@ -57,23 +57,12 @@ pub(super) fn puff() -> Vec<u8> {
         .collect()
 }
 
-fn over_life(keys: &[(f32, Vec4)]) -> Option<ColorOverLife> {
-    Some(ColorOverLife {
-        gradient: Gradient::new(keys.to_vec()),
-        blend: ColorBlend::Overwrite,
-    })
-}
-
 fn grows(from: f32, half: f32, to: f32) -> Option<Gradient<Vec2>> {
     Some(Gradient::new(vec![
         (0.0, Vec2::splat(from)),
         (0.35, Vec2::splat(half)),
         (1.0, Vec2::splat(to)),
     ]))
-}
-
-fn between(min: f32, max: f32) -> Value<f32> {
-    Value::Uniform { min, max }
 }
 
 fn ball(radius: f32, speed: Value<f32>, life: Value<f32>) -> Vec<InitModifier> {
@@ -109,8 +98,6 @@ fn jet(spread: f32, speed: Value<f32>, life: Value<f32>) -> Vec<InitModifier> {
 }
 
 pub(super) struct Blasts {
-    fire: EmitterId,
-    soot: EmitterId,
     embers: EmitterId,
     rubble: EmitterId,
     dust: EmitterId,
@@ -135,7 +122,7 @@ struct Wave {
 }
 
 impl Blasts {
-    pub fn new(world: &mut World) -> Self {
+    pub fn new(world: &mut World, sheets: Sheets) -> Self {
         let sprite = puff();
         let round = |capacity, seed, init| Emitter {
             roundness: 0.0,
@@ -143,29 +130,6 @@ impl Blasts {
             ..burst_emitter(capacity, seed, init)
         };
         let alpha = ParticleBlend::Alpha;
-        let fire = Emitter {
-            accel: Vec3::Y * 2.0,
-            size_over_life: grows(0.45, 1.35, 1.9),
-            color_over_life: over_life(&[
-                (0.0, Vec4::new(11.0, 8.0, 3.6, 1.0)),
-                (0.22, Vec4::new(6.5, 2.7, 0.5, 0.85)),
-                (0.55, Vec4::new(2.2, 0.6, 0.08, 0.3)),
-                (1.0, Vec4::new(0.3, 0.06, 0.0, 0.0)),
-            ]),
-            ..round(768, 41, ball(0.3, between(0.8, 6.0), between(0.16, 0.46)))
-        };
-        let soot = Emitter {
-            accel: Vec3::Y * 0.9,
-            size_over_life: grows(0.55, 1.35, 2.3),
-            color_over_life: over_life(&[
-                (0.0, Vec4::new(0.5, 0.2, 0.06, 0.0)),
-                (0.08, Vec4::new(0.07, 0.05, 0.042, 0.95)),
-                (0.4, Vec4::new(0.075, 0.072, 0.072, 0.7)),
-                (1.0, Vec4::new(0.2, 0.2, 0.21, 0.0)),
-            ]),
-            blend: alpha,
-            ..round(512, 42, ball(0.35, between(0.3, 1.9), between(0.9, 2.1)))
-        };
         let embers = Emitter {
             accel: Vec3::Y * -9.8,
             size_over_life: Some(Gradient::new(vec![
@@ -210,7 +174,8 @@ impl Blasts {
         };
         let smoke = Emitter {
             accel: Vec3::Y * 0.35,
-            size_over_life: grows(0.12, 0.42, 0.85),
+            size_over_life: grows(0.22, 0.75, 1.35),
+            orient: Orient::AlongVelocity,
             color_over_life: over_life(&[
                 (0.0, Vec4::new(4.2, 1.9, 0.5, 0.75)),
                 (0.05, Vec4::new(0.95, 0.72, 0.58, 0.6)),
@@ -231,10 +196,8 @@ impl Blasts {
             )
         };
         Self {
-            fire: world.add_soft_emitter(&fire, &sprite),
-            soot: world.add_soft_emitter(&soot, &sprite),
             dust: world.add_soft_emitter(&dust, &sprite),
-            smoke: world.add_soft_emitter(&smoke, &sprite),
+            smoke: world.add_played_emitter(&smoke, sheets.smoke),
             embers: world.add_emitter(&embers),
             rubble: world.add_emitter(&rubble),
             chips: world.add_emitter(&sparks(
@@ -252,6 +215,7 @@ impl Blasts {
     pub fn blast(
         &mut self,
         world: &mut World,
+        fire: &mut Fire,
         at: Vec3,
         reach: f32,
         against: Option<(Vec3, Vec3)>,
@@ -264,9 +228,8 @@ impl Blasts {
         let middle = at + normal * 0.25;
         let place =
             Mat4::from_scale_rotation_translation(Vec3::splat(size), Quat::IDENTITY, middle);
-        world.burst(self.fire, count(34.0), place);
-        world.burst(self.soot, count(24.0), place);
-        world.burst(self.embers, count(46.0), place);
+        fire.blast(world, middle, size);
+        world.burst(self.embers, count(60.0), place);
         if let Some((spot, normal)) = against {
             world.burst(
                 self.rubble,

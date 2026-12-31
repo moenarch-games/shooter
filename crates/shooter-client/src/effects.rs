@@ -11,15 +11,18 @@
 //! [`gun_pose`]).
 
 pub(crate) mod blast;
+mod fire;
 mod flight;
 mod laser;
+mod spills;
 
+use crate::decals::Stain;
 use crate::gfx::{EmitterId, World};
 use crate::liquid::LiquidView;
 use crate::ordnance::Flying;
 use crate::robots::Muzzle;
 use crate::scene::{METRES_PER_UNIT, gun_pose};
-use render_engine::glam::{Mat4, Quat, Vec2, Vec3, Vec4};
+use render_engine::glam::{Mat4, Quat, Vec2, Vec3};
 use render_engine::particles::{
     ColorBlend, ColorOverLife, Emitter, Gradient, InitModifier, Orient, ParticleBlend,
     ShapeDimension, Spawner, Value,
@@ -179,86 +182,6 @@ fn trail(color: Vec3, capacity: u32, seed: u32, size: f32, life: f32) -> Emitter
     }
 }
 
-/// The vapour acid gives off where it eats.
-fn vapour() -> Emitter {
-    let colour = Vec4::new;
-    Emitter {
-        accel: Vec3::Y * 0.5,
-        size_over_life: Some(Gradient::new(vec![
-            (0.0, Vec2::splat(0.04)),
-            (0.3, Vec2::splat(0.13)),
-            (1.0, Vec2::splat(0.32)),
-        ])),
-        color_over_life: Some(ColorOverLife {
-            gradient: Gradient::new(vec![
-                (0.0, colour(0.62, 0.85, 0.30, 0.0)),
-                (0.12, colour(0.66, 0.82, 0.42, 0.34)),
-                (0.5, colour(0.62, 0.68, 0.52, 0.18)),
-                (1.0, colour(0.6, 0.62, 0.58, 0.0)),
-            ]),
-            blend: ColorBlend::Overwrite,
-        }),
-        blend: ParticleBlend::Alpha,
-        ..burst_emitter(
-            1_024,
-            71,
-            vec![
-                InitModifier::PositionSphere {
-                    center: Vec3::ZERO,
-                    radius: 0.03,
-                    dimension: ShapeDimension::Volume,
-                },
-                InitModifier::Velocity(Value::Uniform {
-                    min: Vec3::new(-0.12, 0.15, -0.12),
-                    max: Vec3::new(0.12, 0.5, 0.12),
-                }),
-                InitModifier::Lifetime(Value::Uniform { min: 0.5, max: 1.1 }),
-            ],
-        )
-    }
-}
-
-/// The fire on burning oil.
-fn blaze() -> Emitter {
-    Emitter {
-        accel: Vec3::Y * 1.6,
-        depth_fade: 0.12,
-        size_over_life: Some(Gradient::new(vec![
-            (0.0, Vec2::splat(0.12)),
-            (0.35, Vec2::splat(0.34)),
-            (1.0, Vec2::splat(0.08)),
-        ])),
-        color_over_life: Some(ColorOverLife {
-            gradient: Gradient::new(vec![
-                (0.0, Vec4::new(0.9, 0.3, 0.05, 0.0)),
-                (0.12, Vec4::new(1.5, 0.52, 0.08, 0.5)),
-                (0.55, Vec4::new(0.8, 0.17, 0.015, 0.32)),
-                (1.0, Vec4::new(0.12, 0.02, 0.004, 0.0)),
-            ]),
-            blend: ColorBlend::Overwrite,
-        }),
-        ..burst_emitter(
-            2_048,
-            83,
-            vec![
-                InitModifier::PositionSphere {
-                    center: Vec3::Y * 0.05,
-                    radius: 0.12,
-                    dimension: ShapeDimension::Volume,
-                },
-                InitModifier::Velocity(Value::Uniform {
-                    min: Vec3::new(-0.2, 0.4, -0.2),
-                    max: Vec3::new(0.2, 1.1, 0.2),
-                }),
-                InitModifier::Lifetime(Value::Uniform {
-                    min: 0.35,
-                    max: 0.8,
-                }),
-            ],
-        )
-    }
-}
-
 /// A short-lived point light.
 #[derive(Clone, Copy, Debug)]
 struct Flash {
@@ -271,6 +194,10 @@ struct Flash {
 }
 
 const WEAPONS: usize = Weapon::ALL.len();
+
+/// Places on robots that flames lick at most, and how long after they were burnt (seconds).
+const BURNT: usize = 24;
+const BURNS_ON: f32 = 0.7;
 
 pub struct Effects {
     rail: laser::Beams,
@@ -286,11 +213,14 @@ pub struct Effects {
     muzzle: [EmitterId; WEAPONS],
     trail: [EmitterId; WEAPONS],
     impact: EmitterId,
-    flame: EmitterId,
-    vapour: EmitterId,
-    blaze: EmitterId,
-    /// Which burning spot flares up next.
-    flare: usize,
+    fire: fire::Fire,
+    spills: spills::Spills,
+    /// Ticks the liquids flowed since they were drawn.
+    flowed: u16,
+    /// Where robots were burnt (metres), and for how much longer flames lick there (seconds).
+    burnt: Vec<(Vec3, f32)>,
+    /// Seconds gone by, for what flickers.
+    time: f32,
     blasts: blast::Blasts,
     flight: flight::Flight,
     /// This tick's rockets: the muzzle each left (metres) and which way.
@@ -322,45 +252,6 @@ const TRAIL: [(f32, f32, f32); WEAPONS] = [
     (0.055, 0.046, 0.055),
 ];
 
-/// Flame spacing along the flame (metres) and puffs per step.
-const FLAME_SPACING: f32 = 0.5;
-const FLAME_PUFFS: u32 = 2;
-
-fn flame(seed: u32) -> Emitter {
-    Emitter {
-        accel: Vec3::new(0.0, 2.0, 0.0),
-        depth_fade: 0.25,
-        size_over_life: sizes(0.15, 0.6),
-        color_over_life: Some(ColorOverLife {
-            gradient: Gradient::new(vec![
-                (0.0, Vec4::new(6.0, 3.0, 0.8, 0.9)),
-                (0.5, Vec4::new(3.0, 0.8, 0.1, 0.6)),
-                (1.0, Vec4::new(0.4, 0.05, 0.0, 0.0)),
-            ]),
-            blend: ColorBlend::Overwrite,
-        }),
-        ..burst_emitter(
-            4_096,
-            seed,
-            vec![
-                InitModifier::PositionSphere {
-                    center: Vec3::ZERO,
-                    radius: 0.15,
-                    dimension: ShapeDimension::Volume,
-                },
-                InitModifier::Velocity(Value::Uniform {
-                    min: Vec3::splat(-0.4),
-                    max: Vec3::splat(0.4),
-                }),
-                InitModifier::Lifetime(Value::Uniform {
-                    min: 0.1,
-                    max: 0.25,
-                }),
-            ],
-        )
-    }
-}
-
 impl Effects {
     /// Creates the emitters in `world`.
     pub fn new(world: &mut World) -> Self {
@@ -383,6 +274,7 @@ impl Effects {
                 life,
             ))
         });
+        let sheets = fire::Sheets::new(world);
         Self {
             rail: laser::Beams::rail(world),
             liquids: Fluid::ALL.map(|fluid| LiquidView::new(world, fluid)),
@@ -401,11 +293,12 @@ impl Effects {
                 1.2,
                 [2.0, 7.0],
             )),
-            flame: world.add_emitter(&flame(61)),
-            vapour: world.add_soft_emitter(&vapour(), &blast::puff()),
-            blaze: world.add_soft_emitter(&blaze(), &blast::puff()),
-            flare: 0,
-            blasts: blast::Blasts::new(world),
+            fire: fire::Fire::new(world, sheets),
+            spills: spills::Spills::new(world, sheets),
+            flowed: 0,
+            burnt: Vec::new(),
+            time: 0.0,
+            blasts: blast::Blasts::new(world, sheets),
             flight: flight::Flight::default(),
             launched: Vec::new(),
             flashes: Vec::new(),
@@ -461,6 +354,8 @@ impl Effects {
         for liquid in &mut self.liquids {
             liquid.clear(world);
         }
+        self.burnt.clear();
+        self.flowed = 0;
         self.decals.clear(world);
         self.blasts.clear(world);
         self.flight = flight::Flight::default();
@@ -546,18 +441,24 @@ impl Effects {
                             continue;
                         }
                         Weapon::Flamethrower => (1, 40_000.0),
+                        // Its own glow lights the acid; oil has none.
+                        Weapon::AcidSprayer => {
+                            self.flash(muzzle, spills::GLOW, 9_000.0, 2.0, 0.05);
+                            continue;
+                        }
+                        Weapon::OilSprayer => continue,
                         _ => (8, 150_000.0),
                     };
                     world.burst(self.muzzle[index(weapon)], count, facing(muzzle, direction));
                     if igniting(events, at) {
                         // The ignition: a small pilot flame and a pale flicker at the nozzle.
-                        world.burst(self.flame, 1, Mat4::from_translation(muzzle));
+                        self.fire.tongue(world, muzzle - Vec3::Y * 0.1, 0.0);
                         self.flash(muzzle, Vec3::new(0.5, 0.7, 1.0), 25_000.0, 2.0, 0.05);
                     } else {
                         self.flash(muzzle, tint(weapon), lumens, 6.0, 0.07);
                     }
                 }
-                // The flame: puffs of fire along it, licking the wall that cuts it short.
+                // The flame, licking the wall that cuts it short.
                 Event::Beam {
                     weapon: Weapon::Flamethrower,
                     from,
@@ -567,19 +468,11 @@ impl Effects {
                 } => {
                     let end = units(end);
                     let muzzle = self.muzzle_of(from);
-                    let span = end - muzzle;
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let steps = (span.length() / FLAME_SPACING).ceil().max(1.0) as u32;
-                    for step in 0..=steps {
-                        #[allow(clippy::cast_precision_loss)]
-                        let at = muzzle + span * (step as f32 / steps as f32);
-                        world.burst(self.flame, FLAME_PUFFS, Mat4::from_translation(at));
-                    }
-                    if struck {
-                        let normal = Vec3::from(normal);
-                        world.burst(self.flame, 4, facing(end + normal * 0.1, normal));
-                    }
-                    self.flash(end, tint(Weapon::Flamethrower), 60_000.0, 4.0, 0.05);
+                    let against = struck.then(|| Vec3::from(normal));
+                    self.fire.stream(world, muzzle, end, against);
+                    let middle = muzzle.lerp(end, 0.55);
+                    self.flash(middle, tint(Weapon::Flamethrower), 70_000.0, 6.0, 0.05);
+                    self.flash(end, tint(Weapon::Flamethrower), 90_000.0, 5.0, 0.05);
                 }
                 Event::Beam {
                     weapon,
@@ -696,17 +589,36 @@ impl Effects {
                     part,
                     destroyed: true,
                 } => {
-                    if let Some(at) = events.iter().find_map(|event| match event {
+                    if let Some((at, by)) = events.iter().find_map(|event| match event {
                         Event::Hit {
                             victim,
                             part: hit,
                             at,
+                            weapon,
                             ..
-                        } if *victim == slot && *hit == part => Some(units(*at)),
+                        } if *victim == slot && *hit == part => Some((units(*at), *weapon)),
                         _ => None,
                     }) {
+                        if by == Some(Weapon::AcidSprayer) {
+                            self.spills.dissolve(world, at);
+                            self.flash(at, spills::GLOW, 130_000.0, 3.5, 0.45);
+                            continue;
+                        }
                         world.burst(self.impact, 24, facing(at, Vec3::Y));
                         self.flash(at, WARNING, 90000., 1.8, 0.12);
+                    }
+                }
+                Event::Hit {
+                    weapon: Some(Weapon::Flamethrower | Weapon::OilSprayer),
+                    at,
+                    ..
+                } => {
+                    let at = units(at);
+                    let near = |burn: &&mut (Vec3, f32)| burn.0.distance(at) < 0.2;
+                    if let Some(burn) = self.burnt.iter_mut().find(near) {
+                        *burn = (at, BURNS_ON);
+                    } else if self.burnt.len() < BURNT {
+                        self.burnt.push((at, BURNS_ON));
                     }
                 }
                 Event::Destruct { armed: false, .. }
@@ -790,7 +702,7 @@ impl Effects {
     fn blast(&mut self, world: &mut World, at: Vec3, reach: f32) {
         let face = self.decals.nearest_face(at, 1.0);
         let against = face.map(|(spot, normal, _)| (spot, normal));
-        self.blasts.blast(world, at, reach, against);
+        self.blasts.blast(world, &mut self.fire, at, reach, against);
     }
 
     /// A tick of the liquids over `arena` (`map`'s) and `robots`, after [`Self::play`].
@@ -800,13 +712,14 @@ impl Effects {
         map: Option<MapId>,
         robots: &[Option<Hitboxes>],
     ) {
+        self.flowed = self.flowed.saturating_add(1);
         for liquid in &mut self.liquids {
             liquid.flow(arena, map, robots);
         }
     }
 
     /// Meshes the liquids as they are now, after a look at the host's `pools`, with the acid that
-    /// sticks to `robots`, and has the oil that burns flare up.
+    /// sticks to `robots`, and what they give off: spray, fumes, fire, and marks where they dried.
     pub fn draw_liquids(
         &mut self,
         world: &mut World,
@@ -814,19 +727,29 @@ impl Effects {
         pools: &[Pool],
         robots: &[crate::robots::Drawn],
     ) {
-        /// Flares a tick at most, and how many spots share one.
-        const FLARES: usize = 24;
-        const SHARE: usize = 13;
         let [acid, oil] = &mut self.liquids;
         let clinging = (robots.iter()).flat_map(|robot| robot.clinging.acid.iter().copied());
         acid.draw(world, arena, pools, clinging);
         oil.draw(world, arena, pools, []);
-        let spots = oil.flames.len();
-        for _ in 0..spots.div_ceil(SHARE).min(FLARES) {
-            // A stride with no pattern to it, over all of them in time.
-            self.flare = (self.flare + 61) % 100_003;
-            let at = oil.flames[self.flare % spots];
-            world.burst(self.blaze, 1, Mat4::from_translation(at));
+        let ticks = std::mem::take(&mut self.flowed);
+        self.spills.acid(world, acid, ticks);
+        self.spills.oil(world, &mut self.fire, oil, ticks);
+        for (at, left) in &mut self.burnt {
+            *left -= f32::from(ticks) / f32::from(TICK_HZ);
+            self.fire.lick(world, *at, *left / BURNS_ON);
+        }
+        self.burnt.retain(|(_, left)| *left > 0.0);
+        for (stain, dried) in [
+            (Stain::Etched, &mut acid.dried),
+            (Stain::Burnt, &mut oil.dried),
+        ] {
+            for pool in dried.drain(..) {
+                // Oil that nobody lit leaves nothing.
+                if stain == Stain::Etched || pool.burning {
+                    self.decals
+                        .stain(world, stain, pool.at, pool.normal, pool.radius);
+                }
+            }
         }
     }
 
@@ -834,7 +757,7 @@ impl Effects {
     /// ([`crate::robots::corrosion::Clinging`]).
     pub fn fizz<'a>(&mut self, world: &mut World, points: impl IntoIterator<Item = &'a Vec3>) {
         for &point in points {
-            world.burst(self.vapour, 1, Mat4::from_translation(point));
+            self.spills.fizz(world, point);
         }
     }
 
@@ -853,6 +776,7 @@ impl Effects {
         rockets: &[Flying],
         warnings: &[(Vec3, u32)],
     ) -> Vec<PointLight> {
+        self.time += seconds;
         for flash in &mut self.flashes {
             flash.age += seconds;
         }
@@ -862,11 +786,16 @@ impl Effects {
         let flames = &self.liquids[Fluid::Oil as usize].flames;
         let blazes = (0..flames.len().div_ceil(40).min(3)).map(|k| {
             #[allow(clippy::cast_precision_loss)]
-            let flicker = 0.8 + 0.2 * ((self.flare * (k + 1)) as f32 * 0.013).sin();
+            let own = 1.0 + 0.37 * k as f32;
+            let flicker = 0.78
+                + 0.14 * (self.time * 23.0 * own).sin()
+                + 0.08 * (self.time * 41.0 * own + 2.0).sin();
             let at = flames[flames.len() * (2 * k + 1) / 6 % flames.len()];
             let color = Vec3::new(1.0, 0.42, 0.1);
-            (at + Vec3::Y * 0.5, color, 120_000.0 * flicker, 6.0)
+            (at + Vec3::Y * 0.6, color, 150_000.0 * flicker, 8.0)
         });
+        let glow = spills::lamps(self.liquids[Fluid::Acid as usize].pools());
+        let glow = (glow.into_iter()).map(|(at, lumens)| (at, spills::GLOW, lumens, 4.5));
         self.flashes
             .iter()
             .map(|flash| {
@@ -892,13 +821,15 @@ impl Effects {
                     6.0,
                 ))
             }))
-            .chain(blazes)
-            .map(|(position, color, intensity, range)| PointLight {
+            .map(|lamp| (lamp, 0.05))
+            // Wide ones: a point would stand in every glossy surface as a dot.
+            .chain(blazes.chain(glow).map(|lamp| (lamp, 0.45)))
+            .map(|((position, color, intensity, range), radius)| PointLight {
                 position,
                 color,
                 intensity,
                 range,
-                radius: 0.05,
+                radius,
                 shadows: None,
             })
             .collect()

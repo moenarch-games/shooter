@@ -816,16 +816,20 @@ up over the last two; a match holds up to 128 puddles. The host decides what is 
 the same liquid from the jets it is shown, to draw it, and adds puddles it missed from the host's list
 (the newest 80 of each liquid in a snapshot; wire 61, replay format 52).
 
+It seethes: bubbles swell and burst on it between bright veins and a darker deep, fumes rise off it, it
+spits where it lies and sprays where it strikes, and it lights what is around it. Where it dried up the floor
+stays etched for half a minute. All of that is drawn (`shooter_client::effects`) and hurts nobody.
+
 Acid shows on the robot it eats: it clings to the part it hits, runs down it and drips off, the part
-gives off vapour and darkens with the health acid took (repair cleans it), and a part acid destroys sags
-and melts into the ground in 2.6 seconds. A robot killed by acid slumps to a heap. This is drawn from the
+gives off vapour and darkens with the health acid took (repair cleans it), and a part acid destroys goes
+in a cloud and melts into the ground in 2.6 seconds. A robot killed by acid slumps to a heap. This is drawn from the
 host's hits and decides nothing (`shooter_client::robots::corrosion`).
 
 Oil is the second liquid, from its own sprayer with the same tank and jet. It hurts nobody by itself and lies
-for 25 seconds. Any robot on it, the shooter's own too, changes its speed by at most 4 m/s each second: it
+for 25 seconds, nearly black with a rainbow sheen. Any robot on it, the shooter's own too, changes its speed by at most 4 m/s each second: it
 can neither start, turn nor stop at once, and slides on from a run. A flame, the end of a laser beam or an
 explosion lights it. Fire runs from puddle to puddle through a pool, burns each for five seconds and leaves
-nothing. Every half second it takes 6 damage from every part in it up to 45 cm above the ground; the shooter
+a scorch. Every half second it takes 6 damage from every part in it up to 45 cm above the ground; the shooter
 and teammates are immune to that. Prediction slides on the pools of the host's last snapshot.
 
 Both aim arms sit flush across two adjacent slots. Rotate the base in quarter turns

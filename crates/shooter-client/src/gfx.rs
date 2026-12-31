@@ -3,11 +3,11 @@
 mod texture;
 pub use texture::TextureUpload;
 
-use render_engine::glam::{Mat4, Vec2, Vec3, Vec4};
+use render_engine::glam::{Mat4, UVec2, Vec2, Vec3, Vec4};
 pub use render_engine::material::AlphaMode;
 use render_engine::material::{TextureData, UvChannel};
 use render_engine::mesh::MeshData;
-use render_engine::particles::{Emitter, ParticleTexture, TextureMapping};
+use render_engine::particles::{Emitter, Flipbook, ParticleTexture, TextureMapping};
 use render_engine::world as engine;
 
 /// A mesh in a [`World`].
@@ -25,6 +25,14 @@ pub struct MaterialId(u32);
 /// A particle emitter in a [`World`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct EmitterId(u32);
+
+/// A picture of `grid` frames across and down that particles of a [`World`] play.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Sheet {
+    pub(crate) id: u32,
+    pub(crate) grid: UVec2,
+    pub(crate) frames: u32,
+}
 
 /// A joint palette in a [`World`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -182,6 +190,7 @@ pub struct World {
     /// Sticky like the renderer's pipeline cache, even after a material is removed.
     pub(crate) has_double_sided_blend: bool,
     emitters: Slab<engine::EmitterId>,
+    sheets: Slab<engine::TextureId>,
     skins: Slab<engine::SkinId>,
     /// While set, what is placed is kept but not drawn: the local robot in first person.
     pub(crate) unseen: bool,
@@ -262,6 +271,7 @@ impl World {
             materials: Slab::default(),
             has_double_sided_blend: false,
             emitters: Slab::default(),
+            sheets: Slab::default(),
             skins: Slab::default(),
             unseen: false,
             instances: Slab::default(),
@@ -516,19 +526,42 @@ impl World {
     }
 
     pub fn add_emitter(&mut self, emitter: &Emitter) -> EmitterId {
-        self.emitter(emitter, None)
+        self.emitter(emitter, None, None)
+    }
+
+    /// `picture` as the frames of a [`Self::add_played_emitter`], `grid` of them across and down.
+    pub(crate) fn add_sheet(&mut self, picture: &TextureData, grid: UVec2) -> Sheet {
+        let frames = grid.x * grid.y;
+        #[cfg(target_arch = "wasm32")]
+        if self.world.is_mirrored() {
+            let id = crate::gpu::webgl::sheet(picture);
+            return Sheet { id, grid, frames };
+        }
+        let id = self.world.add_texture(picture);
+        let id = self.sheets.insert(id);
+        Sheet { id, grid, frames }
+    }
+
+    /// As [`Self::add_emitter`], each particle playing `sheet` once over its life.
+    pub(crate) fn add_played_emitter(&mut self, emitter: &Emitter, sheet: Sheet) -> EmitterId {
+        self.emitter(emitter, None, Some(sheet))
     }
 
     /// As [`Self::add_emitter`], each particle as thick as `sprite` (a square of alphas) says:
     /// smoke and fire have no edge.
     pub(crate) fn add_soft_emitter(&mut self, emitter: &Emitter, sprite: &[u8]) -> EmitterId {
-        self.emitter(emitter, Some(sprite))
+        self.emitter(emitter, Some(sprite), None)
     }
 
-    fn emitter(&mut self, emitter: &Emitter, sprite: Option<&[u8]>) -> EmitterId {
+    fn emitter(
+        &mut self,
+        emitter: &Emitter,
+        sprite: Option<&[u8]>,
+        sheet: Option<Sheet>,
+    ) -> EmitterId {
         #[cfg(target_arch = "wasm32")]
         if self.world.is_mirrored() {
-            return EmitterId(crate::gpu::webgl::emitter(emitter, sprite));
+            return EmitterId(crate::gpu::webgl::emitter(emitter, sprite, sheet));
         }
         let texture = sprite.map(|alphas| {
             let edge = alphas.len().isqrt();
@@ -545,8 +578,16 @@ impl World {
                 flipbook: None,
             }
         });
+        let played = sheet.map(|sheet| ParticleTexture {
+            texture: *self.sheets.get(sheet.id).expect("a sheet of this world"),
+            mapping: TextureMapping::Modulate,
+            flipbook: Some(Flipbook {
+                grid: sheet.grid,
+                frames: sheet.frames,
+            }),
+        });
         let emitter = &Emitter {
-            texture: texture.or(emitter.texture),
+            texture: texture.or(played).or(emitter.texture),
             ..emitter.clone()
         };
         let id = self.world.add_emitter(emitter);
