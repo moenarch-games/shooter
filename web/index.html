@@ -431,7 +431,9 @@
       #error[data-shown] {
         display: block;
       }
-      /* The robot builder and the main menu (drawn in the canvas) have the page while open. */
+      /* The robot builder and the main menu (drawn in the canvas) have the page while open; the
+         balance panel is read where the overlay's text would be. */
+      body[data-balance] #overlay,
       body[data-builder] #overlay,
       body[data-builder] #hud,
       body[data-menu] #overlay,
