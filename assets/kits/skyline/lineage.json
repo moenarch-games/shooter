@@ -1,0 +1,35 @@
+{
+  "blenderVersion": "5.3.0",
+  "recipes": {
+    "kits/recipes/skyline.py": "37efedfe06a377be626fca26aba9a55210d41f902bf7afc71a77c3bdab6193d9",
+    "kits/recipes/ordnance.py": "7cdea030355c931fd3dda1ca27fd2b196602d0bf61cc706f2d35614d75956d68"
+  },
+  "triangles": {
+    "city": 1726,
+    "city.beacon": 84,
+    "city.glow": 396,
+    "crane": 1106,
+    "crane.beacon": 36,
+    "crane.glow": 2,
+    "crane.shadow": 48,
+    "ground": 2,
+    "lane": 16,
+    "reactor": 1146,
+    "reactor.beacon": 48,
+    "reactor.glow": 96,
+    "reactor.shadow": 48,
+    "spire": 645,
+    "spire.beacon": 48,
+    "spire.glow": 106,
+    "spire.shadow": 24,
+    "tower": 609,
+    "tower.beacon": 36,
+    "tower.glow": 108,
+    "tower.shadow": 24,
+    "works": 1252,
+    "works.beacon": 48,
+    "works.glow": 50,
+    "works.shadow": 72
+  },
+  "provenance": "original scripted geometry and paint"
+}

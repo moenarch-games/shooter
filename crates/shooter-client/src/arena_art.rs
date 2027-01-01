@@ -19,7 +19,7 @@ use render_engine::mesh::MeshData;
 use shooter_sim::arena_kit::{Module, Placement, Turn, Variant};
 use shooter_sim::physics::RampRise;
 use shooter_sim::scenery::PlaceableState;
-use shooter_sim::{Arena, Piece};
+use shooter_sim::{Arena, MapId, Piece};
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, PI};
 
@@ -98,8 +98,9 @@ pub struct ArenaArt {
     halls: crate::halls::Halls,
     /// Uploaded for the first arena with stations of its own, and shared by the rest.
     stations: std::cell::OnceCell<crate::stations::StationArt>,
+    /// Uploaded for the first open yard.
+    skyline: std::cell::OnceCell<crate::skyline::Skyline>,
     /// Each module's mesh and material, by module and look.
-    yard: crate::yard::Yard,
     meshes: HashMap<(Module, Variant), (MeshId, MaterialId)>,
     /// How large each of those meshes is.
     bounds: HashMap<MeshId, Bounds>,
@@ -120,7 +121,7 @@ pub fn transform(placement: &Placement) -> Mat4 {
 }
 
 impl ArenaArt {
-    pub(crate) fn hall(&self, world: &mut World, map: shooter_sim::MapId, arena: &Arena) -> Placed {
+    pub(crate) fn hall(&self, world: &mut World, map: MapId, arena: &Arena) -> Placed {
         let metal = self.meshes[&(Module::Wall, Variant::Intact)].1;
         let mut plates = Vec::new();
         let mut driven = Vec::new();
@@ -205,9 +206,9 @@ impl ArenaArt {
         Ok(Self {
             halls: crate::halls::Halls::default(),
             stations: std::cell::OnceCell::new(),
+            skyline: std::cell::OnceCell::new(),
             meshes,
             bounds,
-            yard: crate::yard::Yard::new(world),
         })
     }
 
@@ -238,7 +239,7 @@ impl ArenaArt {
     }
 
     /// What stands in `world`, the modules among it in [`cells`] but for those a match can break
-    /// (few, and [`Self::show`] sets them every tick). A hall's own parts and the yard outside
+    /// (few, and [`Self::show`] sets them every tick). A hall's own parts and the skyline
     /// are no modules and always drawn.
     fn placed(
         &self,
@@ -316,8 +317,9 @@ impl ArenaArt {
     }
 
     /// Retains `arena`'s floor plates and placed modules in `world`: they are drawn every frame.
+    /// Round an open yard stands the skyline, lit for `map`.
     /// Returns the placed modules, whose looks [`ArenaArt::show`] follows.
-    pub fn draw(&self, world: &mut World, arena: &Arena) -> Placed {
+    pub fn draw(&self, world: &mut World, arena: &Arena, map: Option<MapId>) -> Placed {
         let authored_floor = arena.placements.iter().any(|p| p.module == Module::Floor);
         let plates = if authored_floor {
             Vec::new()
@@ -342,7 +344,10 @@ impl ArenaArt {
                 .fold(Vec3::ZERO, |m, p| {
                     m.max(crate::scene::metres(p.at).abs() + Vec3::ONE)
                 });
-            dressing.extend(self.yard.draw(world, half));
+            let skyline = self
+                .skyline
+                .get_or_init(|| crate::skyline::Skyline::new(world));
+            dressing.extend(skyline.draw(world, half, map));
         }
         self.placed(world, plates, Vec::new(), dressing, placements)
     }
