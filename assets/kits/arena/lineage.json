@@ -1,14 +1,14 @@
 {
   "recipe": {
-    "script": "adapters/blender/shooter_arena.py",
-    "sha256": "1c46da3d3509e16fc2d0eccaf0acd17ceab25bf1695ae1408a82553c58c13ad7",
+    "script": "kits/recipes/shooter_arena.py",
+    "sha256": "0598e2295d669fdd560ed57985f2828225eec38ed863c6c360e8c6170a6135c8",
     "common": {
-      "script": "adapters/blender/kit_common.py",
+      "script": "asset-tooling/adapters/blender/kit_common.py",
       "sha256": "073bff957d67bc536a9225d12b30d0ec3b54d30bab00c41d9a8ed5bb6035292a"
     },
     "robot": {
-      "script": "adapters/blender/combat_robot.py",
-      "sha256": "3e6069fc50a455e9ff908a9c64f3c528e15ac0d6c3991a046ed98840388ab5af"
+      "script": "kits/recipes/combat_robot.py",
+      "sha256": "a11671109714f498b3b6d7b2239a151a3eb5d1804ce24b09978eb0d8f49a2f5e"
     },
     "blenderVersion": "5.3.0"
   },

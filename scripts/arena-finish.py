@@ -1,18 +1,18 @@
 """Bake two-channel deposits and abrasion masks for the pinned Shooter arena kit.
 
-Run with Blender in the Shooter checkout, passing the Asset Tooling checkout after --.
+Run with Blender in the Shooter checkout, an Asset Tooling checkout beside it.
 The output contains the kit's atlas cell coordinates and box-filtered mip chains.
 """
 import runpy
-import sys
 from pathlib import Path
 
 import numpy as np
 
-source = Path(sys.argv[-1]) / "adapters/blender"
+source = Path(__file__).resolve().parents[1] / "kits/recipes"
+shared = Path(__file__).resolve().parents[2] / "asset-tooling/adapters/blender"
 kit = runpy.run_path(str(source / "shooter_arena.py"))
 robot = runpy.run_path(str(source / "combat_robot.py"))
-kit["use_sources"](robot, runpy.run_path(str(source / "kit_common.py")))
+kit["use_sources"](robot, runpy.run_path(str(shared / "kit_common.py")))
 noise, smooth = robot["noise"], robot["smoothstep"]
 n = 128
 x, y = robot["grid"](n)

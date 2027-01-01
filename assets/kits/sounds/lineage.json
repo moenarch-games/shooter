@@ -1,9 +1,9 @@
 {
   "recipe": {
-    "source": "src/shooter-sounds.ts",
-    "sha256": "4988ddbf526c4b778d22e2a3107049c99d6753bc15128f0c128c2bad3476930d"
+    "source": "kits/sounds.ts",
+    "sha256": "cec7f7f8324cba0b7ea97ab2f3d9d457db25eb00cc52ecdb2a3360b1f104b5f8"
   },
-  "provenance": "CC0 catalog members (Kenney, OpenGameArt) decoded with FFmpeg, then layered, trimmed, faded and normalised with the builtin PCM-16 operations",
+  "provenance": "CC0 catalog sources decoded with FFmpeg, then layered, trimmed, faded or looped, and normalised with the builtin PCM-16 operations",
   "release": "shooter-sounds",
   "tar": {
     "sha256": "dedd82e1a2413f2304bbf04db774909fe3251619db6c54e38d0a91d6b71b68e9",

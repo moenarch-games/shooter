@@ -4,7 +4,7 @@ Open Practice and choose Split (40 × 64 m) or Cargo (44 × 64 m). Both offer fo
 
 ## Refresh the arenas
 
-Use [Asset Tooling’s gallery](https://github.com/moritzbrantner/asset-tooling/blob/main/docs/shooter-arena.md) to generate and validate Split28 and Cargo32. Copy the reviewed JSON files unchanged into `crates/shooter-sim/content/arenas` and export both named pickup meshes to `crates/shooter-client/assets/pickups.glb`. The simulation compiles the plan at build time. Its common spawn layout requires at least a 28 m crossing and 64 m depth. It adds shields, alternates opposing spawn pairs and marks modules with a health value as destruction candidates. Scenery protects load-bearing pieces. Check the final collision and spawn layout again in Shooter.
+Use the [gallery recipe](../../../kits/arena.md#compare-combat-layouts) to generate and validate Split28 and Cargo32. Copy the reviewed JSON files unchanged into `crates/shooter-sim/content/arenas` and export both named pickup meshes to `crates/shooter-client/assets/pickups.glb`. The simulation compiles the plan at build time. Its common spawn layout requires at least a 28 m crossing and 64 m depth. It adds shields, alternates opposing spawn pairs and marks modules with a health value as destruction candidates. Scenery protects load-bearing pieces. Check the final collision and spawn layout again in Shooter.
 
 For another gallery, register the plan in the simulation build script and map table. Keep the protocol tags stable. Set capacity, preview and lighting in the client and exercise both match types. The client places the backdrop beyond the tiled footprint and the lane stencils on the approaches. Check those align when moving cover. The WebGL fallback omits height fog.
 
@@ -12,7 +12,6 @@ For another gallery, register the plan in the simulation build script and map ta
 cargo test --release --locked -p shooter-sim --test destruction --test maps --test pickups --test resupply --test combat
 cargo test --release --locked -p shooter-sim --test combat -- --include-ignored --nocapture
 SHOOTER_HANDLING=arcade cargo test --release --locked -p shooter-sim --test combat -- --include-ignored --nocapture
-bash scripts/fetch-robot-kit.sh
 cargo build --locked -p shooter-client --example arena_views
 for map in split cargo; do
   heavy --gpu target/debug/examples/arena_views "$map" crates/shooter-client/assets/maps thumbnail
@@ -30,10 +29,10 @@ The HUD had a minimap until 23 December 2026. It was north-up. The white marker 
 
 ## Surface finish
 
-Run from Shooter with Blender 5.3 and a sibling Asset Tooling checkout. The bake reads the arena cell layout and uses the robot kit’s painted-metal and noise helpers.
+Run from Shooter with Blender 5.3 and a sibling Asset Tooling checkout, which has the shared helpers. The bake reads the arena cell layout and uses the robot kit’s painted-metal and noise helpers.
 
 ```sh
-heavy --gpu "$BLENDER" -b --factory-startup --python-exit-code 1 -P scripts/arena-finish.py -- ../asset-tooling
+heavy "$BLENDER" -b --factory-startup --python-exit-code 1 -P scripts/arena-finish.py
 cargo test --locked -p shooter-client --lib -- finish::
 ```
 
