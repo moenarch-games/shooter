@@ -1531,6 +1531,13 @@ whether resupply locks movement or firing (Q2.i123.3).
   animations (moritzbrantner/asset-tooling#595). The shooter owns simulation, loadouts, physics
   semantics, placement, rendering and game modes. Genuine foundation gaps go to their owners
   (D4.1).
+- **D5.i394.1** (owner, 2026-12-30, for all the owner's games; asset-tooling's Decision 9.1.3;
+  shooter#394): A game's models live in the game. "I think we shouldn't commit models to
+  asset-tooling anymore, because it will bloat the repo. We should let the models be in household
+  or create special kits and push them to moenarch-games, if we are dealing with shared assets."
+  The robot, weapons, locomotion, arena and sound kits and the halls of the large maps, which only
+  the shooter uses, are built by `kits/` here and committed in `assets/kits/`. asset-tooling stays
+  the tool that builds them. This replaces asset-tooling's ownership in D5.i46.1.
 - **D5.i70.1** (owner, 2026-11-13; shooter#70, tracker shooter#45): One issue owns each robot beta
   capability: the canonical decisions shooter#70; the socket-grid assembly, the control core's
   placement and the shipped schema's migration shooter#71 (D2.i70.1, D2.i70.2, D2.i70.12); shared

@@ -1,4 +1,4 @@
-"""Blender entry point. Apply Shooter routes to the producer's hall plans.
+"""Blender entry point. Apply Shooter routes to the hall plans of kits/recipes/hall_plan.py.
 
 A part with ``moves`` runs in the game: scripts/pack-halls.py hands its module's moving
 node or belt surface to the simulation. The same module without it stays parked."""
@@ -6,8 +6,8 @@ node or belt surface to the simulation. The same module without it stays parked.
 import sys
 from pathlib import Path
 
-source, output = sys.argv[sys.argv.index("--") + 1 :]
-sys.path.insert(0, str(Path(source) / "adapters/blender"))
+(output,) = sys.argv[sys.argv.index("--") + 1 :]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "kits/recipes"))
 import arena_bays as bays
 import hall_parts
 import shooter_arena as kit
@@ -158,7 +158,7 @@ def foundry():
     for p in parts:
         if p["key"] == "assembly-arm":
             p["at"][0] = 2.3 if p["at"][0] > 0 else -2.3
-    # The producer's pit is on the west. The east car stands 2 cm proud of the plain floor.
+    # The plan's pit is on the west. The east car stands 2 cm proud of the plain floor.
     for x, y, phase in ((-16, 0, 0), (16, 0.02, 0.5)):
         parts.append(part("lift", x, 0, y=y, travel=4, dwell=3, phase=phase))
     for z in range(-20, 2, 2):

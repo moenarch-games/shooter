@@ -446,13 +446,13 @@ client takes the clock from the snapshot's tick. Its car is one solid column dow
 so nobody is ever under it. Whoever stands on a deck or a belt is carried before its own move
 is swept. A rising deck draws in a rider who overhangs its open ends. Bots wait for a ride.
 
-**Rebuild the hall maps.** Use Blender 5.3 with
-[Asset Tooling at d2589dca](https://github.com/moritzbrantner/asset-tooling/tree/d2589dca)
-and KTX-Software 4.4.2 (`toktx`). In this checkout run
+**Rebuild the hall maps.** The halls' recipes are in `kits/recipes/` ([kits/arena.md](kits/arena.md),
+"Assemble industrial halls"). Use Blender 5.3, a checkout of asset-tooling beside this one (the
+recipes read `kit_common.py` from it) and KTX-Software 4.4.2 (`toktx`). In this checkout run
 
 ```sh
 "$ASSET_TOOLING_BLENDER" -b --factory-startup --python-exit-code 1 \
-  -P scripts/hall-layouts.py -- ../asset-tooling target/hall-source
+  -P scripts/hall-layouts.py -- target/hall-source
 python3 scripts/pack-halls.py target/hall-source
 cargo test --locked --release -p shooter-sim --test maps --test combat -- hall_ --include-ignored
 cargo test --locked --release -p shooter-sim --test machinery -- --include-ignored

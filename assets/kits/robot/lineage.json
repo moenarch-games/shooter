@@ -1,9 +1,9 @@
 {
   "recipe": {
-    "script": "adapters/blender/combat_robot.py",
-    "sha256": "00ec307270fd131f130d0759a5ce057ae9f1b05d409c02aea7287097a77cdc93",
+    "script": "kits/recipes/combat_robot.py",
+    "sha256": "a11671109714f498b3b6d7b2239a151a3eb5d1804ce24b09978eb0d8f49a2f5e",
     "common": {
-      "script": "adapters/blender/kit_common.py",
+      "script": "asset-tooling/adapters/blender/kit_common.py",
       "sha256": "073bff957d67bc536a9225d12b30d0ec3b54d30bab00c41d9a8ed5bb6035292a"
     },
     "blenderVersion": "5.3.0"
