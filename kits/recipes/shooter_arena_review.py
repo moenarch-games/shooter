@@ -27,7 +27,7 @@ COMMON = os.path.join(HERE, "../../../asset-tooling/adapters/blender/kit_common.
 PANEL = (960, 540)
 FOV_Y, DISTANCE, SHOULDER, LIFT, EYE = 1.2, 3.5, 0.6, 0.3, 1.65
 # Where each composition stands in the review scene (metres along Blender X), so they never see each other.
-OFFSET = {"yard": 0.0, "heights": 60.0, "cover": 120.0, "hull": 180.0, "works": 240.0, "drydock": 300.0, "depot": 360.0}
+OFFSET = {"yard": 0.0, "heights": 60.0, "cover": 120.0, "hull": 180.0, "works": 240.0, "drydock": 300.0, "depot": 360.0, "dressing": 420.0}
 
 
 def arguments():
@@ -298,6 +298,12 @@ def sheets(descriptor, out, only):
         aim(scene, b((-7, 7, 9), "depot"), b((0, 1, -2), "depot"))
         panels.append(render(os.path.join(out, "_panel.png")))
         sheet(panels, 2, os.path.join(out, "depot.jpg"))
+    # The set dressing: the front of the wall with a sector sign and the name board, its back with the other sign and the banner.
+    if want("dressing"):
+        sheet([
+            shot((0, 0, 4), (0, 2, 0), "dressing", pitch=0.1),
+            shot((0, 0, -4), (0, 2, 0), "dressing", pitch=0.1),
+        ], 2, os.path.join(out, "dressing.jpg"))
     # Every composition from above, then every module and variant in a row, close.
     if want("overview"):
         panels = []
