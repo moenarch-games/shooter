@@ -855,7 +855,8 @@ cargo test --locked -p shooter-client --lib baked_models -- --nocapture  # trian
 ```
 
 What the arena is fought with and over (rockets, ammunition, pads, the control
-point) is built by [`kits/ordnance.ts`](../kits/README.md) and embedded from `assets/kits`.
+point) is built by [`kits/ordnance.ts`](../kits/README.md), what
+stands outside Split and Cargo by `kits/skyline.ts`; both are embedded from `assets/kits`.
 
 The resupply stations are modelled in code, `scripts/station-models.py`, with an
 atlas of their own. `Part.solid` shapes are outline and drawn; `detail=True` lays
