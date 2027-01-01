@@ -173,19 +173,7 @@ fn grain(at: Vec3) -> f32 {
 
 impl Ordnance {
     pub fn new(world: &mut World) -> Self {
-        let [color, normal, orm] = [0, 1, 2].map(|index| {
-            let tile = crate::robots::kit::decode_texture(SURFACE[index], index == 0, 0)
-                .expect("baked ordnance texture");
-            world.add_texture(&tile)
-        });
-        let paint = world.add_material(&StandardMaterial {
-            base_color_texture: Some(color),
-            normal_map_texture: Some(normal),
-            metallic_roughness_texture: Some(orm),
-            metallic: 1.0,
-            perceptual_roughness: 1.0,
-            ..StandardMaterial::default()
-        });
+        let paint = crate::embedded::paint(world, SURFACE);
         let lit = StandardMaterial {
             unlit: true,
             ..StandardMaterial::color(Vec3::ONE)
@@ -195,16 +183,9 @@ impl Ordnance {
             alpha_mode: AlphaMode::Blend,
             ..lit
         });
-        let file = gltf::Gltf::from_slice(SCENE).expect("embedded ordnance");
-        let meshes = file
-            .meshes()
-            .map(|mesh| {
-                let name = mesh.name().expect("a named piece").to_owned();
-                let primitive = mesh.primitives().next().expect("a piece's surface");
-                let data = crate::robots::kit::static_mesh(&primitive, Mat4::IDENTITY, |_| {
-                    file.blob.as_deref()
-                })
-                .expect("a piece's vertices");
+        let meshes = crate::embedded::meshes(SCENE)
+            .into_iter()
+            .map(|(name, data)| {
                 // Lamps, and what lies flat on the floor, have no shadow to throw.
                 let flat = name.ends_with(".glow") || name == "point-segment" || name == "cable";
                 let id = if flat {

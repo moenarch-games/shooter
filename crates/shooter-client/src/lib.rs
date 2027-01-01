@@ -13,6 +13,7 @@ pub mod camera;
 pub mod controls;
 mod decals;
 pub mod effects;
+mod embedded;
 mod finish;
 pub mod game;
 pub mod gfx;
@@ -31,6 +32,7 @@ pub mod public;
 pub mod repair_menu;
 pub mod robots;
 pub mod scene;
+mod skyline;
 pub mod sound_kit;
 mod stations;
 pub mod touch;
@@ -38,7 +40,6 @@ mod trace;
 pub mod tuning;
 pub mod typing;
 pub mod ui;
-mod yard;
 
 use shooter_sim::MapId;
 

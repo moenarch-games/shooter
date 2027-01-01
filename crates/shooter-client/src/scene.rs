@@ -176,21 +176,21 @@ pub fn build_map(
     arena: &Arena,
     art: Option<&ArenaArt>,
 ) -> DrawnArena {
-    build_inner(world, arena, art, map.is_hall().then_some(map))
+    build_inner(world, arena, art, Some(map))
 }
 
 fn build_inner(
     world: &mut World,
     arena: &Arena,
     art: Option<&ArenaArt>,
-    hall: Option<MapId>,
+    map: Option<MapId>,
 ) -> DrawnArena {
     let mut instances = Vec::new();
     let placed = match art {
-        Some(art) => Some(match hall {
-            Some(id) => art.hall(world, id, arena),
-            None if arena.placements.is_empty() => art.dress(world, arena),
-            None => art.draw(world, arena),
+        Some(art) => Some(match map {
+            Some(id) if id.is_hall() => art.hall(world, id, arena),
+            _ if arena.placements.is_empty() => art.dress(world, arena),
+            _ => art.draw(world, arena, map),
         }),
         None => {
             greybox(world, arena, &mut instances);

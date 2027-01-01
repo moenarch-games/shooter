@@ -5,6 +5,7 @@ What only Shooter uses and is built with [asset-tooling](https://github.com/mori
 | Kit | What it is | Built by |
 | --- | --- | --- |
 | [`ordnance`](ordnance.md) | rockets, packs of ammunition, the grapple's rope and jaws, the swung blade, module pads, the control point | `ordnance.ts` |
+| [`skyline`](skyline.md) | towers, works, a reactor, a crane and the far city behind the walls of Split and Cargo | `skyline.ts` |
 
 The recipes are in `recipes/`, the finished models in `../assets/kits/<name>`. The client embeds them, so nobody needs Blender to build or play the game.
 
@@ -17,7 +18,7 @@ The finished robot, weapons, locomotion, arena and sound kits are in `../assets/
 You need a checkout of asset-tooling beside this repository with `bun install` done, its Blender (`mise run setup:blender` there) and KTX-Software's `ktx`.
 
 ```sh
-ASSET_TOOLING_BLENDER=<blender> bun kits/ordnance.ts
+ASSET_TOOLING_BLENDER=<blender> bun kits/ordnance.ts   # or kits/skyline.ts
 ```
 
-That builds in `target/kits/ordnance`, checks what the kit may cost and writes `assets/kits/ordnance`. Look at the result in the game (`ordnance_views`, [COMMANDS.md](../docs/COMMANDS.md)) and commit the recipe and the models together. Do not commit pictures of the models.
+That builds in `target/kits/<name>`, checks what the kit may cost and writes `assets/kits/<name>`. Both kits are built by `embedded.ts`. Look at the result in the game (`ordnance_views`, or `arena_views -- split` for the skyline; [COMMANDS.md](../docs/COMMANDS.md)) and commit the recipe and the models together. Do not commit pictures of the models.
